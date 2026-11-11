@@ -3,6 +3,7 @@ import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { KeyboardAvoidingView } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { C } from './src/ui';
@@ -44,6 +45,8 @@ const theme = { ...DefaultTheme, colors: { ...DefaultTheme.colors, background: C
 export default function App() {
   return (
     <SafeAreaProvider>
+      {/* edge-to-edge: the window never resizes for the keyboard, so pad the whole app once here */}
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <StatusBar style="dark" />
       <NavigationContainer theme={theme}>
         <Stack.Navigator screenOptions={{ headerStyle: { backgroundColor: C.bg }, headerShadowVisible: false, headerTitleStyle: { fontWeight: '800', color: C.ink }, headerTintColor: C.blue }}>
@@ -54,6 +57,7 @@ export default function App() {
           <Stack.Screen name="Import" component={Import} options={({ route }: any) => ({ title: route.params?.kind === 'products' ? 'Import price list' : 'Import retailers' })} />
         </Stack.Navigator>
       </NavigationContainer>
+      </KeyboardAvoidingView>
     </SafeAreaProvider>
   );
 }

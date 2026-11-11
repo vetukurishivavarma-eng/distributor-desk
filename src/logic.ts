@@ -114,30 +114,36 @@ export function parseRetailers(grid: unknown[][]): Parsed<RetailerIn> {
   return { items, skipped };
 }
 
-export type Existing = { id: number; code: string; name: string; price: number; mrp: number };
+export type Existing = { id: number; code: string; name: string; unit: string; price: number; mrp: number };
 export type PriceChange = { id: number; name: string; code: string; oldPrice: number; newPrice: number; oldMrp: number; newMrp: number; stock: number | null };
 export type PriceDiff = { changed: PriceChange[]; added: ProductIn[]; unchanged: number };
 
-const key = (code: string, name: string) => (code ? 'c:' + norm(code) : 'n:' + norm(name));
-
-/** Match incoming rows to existing products by code (else by name). Only differences are returned. */
+/**
+ * Match incoming rows to existing products: by code, else by name + pack, else by name alone when that name is unique
+ * (a partial sheet may lack the pack column). Same name in two packs without codes stays two products.
+ */
 export function diffProducts(existing: Existing[], incoming: ProductIn[]): PriceDiff {
   const byCode = new Map<string, Existing>();
-  const byName = new Map<string, Existing>();
+  const byNameUnit = new Map<string, Existing>();
+  const byName = new Map<string, Existing[]>();
   for (const e of existing) {
-    if (e.code) byCode.set(key(e.code, ''), e);
-    byName.set(key('', e.name), e);
+    if (e.code) byCode.set(norm(e.code), e);
+    byNameUnit.set(norm(e.name) + '|' + norm(e.unit), e);
+    byName.set(norm(e.name), [...(byName.get(norm(e.name)) ?? []), e]);
   }
   const changed: PriceChange[] = [];
   const added: ProductIn[] = [];
   const seen = new Set<string>();
   let unchanged = 0;
   for (const p of incoming) {
-    const k = key(p.code, p.name);
+    const k = p.code ? 'c:' + norm(p.code) : 'n:' + norm(p.name) + '|' + norm(p.unit);
     if (seen.has(k)) continue; // duplicate row in the sheet: first one wins
     seen.add(k);
-    const e = (p.code && byCode.get(key(p.code, ''))) || byName.get(key('', p.name));
-    if (!e) { added.push(p); continue; }
+    const sameName = byName.get(norm(p.name)) ?? [];
+    const e = (p.code && byCode.get(norm(p.code))) || byNameUnit.get(norm(p.name) + '|' + norm(p.unit))
+      || (sameName.length === 1 && (!p.unit || !sameName[0].unit) ? sameName[0] : undefined);
+    if (!e || seen.has('id:' + e.id)) { if (!e) added.push(p); continue; }
+    seen.add('id:' + e.id);
     const newMrp = p.mrp || e.mrp;
     if (e.price !== p.price || e.mrp !== newMrp) {
       changed.push({ id: e.id, name: e.name, code: e.code, oldPrice: e.price, newPrice: p.price, oldMrp: e.mrp, newMrp, stock: p.stock });

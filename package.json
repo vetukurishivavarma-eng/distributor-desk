@@ -6,7 +6,9 @@
   "scripts": {
     "start": "expo start",
     "test": "node --experimental-strip-types scripts/check.ts",
-    "apk": "expo prebuild -p android --clean && cd android && gradlew.bat assembleRelease"
+    "apk": "expo prebuild -p android --clean && cd android && gradlew.bat assembleRelease",
+    "android": "expo run:android",
+    "ios": "expo run:ios"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.1.1",

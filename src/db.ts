@@ -58,7 +58,7 @@ export function setBiz(b: Biz) {
 // ---- products ----
 export const products = () => db.getAllSync<Product>('SELECT * FROM products ORDER BY category, name');
 export const productCount = () => db.getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM products')!.n;
-export const existingForDiff = () => db.getAllSync<Existing>('SELECT id, code, name, price, mrp FROM products');
+export const existingForDiff = () => db.getAllSync<Existing>('SELECT id, code, name, unit, price, mrp FROM products');
 
 export function applyPriceImport(changes: PriceChange[], added: ProductIn[], updateStock: boolean) {
   const now = Date.now();
@@ -69,7 +69,7 @@ export function applyPriceImport(changes: PriceChange[], added: ProductIn[], upd
     }
     for (const p of added)
       db.runSync('INSERT INTO products(code, name, category, unit, price, mrp, stock, updated_at) VALUES (?,?,?,?,?,?,?,?)',
-        p.code, p.name, p.category, p.unit, p.price, p.mrp, p.stock ?? 0, now);
+        p.code, p.name, p.category, p.unit, p.price, p.mrp, updateStock ? p.stock ?? 0 : 0, now); // a 'Case Qty' column is not stock unless the user says so
   });
   changed();
 }

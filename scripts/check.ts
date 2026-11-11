@@ -32,9 +32,9 @@ assert.deepEqual(mapHeaders(['Shop Name', 'Mobile No', 'Route'], { name: ['shopn
 
 // Partial re-import: only Butter changes, Gold unchanged, one new product.
 const existing = [
-  { id: 1, code: '100123', name: 'Amul Gold Milk', price: 33.5, mrp: 36 },
-  { id: 2, code: '100124', name: 'Amul Butter', price: 54, mrp: 60 },
-  { id: 3, code: '', name: 'Amul Lassi', price: 20, mrp: 25 },
+  { id: 1, code: '100123', name: 'Amul Gold Milk', unit: '500 ml', price: 33.5, mrp: 36 },
+  { id: 2, code: '100124', name: 'Amul Butter', unit: '100 g', price: 54, mrp: 60 },
+  { id: 3, code: '', name: 'Amul Lassi', unit: '', price: 20, mrp: 25 },
 ];
 const d = diffProducts(existing, [
   ...p.items,
@@ -44,6 +44,17 @@ const d = diffProducts(existing, [
 assert.equal(d.unchanged, 1);
 assert.deepEqual(d.changed.map((c) => [c.id, c.oldPrice, c.newPrice, c.newMrp]), [[2, 54, 56, 62], [3, 20, 22, 25]]);
 assert.deepEqual(d.added.map((a) => a.name), ['Amul Kool']);
+
+// Same name, two packs, no codes: both kept apart.
+const taaza = [{ id: 1, code: '', name: 'Amul Taaza', unit: '500 ml', price: 27, mrp: 28 }, { id: 2, code: '', name: 'Amul Taaza', unit: '1 L', price: 53, mrp: 56 }];
+const t2 = diffProducts(taaza, [
+  { code: '', name: 'Amul Taaza', category: '', unit: '1 L', price: 54, mrp: 0, stock: null },
+  { code: '', name: 'Amul Taaza', category: '', unit: '500 ml', price: 27, mrp: 0, stock: null },
+  { code: '', name: 'Amul Taaza', category: '', unit: '', price: 99, mrp: 0, stock: null }, // ambiguous: not guessed onto either
+]);
+assert.deepEqual(t2.changed.map((c) => [c.id, c.newPrice]), [[2, 54]]);
+assert.equal(t2.unchanged, 1);
+assert.equal(t2.added.length, 1);
 
 // Retailers
 const r = parseRetailers([['Shop Name', 'Mobile', 'Area', 'Opening Balance'], ['Sri Lakshmi Stores', 9876543210, 'MVP Colony', '1,200'], ['Bad', 'abc', '', ''], ['', '', '', '']]);
