@@ -1,0 +1,94 @@
+import React, { useMemo, useState } from 'react';
+import { FlatList, Text, View, Pressable, ScrollView, Alert } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import * as db from '../db';
+import { C, s, useData, Btn, Search, Empty, Pill, Sheet, Field } from '../ui';
+import { inr, normalizePhone } from '../logic';
+
+export default function Retailers({ navigation }: any) {
+  const [rs] = useData(() => db.retailers());
+  const [q, setQ] = useState('');
+  const [area, setArea] = useState('');
+  const [dueOnly, setDueOnly] = useState(false);
+  const [edit, setEdit] = useState<Partial<db.Retailer> | null>(null);
+
+  const areas = useMemo(() => [...new Set(rs.map((r) => r.area).filter(Boolean))].sort(), [rs]);
+  const ql = q.trim().toLowerCase();
+  const list = useMemo(() => rs
+    .filter((r) => (!area || r.area === area) && (!dueOnly || r.due > 0) && (!ql || r.name.toLowerCase().includes(ql) || r.phone.includes(ql) || r.area.toLowerCase().includes(ql)))
+    .sort((a, b) => (dueOnly ? b.due - a.due : a.name.localeCompare(b.name))), [rs, area, dueOnly, ql]);
+  const sum = list.reduce((a, r) => a + Math.max(0, r.due), 0);
+
+  return (
+    <SafeAreaView style={s.screen} edges={['top']}>
+      <View style={[s.pad, { paddingBottom: 6 }]}>
+        <View style={[s.row, { justifyContent: 'space-between' }]}>
+          <Text style={s.h1}>Retailers</Text>
+          <Btn small kind="ghost" icon="person-add-outline" title="Add" onPress={() => setEdit({})} />
+        </View>
+        <Search value={q} onChangeText={setQ} placeholder="Search shop, phone or area" />
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+          <Chip on={dueOnly} text="Has dues" onPress={() => setDueOnly(!dueOnly)} />
+          <Chip on={!area} text="All areas" onPress={() => setArea('')} />
+          {areas.map((a) => <Chip key={a} on={area === a} text={a} onPress={() => setArea(area === a ? '' : a)} />)}
+        </ScrollView>
+        <Text style={s.sub}>{list.length} shown · {inr(sum)} due</Text>
+      </View>
+      <FlatList data={list} keyExtractor={(r) => String(r.id)} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24, gap: 8 }}
+        ListEmptyComponent={<Empty icon="people-outline" title={rs.length ? 'No match' : 'No retailers yet'} hint={rs.length ? 'Try another search.' : 'Import your list from Excel, or add shops one by one.'}>
+          {!rs.length && <Btn icon="document-outline" title="Import from Excel" onPress={() => navigation.navigate('Import', { kind: 'retailers' })} />}
+        </Empty>}
+        renderItem={({ item: r }) => (
+          <Pressable onPress={() => navigation.navigate('Retailer', { id: r.id })} style={[s.card, s.row]}>
+            <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: C.butterSoft, alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ fontWeight: '800', color: '#8A5A0B', fontSize: 16 }}>{r.name.trim()[0]?.toUpperCase()}</Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={s.t} numberOfLines={1}>{r.name}</Text>
+              <Text style={s.sub} numberOfLines={1}>{[r.area, r.phone ? '+' + r.phone : 'no phone'].filter(Boolean).join(' · ')}</Text>
+            </View>
+            {r.due > 0 ? <Pill tone="red" text={inr(r.due)} /> : r.due < 0 ? <Pill tone="green" text={'Adv ' + inr(-r.due)} /> : <Pill tone="green" text="Clear" />}
+          </Pressable>
+        )} />
+      <RetailerForm value={edit} onClose={() => setEdit(null)} />
+    </SafeAreaView>
+  );
+}
+
+export function Chip({ on, text, onPress }: { on: boolean; text: string; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} style={{ paddingHorizontal: 13, paddingVertical: 7, borderRadius: 99, backgroundColor: on ? C.blue : C.card, borderWidth: 1, borderColor: on ? C.blue : C.line }}>
+      <Text style={{ color: on ? '#fff' : C.ink, fontWeight: '600', fontSize: 13 }}>{text}</Text>
+    </Pressable>
+  );
+}
+
+export function RetailerForm({ value, onClose }: { value: Partial<db.Retailer> | null; onClose: () => void }) {
+  const [f, setF] = useState<Record<string, string>>({});
+  const [key, setKey] = useState<unknown>(null);
+  if (value !== key) { // reset the form whenever a different retailer is opened
+    setKey(value);
+    setF({ name: value?.name ?? '', phone: value?.phone ? value.phone.replace(/^91/, '') : '', area: value?.area ?? '', code: value?.code ?? '', opening_due: value?.opening_due ? String(value.opening_due) : '' });
+  }
+  const save = () => {
+    const phone = f.phone.trim() ? normalizePhone(f.phone) : '';
+    if (!f.name.trim()) return Alert.alert('Shop name is required');
+    if (f.phone.trim() && !phone) return Alert.alert('Check the mobile number', 'Enter a 10-digit Indian mobile number.');
+    const due = Number(f.opening_due || 0);
+    if (!Number.isFinite(due)) return Alert.alert('Opening due must be a number');
+    db.saveRetailer({ id: value?.id, name: f.name.trim(), phone, area: f.area.trim(), code: f.code.trim(), opening_due: due });
+    onClose();
+  };
+  return (
+    <Sheet visible={!!value} onClose={onClose} title={value?.id ? 'Edit retailer' : 'New retailer'}>
+      <Field label="Shop name" value={f.name} onChangeText={(t) => setF({ ...f, name: t })} autoFocus={!value?.id} />
+      <Field label="WhatsApp / mobile" value={f.phone} onChangeText={(t) => setF({ ...f, phone: t })} keyboardType="phone-pad" placeholder="98765 43210" />
+      <View style={s.row}>
+        <View style={{ flex: 1 }}><Field label="Area / route" value={f.area} onChangeText={(t) => setF({ ...f, area: t })} /></View>
+        <View style={{ flex: 1 }}><Field label="Opening due ₹" value={f.opening_due} onChangeText={(t) => setF({ ...f, opening_due: t })} keyboardType="decimal-pad" /></View>
+      </View>
+      <Btn icon="checkmark" title="Save" onPress={save} />
+    </Sheet>
+  );
+}

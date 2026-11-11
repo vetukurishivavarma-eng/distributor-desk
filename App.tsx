@@ -1,0 +1,59 @@
+import React from 'react';
+import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
+import { Ionicons } from '@expo/vector-icons';
+import { C } from './src/ui';
+import Home from './src/screens/Home';
+import Retailers from './src/screens/Retailers';
+import Retailer from './src/screens/Retailer';
+import Products from './src/screens/Products';
+import NewOrder from './src/screens/NewOrder';
+import Order from './src/screens/Order';
+import Import from './src/screens/Import';
+import More from './src/screens/More';
+
+const Stack = createNativeStackNavigator();
+const Tab = createBottomTabNavigator();
+
+const ICONS: Record<string, [keyof typeof Ionicons.glyphMap, keyof typeof Ionicons.glyphMap]> = {
+  Home: ['home', 'home-outline'], Retailers: ['people', 'people-outline'], Products: ['pricetags', 'pricetags-outline'], More: ['settings', 'settings-outline'],
+};
+
+function Tabs() {
+  return (
+    <Tab.Navigator screenOptions={({ route }) => ({
+      headerShown: false,
+      tabBarActiveTintColor: C.blue, tabBarInactiveTintColor: C.sub,
+      tabBarStyle: { backgroundColor: C.card, borderTopColor: C.line, height: 62, paddingBottom: 8, paddingTop: 6 },
+      tabBarLabelStyle: { fontWeight: '700', fontSize: 11 },
+      tabBarIcon: ({ focused, color }) => <Ionicons name={ICONS[route.name][focused ? 0 : 1]} size={23} color={color} />,
+    })}>
+      <Tab.Screen name="Home" component={Home} />
+      <Tab.Screen name="Retailers" component={Retailers} />
+      <Tab.Screen name="Products" component={Products} />
+      <Tab.Screen name="More" component={More} />
+    </Tab.Navigator>
+  );
+}
+
+const theme = { ...DefaultTheme, colors: { ...DefaultTheme.colors, background: C.bg, card: C.card, primary: C.blue, text: C.ink, border: C.line } };
+
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <StatusBar style="dark" />
+      <NavigationContainer theme={theme}>
+        <Stack.Navigator screenOptions={{ headerStyle: { backgroundColor: C.bg }, headerShadowVisible: false, headerTitleStyle: { fontWeight: '800', color: C.ink }, headerTintColor: C.blue }}>
+          <Stack.Screen name="Tabs" component={Tabs} options={{ headerShown: false }} />
+          <Stack.Screen name="NewOrder" component={NewOrder} options={{ title: 'New order' }} />
+          <Stack.Screen name="Order" component={Order} options={{ title: 'Order' }} />
+          <Stack.Screen name="Retailer" component={Retailer} options={{ title: '' }} />
+          <Stack.Screen name="Import" component={Import} options={({ route }: any) => ({ title: route.params?.kind === 'products' ? 'Import price list' : 'Import retailers' })} />
+        </Stack.Navigator>
+      </NavigationContainer>
+    </SafeAreaProvider>
+  );
+}

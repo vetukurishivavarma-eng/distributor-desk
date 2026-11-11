@@ -1,0 +1,114 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Pressable, StyleSheet, Text, TextInput, TextInputProps, View, ViewStyle, ActivityIndicator, Modal, KeyboardAvoidingView, Platform } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect } from '@react-navigation/native';
+import { subscribe } from './db';
+
+// Warm dairy palette: cream paper, deep ink-blue, butter accent. No default SaaS greys.
+export const C = {
+  bg: '#F6F1E7', card: '#FFFDF8', ink: '#1C2B33', sub: '#6A7479', line: '#E6DFD0',
+  blue: '#1F4E79', blueSoft: '#E3ECF4', butter: '#E9A93A', butterSoft: '#FBEFD6',
+  red: '#B4441C', redSoft: '#F8E3DA', green: '#2E7350', greenSoft: '#DFF0E5',
+};
+
+export const s = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: C.bg },
+  pad: { padding: 16, gap: 12 },
+  card: { backgroundColor: C.card, borderRadius: 16, padding: 14, borderWidth: 1, borderColor: C.line },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  h1: { fontSize: 26, fontWeight: '800', color: C.ink, letterSpacing: -0.5 },
+  h2: { fontSize: 17, fontWeight: '700', color: C.ink },
+  t: { fontSize: 15, color: C.ink },
+  sub: { fontSize: 13, color: C.sub },
+  label: { fontSize: 12, fontWeight: '700', color: C.sub, textTransform: 'uppercase', letterSpacing: 0.8 },
+  num: { fontVariant: ['tabular-nums'] },
+});
+
+/** Re-run `load` on focus and whenever the DB changes. `load` must be stable-free: we keep the latest in a ref. */
+export function useData<T>(load: () => T, deps: unknown[] = []): [T, () => void] {
+  const fn = useCallback(load, deps); // eslint-disable-line react-hooks/exhaustive-deps
+  const [v, setV] = useState<T>(fn);
+  const reload = useCallback(() => setV(fn()), [fn]);
+  useFocusEffect(reload);
+  useEffect(() => subscribe(reload), [reload]);
+  return [v, reload];
+}
+
+type BtnKind = 'primary' | 'butter' | 'ghost' | 'danger' | 'wa';
+export function Btn({ title, icon, onPress, kind = 'primary', disabled, busy, style, small }:
+  { title: string; icon?: keyof typeof Ionicons.glyphMap; onPress: () => void; kind?: BtnKind; disabled?: boolean; busy?: boolean; style?: ViewStyle; small?: boolean }) {
+  const bg = { primary: C.blue, butter: C.butter, ghost: C.blueSoft, danger: C.redSoft, wa: '#1E8E4E' }[kind];
+  const fg = { primary: '#fff', butter: C.ink, ghost: C.blue, danger: C.red, wa: '#fff' }[kind];
+  return (
+    <Pressable
+      onPress={onPress} disabled={disabled || busy} accessibilityRole="button" accessibilityLabel={title}
+      style={({ pressed }) => [{ backgroundColor: bg, borderRadius: 12, paddingVertical: small ? 8 : 13, paddingHorizontal: small ? 12 : 16,
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, opacity: disabled ? 0.45 : pressed ? 0.8 : 1 }, style]}>
+      {busy ? <ActivityIndicator color={fg} /> : icon ? <Ionicons name={icon} size={small ? 16 : 19} color={fg} /> : null}
+      <Text style={{ color: fg, fontWeight: '700', fontSize: small ? 13 : 15 }}>{title}</Text>
+    </Pressable>
+  );
+}
+
+export function Field({ label, ...p }: TextInputProps & { label?: string }) {
+  return (
+    <View style={{ gap: 5 }}>
+      {label ? <Text style={s.label}>{label}</Text> : null}
+      <TextInput placeholderTextColor="#9AA2A5" {...p}
+        style={[{ backgroundColor: '#fff', borderWidth: 1, borderColor: C.line, borderRadius: 12, paddingHorizontal: 13, paddingVertical: 11, fontSize: 16, color: C.ink }, p.style]} />
+    </View>
+  );
+}
+
+export function Search({ value, onChangeText, placeholder }: { value: string; onChangeText: (t: string) => void; placeholder: string }) {
+  return (
+    <View style={[s.row, { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: C.line, paddingHorizontal: 12 }]}>
+      <Ionicons name="search" size={18} color={C.sub} />
+      <TextInput value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor="#9AA2A5"
+        style={{ flex: 1, paddingVertical: 11, fontSize: 16, color: C.ink }} />
+      {value ? <Pressable onPress={() => onChangeText('')} hitSlop={10}><Ionicons name="close-circle" size={18} color={C.sub} /></Pressable> : null}
+    </View>
+  );
+}
+
+export function Pill({ text, tone = 'blue' }: { text: string; tone?: 'blue' | 'red' | 'green' | 'butter' }) {
+  const [bg, fg] = { blue: [C.blueSoft, C.blue], red: [C.redSoft, C.red], green: [C.greenSoft, C.green], butter: [C.butterSoft, '#8A5A0B'] }[tone];
+  return <Text style={{ backgroundColor: bg, color: fg, fontSize: 12, fontWeight: '700', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 99, overflow: 'hidden' }}>{text}</Text>;
+}
+
+export function Empty({ icon, title, hint, children }: { icon: keyof typeof Ionicons.glyphMap; title: string; hint: string; children?: React.ReactNode }) {
+  return (
+    <View style={{ alignItems: 'center', padding: 32, gap: 10 }}>
+      <View style={{ backgroundColor: C.butterSoft, borderRadius: 99, padding: 18 }}><Ionicons name={icon} size={34} color="#8A5A0B" /></View>
+      <Text style={s.h2}>{title}</Text>
+      <Text style={[s.sub, { textAlign: 'center' }]}>{hint}</Text>
+      {children}
+    </View>
+  );
+}
+
+export function Sheet({ visible, onClose, title, children }: { visible: boolean; onClose: () => void; title: string; children: React.ReactNode }) {
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(20,30,36,0.45)' }}>
+        <Pressable style={{ flex: 1 }} onPress={onClose} />
+        <View style={{ backgroundColor: C.bg, borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 18, gap: 12, paddingBottom: 28 }}>
+          <View style={[s.row, { justifyContent: 'space-between' }]}>
+            <Text style={s.h2}>{title}</Text>
+            <Pressable onPress={onClose} hitSlop={12} accessibilityLabel="Close"><Ionicons name="close" size={24} color={C.sub} /></Pressable>
+          </View>
+          {children}
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+export function Stat({ label, value, tone = C.ink, icon }: { label: string; value: string; tone?: string; icon: keyof typeof Ionicons.glyphMap }) {
+  return (
+    <View style={[s.card, { flex: 1, gap: 6 }]}>
+      <View style={s.row}><Ionicons name={icon} size={15} color={C.sub} /><Text style={s.label}>{label}</Text></View>
+      <Text style={[{ fontSize: 21, fontWeight: '800', color: tone }, s.num]} numberOfLines={1} adjustsFontSizeToFit>{value}</Text>
+    </View>
+  );
+}

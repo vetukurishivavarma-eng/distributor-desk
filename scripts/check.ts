@@ -1,0 +1,66 @@
+// Run: npm test  (Node 22+ strips the TS types)
+import assert from 'node:assert/strict';
+import * as XLSX from 'xlsx';
+import { parseProducts, parseRetailers, diffProducts, normalizePhone, due, ageingDays, orderText, mapHeaders, num } from '../src/logic.ts';
+
+// Price list with a title row above the header, the way GCMMF sheets often come.
+const grid = [
+  ['GCMMF PRICE LIST w.e.f 01-11-2026'],
+  [],
+  ['Sr', 'Material Code', 'Material Description', 'Pack', 'DB Price', 'MRP'],
+  [1, '100123', 'Amul Gold Milk', '500 ml', 33.5, 36],
+  [2, '100124', 'Amul Butter', '100 g', '₹ 56.00', '62'],
+  [3, '', '', '', '', ''],
+  [4, '100125', 'Amul Cheese Slice', '200 g', 'n/a', 140],
+];
+const p = parseProducts(grid);
+assert.equal(p.error, undefined);
+assert.equal(p.items.length, 2);
+assert.equal(p.skipped, 1);
+assert.deepEqual(p.items[1], { code: '100124', name: 'Amul Butter', category: '', unit: '100 g', price: 56, mrp: 62, stock: null });
+
+// Round-trip through a real xlsx file, as the app does.
+const wb = XLSX.utils.book_new();
+XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(grid), 'P');
+const buf = XLSX.write(wb, { type: 'base64', bookType: 'xlsx' });
+const back = XLSX.utils.sheet_to_json<unknown[]>(XLSX.read(buf, { type: 'base64' }).Sheets.P, { header: 1, defval: '' });
+assert.equal(parseProducts(back).items.length, 2);
+
+// Exact header beats substring ("Name" must not grab "Shop Name"'s slot wrongly).
+assert.deepEqual(mapHeaders(['Shop Name', 'Mobile No', 'Route'], { name: ['shopname', 'name'], phone: ['mobile'], area: ['route'] }),
+  { name: 'Shop Name', phone: 'Mobile No', area: 'Route' });
+
+// Partial re-import: only Butter changes, Gold unchanged, one new product.
+const existing = [
+  { id: 1, code: '100123', name: 'Amul Gold Milk', price: 33.5, mrp: 36 },
+  { id: 2, code: '100124', name: 'Amul Butter', price: 54, mrp: 60 },
+  { id: 3, code: '', name: 'Amul Lassi', price: 20, mrp: 25 },
+];
+const d = diffProducts(existing, [
+  ...p.items,
+  { code: '', name: 'AMUL  lassi', category: '', unit: '', price: 22, mrp: 0, stock: null }, // name match, mrp blank keeps old
+  { code: '999', name: 'Amul Kool', category: '', unit: '', price: 25, mrp: 30, stock: null },
+]);
+assert.equal(d.unchanged, 1);
+assert.deepEqual(d.changed.map((c) => [c.id, c.oldPrice, c.newPrice, c.newMrp]), [[2, 54, 56, 62], [3, 20, 22, 25]]);
+assert.deepEqual(d.added.map((a) => a.name), ['Amul Kool']);
+
+// Retailers
+const r = parseRetailers([['Shop Name', 'Mobile', 'Area', 'Opening Balance'], ['Sri Lakshmi Stores', 9876543210, 'MVP Colony', '1,200'], ['Bad', 'abc', '', ''], ['', '', '', '']]);
+assert.equal(r.items.length, 2);
+assert.deepEqual(r.items[0], { code: '', name: 'Sri Lakshmi Stores', phone: '919876543210', area: 'MVP Colony', openingDue: 1200 });
+assert.equal(r.items[1].phone, '');
+
+assert.equal(normalizePhone('+91 98765-43210'), '919876543210');
+assert.equal(normalizePhone('09876543210'), '919876543210');
+assert.equal(normalizePhone('9876543210.0'), '919876543210');
+assert.equal(normalizePhone('12345'), '');
+assert.equal(num('Rs. 1,234.50'), 1234.5);
+
+assert.equal(due(100, 250.5, 50), 300.5);
+const day = 86400000;
+assert.equal(ageingDays([{ total: 100, at: 0 }, { total: 100, at: 10 * day }], 0, 100, 15 * day), 5);
+assert.equal(ageingDays([{ total: 100, at: 0 }], 0, 100, 15 * day), 0);
+assert.ok(orderText('Shop', 'Biz', 7, '12 Nov', [{ name: 'Butter', unit: '100 g', qty: 3, price: 56 }], 500).includes('Order total: ₹168'));
+
+console.log('all checks passed');

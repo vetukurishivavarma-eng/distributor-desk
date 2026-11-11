@@ -1,0 +1,86 @@
+import * as DocumentPicker from 'expo-document-picker';
+import { File, Paths } from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
+import * as Print from 'expo-print';
+import { Linking } from 'react-native';
+import * as XLSX from 'xlsx';
+import { Biz, Item, Order, Retailer } from './db';
+import { inr, waLink } from './logic';
+
+/** Pick an .xlsx/.xls/.csv and return the first sheet as a grid of rows. null = user cancelled. */
+export async function pickSheet(): Promise<{ name: string; grid: unknown[][] } | null> {
+  const res = await DocumentPicker.getDocumentAsync({
+    type: [
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'application/vnd.ms-excel', 'text/csv', 'text/comma-separated-values', 'application/octet-stream',
+    ],
+    copyToCacheDirectory: true,
+  });
+  if (res.canceled || !res.assets?.[0]) return null;
+  const a = res.assets[0];
+  const b64 = await new File(a.uri).base64();
+  const wb = XLSX.read(b64, { type: 'base64' });
+  // Use the sheet with the most rows: price lists sometimes have a cover sheet first.
+  const sheets = wb.SheetNames.map((n) => XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[n], { header: 1, defval: '', raw: true }));
+  const grid = sheets.reduce((best, s) => (s.length > best.length ? s : best), [] as unknown[][]);
+  return { name: a.name, grid };
+}
+
+export async function openWhatsApp(phone: string, text: string) {
+  const url = waLink(phone, text);
+  try { await Linking.openURL(url); } catch { throw new Error('WhatsApp is not installed on this phone.'); }
+}
+
+export async function shareFile(uri: string, mimeType: string, dialogTitle: string) {
+  if (!(await Sharing.isAvailableAsync())) throw new Error('Sharing is not available on this device.');
+  await Sharing.shareAsync(uri, { mimeType, dialogTitle, UTI: mimeType === 'application/pdf' ? 'com.adobe.pdf' : undefined });
+}
+
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+const fmtDate = (t: number) => new Date(t).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+
+export async function invoicePdf(biz: Biz, r: Retailer, o: Order, items: Item[], balance: number) {
+  const rows = items.map((it, i) => `<tr><td>${i + 1}</td><td>${esc(it.name)}<small>${esc(it.unit)}</small></td>
+    <td class=n>${it.qty}</td><td class=n>${inr(it.price)}</td><td class=n>${inr(it.qty * it.price)}</td></tr>`).join('');
+  const html = `<!doctype html><html><head><meta charset=utf-8><style>
+    *{box-sizing:border-box} body{font-family:Helvetica,Arial,sans-serif;color:#1d2a30;margin:28px;font-size:12px}
+    .top{display:flex;justify-content:space-between;border-bottom:3px solid #1f4e79;padding-bottom:14px}
+    h1{margin:0;font-size:22px;color:#1f4e79} .muted{color:#66737a} h2{margin:0;font-size:15px;letter-spacing:2px;color:#b7791f}
+    .to{margin:18px 0;padding:12px;background:#f7f2e7;border-radius:6px}
+    table{width:100%;border-collapse:collapse} th{background:#1f4e79;color:#fff;text-align:left;padding:8px;font-size:11px}
+    td{padding:8px;border-bottom:1px solid #e5e0d4;vertical-align:top} td small{display:block;color:#66737a}
+    .n{text-align:right} .sum{margin-top:14px;margin-left:auto;width:260px} .sum div{display:flex;justify-content:space-between;padding:5px 0}
+    .big{font-size:16px;font-weight:bold;border-top:2px solid #1f4e79;margin-top:4px;padding-top:8px!important}
+    .due{color:#b4441c;font-weight:bold} footer{margin-top:40px;text-align:center;color:#66737a;font-size:11px}
+  </style></head><body>
+  <div class=top><div><h1>${esc(biz.name)}</h1><div class=muted>${esc(biz.address)}${biz.phone ? '<br>Ph: ' + esc(biz.phone) : ''}${biz.gstin ? '<br>GSTIN: ' + esc(biz.gstin) : ''}</div></div>
+  <div style="text-align:right"><h2>INVOICE</h2><div>No. <b>${o.id}</b></div><div>${fmtDate(o.created_at)}</div></div></div>
+  <div class=to><span class=muted>Bill to</span><br><b style="font-size:14px">${esc(r.name)}</b><br>${esc(r.area)}${r.phone ? ' · +' + esc(r.phone) : ''}</div>
+  <table><tr><th>#</th><th>Item</th><th class=n>Qty</th><th class=n>Rate</th><th class=n>Amount</th></tr>${rows}</table>
+  <div class=sum><div class=big><span>Invoice total</span><span>${inr(o.total)}</span></div>
+  <div class=due><span>Total balance due</span><span>${inr(balance)}</span></div></div>
+  ${o.note ? `<p class=muted>Note: ${esc(o.note)}</p>` : ''}
+  <footer>Thank you for your business.</footer></body></html>`;
+  const { uri } = await Print.printToFileAsync({ html, base64: false });
+  // Give it a readable name so it shows up nicely in WhatsApp.
+  const dest = new File(Paths.cache, `Invoice-${o.id}-${r.name.replace(/[^\w]+/g, '_').slice(0, 30)}.pdf`);
+  if (dest.exists) dest.delete();
+  new File(uri).move(dest);
+  return dest.uri;
+}
+
+export async function writeBackup(json: string) {
+  const f = new File(Paths.cache, `desk-backup-${new Date().toISOString().slice(0, 10)}.json`);
+  if (f.exists) f.delete();
+  f.create();
+  f.write(json);
+  return f.uri;
+}
+
+export async function pickBackup(): Promise<string | null> {
+  const res = await DocumentPicker.getDocumentAsync({ type: ['application/json', 'application/octet-stream', '*/*'], copyToCacheDirectory: true });
+  if (res.canceled || !res.assets?.[0]) return null;
+  return new File(res.assets[0].uri).text();
+}
+
+export { fmtDate };

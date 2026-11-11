@@ -1,0 +1,112 @@
+import React, { useMemo, useState } from 'react';
+import { FlatList, Text, View, Pressable, TextInput, Alert } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import * as db from '../db';
+import { C, s, useData, Btn, Search, Empty, Pill } from '../ui';
+import { inr, round2 } from '../logic';
+
+export default function NewOrder({ navigation, route }: any) {
+  const [rid, setRid] = useState<number | undefined>(route.params?.retailerId);
+  const [q, setQ] = useState('');
+  const [qty, setQty] = useState<Record<number, number>>({});
+  const [note, setNote] = useState('');
+  const [onlyCart, setOnlyCart] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [data] = useData(() => ({ rs: db.retailers(), ps: db.products() }));
+  const shop = data.rs.find((r) => r.id === rid);
+
+  const lines = data.ps.filter((p) => qty[p.id] > 0).map((p) => ({ product: p, qty: qty[p.id] }));
+  const total = round2(lines.reduce((a, l) => a + l.qty * l.product.price, 0));
+  const ql = q.trim().toLowerCase();
+
+  const list = useMemo(() => {
+    if (!shop) return data.rs.filter((r) => !ql || r.name.toLowerCase().includes(ql) || r.area.toLowerCase().includes(ql) || r.phone.includes(ql));
+    return data.ps.filter((p) => (!onlyCart || qty[p.id] > 0) && (!ql || p.name.toLowerCase().includes(ql) || p.code.toLowerCase().includes(ql) || p.category.toLowerCase().includes(ql)));
+  }, [shop, data, ql, onlyCart, qty]);
+
+  const set = (id: number, n: number) => setQty((m) => ({ ...m, [id]: Math.max(0, Math.round(n * 1000) / 1000) }));
+
+  const place = () => {
+    const short = lines.filter((l) => l.qty > l.product.stock);
+    const go = () => {
+      setBusy(true);
+      try {
+        const id = db.placeOrder(shop!.id, lines, note.trim());
+        navigation.replace('Order', { id, fresh: true });
+      } catch (e: any) { Alert.alert('Could not save order', e.message); setBusy(false); }
+    };
+    if (short.length) Alert.alert('Not enough stock',
+      short.map((l) => `${l.product.name}: ordered ${l.qty}, in stock ${l.product.stock}`).join('\n') + '\n\nPlace the order anyway? Stock will go negative.',
+      [{ text: 'Cancel', style: 'cancel' }, { text: 'Place anyway', onPress: go }]);
+    else go();
+  };
+
+  if (!shop) {
+    return (
+      <SafeAreaView style={s.screen} edges={['bottom']}>
+        <View style={s.pad}>
+          <Text style={s.label}>Step 1 · Choose retailer</Text>
+          <Search value={q} onChangeText={setQ} placeholder="Shop name, area or phone" />
+        </View>
+        <FlatList data={list as db.RetailerRow[]} keyExtractor={(r) => String(r.id)} keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24, gap: 8 }}
+          ListEmptyComponent={<Empty icon="people-outline" title="No retailers" hint="Import your retailer list or add one from the Retailers tab." />}
+          renderItem={({ item: r }) => (
+            <Pressable onPress={() => { setRid(r.id); setQ(''); }} style={[s.card, s.row]}>
+              <View style={{ flex: 1 }}><Text style={s.t}>{r.name}</Text>{r.area ? <Text style={s.sub}>{r.area}</Text> : null}</View>
+              {r.due > 0 && <Pill tone="red" text={'Due ' + inr(r.due)} />}
+            </Pressable>
+          )} />
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={s.screen} edges={['bottom']}>
+      <View style={[s.pad, { paddingBottom: 8 }]}>
+        <Pressable onPress={() => route.params?.retailerId ? null : setRid(undefined)} style={[s.card, s.row, { paddingVertical: 10 }]}>
+          <Ionicons name="storefront-outline" size={20} color={C.blue} />
+          <View style={{ flex: 1 }}><Text style={s.h2} numberOfLines={1}>{shop.name}</Text><Text style={s.sub}>Balance due {inr(shop.due)}</Text></View>
+          {!route.params?.retailerId && <Text style={{ color: C.blue, fontWeight: '700' }}>Change</Text>}
+        </Pressable>
+        <View style={s.row}>
+          <View style={{ flex: 1 }}><Search value={q} onChangeText={setQ} placeholder="Search product or code" /></View>
+          <Pressable onPress={() => setOnlyCart(!onlyCart)} style={{ padding: 10, borderRadius: 12, backgroundColor: onlyCart ? C.blue : C.blueSoft }} accessibilityLabel="Show only items in this order">
+            <Ionicons name="list" size={20} color={onlyCart ? '#fff' : C.blue} />
+          </Pressable>
+        </View>
+      </View>
+      <FlatList data={list as db.Product[]} keyExtractor={(p) => String(p.id)} keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16, gap: 8 }}
+        ListEmptyComponent={<Empty icon="pricetags-outline" title={onlyCart ? 'Nothing added yet' : 'No products'} hint={onlyCart ? 'Tap + on a product to add it.' : 'Import the price list from the Products tab.'} />}
+        renderItem={({ item: p }) => {
+          const n = qty[p.id] || 0;
+          return (
+            <View style={[s.card, s.row, { paddingVertical: 10, borderColor: n ? C.blue : C.line }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={s.t} numberOfLines={2}>{p.name}</Text>
+                <Text style={s.sub}>{[p.unit, inr(p.price)].filter(Boolean).join(' · ')}  <Text style={{ color: p.stock <= 0 ? C.red : p.stock <= 5 ? '#8A5A0B' : C.sub }}>Stock {p.stock}</Text></Text>
+              </View>
+              {n > 0 && <Pressable onPress={() => set(p.id, n - 1)} hitSlop={6} style={stepBtn}><Ionicons name="remove" size={20} color={C.blue} /></Pressable>}
+              {n > 0 && <TextInput value={String(n)} keyboardType="decimal-pad" selectTextOnFocus onChangeText={(t) => set(p.id, Number(t.replace(/[^0-9.]/g, '')) || 0)}
+                style={{ minWidth: 44, textAlign: 'center', fontSize: 17, fontWeight: '700', color: C.ink, paddingVertical: 4, borderBottomWidth: 2, borderColor: C.butter }} />}
+              <Pressable onPress={() => set(p.id, n + 1)} hitSlop={6} style={[stepBtn, { backgroundColor: C.blue }]} accessibilityLabel={'Add ' + p.name}><Ionicons name="add" size={20} color="#fff" /></Pressable>
+            </View>
+          );
+        }} />
+      <View style={{ backgroundColor: C.card, borderTopWidth: 1, borderColor: C.line, padding: 14, gap: 10 }}>
+        {lines.length > 0 && <TextInput value={note} onChangeText={setNote} placeholder="Note (optional)" placeholderTextColor="#9AA2A5" style={{ fontSize: 15, color: C.ink, paddingVertical: 4 }} />}
+        <View style={s.row}>
+          <View style={{ flex: 1 }}>
+            <Text style={s.sub}>{lines.length} item{lines.length === 1 ? '' : 's'}</Text>
+            <Text style={[s.h1, s.num, { fontSize: 24 }]}>{inr(total)}</Text>
+          </View>
+          <Btn icon="checkmark-circle" title="Place order" disabled={!lines.length} busy={busy} onPress={place} />
+        </View>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const stepBtn = { width: 36, height: 36, borderRadius: 10, backgroundColor: C.blueSoft, alignItems: 'center', justifyContent: 'center' } as const;
