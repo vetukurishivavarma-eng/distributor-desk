@@ -39,7 +39,7 @@ export default function Retailer({ navigation, route }: any) {
   };
   const remind = () => {
     const last = pays[0];
-    wa(reminderText(r.name, biz.name, r.due, last && { amount: last.amount, date: fmtDate(last.created_at) }));
+    wa(reminderText(r.name, biz.name, r.due, last && { amount: last.amount, date: fmtDate(last.created_at) }, biz.upi));
   };
   const savePay = () => {
     const a = Number(amt);

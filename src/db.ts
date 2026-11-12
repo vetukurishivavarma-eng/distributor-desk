@@ -1,5 +1,5 @@
 import * as SQLite from 'expo-sqlite';
-import { EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY } from './logic';
+import { EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets } from './logic';
 
 export const db = SQLite.openDatabaseSync('desk.db');
 
@@ -70,11 +70,11 @@ export type Crate = { id: number; retailer_id: number; order_id: number | null; 
 export type Payment = { id: number; retailer_id: number; amount: number; mode: string; note: string; created_at: number };
 
 // ---- settings ----
-export type Biz = { name: string; phone: string; gstin: string; address: string };
+export type Biz = { name: string; phone: string; gstin: string; address: string; upi: string };
 export function getBiz(): Biz {
   const rows = db.getAllSync<{ k: string; v: string }>('SELECT k, v FROM settings');
   const m = Object.fromEntries(rows.map((r) => [r.k, r.v]));
-  return { name: m.name || 'My Distribution', phone: m.phone || '', gstin: m.gstin || '', address: m.address || '' };
+  return { name: m.name || 'My Distribution', phone: m.phone || '', gstin: m.gstin || '', address: m.address || '', upi: m.upi || '' };
 }
 export function setBiz(b: Biz) {
   db.withTransactionSync(() => {
@@ -321,6 +321,18 @@ export function ageOf(r: RetailerRow) {
   const os = db.getAllSync<{ total: number; at: number }>('SELECT total, created_at at FROM orders WHERE retailer_id = ?', r.id);
   return ageingDays(os, r.opening_due, r.paid + r.returned, Date.now());
 }
+
+/** Shops with dues, unpaid amount split by age, riskiest first (most in 30+, then 16-30, ...). */
+export function ageing() {
+  const os = new Map<number, { total: number; at: number }[]>();
+  for (const o of db.getAllSync<{ rid: number; total: number; at: number }>('SELECT retailer_id rid, total, created_at at FROM orders'))
+    os.set(o.rid, [...(os.get(o.rid) ?? []), o]);
+  const now = Date.now();
+  return retailers().filter((r) => r.due > 0)
+    .map((r) => ({ r, b: ageBuckets(os.get(r.id) ?? [], r.opening_due, r.paid + r.returned, now) }))
+    .sort((x, y) => y.b[3] - x.b[3] || y.b[2] - x.b[2] || y.b[1] - x.b[1] || y.b[0] - x.b[0]);
+}
+export const lastPaymentOf = (rid: number) => db.getFirstSync<Payment>('SELECT * FROM payments WHERE retailer_id = ? ORDER BY created_at DESC LIMIT 1', rid);
 
 // ---- returns & damages ----
 /** retailerId set: shop return, credited to its dues; restock = good packets back into stock. retailerId null: damaged in godown, stock goes down. */

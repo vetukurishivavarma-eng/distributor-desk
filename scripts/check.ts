@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 import { createHash } from 'node:crypto';
-import { parseProducts, parseRetailers, diffProducts, normalizePhone, due, ageingDays, orderText, mapHeaders, num, deleteBlock, sha256, isPin, stockDay, noMoves, type StockMoves, creditOver, onDay, daysText, routeToday, linesFrom, EVERY_DAY, DAY } from '../src/logic.ts';
+import { parseProducts, parseRetailers, diffProducts, normalizePhone, due, ageingDays, orderText, mapHeaders, num, deleteBlock, sha256, isPin, stockDay, noMoves, type StockMoves, creditOver, onDay, daysText, routeToday, linesFrom, EVERY_DAY, DAY, upiLink, isVpa, reminderText, ageBuckets } from '../src/logic.ts';
 
 // Price list with a title row above the header, the way GCMMF sheets often come.
 const grid = [
@@ -131,3 +131,27 @@ console.log('credit-limit checks passed');
     [{ product: ps[0], qty: 20 }]); // deleted product, zero qty and unlinked rows dropped
 }
 console.log('route + standing-order checks passed');
+
+// UPI deep link + reminder text.
+{
+  const l = upiLink('9876543210@ybl', 'Sri Sai Agencies', 1250.5, 'Dues Lakshmi & Co');
+  assert.equal(l, 'upi://pay?pa=9876543210%40ybl&pn=Sri%20Sai%20Agencies&am=1250.50&cu=INR&tn=Dues%20Lakshmi%20%26%20Co');
+  assert.ok(!upiLink('a@ybl', 'X', 0, 'n').includes('am='));
+  assert.ok(isVpa('sai.agencies@okhdfcbank') && isVpa('9876543210@ybl') && !isVpa('9876543210') && !isVpa('a b@ybl'));
+  const t = reminderText('Shop', 'Biz', 500, undefined, 'biz@ybl');
+  assert.ok(t.includes('*biz@ybl*') && t.includes('upi://pay?pa=biz%40ybl') && !t.includes('\n\n\n'));
+  assert.ok(!reminderText('Shop', 'Biz', 500).includes('UPI'));
+}
+
+// Ageing buckets: FIFO, opening balance = 30+, sum = due.
+{
+  const now = 100 * DAY;
+  const os = [{ total: 300, at: now - 40 * DAY }, { total: 200, at: now - 20 * DAY }, { total: 100, at: now - 10 * DAY }, { total: 50, at: now - 2 * DAY }];
+  assert.deepEqual(ageBuckets(os, 0, 0, now), [50, 100, 200, 300]);
+  assert.deepEqual(ageBuckets(os, 0, 350, now), [50, 100, 150, 0]); // 300 + 50 of the 200 paid off
+  assert.deepEqual(ageBuckets(os, 1000, 900, now), [50, 100, 200, 400]); // opening 100 still unpaid -> 30+
+  assert.deepEqual(ageBuckets(os, -100, 0, now), [50, 100, 200, 200]); // advance clears the oldest
+  assert.deepEqual(ageBuckets(os, 0, 9999, now), [0, 0, 0, 0]);
+  assert.deepEqual(ageBuckets([{ total: 10, at: now - 7.9 * DAY }, { total: 20, at: now - 8 * DAY }, { total: 40, at: now - 30.5 * DAY }, { total: 80, at: now - 31 * DAY }], 0, 0, now), [10, 20, 40, 80]);
+}
+console.log('upi + ageing checks passed');

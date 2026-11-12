@@ -5,7 +5,7 @@ import * as Print from 'expo-print';
 import { Linking } from 'react-native';
 import * as XLSX from 'xlsx';
 import { Biz, Item, Order, Retailer } from './db';
-import { inr, waLink } from './logic';
+import { inr, waLink, upiLink } from './logic';
 
 /** Pick an .xlsx/.xls/.csv and return the first sheet as a grid of rows. null = user cancelled. */
 export async function pickSheet(): Promise<{ name: string; grid: unknown[][] } | null> {
@@ -60,6 +60,8 @@ export async function invoicePdf(biz: Biz, r: Retailer, o: Order, items: Item[],
   <div class=sum><div class=big><span>Invoice total</span><span>${inr(o.total)}</span></div>
   <div class=due><span>Total balance due</span><span>${inr(balance)}</span></div></div>
   ${o.note ? `<p class=muted>Note: ${esc(o.note)}</p>` : ''}
+  ${biz.upi ? `<div class=to style="margin-top:22px"><b>Pay by UPI:</b> ${esc(biz.upi)} <span class=muted>(GPay / PhonePe / Paytm)</span>
+    <br><small class=muted style="word-break:break-all">${esc(upiLink(biz.upi, biz.name, balance, `Invoice ${o.id}`))}</small></div>` : ''}
   <footer>Thank you for your business.</footer></body></html>`;
   const { uri } = await Print.printToFileAsync({ html, base64: false });
   // Give it a readable name so it shows up nicely in WhatsApp.

@@ -3,7 +3,7 @@ import { ScrollView, Text, View, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { s, Btn, Field, useData } from '../ui';
-import { inr, isPin } from '../logic';
+import { inr, isPin, isVpa } from '../logic';
 import { pickBackup, shareFile, writeBackup } from '../files';
 import * as FS from 'expo-file-system';
 
@@ -58,7 +58,11 @@ export default function More({ navigation }: any) {
           <Field label="Phone" value={b.phone} onChangeText={(t) => setB({ ...b, phone: t })} keyboardType="phone-pad" />
           <Field label="GSTIN" value={b.gstin} onChangeText={(t) => setB({ ...b, gstin: t.toUpperCase() })} autoCapitalize="characters" />
           <Field label="Address" value={b.address} onChangeText={(t) => setB({ ...b, address: t })} multiline />
-          <Btn icon="checkmark" title="Save details" onPress={() => { db.setBiz(b); Alert.alert('Saved'); }} />
+          <Field label="UPI ID for payment links" value={b.upi} onChangeText={(t) => setB({ ...b, upi: t.trim() })} autoCapitalize="none" placeholder="yourname@okhdfcbank" />
+          <Btn icon="checkmark" title="Save details" onPress={() => {
+            if (b.upi && !isVpa(b.upi)) return Alert.alert('Check the UPI ID', 'It looks like name@bank, e.g. 9876543210@ybl.');
+            db.setBiz(b); Alert.alert('Saved');
+          }} />
         </View>
 
         <View style={[s.card, { gap: 10 }]}>

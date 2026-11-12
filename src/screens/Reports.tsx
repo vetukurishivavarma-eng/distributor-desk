@@ -1,14 +1,14 @@
 import React, { useState } from 'react';
-import { ScrollView, Text, View, Pressable } from 'react-native';
+import { ScrollView, Text, View, Pressable, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, useData } from '../ui';
-import { DAY, dayStart } from '../logic';
-import { fmtDate } from '../files';
+import { DAY, dayStart, inr, AGE_BUCKETS, reminderText } from '../logic';
+import { fmtDate, openWhatsApp } from '../files';
 import { Chip } from './Retailers';
 
-const TABS = ['Stock', 'Crates'] as const;
+const TABS = ['Dues ageing', 'Stock', 'Crates'] as const;
 type Tab = (typeof TABS)[number];
 
 export default function Reports({ route, navigation }: any) {
@@ -20,6 +20,7 @@ export default function Reports({ route, navigation }: any) {
           {TABS.map((t) => <Chip key={t} on={tab === t} text={t} onPress={() => setTab(t)} />)}
         </ScrollView>
       </View>
+      {tab === 'Dues ageing' && <Ageing nav={navigation} />}
       {tab === 'Stock' && <Stock />}
       {tab === 'Crates' && <Crates nav={navigation} />}
     </SafeAreaView>
@@ -89,6 +90,48 @@ function Crates({ nav }: { nav: any }) {
         <Pressable key={r.id} onPress={() => nav.navigate('Retailer', { id: r.id })} style={[s.card, s.row, { paddingVertical: 10 }]}>
           <View style={{ flex: 1 }}><Text style={s.t} numberOfLines={1}>{r.name}</Text>{r.area ? <Text style={s.sub}>{r.area}</Text> : null}</View>
           <Text style={[s.t, s.num, { fontWeight: '800', color: r.crates > 0 ? '#8A5A0B' : C.green }]}>{r.crates}</Text>
+        </Pressable>
+      ))}
+    </ScrollView>
+  );
+}
+
+const AGE_TONE = [C.green, '#8A5A0B', C.red, C.red];
+
+function Ageing({ nav }: { nav: any }) {
+  const [rows] = useData(() => db.ageing());
+  const tot = [0, 1, 2, 3].map((i) => rows.reduce((a, x) => a + x.b[i], 0));
+  const remind = async (r: db.RetailerRow) => {
+    if (!r.phone) return Alert.alert('No WhatsApp number', `Add a mobile number for ${r.name} first.`);
+    const biz = db.getBiz(), last = db.lastPaymentOf(r.id);
+    try { await openWhatsApp(r.phone, reminderText(r.name, biz.name, r.due, last ? { amount: last.amount, date: fmtDate(last.created_at) } : undefined, biz.upi)); }
+    catch (e: any) { Alert.alert('WhatsApp', e.message); }
+  };
+  return (
+    <ScrollView contentContainerStyle={s.pad}>
+      <View style={[s.row, { gap: 6 }]}>
+        {AGE_BUCKETS.map((b, i) => (
+          <View key={b} style={[s.card, { flex: 1, padding: 9, gap: 2 }]}>
+            <Text style={[s.label, { fontSize: 10 }]}>{b}</Text>
+            <Text style={[{ fontSize: 14, fontWeight: '800', color: AGE_TONE[i] }, s.num]} numberOfLines={1} adjustsFontSizeToFit>{inr(tot[i])}</Text>
+          </View>
+        ))}
+      </View>
+      <Text style={s.sub}>Riskiest first. Payments clear the oldest bills first; unpaid opening balance counts as 30+.</Text>
+      {rows.length === 0 && <Text style={s.sub}>No dues. Nothing to chase.</Text>}
+      {rows.map(({ r, b }) => (
+        <Pressable key={r.id} onPress={() => nav.navigate('Retailer', { id: r.id })} style={[s.card, s.row, { paddingVertical: 10 }]}>
+          <View style={{ flex: 1, gap: 3 }}>
+            <View style={s.row}>
+              <Text style={[s.t, { flex: 1 }]} numberOfLines={1}>{r.name}</Text>
+              <Text style={[s.t, s.num, { fontWeight: '800', color: C.red }]}>{inr(r.due)}</Text>
+            </View>
+            <Text style={[s.sub, s.num]} numberOfLines={1}>
+              {b.map((v, i) => v ? <Text key={i} style={{ color: AGE_TONE[i] }}>{AGE_BUCKETS[i].replace(' days', '')}d {inr(v)}   </Text> : null)}
+            </Text>
+          </View>
+          <Pressable onPress={() => remind(r)} hitSlop={8} accessibilityLabel={'WhatsApp reminder to ' + r.name}
+            style={{ padding: 9, borderRadius: 10, backgroundColor: '#1E8E4E' }}><Ionicons name="logo-whatsapp" size={20} color="#fff" /></Pressable>
         </Pressable>
       ))}
     </ScrollView>

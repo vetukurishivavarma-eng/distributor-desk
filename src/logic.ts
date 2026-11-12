@@ -226,7 +226,7 @@ export function orderText(shop: string, biz: string, orderNo: number, date: stri
   ].join('\n');
 }
 
-export function reminderText(shop: string, biz: string, balance: number, lastPayment?: { amount: number; date: string }) {
+export function reminderText(shop: string, biz: string, balance: number, lastPayment?: { amount: number; date: string }, vpa?: string) {
   return [
     `Dear ${shop},`,
     '',
@@ -234,8 +234,39 @@ export function reminderText(shop: string, biz: string, balance: number, lastPay
     `Your outstanding balance is *${inr(balance)}*.`,
     lastPayment ? `Last payment received: ${inr(lastPayment.amount)} on ${lastPayment.date}.` : '',
     '',
+    vpa ? `Pay by UPI (GPay / PhonePe / Paytm) to *${vpa}*` : '',
+    vpa ? upiLink(vpa, biz, balance, `Dues ${shop}`) : '',
+    '',
     'Kindly arrange the payment at the earliest. Thank you!',
   ].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
+}
+
+/** UPI ID like name@okhdfcbank / 9876543210@ybl. */
+export const isVpa = (v: string) => /^[\w.-]{2,256}@[a-zA-Z][a-zA-Z0-9.-]{1,63}$/.test(v);
+/** NPCI deep link: opens any UPI app with payee, amount and note filled in. Amount left out when nothing is due. */
+export function upiLink(vpa: string, payee: string, amount: number, note: string) {
+  const q: [string, string][] = [['pa', vpa], ['pn', payee]];
+  if (amount > 0) q.push(['am', amount.toFixed(2)]);
+  q.push(['cu', 'INR'], ['tn', note.slice(0, 50)]);
+  return 'upi://pay?' + q.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+}
+
+export const AGE_BUCKETS = ['0-7 days', '8-15', '16-30', '30+'] as const;
+/**
+ * Unpaid amount by age: payments/returns (credits) clear the opening balance first, then orders oldest first (FIFO).
+ * Unpaid opening balance has no date, so it counts as 30+.
+ */
+export function ageBuckets(orders: { total: number; at: number }[], openingDue: number, credits: number, now: number) {
+  const b = [0, 0, 0, 0];
+  let left = credits + Math.max(-openingDue, 0);
+  for (const o of [{ total: Math.max(openingDue, 0), at: -Infinity }, ...[...orders].sort((x, y) => x.at - y.at)]) {
+    const unpaid = o.total - Math.min(Math.max(left, 0), o.total);
+    left -= o.total - unpaid;
+    if (unpaid <= 0) continue;
+    const days = (now - o.at) / DAY;
+    b[days < 8 ? 0 : days < 16 ? 1 : days < 31 ? 2 : 3] += unpaid;
+  }
+  return b.map(round2);
 }
 
 export function waLink(phone: string, text: string) {
