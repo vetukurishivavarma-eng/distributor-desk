@@ -7,10 +7,11 @@ Expo SDK 54 / RN 0.81 / expo-sqlite. No backend, no login. All data on the phone
 ## RESUME HERE (2026-11-12)
 - v1.0.0 (versionCode 1) code complete. `npm test` (logic checks) + `npx tsc --noEmit` green, `expo export` bundles.
 - APK: `npx expo prebuild -p android --clean`, then RE-APPLY by hand (prebuild wipes android/):
-  - `android/gradle.properties`: `reactNativeArchitectures=armeabi-v7a,arm64-v8a` + DESK_STORE_FILE / DESK_STORE_PASSWORD / DESK_KEY_ALIAS (from `~/distributor-desk-keystore/creds.txt`)
+  - `android/gradle.properties` (low-RAM, laptop has ~8 GB; a default build was killed for memory): `org.gradle.jvmargs=-Xmx1536m`, `org.gradle.parallel=false`, `org.gradle.workers.max=2`, `kotlin.compiler.execution.strategy=in-process`, `reactNativeArchitectures=arm64-v8a` (arm64 only; add armeabi-v7a for very old 32-bit phones) + DESK_STORE_FILE / DESK_STORE_PASSWORD / DESK_KEY_ALIAS (from `~/distributor-desk-keystore/creds.txt`)
   - `android/app/build.gradle`: `signingConfigs.release` using those props; buildTypes.release -> signingConfigs.release
   - build with JDK 17: `JAVA_HOME=C:\Program Files\Eclipse Adoptium\jdk-17.0.19.10-hotspot`, `gradlew assembleRelease`
 - Signing key: `~/distributor-desk-keystore/` (NOT in repo). Lose it = cannot ship updates over the installed app.
+- Built 2026-11-12: `Downloads\distributor-desk-1.0.0.apk` (30 MB, arm64, release-signed, cert SHA-256 80124d39...). Sent to user's WhatsApp self chat.
 - NOT device-tested. Test on phone with `samples/*.xlsx` (full list, then changes-only to see the diff preview).
 
 ## Known limits / next
