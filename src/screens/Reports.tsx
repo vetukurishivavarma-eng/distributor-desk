@@ -8,10 +8,10 @@ import { DAY, dayStart } from '../logic';
 import { fmtDate } from '../files';
 import { Chip } from './Retailers';
 
-const TABS = ['Stock'] as const;
+const TABS = ['Stock', 'Crates'] as const;
 type Tab = (typeof TABS)[number];
 
-export default function Reports({ route }: any) {
+export default function Reports({ route, navigation }: any) {
   const [tab, setTab] = useState<Tab>(route.params?.tab ?? TABS[0]);
   return (
     <SafeAreaView style={s.screen} edges={['bottom']}>
@@ -21,6 +21,7 @@ export default function Reports({ route }: any) {
         </ScrollView>
       </View>
       {tab === 'Stock' && <Stock />}
+      {tab === 'Crates' && <Crates nav={navigation} />}
     </SafeAreaView>
   );
 }
@@ -68,6 +69,28 @@ function Stock() {
           </View>
         );
       })}
+    </ScrollView>
+  );
+}
+
+function Crates({ nav }: { nav: any }) {
+  const [rs] = useData(() => db.retailers().filter((r) => r.crates !== 0).sort((a, b) => b.crates - a.crates));
+  const [t] = useData(() => db.cratesBetween(dayStart(Date.now()), Date.now() + DAY));
+  const total = rs.reduce((a, r) => a + r.crates, 0);
+  return (
+    <ScrollView contentContainerStyle={s.pad}>
+      <View style={[s.card, { gap: 4 }]}>
+        <Text style={s.label}>Crates out with shops</Text>
+        <Text style={[s.h1, s.num]}>{total}</Text>
+        <Text style={s.sub}>Today: {t.given} given, {t.taken} taken back</Text>
+      </View>
+      {rs.length === 0 && <Text style={s.sub}>No crates out. Record crates on an order or from a retailer's page.</Text>}
+      {rs.map((r) => (
+        <Pressable key={r.id} onPress={() => nav.navigate('Retailer', { id: r.id })} style={[s.card, s.row, { paddingVertical: 10 }]}>
+          <View style={{ flex: 1 }}><Text style={s.t} numberOfLines={1}>{r.name}</Text>{r.area ? <Text style={s.sub}>{r.area}</Text> : null}</View>
+          <Text style={[s.t, s.num, { fontWeight: '800', color: r.crates > 0 ? '#8A5A0B' : C.green }]}>{r.crates}</Text>
+        </Pressable>
+      ))}
     </ScrollView>
   );
 }

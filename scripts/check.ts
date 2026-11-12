@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 import { createHash } from 'node:crypto';
-import { parseProducts, parseRetailers, diffProducts, normalizePhone, due, ageingDays, orderText, mapHeaders, num, deleteBlock, sha256, isPin, stockDay, noMoves, type StockMoves } from '../src/logic.ts';
+import { parseProducts, parseRetailers, diffProducts, normalizePhone, due, ageingDays, orderText, mapHeaders, num, deleteBlock, sha256, isPin, stockDay, noMoves, type StockMoves, creditOver } from '../src/logic.ts';
 
 // Price list with a title row above the header, the way GCMMF sheets often come.
 const grid = [
@@ -103,3 +103,10 @@ assert.equal(due(100, 500, 200, 50.5), 349.5);
   assert.deepEqual(stockDay(5, noMoves(), noMoves()), { ...noMoves(), opening: 5, closing: 5 });
 }
 console.log('returns + stock checks passed');
+
+// Credit limit: 0 = no limit; only the part over the limit is reported.
+assert.equal(creditOver(9000, 5000, 0), 0);
+assert.equal(creditOver(9000, 1000, 10000), 0); // exactly at the limit is fine
+assert.equal(creditOver(9000, 1500.5, 10000), 500.5);
+assert.equal(creditOver(-2000, 5000, 4000), 0); // advance covers it
+console.log('credit-limit checks passed');

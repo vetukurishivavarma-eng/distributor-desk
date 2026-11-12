@@ -14,7 +14,7 @@ export default function Retailer({ navigation, route }: any) {
   const id: number = route.params.id;
   const [d] = useData(() => {
     const r = db.retailer(id);
-    return r ? { r, orders: db.ordersOf(id), pays: db.paymentsOf(id), rets: db.returnsOf(id), age: db.ageOf(r), biz: db.getBiz(), admin: db.isAdmin() } : null;
+    return r ? { r, orders: db.ordersOf(id), pays: db.paymentsOf(id), rets: db.returnsOf(id), crs: db.cratesOf(id), age: db.ageOf(r), biz: db.getBiz(), admin: db.isAdmin() } : null;
   }, [id]);
   const [pay, setPay] = useState(false);
   const [amt, setAmt] = useState('');
@@ -22,12 +22,14 @@ export default function Retailer({ navigation, route }: any) {
   const [note, setNote] = useState('');
   const [edit, setEdit] = useState<db.Retailer | null>(null);
   const [ret, setRet] = useState(false);
+  const [crt, setCrt] = useState(false);
 
   if (!d) return <View style={s.screen} />;
-  const { r, orders, pays, rets, age, biz, admin } = d;
+  const { r, orders, pays, rets, crs, age, biz, admin } = d;
   const ledger = [
     ...orders.map((o) => ({ k: 'o' + o.id, kind: 'order' as const, id: o.id, amount: o.total, at: o.created_at, sub: `Order #${o.id}` })),
     ...pays.map((p) => ({ k: 'p' + p.id, kind: 'pay' as const, id: p.id, amount: p.amount, at: p.created_at, sub: p.mode + (p.note ? ' · ' + p.note : '') })),
+    ...crs.filter((c) => !c.order_id).map((c) => ({ k: 'c' + c.id, kind: 'crate' as const, id: c.id, amount: 0, at: c.created_at, sub: `Crates: ${c.given} given, ${c.taken} back` })),
     ...rets.map((x) => ({ k: 'x' + x.id, kind: 'ret' as const, id: x.id, amount: round2(x.qty * x.price), at: x.created_at, sub: `${x.reason}: ${x.name} × ${x.qty}` })),
   ].sort((a, b) => b.at - a.at);
 
@@ -60,7 +62,11 @@ export default function Retailer({ navigation, route }: any) {
       { text: 'Keep', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => db.deleteReturn(xid) },
     ]);
   };
-  const ICON = { order: ['cube-outline', C.blue], pay: ['cash-outline', C.green], ret: ['return-down-back-outline', '#8A5A0B'] } as const;
+  const removeCrate = (cid: number) => {
+    if (!admin) return Alert.alert('Admin only', 'Unlock admin in More to delete a crate entry.');
+    Alert.alert('Delete this crate entry?', '', [{ text: 'Keep', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => db.deleteCrates(cid) }]);
+  };
+  const ICON = { order: ['cube-outline', C.blue], pay: ['cash-outline', C.green], ret: ['return-down-back-outline', '#8A5A0B'], crate: ['file-tray-stacked-outline', C.sub] } as const;
 
   const tone = r.due > 0 ? C.red : C.green;
   return (
@@ -78,6 +84,8 @@ export default function Retailer({ navigation, route }: any) {
             <Text style={s.label}>{r.due >= 0 ? 'Balance due' : 'Advance'}</Text>
             <Text style={[{ fontSize: 34, fontWeight: '800', color: tone }, s.num]}>{inr(Math.abs(r.due))}</Text>
             <View style={[s.row, { flexWrap: 'wrap', marginTop: 4 }]}>
+              {r.credit_limit > 0 && <Pill tone={r.due > r.credit_limit ? 'red' : 'blue'} text={`Limit ${inr(r.credit_limit)}`} />}
+              {r.crates !== 0 && <Pill tone="butter" text={`${r.crates} crates with shop`} />}
               {r.due > 0 && age > 0 && <Pill tone={age > 15 ? 'red' : 'butter'} text={age === Infinity ? 'Opening balance unpaid' : `Oldest unpaid: ${age} days`} />}
               <Text style={s.sub}>Billed {inr(r.ordered)} · Paid {inr(r.paid)}{r.returned ? ` · Returns ${inr(r.returned)}` : ''}{r.opening_due ? ` · Opening ${inr(r.opening_due)}` : ''}</Text>
             </View>
@@ -92,17 +100,20 @@ export default function Retailer({ navigation, route }: any) {
           <Btn style={{ flex: 1 }} kind="wa" icon="logo-whatsapp" title="Remind" disabled={r.due <= 0} onPress={remind} />
           <Btn style={{ flex: 1 }} kind="ghost" icon="call-outline" title="Call" disabled={!r.phone} onPress={() => Linking.openURL('tel:+' + r.phone)} />
         </View>
-        <Btn kind="ghost" icon="return-down-back-outline" title="Return / damaged packets" onPress={() => setRet(true)} />
+        <View style={s.row}>
+          <Btn style={{ flex: 1 }} kind="ghost" icon="return-down-back-outline" title="Return / damage" onPress={() => setRet(true)} />
+          <Btn style={{ flex: 1 }} kind="ghost" icon="file-tray-stacked-outline" title="Crates" onPress={() => setCrt(true)} />
+        </View>
 
         <Text style={[s.label, { marginTop: 6 }]}>Ledger</Text>
         {ledger.length === 0 && <Text style={s.sub}>No orders or payments yet.</Text>}
         {ledger.map((e) => (
           <Pressable key={e.k} style={[s.card, s.row, { paddingVertical: 11 }]}
             onPress={() => e.kind === 'order' ? navigation.navigate('Order', { id: e.id }) : null}
-            onLongPress={() => e.kind === 'pay' ? removePay(e.id, e.amount) : e.kind === 'ret' ? removeRet(e.id, e.amount) : null}>
+            onLongPress={() => e.kind === 'pay' ? removePay(e.id, e.amount) : e.kind === 'ret' ? removeRet(e.id, e.amount) : e.kind === 'crate' ? removeCrate(e.id) : null}>
             <Ionicons name={ICON[e.kind][0]} size={20} color={ICON[e.kind][1]} />
             <View style={{ flex: 1 }}><Text style={s.t}>{e.sub}</Text><Text style={s.sub}>{fmtDate(e.at)}</Text></View>
-            <Text style={[s.t, s.num, { fontWeight: '700', color: e.kind === 'order' ? C.ink : C.green }]}>{e.kind === 'order' ? '' : '− '}{inr(e.amount)}</Text>
+            {e.kind !== 'crate' && <Text style={[s.t, s.num, { fontWeight: '700', color: e.kind === 'order' ? C.ink : C.green }]}>{e.kind === 'order' ? '' : '− '}{inr(e.amount)}</Text>}
           </Pressable>
         ))}
         {pays.length + rets.length > 0 && <Text style={[s.sub, { textAlign: 'center' }]}>Long-press a payment (or, as admin, a return) to delete it.</Text>}
@@ -114,6 +125,7 @@ export default function Retailer({ navigation, route }: any) {
         <Field label="Note" value={note} onChangeText={setNote} placeholder="Cheque no., UPI ref…" />
         <Btn icon="checkmark" title="Save payment" onPress={savePay} />
       </Sheet>
+      <CrateSheet visible={crt} r={r} onClose={() => setCrt(false)} />
       <ReturnSheet visible={ret} r={r} onClose={() => setRet(false)} />
       <RetailerForm value={edit} onClose={() => setEdit(null)} onDeleted={() => navigation.goBack()} />
     </SafeAreaView>
@@ -160,6 +172,29 @@ function ReturnSheet({ visible, r, onClose }: { visible: boolean; r: db.Retailer
       <View style={[s.row, { flexWrap: 'wrap' }]}>{REASONS.map((m) => <Chip key={m} on={reason === m} text={m} onPress={() => setReason(m)} />)}</View>
       <Text style={s.sub}>{reason === 'Returned good' ? 'Goes back into stock.' : 'Written off, stock unchanged.'} Credit: {inr(round2((Number(qty) || 0) * (Number(rate) || 0)))}</Text>
       <Btn icon="checkmark" title="Save return" onPress={save} />
+    </Sheet>
+  );
+}
+
+/** Crates handed over or collected outside an order (e.g. empties picked up on the next round). */
+function CrateSheet({ visible, r, onClose }: { visible: boolean; r: db.RetailerRow; onClose: () => void }) {
+  const [given, setGiven] = useState('');
+  const [taken, setTaken] = useState('');
+  const close = () => { setGiven(''); setTaken(''); onClose(); };
+  const save = () => {
+    const g = Math.round(Number(given) || 0), t = Math.round(Number(taken) || 0);
+    if (g < 0 || t < 0 || !(g || t)) return Alert.alert('Enter crates given or taken back');
+    db.addCrates(r.id, { given: g, taken: t });
+    close();
+  };
+  return (
+    <Sheet visible={visible} onClose={close} title={`Crates · ${r.name}`}>
+      <Text style={s.sub}>Shop holds {r.crates} crate{r.crates === 1 ? '' : 's'} now.</Text>
+      <View style={s.row}>
+        <View style={{ flex: 1 }}><Field label="Given" value={given} onChangeText={(t) => setGiven(t.replace(/\D/g, ''))} keyboardType="number-pad" placeholder="0" /></View>
+        <View style={{ flex: 1 }}><Field label="Taken back" value={taken} onChangeText={(t) => setTaken(t.replace(/\D/g, ''))} keyboardType="number-pad" placeholder="0" autoFocus /></View>
+      </View>
+      <Btn icon="checkmark" title="Save" onPress={save} />
     </Sheet>
   );
 }

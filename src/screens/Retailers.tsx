@@ -70,16 +70,20 @@ export function RetailerForm({ value, onClose, onDeleted }: { value: Partial<db.
   const [key, setKey] = useState<unknown>(null);
   if (value !== key) { // reset the form whenever a different retailer is opened
     setKey(value);
-    setF({ name: value?.name ?? '', phone: value?.phone ? value.phone.replace(/^91/, '') : '', area: value?.area ?? '', code: value?.code ?? '', opening_due: value?.opening_due ? String(value.opening_due) : '' });
+    setF({ name: value?.name ?? '', phone: value?.phone ? value.phone.replace(/^91/, '') : '', area: value?.area ?? '', code: value?.code ?? '', opening_due: value?.opening_due ? String(value.opening_due) : '', credit_limit: value?.credit_limit ? String(value.credit_limit) : '' });
   }
   const save = () => {
     const phone = f.phone.trim() ? normalizePhone(f.phone) : '';
     if (!f.name.trim()) return Alert.alert('Shop name is required');
     if (f.phone.trim() && !phone) return Alert.alert('Check the mobile number', 'Enter a 10-digit Indian mobile number.');
     const due = Number(f.opening_due || 0);
+    const limit = Number(f.credit_limit || 0);
     if (!Number.isFinite(due)) return Alert.alert('Opening due must be a number');
-    db.saveRetailer({ id: value?.id, name: f.name.trim(), phone, area: f.area.trim(), code: f.code.trim(), opening_due: due });
-    onClose();
+    if (!(limit >= 0)) return Alert.alert('Credit limit must be 0 (no limit) or more');
+    try {
+      db.saveRetailer({ id: value?.id, name: f.name.trim(), phone, area: f.area.trim(), code: f.code.trim(), opening_due: due, credit_limit: limit });
+      onClose();
+    } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
   const remove = () => {
     const why = db.retailerDeleteBlock(value!.id!);
@@ -96,6 +100,8 @@ export function RetailerForm({ value, onClose, onDeleted }: { value: Partial<db.
         <View style={{ flex: 1 }}><Field label="Area / route" value={f.area} onChangeText={(t) => setF({ ...f, area: t })} /></View>
         <View style={{ flex: 1 }}><Field label="Opening due ₹" value={f.opening_due} onChangeText={(t) => setF({ ...f, opening_due: t })} keyboardType="decimal-pad" /></View>
       </View>
+      <Field label={admin ? 'Credit limit ₹ (0 = none)' : 'Credit limit ₹ (admin sets)'} value={f.credit_limit} editable={admin} placeholder="No limit"
+        onChangeText={(t) => setF({ ...f, credit_limit: t })} keyboardType="decimal-pad" style={admin ? undefined : { color: C.sub }} />
       <View style={s.row}>
         {value?.id && admin ? <Btn kind="danger" icon="trash-outline" title="Delete" onPress={remove} /> : null}
         <Btn style={{ flex: 1 }} icon="checkmark" title="Save" onPress={save} />

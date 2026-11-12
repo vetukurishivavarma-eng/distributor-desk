@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, TextInputProps, View, ViewStyle, ActivityIndicator, Modal, KeyboardAvoidingView } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, TextInputProps, View, ViewStyle, ActivityIndicator, Modal, KeyboardAvoidingView, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { subscribe } from './db';
@@ -112,3 +112,8 @@ export function Stat({ label, value, tone = C.ink, icon }: { label: string; valu
     </View>
   );
 }
+
+/** Alert with Cancel / ok, as a promise (true = ok). */
+export const ask = (title: string, msg: string, ok: string) => new Promise<boolean>((res) =>
+  Alert.alert(title, msg, [{ text: 'Cancel', style: 'cancel', onPress: () => res(false) }, { text: ok, onPress: () => res(true) }],
+    { cancelable: true, onDismiss: () => res(false) }));

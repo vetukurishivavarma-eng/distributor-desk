@@ -159,6 +159,11 @@ export function due(openingDue: number, ordersTotal: number, paymentsTotal: numb
   return round2(openingDue + ordersTotal - paymentsTotal - returnsTotal);
 }
 
+/** How far over the shop's credit limit this order would take its dues (0 = fine, or no limit set). */
+export function creditOver(due: number, orderTotal: number, limit: number) {
+  return limit > 0 && due + orderTotal > limit ? round2(due + orderTotal - limit) : 0;
+}
+
 export const DAY = 86400000;
 /** Local midnight of the day containing t. */
 export const dayStart = (t: number) => new Date(t).setHours(0, 0, 0, 0);

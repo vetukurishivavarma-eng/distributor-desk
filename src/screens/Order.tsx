@@ -11,12 +11,12 @@ export default function Order({ navigation, route }: any) {
   const id: number = route.params.id;
   const [d] = useData(() => {
     const o = db.order(id);
-    return o ? { o, items: db.orderItems(id), r: db.retailer(o.retailer_id)!, biz: db.getBiz() } : null;
+    return o ? { o, items: db.orderItems(id), r: db.retailer(o.retailer_id)!, biz: db.getBiz(), cr: db.cratesOfOrder(id) } : null;
   }, [id]);
   const [busy, setBusy] = useState<'' | 'wa' | 'pdf'>('');
 
   if (!d) return <View style={s.screen} />;
-  const { o, items, r, biz } = d;
+  const { o, items, r, biz, cr } = d;
   const lines = items.map((i) => ({ name: i.name, unit: i.unit, qty: i.qty, price: i.price }));
 
   const sendText = async () => {
@@ -62,6 +62,7 @@ export default function Order({ navigation, route }: any) {
           <View style={[s.row, { paddingTop: 6 }]}>
             <Text style={[s.t, { flex: 1, color: C.red }]}>Retailer balance due</Text><Text style={[s.t, s.num, { color: C.red, fontWeight: '700' }]}>{inr(r.due)}</Text>
           </View>
+          {cr.given || cr.taken ? <Text style={[s.sub, { marginTop: 8 }]}>Crates: {cr.given} given, {cr.taken} back · shop now holds {r.crates}</Text> : null}
           {o.note ? <Text style={[s.sub, { marginTop: 8 }]}>Note: {o.note}</Text> : null}
         </View>
 

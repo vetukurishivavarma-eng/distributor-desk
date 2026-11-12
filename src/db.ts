@@ -33,6 +33,10 @@ CREATE TABLE IF NOT EXISTS returns(
 CREATE TABLE IF NOT EXISTS stock_moves(
   id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
   kind TEXT NOT NULL, qty REAL NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS crates(
+  id INTEGER PRIMARY KEY, retailer_id INTEGER NOT NULL REFERENCES retailers(id), order_id INTEGER REFERENCES orders(id) ON DELETE CASCADE,
+  given INTEGER NOT NULL DEFAULT 0, taken INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_crates_r ON crates(retailer_id);
 CREATE INDEX IF NOT EXISTS ix_ret_r ON returns(retailer_id);
 CREATE INDEX IF NOT EXISTS ix_orders_at ON orders(created_at);
 `);
@@ -42,6 +46,7 @@ function addCol(table: string, col: string, def: string) {
   if (!db.getAllSync<{ name: string }>(`PRAGMA table_info(${table})`).some((c) => c.name === col)) db.execSync(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
 }
 addCol('products', 'low_at', 'REAL NOT NULL DEFAULT 5');
+addCol('retailers', 'credit_limit', 'REAL NOT NULL DEFAULT 0'); // 0 = no limit
 
 // ---- change notification: screens reload when data changes ----
 const listeners = new Set<() => void>();
@@ -50,11 +55,12 @@ const changed = () => listeners.forEach((f) => f());
 
 // ---- types ----
 export type Product = { id: number; code: string; name: string; category: string; unit: string; price: number; mrp: number; stock: number; low_at: number; updated_at: number };
-export type Retailer = { id: number; code: string; name: string; phone: string; area: string; opening_due: number; created_at: number };
-export type RetailerRow = Retailer & { ordered: number; paid: number; returned: number; due: number; last_order: number | null };
+export type Retailer = { id: number; code: string; name: string; phone: string; area: string; opening_due: number; credit_limit: number; created_at: number };
+export type RetailerRow = Retailer & { ordered: number; paid: number; returned: number; crates: number; due: number; last_order: number | null };
 export type Order = { id: number; retailer_id: number; total: number; note: string; created_at: number };
 export type Item = { order_id: number; product_id: number | null; name: string; unit: string; qty: number; price: number };
 export type Return = { id: number; retailer_id: number | null; product_id: number | null; name: string; unit: string; qty: number; price: number; reason: string; restock: number; created_at: number };
+export type Crate = { id: number; retailer_id: number; order_id: number | null; given: number; taken: number; created_at: number };
 export type Payment = { id: number; retailer_id: number; amount: number; mode: string; note: string; created_at: number };
 
 // ---- settings ----
@@ -157,11 +163,12 @@ export function deleteProduct(id: number) {
 
 // ---- retailers ----
 const RET_SQL = `
-SELECT r.*, COALESCE(o.t, 0) ordered, COALESCE(p.t, 0) paid, ROUND(COALESCE(x.t, 0), 2) returned, o.last last_order
+SELECT r.*, COALESCE(o.t, 0) ordered, COALESCE(p.t, 0) paid, ROUND(COALESCE(x.t, 0), 2) returned, COALESCE(c.t, 0) crates, o.last last_order
 FROM retailers r
 LEFT JOIN (SELECT retailer_id, SUM(total) t, MAX(created_at) last FROM orders GROUP BY retailer_id) o ON o.retailer_id = r.id
 LEFT JOIN (SELECT retailer_id, SUM(amount) t FROM payments GROUP BY retailer_id) p ON p.retailer_id = r.id
-LEFT JOIN (SELECT retailer_id, SUM(qty * price) t FROM returns WHERE retailer_id IS NOT NULL GROUP BY retailer_id) x ON x.retailer_id = r.id`;
+LEFT JOIN (SELECT retailer_id, SUM(qty * price) t FROM returns WHERE retailer_id IS NOT NULL GROUP BY retailer_id) x ON x.retailer_id = r.id
+LEFT JOIN (SELECT retailer_id, SUM(given - taken) t FROM crates GROUP BY retailer_id) c ON c.retailer_id = r.id`;
 
 const withDue = (r: Omit<RetailerRow, 'due'>): RetailerRow => ({ ...r, due: due(r.opening_due, r.ordered, r.paid, r.returned) });
 export const retailers = () => db.getAllSync<Omit<RetailerRow, 'due'>>(RET_SQL + ' ORDER BY r.name').map(withDue);
@@ -170,16 +177,18 @@ export const retailer = (id: number) => {
   return r ? withDue(r) : null;
 };
 
-export function saveRetailer(r: Pick<Retailer, 'name' | 'phone' | 'area' | 'code' | 'opening_due'> & { id?: number }) {
-  if (r.id) db.runSync('UPDATE retailers SET name=?, phone=?, area=?, code=?, opening_due=? WHERE id=?', r.name, r.phone, r.area, r.code, r.opening_due, r.id);
-  else db.runSync('INSERT INTO retailers(name, phone, area, code, opening_due, created_at) VALUES (?,?,?,?,?,?)', r.name, r.phone, r.area, r.code, r.opening_due, Date.now());
+export function saveRetailer(r: Pick<Retailer, 'name' | 'phone' | 'area' | 'code' | 'opening_due' | 'credit_limit'> & { id?: number }) {
+  const old = r.id ? db.getFirstSync<{ l: number }>('SELECT credit_limit l FROM retailers WHERE id = ?', r.id)!.l : 0;
+  if (r.credit_limit !== old && !admin) throw new Error('Only admin can change the credit limit.');
+  if (r.id) db.runSync('UPDATE retailers SET name=?, phone=?, area=?, code=?, opening_due=?, credit_limit=? WHERE id=?', r.name, r.phone, r.area, r.code, r.opening_due, r.credit_limit, r.id);
+  else db.runSync('INSERT INTO retailers(name, phone, area, code, opening_due, credit_limit, created_at) VALUES (?,?,?,?,?,?,?)', r.name, r.phone, r.area, r.code, r.opening_due, r.credit_limit, Date.now());
   changed();
 }
 
 export function retailerDeleteBlock(id: number) {
   const n = (sql: string) => db.getFirstSync<{ n: number }>(sql, id)!.n;
   return deleteBlock('retailer', { orders: n('SELECT COUNT(*) n FROM orders WHERE retailer_id = ?'), payments: n('SELECT COUNT(*) n FROM payments WHERE retailer_id = ?'),
-    openingDue: n('SELECT opening_due n FROM retailers WHERE id = ?'), other: n('SELECT COUNT(*) n FROM returns WHERE retailer_id = ?') });
+    openingDue: n('SELECT opening_due n FROM retailers WHERE id = ?'), other: n('SELECT (SELECT COUNT(*) FROM returns WHERE retailer_id = ?1) + (SELECT COUNT(*) FROM crates WHERE retailer_id = ?1) n') });
 }
 
 /** Admin only, and only a shop with no orders, payments or opening due. */
@@ -213,16 +222,21 @@ export function importRetailers(list: RetailerIn[]) {
 }
 
 // ---- orders ----
-export function placeOrder(retailerId: number, lines: { product: Product; qty: number }[], note: string) {
+export type Crates = { given: number; taken: number };
+const noCrates: Crates = { given: 0, taken: 0 };
+function insertOrder(retailerId: number, lines: { product: Product; qty: number }[], note: string, cr: Crates, at: number) {
+  const total = round2(lines.reduce((s, l) => s + l.qty * l.product.price, 0));
+  const id = db.runSync('INSERT INTO orders(retailer_id, total, note, created_at) VALUES (?,?,?,?)', retailerId, total, note, at).lastInsertRowId;
+  for (const { product: p, qty } of lines) {
+    db.runSync('INSERT INTO order_items(order_id, product_id, name, unit, qty, price) VALUES (?,?,?,?,?,?)', id, p.id, p.name, p.unit, qty, p.price);
+    db.runSync('UPDATE products SET stock = stock - ? WHERE id = ?', qty, p.id);
+  }
+  if (cr.given || cr.taken) db.runSync('INSERT INTO crates(retailer_id, order_id, given, taken, created_at) VALUES (?,?,?,?,?)', retailerId, id, cr.given, cr.taken, at);
+  return id;
+}
+export function placeOrder(retailerId: number, lines: { product: Product; qty: number }[], note: string, cr: Crates = noCrates) {
   let id = 0;
-  db.withTransactionSync(() => {
-    const total = round2(lines.reduce((s, l) => s + l.qty * l.product.price, 0));
-    id = db.runSync('INSERT INTO orders(retailer_id, total, note, created_at) VALUES (?,?,?,?)', retailerId, total, note, Date.now()).lastInsertRowId;
-    for (const { product: p, qty } of lines) {
-      db.runSync('INSERT INTO order_items(order_id, product_id, name, unit, qty, price) VALUES (?,?,?,?,?,?)', id, p.id, p.name, p.unit, qty, p.price);
-      db.runSync('UPDATE products SET stock = stock - ? WHERE id = ?', qty, p.id);
-    }
-  });
+  db.withTransactionSync(() => { id = insertOrder(retailerId, lines, note, cr, Date.now()); });
   changed();
   return id;
 }
@@ -240,6 +254,20 @@ export function deleteOrder(id: number) {
 export const order = (id: number) => db.getFirstSync<Order>('SELECT * FROM orders WHERE id = ?', id);
 export const orderItems = (id: number) => db.getAllSync<Item>('SELECT * FROM order_items WHERE order_id = ?', id);
 export const ordersOf = (rid: number) => db.getAllSync<Order>('SELECT * FROM orders WHERE retailer_id = ? ORDER BY created_at DESC', rid);
+
+// ---- crates (trays) ----
+export function addCrates(retailerId: number, cr: Crates) {
+  db.runSync('INSERT INTO crates(retailer_id, given, taken, created_at) VALUES (?,?,?,?)', retailerId, cr.given, cr.taken, Date.now());
+  changed();
+}
+export function deleteCrates(id: number) {
+  if (!admin) throw new Error('Admin only.');
+  db.runSync('DELETE FROM crates WHERE id = ?', id);
+  changed();
+}
+export const cratesOf = (rid: number) => db.getAllSync<Crate>('SELECT * FROM crates WHERE retailer_id = ? ORDER BY created_at DESC', rid);
+export const cratesOfOrder = (oid: number) => db.getFirstSync<Crates>('SELECT COALESCE(SUM(given),0) given, COALESCE(SUM(taken),0) taken FROM crates WHERE order_id = ?', oid)!;
+export const cratesBetween = (from: number, to: number) => db.getFirstSync<Crates>('SELECT COALESCE(SUM(given),0) given, COALESCE(SUM(taken),0) taken FROM crates WHERE created_at >= ? AND created_at < ?', from, to)!;
 
 // ---- payments ----
 export function addPayment(retailerId: number, amount: number, mode: string, note: string) {
@@ -318,7 +346,7 @@ export const recent = (limit = 15) => db.getAllSync<Activity>(`
   ORDER BY at DESC LIMIT ?`, limit);
 
 // ---- backup / restore (whole DB as JSON) ----
-const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_items', 'payments', 'returns', 'stock_moves'] as const;
+const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_items', 'payments', 'returns', 'stock_moves', 'crates'] as const;
 export function exportAll() {
   return JSON.stringify({ app: 'distributor-desk', v: 1, at: Date.now(), data: Object.fromEntries(TABLES.map((t) => [t, db.getAllSync(`SELECT * FROM ${t}`)])) });
 }
