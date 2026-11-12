@@ -323,3 +323,41 @@ export function sha256(msg: string): string {
   }
   return H.map((v) => (v >>> 0).toString(16).padStart(8, '0')).join('');
 }
+
+/** Collections split the way the cash box is counted: Cash, UPI, everything else (cheque / bank). */
+export function splitModes(rows: { mode: string; t: number }[]) {
+  const sum = (f: (m: string) => boolean) => round2(rows.filter((r) => f(r.mode)).reduce((a, r) => a + r.t, 0));
+  const cash = sum((m) => m === 'Cash'), upi = sum((m) => m === 'UPI'), other = sum((m) => m !== 'Cash' && m !== 'UPI');
+  return { cash, upi, other, total: round2(cash + upi + other) };
+}
+
+export type DayBook = { orders: number; sales: number; modes: { mode: string; t: number }[]; returns: number; damaged: number; crates: { given: number; taken: number } };
+export function dayBookText(biz: string, date: string, d: DayBook) {
+  const m = splitModes(d.modes);
+  return [
+    `*${biz}* · Day book ${date}`,
+    '',
+    `Orders: ${d.orders} · Sales *${inr(d.sales)}*`,
+    d.returns ? `Returns credited: ${inr(d.returns)}` : null,
+    d.damaged ? `Godown damage: ${inr(d.damaged)}` : null,
+    '',
+    `Collected: *${inr(m.total)}*`,
+    `• Cash ${inr(m.cash)}`,
+    `• UPI ${inr(m.upi)}`,
+    m.other ? `• Cheque/Bank ${inr(m.other)}` : null,
+    '',
+    `*Cash in hand (expected): ${inr(m.cash)}*`,
+    d.crates.given || d.crates.taken ? `Crates: ${d.crates.given} given, ${d.crates.taken} back` : null,
+  ].filter((l) => l !== null).join('\n');
+}
+
+export const PERIODS = ['Today', '7 days', 'This month', 'Last month'] as const;
+export type Period = (typeof PERIODS)[number];
+/** [from, to) in ms for a report period. */
+export function periodRange(p: Period, now: number): [number, number] {
+  const t0 = dayStart(now), d = new Date(now), y = d.getFullYear(), m = d.getMonth();
+  if (p === 'Today') return [t0, t0 + DAY];
+  if (p === '7 days') return [t0 - 6 * DAY, t0 + DAY];
+  if (p === 'This month') return [new Date(y, m, 1).getTime(), new Date(y, m + 1, 1).getTime()];
+  return [new Date(y, m - 1, 1).getTime(), new Date(y, m, 1).getTime()];
+}

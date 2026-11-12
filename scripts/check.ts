@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 import { createHash } from 'node:crypto';
-import { parseProducts, parseRetailers, diffProducts, normalizePhone, due, ageingDays, orderText, mapHeaders, num, deleteBlock, sha256, isPin, stockDay, noMoves, type StockMoves, creditOver, onDay, daysText, routeToday, linesFrom, EVERY_DAY, DAY, upiLink, isVpa, reminderText, ageBuckets } from '../src/logic.ts';
+import { parseProducts, parseRetailers, diffProducts, normalizePhone, due, ageingDays, orderText, mapHeaders, num, deleteBlock, sha256, isPin, stockDay, noMoves, type StockMoves, creditOver, onDay, daysText, routeToday, linesFrom, EVERY_DAY, DAY, upiLink, isVpa, reminderText, ageBuckets, splitModes, dayBookText, periodRange } from '../src/logic.ts';
 
 // Price list with a title row above the header, the way GCMMF sheets often come.
 const grid = [
@@ -155,3 +155,30 @@ console.log('route + standing-order checks passed');
   assert.deepEqual(ageBuckets([{ total: 10, at: now - 7.9 * DAY }, { total: 20, at: now - 8 * DAY }, { total: 40, at: now - 30.5 * DAY }, { total: 80, at: now - 31 * DAY }], 0, 0, now), [10, 20, 40, 80]);
 }
 console.log('upi + ageing checks passed');
+
+// Day book: cash / UPI / other split and the shareable text.
+{
+  const modes = [{ mode: 'Cash', t: 1200.5 }, { mode: 'UPI', t: 800 }, { mode: 'Cheque', t: 500 }, { mode: 'Bank', t: 100 }];
+  assert.deepEqual(splitModes(modes), { cash: 1200.5, upi: 800, other: 600, total: 2600.5 });
+  const txt = dayBookText('Biz', '13 Nov', { orders: 12, sales: 15000, modes, returns: 0, damaged: 56, crates: { given: 40, taken: 35 } });
+  assert.ok(txt.includes('Cash in hand (expected): ₹1,200.50') && txt.includes('Godown damage: ₹56') && !txt.includes('Returns') && !txt.includes('\n\n\n'));
+  assert.ok(txt.endsWith('Crates: 40 given, 35 back'));
+}
+
+// Report periods are [from, to) local-day ranges.
+{
+  const now = new Date(2026, 0, 15, 14, 30).getTime(); // 15 Jan 2026
+  assert.deepEqual(periodRange('Today', now), [new Date(2026, 0, 15).getTime(), new Date(2026, 0, 16).getTime()]);
+  assert.deepEqual(periodRange('7 days', now), [new Date(2026, 0, 9).getTime(), new Date(2026, 0, 16).getTime()]);
+  assert.deepEqual(periodRange('This month', now), [new Date(2026, 0, 1).getTime(), new Date(2026, 1, 1).getTime()]);
+  assert.deepEqual(periodRange('Last month', now), [new Date(2025, 11, 1).getTime(), new Date(2026, 0, 1).getTime()]); // across the year
+}
+
+// Sales export: the xlsx the app writes (type 'array') reads back with the same lib.
+{
+  const wb2 = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb2, XLSX.utils.json_to_sheet([{ Product: 'Amul Gold', Qty: 20, 'Value (Rs)': 670 }]), 'Products');
+  const bytes = new Uint8Array(XLSX.write(wb2, { type: 'array', bookType: 'xlsx' }));
+  assert.deepEqual(XLSX.utils.sheet_to_json(XLSX.read(bytes, { type: 'array' }).Sheets.Products), [{ Product: 'Amul Gold', Qty: 20, 'Value (Rs)': 670 }]);
+}
+console.log('day-book + sales report checks passed');

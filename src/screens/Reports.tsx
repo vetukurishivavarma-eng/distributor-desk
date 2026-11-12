@@ -1,14 +1,14 @@
 import React, { useState } from 'react';
-import { ScrollView, Text, View, Pressable, Alert } from 'react-native';
+import { ScrollView, Text, View, Pressable, Alert, Share } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
-import { C, s, useData } from '../ui';
-import { DAY, dayStart, inr, AGE_BUCKETS, reminderText } from '../logic';
-import { fmtDate, openWhatsApp } from '../files';
+import { C, s, useData, Btn, Stat } from '../ui';
+import { DAY, dayStart, inr, AGE_BUCKETS, reminderText, splitModes, dayBookText, PERIODS, Period, periodRange, round2 } from '../logic';
+import { fmtDate, openWhatsApp, shareXlsx } from '../files';
 import { Chip } from './Retailers';
 
-const TABS = ['Dues ageing', 'Stock', 'Crates'] as const;
+const TABS = ['Day book', 'Sales', 'Dues ageing', 'Stock', 'Crates'] as const;
 type Tab = (typeof TABS)[number];
 
 export default function Reports({ route, navigation }: any) {
@@ -20,6 +20,8 @@ export default function Reports({ route, navigation }: any) {
           {TABS.map((t) => <Chip key={t} on={tab === t} text={t} onPress={() => setTab(t)} />)}
         </ScrollView>
       </View>
+      {tab === 'Day book' && <DayBookTab />}
+      {tab === 'Sales' && <Sales nav={navigation} />}
       {tab === 'Dues ageing' && <Ageing nav={navigation} />}
       {tab === 'Stock' && <Stock />}
       {tab === 'Crates' && <Crates nav={navigation} />}
@@ -134,6 +136,96 @@ function Ageing({ nav }: { nav: any }) {
             style={{ padding: 9, borderRadius: 10, backgroundColor: '#1E8E4E' }}><Ionicons name="logo-whatsapp" size={20} color="#fff" /></Pressable>
         </Pressable>
       ))}
+    </ScrollView>
+  );
+}
+
+const time = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+
+function DayBookTab() {
+  const [day, setDay] = useState(dayStart(Date.now()));
+  const [d] = useData(() => db.dayBook(day), [day]);
+  const m = splitModes(d.modes);
+  const share = () => Share.share({ message: dayBookText(db.getBiz().name, fmtDate(day), d) }).catch(() => {});
+  return (
+    <ScrollView contentContainerStyle={s.pad}>
+      <DayPicker day={day} setDay={setDay} />
+      <View style={s.row}>
+        <Stat icon="cart-outline" label={`Sales · ${d.orders}`} value={inr(d.sales)} />
+        <Stat icon="wallet-outline" label="Collected" value={inr(m.total)} tone={C.green} />
+      </View>
+      <View style={[s.card, { backgroundColor: C.blue, borderColor: C.blue, gap: 2 }]}>
+        <Text style={[s.label, { color: '#BFD3E6' }]}>Cash in hand (expected)</Text>
+        <Text style={[{ fontSize: 30, fontWeight: '800', color: '#fff' }, s.num]}>{inr(m.cash)}</Text>
+        <Text style={{ color: '#BFD3E6' }}>UPI {inr(m.upi)} · Cheque/Bank {inr(m.other)}</Text>
+      </View>
+      {(d.returns > 0 || d.damaged > 0 || d.crates.given > 0 || d.crates.taken > 0) && (
+        <Text style={s.sub}>Returns credited {inr(d.returns)} · Godown damage {inr(d.damaged)} · Crates {d.crates.given} out / {d.crates.taken} back</Text>
+      )}
+      <Btn kind="wa" icon="share-social-outline" title="Share day book" onPress={share} />
+      {d.pays.length > 0 && <Text style={s.label}>Collections</Text>}
+      {d.pays.map((p) => (
+        <View key={p.id} style={[s.card, s.row, { paddingVertical: 9 }]}>
+          <View style={{ flex: 1 }}><Text style={s.t} numberOfLines={1}>{p.shop}</Text><Text style={s.sub}>{time(p.created_at)} · {p.mode}{p.note ? ' · ' + p.note : ''}</Text></View>
+          <Text style={[s.t, s.num, { fontWeight: '700', color: C.green }]}>{inr(p.amount)}</Text>
+        </View>
+      ))}
+      {d.rets.length > 0 && <Text style={s.label}>Returns & damages</Text>}
+      {d.rets.map((x) => (
+        <View key={x.id} style={[s.card, s.row, { paddingVertical: 9 }]}>
+          <View style={{ flex: 1 }}><Text style={s.t} numberOfLines={1}>{x.shop ?? 'Godown'}</Text><Text style={s.sub}>{x.reason}: {x.name} × {x.qty}</Text></View>
+          <Text style={[s.t, s.num, { fontWeight: '700' }]}>{inr(round2(x.qty * x.price))}</Text>
+        </View>
+      ))}
+    </ScrollView>
+  );
+}
+
+function Sales({ nav }: { nav: any }) {
+  const [p, setP] = useState<Period>('Today');
+  const [all, setAll] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [from, to] = periodRange(p, Date.now());
+  const [d] = useData(() => db.sales(from, to), [from, to]);
+  const total = round2(d.shops.reduce((a, x) => a + x.value, 0));
+  const n = all ? Infinity : 10;
+  const exportX = async () => {
+    setBusy(true);
+    try {
+      const tag = `${fmtDate(from)} - ${fmtDate(to - 1)}`;
+      await shareXlsx(`sales-${new Date(from).toISOString().slice(0, 10)}-${p.replace(/\s/g, '')}.xlsx`, {
+        Products: d.products.map((x) => ({ Product: x.name, Pack: x.unit, Qty: x.qty, 'Value (Rs)': x.value })),
+        Retailers: d.shops.map((x) => ({ Retailer: x.name, Area: x.area, Orders: x.orders, 'Value (Rs)': x.value })),
+        Summary: [{ Period: tag, 'Sales (Rs)': total, 'Returns (Rs)': d.returns, 'Net (Rs)': round2(total - d.returns) }],
+      }, `Sales ${tag}`);
+    } catch (e: any) { Alert.alert('Export failed', e.message); } finally { setBusy(false); }
+  };
+  return (
+    <ScrollView contentContainerStyle={s.pad}>
+      <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>{PERIODS.map((x) => <Chip key={x} on={p === x} text={x} onPress={() => setP(x)} />)}</View>
+      <View style={s.row}>
+        <Stat icon="cart-outline" label="Sales" value={inr(total)} />
+        <Stat icon="return-down-back-outline" label="Net of returns" value={inr(round2(total - d.returns))} />
+      </View>
+      <Btn kind="ghost" icon="document-outline" title="Export to Excel" busy={busy} disabled={!d.shops.length} onPress={exportX} />
+      <Text style={s.label}>Products{d.products.length > n ? ` · top ${n}` : ''}</Text>
+      {d.products.length === 0 && <Text style={s.sub}>No sales in this period.</Text>}
+      {d.products.slice(0, n).map((x, i) => (
+        <View key={x.name + x.unit} style={[s.card, s.row, { paddingVertical: 9 }]}>
+          <Text style={[s.sub, { width: 22 }]}>{i + 1}</Text>
+          <View style={{ flex: 1 }}><Text style={s.t} numberOfLines={1}>{x.name}</Text><Text style={s.sub}>{[x.unit, `qty ${x.qty}`].filter(Boolean).join(' · ')}</Text></View>
+          <Text style={[s.t, s.num, { fontWeight: '700' }]}>{inr(x.value)}</Text>
+        </View>
+      ))}
+      <Text style={s.label}>Retailers{d.shops.length > n ? ` · top ${n}` : ''}</Text>
+      {d.shops.slice(0, n).map((x, i) => (
+        <Pressable key={x.id} onPress={() => nav.navigate('Retailer', { id: x.id })} style={[s.card, s.row, { paddingVertical: 9 }]}>
+          <Text style={[s.sub, { width: 22 }]}>{i + 1}</Text>
+          <View style={{ flex: 1 }}><Text style={s.t} numberOfLines={1}>{x.name}</Text><Text style={s.sub}>{x.orders} order{x.orders === 1 ? '' : 's'}{x.area ? ' · ' + x.area : ''}</Text></View>
+          <Text style={[s.t, s.num, { fontWeight: '700' }]}>{inr(x.value)}</Text>
+        </Pressable>
+      ))}
+      {(d.products.length > 10 || d.shops.length > 10) && <Btn kind="ghost" title={all ? 'Show top 10' : 'Show all'} onPress={() => setAll(!all)} />}
     </ScrollView>
   );
 }

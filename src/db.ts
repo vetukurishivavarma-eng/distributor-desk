@@ -397,6 +397,29 @@ export const recent = (limit = 15) => db.getAllSync<Activity>(`
   SELECT 'payment', p.id, p.retailer_id, r.name, p.amount, p.created_at FROM payments p JOIN retailers r ON r.id = p.retailer_id
   ORDER BY at DESC LIMIT ?`, limit);
 
+// ---- reports ----
+export function dayBook(from: number) {
+  const to = from + DAY;
+  const o = db.getFirstSync<{ n: number; t: number }>('SELECT COUNT(*) n, COALESCE(SUM(total),0) t FROM orders WHERE created_at >= ? AND created_at < ?', from, to)!;
+  const rets = returnsBetween(from, to);
+  const val = (f: (x: Return) => boolean) => round2(rets.filter(f).reduce((a, x) => a + x.qty * x.price, 0));
+  return {
+    orders: o.n, sales: round2(o.t), rets, crates: cratesBetween(from, to),
+    modes: db.getAllSync<{ mode: string; t: number }>('SELECT mode, SUM(amount) t FROM payments WHERE created_at >= ? AND created_at < ? GROUP BY mode', from, to),
+    pays: db.getAllSync<Payment & { shop: string }>('SELECT p.*, r.name shop FROM payments p JOIN retailers r ON r.id = p.retailer_id WHERE p.created_at >= ? AND p.created_at < ? ORDER BY p.created_at', from, to),
+    returns: val((x) => x.retailer_id != null), damaged: val((x) => x.retailer_id == null),
+  };
+}
+export function sales(from: number, to: number) {
+  return {
+    products: db.getAllSync<{ name: string; unit: string; qty: number; value: number }>(`SELECT i.name, i.unit, SUM(i.qty) qty, ROUND(SUM(i.qty * i.price), 2) value
+      FROM order_items i JOIN orders o ON o.id = i.order_id WHERE o.created_at >= ? AND o.created_at < ? GROUP BY i.name, i.unit ORDER BY value DESC`, from, to),
+    shops: db.getAllSync<{ id: number; name: string; area: string; orders: number; value: number }>(`SELECT r.id, r.name, r.area, COUNT(*) orders, ROUND(SUM(o.total), 2) value
+      FROM orders o JOIN retailers r ON r.id = o.retailer_id WHERE o.created_at >= ? AND o.created_at < ? GROUP BY o.retailer_id ORDER BY value DESC`, from, to),
+    returns: db.getFirstSync<{ t: number }>('SELECT ROUND(COALESCE(SUM(qty * price), 0), 2) t FROM returns WHERE retailer_id IS NOT NULL AND created_at >= ? AND created_at < ?', from, to)!.t,
+  };
+}
+
 // ---- backup / restore (whole DB as JSON) ----
 const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_items', 'payments', 'returns', 'stock_moves', 'crates', 'standing'] as const;
 export function exportAll() {

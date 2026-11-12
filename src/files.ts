@@ -71,6 +71,17 @@ export async function invoicePdf(biz: Biz, r: Retailer, o: Order, items: Item[],
   return dest.uri;
 }
 
+/** Build an .xlsx (one sheet per entry) with the same xlsx lib the importer uses, and open the share sheet. */
+export async function shareXlsx(fileName: string, sheets: Record<string, Record<string, unknown>[]>, title: string) {
+  const wb = XLSX.utils.book_new();
+  for (const [n, rows] of Object.entries(sheets)) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), n.slice(0, 31));
+  const f = new File(Paths.cache, fileName);
+  if (f.exists) f.delete();
+  f.create();
+  f.write(new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' })));
+  await shareFile(f.uri, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', title);
+}
+
 export async function writeBackup(json: string) {
   const f = new File(Paths.cache, `desk-backup-${new Date().toISOString().slice(0, 10)}.json`);
   if (f.exists) f.delete();
