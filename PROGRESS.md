@@ -4,6 +4,41 @@ Offline-first Android app for a dairy (GCMMF) wholesale distributor: price list 
 orders that reduce stock, per-retailer dues, payments, WhatsApp order/reminder/receipt text, invoice PDF.
 Expo SDK 54 / RN 0.81 / expo-sqlite. No backend, no login. All data on the phone (backup = JSON via share sheet).
 
+## 2026-11-13: 10 daily-distributor features (still v1.1.0, no new dependencies, no native changes)
+Commits b91c083, 48d93b2, bb8a304, 4e5ad6b, c49a348. `npm test` (all logic checks), `tsc`, `expo export` green. NOT device-tested, NOT built.
+1. **Routes/beats**: retailer edit form -> Route / beat, Stop no., delivery days (S M T W T F S). Home -> "Today's route":
+   pick a route, shops due today in stop order, with due, crates held, usual order; ticks shops already ordered today.
+2. **Standing orders**: Retailer -> "Standing order" (same screen as New order) saves daily quantities. Today's route ->
+   "Make standing orders": edit qty / switch shops off, then saves all orders in one go. New order also has
+   "Standing order" and "Repeat last order" fill buttons.
+3. **Crates**: crates given / back on New order (footer) or Retailer -> Crates. Balance on retailer, order, route,
+   Reports -> Crates. Deleting a crate entry is admin-only.
+4. **Credit limit**: retailer form (admin-only field, 0 = none). New order / route orders over the limit: staff blocked
+   (route: shop skipped), admin can override.
+5. **Dues ageing**: Reports -> Dues ageing, 0-7 / 8-15 / 16-30 / 30+ days (FIFO; unpaid opening balance = 30+), riskiest
+   first, WhatsApp reminder button per shop.
+6. **UPI payment link**: reminders (Retailer -> Remind, Dues ageing) add the UPI ID + `upi://pay?...` link with the due;
+   invoice PDF prints UPI ID + link. No QR image (would need a QR lib). WhatsApp may not make `upi://` clickable on
+   every phone; the UPI ID line is there for that case.
+7. **Day book**: Reports -> Day book, any day: sales, collections Cash / UPI / Cheque-Bank, expected cash in hand,
+   returns, godown damage, crates; "Share day book" (text via share sheet).
+8. **Returns & damages**: Retailer -> "Return / damage": product, packets, rate (defaults to the rate last billed to
+   that shop), reason. Credited to the shop's due; "Returned good" goes back into stock. In ledger, day book, sales
+   (net of returns). Delete = admin-only (long-press in ledger).
+9. **Stock by day + low-stock threshold**: product sheet has "Low stock at" (default 5), "+ Received", "- Damaged
+   (godown)"; "Stock now" correction is admin-only (as is "set stock from sheet" on price import). Reports -> Stock:
+   opening + in - out - damaged = closing per product for any day.
+10. **Sales reports**: Reports -> Sales, Today / 7 days / This month / Last month, product-wise + retailer-wise, top 10
+   or all, "Export to Excel" (.xlsx via the existing xlsx lib -> share sheet).
+- Reports open from Home ("Reports") or More -> Reports & backup -> "Open reports".
+- **Owner must set**: More -> Business details -> **UPI ID** (e.g. 9876543210@ybl) for payment links. Per shop (as needed):
+  route, stop no., days, standing order, credit limit (admin unlocked). Per product: low-stock level.
+- Schema (auto-migrates old installs via `addCol` in db.ts, nothing dropped): new columns `products.low_at`,
+  `retailers.credit_limit / route / route_days / route_seq`; new tables `returns`, `stock_moves`, `crates`, `standing`
+  (all in JSON backup/restore; old backups still restore). Due = opening + orders - payments - returns.
+- Stock history starts on install of this version: days before it show opening = closing (no moves logged then).
+- Not done (next ideas): auto-backup reminder, UPI QR image, returns linked to a specific order.
+
 ## 2026-11-13: admin PIN + delete products/retailers
 - More -> Admin card. First run: no PIN exists, whoever opens it sets a 4-8 digit PIN (do this on install). Stored in
   `settings` as `admin_pin` = sha256(salt + pin) and `admin_salt` (SQLite randomblob), pure-JS sha256 in logic.ts (no new deps).
@@ -30,4 +65,4 @@ Expo SDK 54 / RN 0.81 / expo-sqlite. No backend, no login. All data on the phone
   receipt) open the retailer's chat directly via wa.me. Direct-to-number PDF needs a native intent module.
 - No GST tax lines on invoice (rates are treated as final). Add HSN/GST columns if the distributor bills GST.
 - Single device. Multi-salesman sync would need a backend.
-- Ideas: daily auto-backup reminder, route-wise collection list, returns/damages.
+- Ideas: daily auto-backup reminder, UPI QR on invoice.
