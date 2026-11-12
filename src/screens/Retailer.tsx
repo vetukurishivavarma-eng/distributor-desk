@@ -3,8 +3,8 @@ import { ScrollView, Text, View, Pressable, Alert, Linking } from 'react-native'
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
-import { C, s, useData, Btn, Sheet, Field, Pill } from '../ui';
-import { inr, reminderText } from '../logic';
+import { C, s, useData, Btn, Sheet, Field, Pill, Search } from '../ui';
+import { inr, reminderText, round2 } from '../logic';
 import { fmtDate, openWhatsApp } from '../files';
 import { Chip, RetailerForm } from './Retailers';
 
@@ -14,19 +14,21 @@ export default function Retailer({ navigation, route }: any) {
   const id: number = route.params.id;
   const [d] = useData(() => {
     const r = db.retailer(id);
-    return r ? { r, orders: db.ordersOf(id), pays: db.paymentsOf(id), age: db.ageOf(r), biz: db.getBiz() } : null;
+    return r ? { r, orders: db.ordersOf(id), pays: db.paymentsOf(id), rets: db.returnsOf(id), age: db.ageOf(r), biz: db.getBiz(), admin: db.isAdmin() } : null;
   }, [id]);
   const [pay, setPay] = useState(false);
   const [amt, setAmt] = useState('');
   const [mode, setMode] = useState('Cash');
   const [note, setNote] = useState('');
   const [edit, setEdit] = useState<db.Retailer | null>(null);
+  const [ret, setRet] = useState(false);
 
   if (!d) return <View style={s.screen} />;
-  const { r, orders, pays, age, biz } = d;
+  const { r, orders, pays, rets, age, biz, admin } = d;
   const ledger = [
     ...orders.map((o) => ({ k: 'o' + o.id, kind: 'order' as const, id: o.id, amount: o.total, at: o.created_at, sub: `Order #${o.id}` })),
     ...pays.map((p) => ({ k: 'p' + p.id, kind: 'pay' as const, id: p.id, amount: p.amount, at: p.created_at, sub: p.mode + (p.note ? ' · ' + p.note : '') })),
+    ...rets.map((x) => ({ k: 'x' + x.id, kind: 'ret' as const, id: x.id, amount: round2(x.qty * x.price), at: x.created_at, sub: `${x.reason}: ${x.name} × ${x.qty}` })),
   ].sort((a, b) => b.at - a.at);
 
   const wa = async (text: string) => {
@@ -52,6 +54,14 @@ export default function Retailer({ navigation, route }: any) {
     { text: 'Keep', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => db.deletePayment(pid) },
   ]);
 
+  const removeRet = (xid: number, amount: number) => {
+    if (!admin) return Alert.alert('Admin only', 'Unlock admin in More to delete a return.');
+    Alert.alert('Delete this return?', `${inr(amount)} will be added back to the due and stock reversed.`, [
+      { text: 'Keep', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => db.deleteReturn(xid) },
+    ]);
+  };
+  const ICON = { order: ['cube-outline', C.blue], pay: ['cash-outline', C.green], ret: ['return-down-back-outline', '#8A5A0B'] } as const;
+
   const tone = r.due > 0 ? C.red : C.green;
   return (
     <SafeAreaView style={s.screen} edges={['bottom']}>
@@ -69,7 +79,7 @@ export default function Retailer({ navigation, route }: any) {
             <Text style={[{ fontSize: 34, fontWeight: '800', color: tone }, s.num]}>{inr(Math.abs(r.due))}</Text>
             <View style={[s.row, { flexWrap: 'wrap', marginTop: 4 }]}>
               {r.due > 0 && age > 0 && <Pill tone={age > 15 ? 'red' : 'butter'} text={age === Infinity ? 'Opening balance unpaid' : `Oldest unpaid: ${age} days`} />}
-              <Text style={s.sub}>Billed {inr(r.ordered)} · Paid {inr(r.paid)}{r.opening_due ? ` · Opening ${inr(r.opening_due)}` : ''}</Text>
+              <Text style={s.sub}>Billed {inr(r.ordered)} · Paid {inr(r.paid)}{r.returned ? ` · Returns ${inr(r.returned)}` : ''}{r.opening_due ? ` · Opening ${inr(r.opening_due)}` : ''}</Text>
             </View>
           </View>
         </View>
@@ -82,19 +92,20 @@ export default function Retailer({ navigation, route }: any) {
           <Btn style={{ flex: 1 }} kind="wa" icon="logo-whatsapp" title="Remind" disabled={r.due <= 0} onPress={remind} />
           <Btn style={{ flex: 1 }} kind="ghost" icon="call-outline" title="Call" disabled={!r.phone} onPress={() => Linking.openURL('tel:+' + r.phone)} />
         </View>
+        <Btn kind="ghost" icon="return-down-back-outline" title="Return / damaged packets" onPress={() => setRet(true)} />
 
         <Text style={[s.label, { marginTop: 6 }]}>Ledger</Text>
         {ledger.length === 0 && <Text style={s.sub}>No orders or payments yet.</Text>}
         {ledger.map((e) => (
           <Pressable key={e.k} style={[s.card, s.row, { paddingVertical: 11 }]}
             onPress={() => e.kind === 'order' ? navigation.navigate('Order', { id: e.id }) : null}
-            onLongPress={() => e.kind === 'pay' ? removePay(e.id, e.amount) : null}>
-            <Ionicons name={e.kind === 'order' ? 'cube-outline' : 'cash-outline'} size={20} color={e.kind === 'order' ? C.blue : C.green} />
+            onLongPress={() => e.kind === 'pay' ? removePay(e.id, e.amount) : e.kind === 'ret' ? removeRet(e.id, e.amount) : null}>
+            <Ionicons name={ICON[e.kind][0]} size={20} color={ICON[e.kind][1]} />
             <View style={{ flex: 1 }}><Text style={s.t}>{e.sub}</Text><Text style={s.sub}>{fmtDate(e.at)}</Text></View>
             <Text style={[s.t, s.num, { fontWeight: '700', color: e.kind === 'order' ? C.ink : C.green }]}>{e.kind === 'order' ? '' : '− '}{inr(e.amount)}</Text>
           </Pressable>
         ))}
-        {pays.length > 0 && <Text style={[s.sub, { textAlign: 'center' }]}>Long-press a payment to delete it.</Text>}
+        {pays.length + rets.length > 0 && <Text style={[s.sub, { textAlign: 'center' }]}>Long-press a payment (or, as admin, a return) to delete it.</Text>}
       </ScrollView>
 
       <Sheet visible={pay} onClose={() => setPay(false)} title={`Payment from ${r.name}`}>
@@ -103,7 +114,52 @@ export default function Retailer({ navigation, route }: any) {
         <Field label="Note" value={note} onChangeText={setNote} placeholder="Cheque no., UPI ref…" />
         <Btn icon="checkmark" title="Save payment" onPress={savePay} />
       </Sheet>
+      <ReturnSheet visible={ret} r={r} onClose={() => setRet(false)} />
       <RetailerForm value={edit} onClose={() => setEdit(null)} onDeleted={() => navigation.goBack()} />
     </SafeAreaView>
+  );
+}
+
+const REASONS = ['Leaked', 'Spoiled / expired', 'Returned good'];
+
+/** Shop hands back packets: credited to its dues at the rate it was billed. "Returned good" goes back into stock. */
+function ReturnSheet({ visible, r, onClose }: { visible: boolean; r: db.RetailerRow; onClose: () => void }) {
+  const [q, setQ] = useState('');
+  const [p, setP] = useState<db.Product | null>(null);
+  const [qty, setQty] = useState('');
+  const [rate, setRate] = useState('');
+  const [reason, setReason] = useState(REASONS[0]);
+  const [ps] = useData(() => db.products());
+  const ql = q.trim().toLowerCase();
+  const hits = ql ? ps.filter((x) => x.name.toLowerCase().includes(ql) || x.code.toLowerCase().includes(ql)).slice(0, 5) : [];
+  const close = () => { setQ(''); setP(null); setQty(''); onClose(); };
+  const pick = (x: db.Product) => { setP(x); setRate(String(db.lastRate(r.id, x))); setQ(''); };
+  const save = () => {
+    const n = Number(qty), price = Number(rate);
+    if (!p) return Alert.alert('Pick the product');
+    if (!(n > 0) || !(price >= 0)) return Alert.alert('Enter quantity and rate');
+    db.addReturn({ retailerId: r.id, product: p, qty: n, price, reason, restock: reason === 'Returned good' });
+    Alert.alert('Return recorded', `${inr(round2(n * price))} credited to ${r.name}.`);
+    close();
+  };
+  return (
+    <Sheet visible={visible} onClose={close} title={`Return from ${r.name}`}>
+      {p ? (
+        <View style={[s.card, s.row, { paddingVertical: 10 }]}>
+          <View style={{ flex: 1 }}><Text style={s.t}>{p.name}</Text><Text style={s.sub}>{p.unit}</Text></View>
+          <Pressable onPress={() => setP(null)}><Text style={{ color: C.blue, fontWeight: '700' }}>Change</Text></Pressable>
+        </View>
+      ) : <>
+        <Search value={q} onChangeText={setQ} placeholder="Search product" />
+        {hits.map((x) => <Pressable key={x.id} onPress={() => pick(x)} style={[s.card, { paddingVertical: 9 }]}><Text style={s.t}>{x.name} <Text style={s.sub}>{x.unit}</Text></Text></Pressable>)}
+      </>}
+      <View style={s.row}>
+        <View style={{ flex: 1 }}><Field label="Packets" value={qty} onChangeText={setQty} keyboardType="decimal-pad" /></View>
+        <View style={{ flex: 1 }}><Field label="Rate ₹" value={rate} onChangeText={setRate} keyboardType="decimal-pad" /></View>
+      </View>
+      <View style={[s.row, { flexWrap: 'wrap' }]}>{REASONS.map((m) => <Chip key={m} on={reason === m} text={m} onPress={() => setReason(m)} />)}</View>
+      <Text style={s.sub}>{reason === 'Returned good' ? 'Goes back into stock.' : 'Written off, stock unchanged.'} Credit: {inr(round2((Number(qty) || 0) * (Number(rate) || 0)))}</Text>
+      <Btn icon="checkmark" title="Save return" onPress={save} />
+    </Sheet>
   );
 }

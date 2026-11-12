@@ -13,18 +13,22 @@ export default function Products({ navigation }: any) {
   const [edit, setEdit] = useState<Partial<db.Product> | null>(null);
   const [f, setF] = useState<Record<string, string>>({});
   const ql = q.trim().toLowerCase();
-  const list = useMemo(() => ps.filter((p) => (!low || p.stock <= 5) && (!ql || p.name.toLowerCase().includes(ql) || p.code.toLowerCase().includes(ql) || p.category.toLowerCase().includes(ql))), [ps, ql, low]);
+  const list = useMemo(() => ps.filter((p) => (!low || p.stock <= p.low_at) && (!ql || p.name.toLowerCase().includes(ql) || p.code.toLowerCase().includes(ql) || p.category.toLowerCase().includes(ql))), [ps, ql, low]);
 
   const open = (p: Partial<db.Product>) => {
     setEdit(p);
-    setF({ name: p.name ?? '', code: p.code ?? '', unit: p.unit ?? '', category: p.category ?? '', price: p.price != null ? String(p.price) : '', mrp: p.mrp ? String(p.mrp) : '', stock: String(p.stock ?? 0), add: '' });
+    setF({ name: p.name ?? '', code: p.code ?? '', unit: p.unit ?? '', category: p.category ?? '', price: p.price != null ? String(p.price) : '', mrp: p.mrp ? String(p.mrp) : '', stock: String(p.stock ?? 0), add: '', dmg: '', low: String(p.low_at ?? 5) });
   };
   const save = () => {
-    const price = Number(f.price), mrp = Number(f.mrp || 0), stock = Number(f.stock || 0) + Number(f.add || 0);
+    const price = Number(f.price), mrp = Number(f.mrp || 0), stock = Number(f.stock || 0), add = Number(f.add || 0), dmg = Number(f.dmg || 0), low_at = Number(f.low || 0);
     if (!f.name.trim()) return Alert.alert('Product name is required');
-    if (!(price >= 0) || !Number.isFinite(mrp) || !Number.isFinite(stock)) return Alert.alert('Price, MRP and stock must be numbers');
-    db.saveProduct({ id: edit?.id, name: f.name.trim(), code: f.code.trim(), unit: f.unit.trim(), category: f.category.trim(), price, mrp, stock });
-    setEdit(null);
+    if (!(price >= 0) || ![mrp, stock, add, dmg, low_at].every(Number.isFinite)) return Alert.alert('Price, MRP and stock must be numbers');
+    if (add < 0 || dmg < 0) return Alert.alert('Received and damaged must be 0 or more');
+    try {
+      const id = db.saveProduct({ id: edit?.id, name: f.name.trim(), code: f.code.trim(), unit: f.unit.trim(), category: f.category.trim(), price, mrp, stock, low_at }, add);
+      if (dmg > 0) db.addReturn({ retailerId: null, product: db.products().find((x) => x.id === id)!, qty: dmg, price, reason: 'Damaged in godown', restock: false });
+      setEdit(null);
+    } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
   const remove = () => {
     const why = db.productDeleteBlock(edit!.id!);
@@ -62,7 +66,7 @@ export default function Products({ navigation }: any) {
             </View>
             <View style={{ alignItems: 'flex-end', gap: 4 }}>
               <Text style={[s.t, s.num, { fontWeight: '700' }]}>{inr(p.price)}</Text>
-              <Text style={[s.sub, { color: p.stock <= 0 ? C.red : p.stock <= 5 ? '#8A5A0B' : C.sub }]}>Stock {p.stock}</Text>
+              <Text style={[s.sub, { color: p.stock <= 0 ? C.red : p.stock <= p.low_at ? '#8A5A0B' : C.sub }]}>Stock {p.stock}</Text>
             </View>
           </Pressable>
         )} />
@@ -77,8 +81,14 @@ export default function Products({ navigation }: any) {
           <View style={{ flex: 1 }}><Field label="MRP ₹" value={f.mrp} onChangeText={(t) => setF({ ...f, mrp: t })} keyboardType="decimal-pad" /></View>
         </View>
         <View style={s.row}>
-          <View style={{ flex: 1 }}><Field label="Stock now" value={f.stock} onChangeText={(t) => setF({ ...f, stock: t })} keyboardType="numbers-and-punctuation" /></View>
+          {/* correcting stock on an existing product is admin-only; anyone can record stock received or damaged */}
+          <View style={{ flex: 1 }}><Field label={edit?.id && !admin ? 'Stock now (admin)' : 'Stock now'} value={f.stock} editable={!edit?.id || admin}
+            onChangeText={(t) => setF({ ...f, stock: t })} keyboardType="numbers-and-punctuation" style={edit?.id && !admin ? { color: C.sub } : undefined} /></View>
+          <View style={{ flex: 1 }}><Field label="Low stock at" value={f.low} onChangeText={(t) => setF({ ...f, low: t })} keyboardType="decimal-pad" /></View>
+        </View>
+        <View style={s.row}>
           <View style={{ flex: 1 }}><Field label="+ Received" value={f.add} onChangeText={(t) => setF({ ...f, add: t })} keyboardType="decimal-pad" placeholder="0" /></View>
+          {edit?.id ? <View style={{ flex: 1 }}><Field label="- Damaged (godown)" value={f.dmg} onChangeText={(t) => setF({ ...f, dmg: t })} keyboardType="decimal-pad" placeholder="0" /></View> : null}
         </View>
         <View style={s.row}>
           {edit?.id && admin ? <Btn kind="danger" icon="trash-outline" title="Delete" onPress={remove} /> : null}

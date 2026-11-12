@@ -86,7 +86,7 @@ export default function NewOrder({ navigation, route }: any) {
             <View style={[s.card, s.row, { paddingVertical: 10, borderColor: n ? C.blue : C.line }]}>
               <View style={{ flex: 1 }}>
                 <Text style={s.t} numberOfLines={2}>{p.name}</Text>
-                <Text style={s.sub}>{[p.unit, inr(p.price)].filter(Boolean).join(' · ')}  <Text style={{ color: p.stock <= 0 ? C.red : p.stock <= 5 ? '#8A5A0B' : C.sub }}>Stock {p.stock}</Text></Text>
+                <Text style={s.sub}>{[p.unit, inr(p.price)].filter(Boolean).join(' · ')}  <Text style={{ color: p.stock <= 0 ? C.red : p.stock <= p.low_at ? '#8A5A0B' : C.sub }}>Stock {p.stock}</Text></Text>
               </View>
               {n > 0 && <Pressable onPress={() => set(p.id, n - 1)} hitSlop={6} style={stepBtn}><Ionicons name="remove" size={20} color={C.blue} /></Pressable>}
               {n > 0 && <TextInput value={String(n)} keyboardType="decimal-pad" selectTextOnFocus onChangeText={(t) => set(p.id, Number(t.replace(/[^0-9.]/g, '')) || 0)}

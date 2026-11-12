@@ -1,5 +1,5 @@
 import * as SQLite from 'expo-sqlite';
-import { ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256 } from './logic';
+import { ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY } from './logic';
 
 export const db = SQLite.openDatabaseSync('desk.db');
 
@@ -26,7 +26,22 @@ CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_orders_r ON orders(retailer_id);
 CREATE INDEX IF NOT EXISTS ix_pay_r ON payments(retailer_id);
 CREATE INDEX IF NOT EXISTS ix_items_o ON order_items(order_id);
+CREATE TABLE IF NOT EXISTS returns(
+  id INTEGER PRIMARY KEY, retailer_id INTEGER REFERENCES retailers(id), product_id INTEGER, name TEXT NOT NULL,
+  unit TEXT NOT NULL DEFAULT '', qty REAL NOT NULL, price REAL NOT NULL, reason TEXT NOT NULL DEFAULT '',
+  restock INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS stock_moves(
+  id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, qty REAL NOT NULL, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_ret_r ON returns(retailer_id);
+CREATE INDEX IF NOT EXISTS ix_orders_at ON orders(created_at);
 `);
+
+// ---- migrations: add columns to installs from older versions (never drop data) ----
+function addCol(table: string, col: string, def: string) {
+  if (!db.getAllSync<{ name: string }>(`PRAGMA table_info(${table})`).some((c) => c.name === col)) db.execSync(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+}
+addCol('products', 'low_at', 'REAL NOT NULL DEFAULT 5');
 
 // ---- change notification: screens reload when data changes ----
 const listeners = new Set<() => void>();
@@ -34,11 +49,12 @@ export const subscribe = (fn: () => void) => (listeners.add(fn), () => void list
 const changed = () => listeners.forEach((f) => f());
 
 // ---- types ----
-export type Product = { id: number; code: string; name: string; category: string; unit: string; price: number; mrp: number; stock: number; updated_at: number };
+export type Product = { id: number; code: string; name: string; category: string; unit: string; price: number; mrp: number; stock: number; low_at: number; updated_at: number };
 export type Retailer = { id: number; code: string; name: string; phone: string; area: string; opening_due: number; created_at: number };
-export type RetailerRow = Retailer & { ordered: number; paid: number; due: number; last_order: number | null };
+export type RetailerRow = Retailer & { ordered: number; paid: number; returned: number; due: number; last_order: number | null };
 export type Order = { id: number; retailer_id: number; total: number; note: string; created_at: number };
 export type Item = { order_id: number; product_id: number | null; name: string; unit: string; qty: number; price: number };
+export type Return = { id: number; retailer_id: number | null; product_id: number | null; name: string; unit: string; qty: number; price: number; reason: string; restock: number; created_at: number };
 export type Payment = { id: number; retailer_id: number; amount: number; mode: string; note: string; created_at: number };
 
 // ---- settings ----
@@ -90,27 +106,41 @@ export function applyPriceImport(changes: PriceChange[], added: ProductIn[], upd
   db.withTransactionSync(() => {
     for (const c of changes) {
       db.runSync('UPDATE products SET price = ?, mrp = ?, updated_at = ? WHERE id = ?', c.newPrice, c.newMrp, now, c.id);
-      if (updateStock && c.stock != null) db.runSync('UPDATE products SET stock = ? WHERE id = ?', c.stock, c.id);
+      if (updateStock && c.stock != null) {
+        const old = db.getFirstSync<{ stock: number }>('SELECT stock FROM products WHERE id = ?', c.id)!.stock;
+        if (old !== c.stock) { db.runSync('UPDATE products SET stock = ? WHERE id = ?', c.stock, c.id); move(c.id, 'adj', c.stock - old, now); }
+      }
     }
-    for (const p of added)
-      db.runSync('INSERT INTO products(code, name, category, unit, price, mrp, stock, updated_at) VALUES (?,?,?,?,?,?,?,?)',
-        p.code, p.name, p.category, p.unit, p.price, p.mrp, updateStock ? p.stock ?? 0 : 0, now); // a 'Case Qty' column is not stock unless the user says so
+    for (const p of added) {
+      const stock = updateStock ? p.stock ?? 0 : 0; // a 'Case Qty' column is not stock unless the user says so
+      const id = db.runSync('INSERT INTO products(code, name, category, unit, price, mrp, stock, updated_at) VALUES (?,?,?,?,?,?,?,?)',
+        p.code, p.name, p.category, p.unit, p.price, p.mrp, stock, now).lastInsertRowId;
+      if (stock) move(id, 'adj', stock, now);
+    }
   });
   changed();
 }
 
-export function saveProduct(p: Pick<Product, 'name' | 'code' | 'unit' | 'category' | 'price' | 'mrp' | 'stock'> & { id?: number }) {
-  const now = Date.now();
-  if (p.id) db.runSync('UPDATE products SET name=?, code=?, unit=?, category=?, price=?, mrp=?, stock=?, updated_at=? WHERE id=?',
-    p.name, p.code, p.unit, p.category, p.price, p.mrp, p.stock, now, p.id);
-  else db.runSync('INSERT INTO products(name, code, unit, category, price, mrp, stock, updated_at) VALUES (?,?,?,?,?,?,?,?)',
-    p.name, p.code, p.unit, p.category, p.price, p.mrp, p.stock, now);
-  changed();
-}
+/** Every stock change that isn't an order or a return is logged here, so the day-wise stock report adds up. */
+const move = (id: number, kind: 'recv' | 'adj', qty: number, at = Date.now()) =>
+  db.runSync('INSERT INTO stock_moves(product_id, kind, qty, created_at) VALUES (?,?,?,?)', id, kind, qty, at);
 
-export function addStock(id: number, qty: number) {
-  db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', qty, id);
+/** `stock` = the "stock now" field (changing it on an existing product is a correction: admin only); `received` is added on top. */
+export function saveProduct(p: Pick<Product, 'name' | 'code' | 'unit' | 'category' | 'price' | 'mrp' | 'stock' | 'low_at'> & { id?: number }, received = 0) {
+  const now = Date.now();
+  let id = p.id ?? 0;
+  db.withTransactionSync(() => {
+    const old = p.id ? db.getFirstSync<{ stock: number }>('SELECT stock FROM products WHERE id = ?', p.id)!.stock : 0;
+    if (p.id && p.stock !== old && !admin) throw new Error('Only admin can correct "Stock now". Use "+ Received" for new stock.');
+    if (p.id) db.runSync('UPDATE products SET name=?, code=?, unit=?, category=?, price=?, mrp=?, stock=?, low_at=?, updated_at=? WHERE id=?',
+      p.name, p.code, p.unit, p.category, p.price, p.mrp, p.stock + received, p.low_at, now, p.id);
+    else id = db.runSync('INSERT INTO products(name, code, unit, category, price, mrp, stock, low_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
+      p.name, p.code, p.unit, p.category, p.price, p.mrp, p.stock + received, p.low_at, now).lastInsertRowId;
+    if (p.stock !== old) move(id, 'adj', p.stock - old, now);
+    if (received) move(id, 'recv', received, now);
+  });
   changed();
+  return id;
 }
 
 /** Reason the product can't be deleted, or null. */
@@ -127,12 +157,13 @@ export function deleteProduct(id: number) {
 
 // ---- retailers ----
 const RET_SQL = `
-SELECT r.*, COALESCE(o.t, 0) ordered, COALESCE(p.t, 0) paid, o.last last_order
+SELECT r.*, COALESCE(o.t, 0) ordered, COALESCE(p.t, 0) paid, ROUND(COALESCE(x.t, 0), 2) returned, o.last last_order
 FROM retailers r
 LEFT JOIN (SELECT retailer_id, SUM(total) t, MAX(created_at) last FROM orders GROUP BY retailer_id) o ON o.retailer_id = r.id
-LEFT JOIN (SELECT retailer_id, SUM(amount) t FROM payments GROUP BY retailer_id) p ON p.retailer_id = r.id`;
+LEFT JOIN (SELECT retailer_id, SUM(amount) t FROM payments GROUP BY retailer_id) p ON p.retailer_id = r.id
+LEFT JOIN (SELECT retailer_id, SUM(qty * price) t FROM returns WHERE retailer_id IS NOT NULL GROUP BY retailer_id) x ON x.retailer_id = r.id`;
 
-const withDue = (r: Omit<RetailerRow, 'due'>): RetailerRow => ({ ...r, due: due(r.opening_due, r.ordered, r.paid) });
+const withDue = (r: Omit<RetailerRow, 'due'>): RetailerRow => ({ ...r, due: due(r.opening_due, r.ordered, r.paid, r.returned) });
 export const retailers = () => db.getAllSync<Omit<RetailerRow, 'due'>>(RET_SQL + ' ORDER BY r.name').map(withDue);
 export const retailer = (id: number) => {
   const r = db.getFirstSync<Omit<RetailerRow, 'due'>>(RET_SQL + ' WHERE r.id = ?', id);
@@ -148,7 +179,7 @@ export function saveRetailer(r: Pick<Retailer, 'name' | 'phone' | 'area' | 'code
 export function retailerDeleteBlock(id: number) {
   const n = (sql: string) => db.getFirstSync<{ n: number }>(sql, id)!.n;
   return deleteBlock('retailer', { orders: n('SELECT COUNT(*) n FROM orders WHERE retailer_id = ?'), payments: n('SELECT COUNT(*) n FROM payments WHERE retailer_id = ?'),
-    openingDue: n('SELECT opening_due n FROM retailers WHERE id = ?') });
+    openingDue: n('SELECT opening_due n FROM retailers WHERE id = ?'), other: n('SELECT COUNT(*) n FROM returns WHERE retailer_id = ?') });
 }
 
 /** Admin only, and only a shop with no orders, payments or opening due. */
@@ -220,7 +251,53 @@ export const paymentsOf = (rid: number) => db.getAllSync<Payment>('SELECT * FROM
 
 export function ageOf(r: RetailerRow) {
   const os = db.getAllSync<{ total: number; at: number }>('SELECT total, created_at at FROM orders WHERE retailer_id = ?', r.id);
-  return ageingDays(os, r.opening_due, r.paid, Date.now());
+  return ageingDays(os, r.opening_due, r.paid + r.returned, Date.now());
+}
+
+// ---- returns & damages ----
+/** retailerId set: shop return, credited to its dues; restock = good packets back into stock. retailerId null: damaged in godown, stock goes down. */
+export function addReturn(x: { retailerId: number | null; product: Product; qty: number; price: number; reason: string; restock: boolean }) {
+  db.withTransactionSync(() => {
+    db.runSync('INSERT INTO returns(retailer_id, product_id, name, unit, qty, price, reason, restock, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+      x.retailerId, x.product.id, x.product.name, x.product.unit, x.qty, round2(x.price), x.reason, x.restock ? 1 : 0, Date.now());
+    const d = x.retailerId == null ? -x.qty : x.restock ? x.qty : 0;
+    if (d) db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', d, x.product.id);
+  });
+  changed();
+}
+/** Admin only: undo a return (credit and stock effect both reversed). */
+export function deleteReturn(id: number) {
+  if (!admin) throw new Error('Admin only.');
+  const x = db.getFirstSync<Return>('SELECT * FROM returns WHERE id = ?', id);
+  if (!x) return;
+  db.withTransactionSync(() => {
+    const d = x.retailer_id == null ? x.qty : x.restock ? -x.qty : 0;
+    if (d && x.product_id) db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', d, x.product_id);
+    db.runSync('DELETE FROM returns WHERE id = ?', id);
+  });
+  changed();
+}
+export const returnsOf = (rid: number) => db.getAllSync<Return>('SELECT * FROM returns WHERE retailer_id = ? ORDER BY created_at DESC', rid);
+/** Rate this shop was last billed for the product, else today's rate. */
+export const lastRate = (rid: number, p: Product) => db.getFirstSync<{ price: number }>(
+  'SELECT i.price FROM order_items i JOIN orders o ON o.id = i.order_id WHERE o.retailer_id = ? AND i.product_id = ? ORDER BY o.created_at DESC LIMIT 1', rid, p.id)?.price ?? p.price;
+export const returnsBetween = (from: number, to: number) => db.getAllSync<Return & { shop: string | null }>(
+  'SELECT x.*, r.name shop FROM returns x LEFT JOIN retailers r ON r.id = x.retailer_id WHERE x.created_at >= ? AND x.created_at < ? ORDER BY x.created_at', from, to);
+
+// ---- stock by day ----
+function movesBetween(from: number, to: number) {
+  const m = new Map<number, StockMoves>();
+  const add = (id: number | null, k: keyof StockMoves, q: number) => { if (id == null) return; const v = m.get(id) ?? noMoves(); v[k] += q; m.set(id, v); };
+  for (const r of db.getAllSync<{ id: number; q: number }>('SELECT i.product_id id, SUM(i.qty) q FROM order_items i JOIN orders o ON o.id = i.order_id WHERE o.created_at >= ? AND o.created_at < ? GROUP BY i.product_id', from, to)) add(r.id, 'out', r.q);
+  for (const r of db.getAllSync<{ id: number; k: 'recv' | 'adj'; q: number }>('SELECT product_id id, kind k, SUM(qty) q FROM stock_moves WHERE created_at >= ? AND created_at < ? GROUP BY product_id, kind', from, to)) add(r.id, r.k, r.q);
+  for (const r of db.getAllSync<{ id: number; dmg: number; q: number }>(`SELECT product_id id, retailer_id IS NULL dmg, SUM(qty) q FROM returns
+      WHERE created_at >= ? AND created_at < ? AND (retailer_id IS NULL OR restock = 1) GROUP BY product_id, retailer_id IS NULL`, from, to)) add(r.id, r.dmg ? 'dmg' : 'ret', r.q);
+  return m;
+}
+/** Opening + received + adjusted + returned - delivered - damaged = closing, per product, for the day starting at `from`. */
+export function stockReport(from: number) {
+  const day = movesBetween(from, from + DAY), after = movesBetween(from + DAY, Number.MAX_SAFE_INTEGER);
+  return products().map((p) => ({ p, ...stockDay(p.stock, day.get(p.id) ?? noMoves(), after.get(p.id) ?? noMoves()) }));
 }
 
 // ---- dashboard ----
@@ -229,7 +306,7 @@ export function today() {
   const t = start.getTime();
   const s = db.getFirstSync<{ n: number; t: number }>('SELECT COUNT(*) n, COALESCE(SUM(total),0) t FROM orders WHERE created_at >= ?', t)!;
   const c = db.getFirstSync<{ t: number }>('SELECT COALESCE(SUM(amount),0) t FROM payments WHERE created_at >= ?', t)!;
-  const low = db.getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM products WHERE stock <= 5')!;
+  const low = db.getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM products WHERE stock <= low_at')!;
   return { orders: s.n, sales: s.t, collected: c.t, lowStock: low.n };
 }
 
@@ -241,7 +318,7 @@ export const recent = (limit = 15) => db.getAllSync<Activity>(`
   ORDER BY at DESC LIMIT ?`, limit);
 
 // ---- backup / restore (whole DB as JSON) ----
-const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_items', 'payments'] as const;
+const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_items', 'payments', 'returns', 'stock_moves'] as const;
 export function exportAll() {
   return JSON.stringify({ app: 'distributor-desk', v: 1, at: Date.now(), data: Object.fromEntries(TABLES.map((t) => [t, db.getAllSync(`SELECT * FROM ${t}`)])) });
 }

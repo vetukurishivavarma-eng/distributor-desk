@@ -84,8 +84,9 @@ export default function Import({ navigation, route }: any) {
                 <Pill tone="green" text={`${diff.unchanged} unchanged`} />
                 {skipped > 0 && <Pill tone="red" text={`${skipped} rows skipped`} />}
               </View>
+              {hasStock && !db.isAdmin() && <Text style={s.sub}>The sheet has stock numbers. Unlock admin (More) to also set stock from it.</Text>}
               {diff.added.length > 0 && <Toggle text={`Add the ${diff.added.length} new products`} value={addNew} onChange={setAddNew} />}
-              {hasStock && <Toggle text="Also set stock from the sheet (changed products)" value={useStock} onChange={setUseStock} />}
+              {hasStock && db.isAdmin() && <Toggle text="Also set stock from the sheet (changed products)" value={useStock} onChange={setUseStock} />}
             </View>
             {diff.changed.length > 0 && <Text style={s.label}>Price changes</Text>}
             {diff.changed.slice(0, MAX_SHOWN).map((c) => {

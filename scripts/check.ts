@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 import { createHash } from 'node:crypto';
-import { parseProducts, parseRetailers, diffProducts, normalizePhone, due, ageingDays, orderText, mapHeaders, num, deleteBlock, sha256, isPin } from '../src/logic.ts';
+import { parseProducts, parseRetailers, diffProducts, normalizePhone, due, ageingDays, orderText, mapHeaders, num, deleteBlock, sha256, isPin, stockDay, noMoves, type StockMoves } from '../src/logic.ts';
 
 // Price list with a title row above the header, the way GCMMF sheets often come.
 const grid = [
@@ -88,3 +88,18 @@ assert.equal(sha256('1234' + 'a'.repeat(80)), createHash('sha256').update('1234'
 assert.ok(isPin('1234') && !isPin('12a4') && !isPin('123'));
 
 console.log('delete-guard + pin checks passed');
+
+// Returns credit dues like payments.
+assert.equal(due(100, 500, 200, 50.5), 349.5);
+
+// Stock by day: opening + received + adjusted + returned - delivered - damaged = closing, worked back from stock now.
+{
+  const m = (o: Partial<StockMoves>): StockMoves => ({ ...noMoves(), ...o });
+  // Now 70. Yesterday: received 100, delivered 60, damaged 2, 1 good return. Today (after): delivered 30, received 10.
+  const y = stockDay(70, m({ recv: 100, out: 60, dmg: 2, ret: 1 }), m({ out: 30, recv: 10 }));
+  assert.equal(y.closing, 90); // 70 + 30 - 10
+  assert.equal(y.opening, 51); // 90 - (100 + 1 - 60 - 2)
+  assert.equal(y.opening + y.recv + y.adj + y.ret - y.out - y.dmg, y.closing);
+  assert.deepEqual(stockDay(5, noMoves(), noMoves()), { ...noMoves(), opening: 5, closing: 5 });
+}
+console.log('returns + stock checks passed');

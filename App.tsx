@@ -15,6 +15,7 @@ import NewOrder from './src/screens/NewOrder';
 import Order from './src/screens/Order';
 import Import from './src/screens/Import';
 import More from './src/screens/More';
+import Reports from './src/screens/Reports';
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
@@ -54,6 +55,7 @@ export default function App() {
           <Stack.Screen name="NewOrder" component={NewOrder} options={{ title: 'New order' }} />
           <Stack.Screen name="Order" component={Order} options={{ title: 'Order' }} />
           <Stack.Screen name="Retailer" component={Retailer} options={{ title: '' }} />
+          <Stack.Screen name="Reports" component={Reports} options={{ title: 'Reports' }} />
           <Stack.Screen name="Import" component={Import} options={({ route }: any) => ({ title: route.params?.kind === 'products' ? 'Import price list' : 'Import retailers' })} />
         </Stack.Navigator>
       </NavigationContainer>

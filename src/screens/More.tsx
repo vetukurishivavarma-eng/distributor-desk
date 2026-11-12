@@ -92,6 +92,7 @@ export default function More({ navigation }: any) {
         <View style={[s.card, { gap: 10 }]}>
           <Text style={s.h2}>Reports & backup</Text>
           <Text style={s.sub}>All data lives only on this phone. Take a backup every day and keep it in Google Drive or WhatsApp to yourself.</Text>
+          <Btn icon="bar-chart-outline" title="Open reports" onPress={() => navigation.navigate('Reports')} />
           <Btn kind="ghost" icon="list-outline" title="Share dues list (CSV)" busy={busy === 'csv'} onPress={duesCsv} />
           <Btn icon="cloud-download-outline" title="Back up now" busy={busy === 'backup'} onPress={backup} />
           <Btn kind="danger" icon="refresh-outline" title="Restore from backup" busy={busy === 'restore'} onPress={restore} />
