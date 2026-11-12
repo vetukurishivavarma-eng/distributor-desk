@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 import { createHash } from 'node:crypto';
-import { parseProducts, parseRetailers, diffProducts, normalizePhone, due, ageingDays, orderText, mapHeaders, num, deleteBlock, sha256, isPin, stockDay, noMoves, type StockMoves, creditOver } from '../src/logic.ts';
+import { parseProducts, parseRetailers, diffProducts, normalizePhone, due, ageingDays, orderText, mapHeaders, num, deleteBlock, sha256, isPin, stockDay, noMoves, type StockMoves, creditOver, onDay, daysText, routeToday, linesFrom, EVERY_DAY, DAY } from '../src/logic.ts';
 
 // Price list with a title row above the header, the way GCMMF sheets often come.
 const grid = [
@@ -110,3 +110,24 @@ assert.equal(creditOver(9000, 1000, 10000), 0); // exactly at the limit is fine
 assert.equal(creditOver(9000, 1500.5, 10000), 500.5);
 assert.equal(creditOver(-2000, 5000, 4000), 0); // advance covers it
 console.log('credit-limit checks passed');
+
+// Routes: weekday bitmask, visit order, standing order -> lines.
+{
+  const fri = new Date(2026, 10, 13, 9).getTime(); // Friday
+  const MWF = (1 << 1) | (1 << 3) | (1 << 5);
+  assert.ok(onDay(MWF, fri) && !onDay(MWF, fri + DAY) && onDay(EVERY_DAY, fri + DAY));
+  assert.equal(daysText(MWF), 'Mon Wed Fri');
+  assert.equal(daysText(EVERY_DAY), 'Every day');
+  const rs = [
+    { name: 'C shop', route: 'MVP', route_days: EVERY_DAY, route_seq: 0 },
+    { name: 'B shop', route: 'MVP', route_days: MWF, route_seq: 2 },
+    { name: 'A shop', route: 'MVP', route_days: EVERY_DAY, route_seq: 0 },
+    { name: 'D shop', route: 'MVP', route_days: 1 << 2, route_seq: 1 }, // Tuesdays only
+    { name: 'E shop', route: 'Gajuwaka', route_days: EVERY_DAY, route_seq: 1 },
+  ];
+  assert.deepEqual(routeToday(rs, 'MVP', fri).map((r) => r.name), ['B shop', 'A shop', 'C shop']);
+  const ps = [{ id: 1, price: 30 }, { id: 2, price: 50 }];
+  assert.deepEqual(linesFrom([{ product_id: 1, qty: 20 }, { product_id: 9, qty: 5 }, { product_id: 2, qty: 0 }, { product_id: null, qty: 3 }], ps),
+    [{ product: ps[0], qty: 20 }]); // deleted product, zero qty and unlinked rows dropped
+}
+console.log('route + standing-order checks passed');

@@ -164,6 +164,24 @@ export function creditOver(due: number, orderTotal: number, limit: number) {
   return limit > 0 && due + orderTotal > limit ? round2(due + orderTotal - limit) : 0;
 }
 
+export const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+export const EVERY_DAY = 127;
+/** Route days are a bitmask: bit 0 = Sunday ... bit 6 = Saturday. */
+export const onDay = (mask: number, t: number) => (mask & (1 << new Date(t).getDay())) !== 0;
+export const daysText = (mask: number) => mask === EVERY_DAY ? 'Every day' : mask ? WEEKDAYS.filter((_, i) => mask & (1 << i)).join(' ') : 'No fixed day';
+
+/** Shops to visit on `route` on the day of `t`, in visit order (shops without a stop number go last, by name). */
+export function routeToday<T extends { route: string; route_days: number; route_seq: number; name: string }>(rs: T[], route: string, t: number) {
+  const seq = (r: T) => r.route_seq > 0 ? r.route_seq : Infinity;
+  return rs.filter((r) => r.route === route && onDay(r.route_days, t)).sort((a, b) => seq(a) - seq(b) || a.name.localeCompare(b.name));
+}
+
+/** Saved quantities (standing order / last order) -> order lines for products that still exist. */
+export function linesFrom<P extends { id: number }>(saved: { product_id: number | null; qty: number }[], products: P[]) {
+  const m = new Map(products.map((p) => [p.id, p]));
+  return saved.filter((x) => x.qty > 0 && x.product_id != null && m.has(x.product_id)).map((x) => ({ product: m.get(x.product_id!)!, qty: x.qty }));
+}
+
 export const DAY = 86400000;
 /** Local midnight of the day containing t. */
 export const dayStart = (t: number) => new Date(t).setHours(0, 0, 0, 0);

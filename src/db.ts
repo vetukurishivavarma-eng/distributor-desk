@@ -1,5 +1,5 @@
 import * as SQLite from 'expo-sqlite';
-import { ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY } from './logic';
+import { EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY } from './logic';
 
 export const db = SQLite.openDatabaseSync('desk.db');
 
@@ -37,6 +37,9 @@ CREATE TABLE IF NOT EXISTS crates(
   id INTEGER PRIMARY KEY, retailer_id INTEGER NOT NULL REFERENCES retailers(id), order_id INTEGER REFERENCES orders(id) ON DELETE CASCADE,
   given INTEGER NOT NULL DEFAULT 0, taken INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_crates_r ON crates(retailer_id);
+CREATE TABLE IF NOT EXISTS standing(
+  retailer_id INTEGER NOT NULL REFERENCES retailers(id) ON DELETE CASCADE, product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  qty REAL NOT NULL, PRIMARY KEY(retailer_id, product_id));
 CREATE INDEX IF NOT EXISTS ix_ret_r ON returns(retailer_id);
 CREATE INDEX IF NOT EXISTS ix_orders_at ON orders(created_at);
 `);
@@ -47,6 +50,9 @@ function addCol(table: string, col: string, def: string) {
 }
 addCol('products', 'low_at', 'REAL NOT NULL DEFAULT 5');
 addCol('retailers', 'credit_limit', 'REAL NOT NULL DEFAULT 0'); // 0 = no limit
+addCol('retailers', 'route', "TEXT NOT NULL DEFAULT ''");
+addCol('retailers', 'route_days', `INTEGER NOT NULL DEFAULT ${EVERY_DAY}`); // weekday bitmask, bit 0 = Sunday
+addCol('retailers', 'route_seq', 'INTEGER NOT NULL DEFAULT 0'); // visit order on the route, 0 = not set
 
 // ---- change notification: screens reload when data changes ----
 const listeners = new Set<() => void>();
@@ -55,7 +61,7 @@ const changed = () => listeners.forEach((f) => f());
 
 // ---- types ----
 export type Product = { id: number; code: string; name: string; category: string; unit: string; price: number; mrp: number; stock: number; low_at: number; updated_at: number };
-export type Retailer = { id: number; code: string; name: string; phone: string; area: string; opening_due: number; credit_limit: number; created_at: number };
+export type Retailer = { id: number; code: string; name: string; phone: string; area: string; opening_due: number; credit_limit: number; route: string; route_days: number; route_seq: number; created_at: number };
 export type RetailerRow = Retailer & { ordered: number; paid: number; returned: number; crates: number; due: number; last_order: number | null };
 export type Order = { id: number; retailer_id: number; total: number; note: string; created_at: number };
 export type Item = { order_id: number; product_id: number | null; name: string; unit: string; qty: number; price: number };
@@ -177,11 +183,13 @@ export const retailer = (id: number) => {
   return r ? withDue(r) : null;
 };
 
-export function saveRetailer(r: Pick<Retailer, 'name' | 'phone' | 'area' | 'code' | 'opening_due' | 'credit_limit'> & { id?: number }) {
+type RetailerSave = Pick<Retailer, 'name' | 'phone' | 'area' | 'code' | 'opening_due' | 'credit_limit' | 'route' | 'route_days' | 'route_seq'> & { id?: number };
+export function saveRetailer(r: RetailerSave) {
   const old = r.id ? db.getFirstSync<{ l: number }>('SELECT credit_limit l FROM retailers WHERE id = ?', r.id)!.l : 0;
   if (r.credit_limit !== old && !admin) throw new Error('Only admin can change the credit limit.');
-  if (r.id) db.runSync('UPDATE retailers SET name=?, phone=?, area=?, code=?, opening_due=?, credit_limit=? WHERE id=?', r.name, r.phone, r.area, r.code, r.opening_due, r.credit_limit, r.id);
-  else db.runSync('INSERT INTO retailers(name, phone, area, code, opening_due, credit_limit, created_at) VALUES (?,?,?,?,?,?,?)', r.name, r.phone, r.area, r.code, r.opening_due, r.credit_limit, Date.now());
+  const v = [r.name, r.phone, r.area, r.code, r.opening_due, r.credit_limit, r.route, r.route_days, r.route_seq];
+  if (r.id) db.runSync('UPDATE retailers SET name=?, phone=?, area=?, code=?, opening_due=?, credit_limit=?, route=?, route_days=?, route_seq=? WHERE id=?', [...v, r.id]);
+  else db.runSync('INSERT INTO retailers(name, phone, area, code, opening_due, credit_limit, route, route_days, route_seq, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)', [...v, Date.now()]);
   changed();
 }
 
@@ -234,6 +242,12 @@ function insertOrder(retailerId: number, lines: { product: Product; qty: number 
   if (cr.given || cr.taken) db.runSync('INSERT INTO crates(retailer_id, order_id, given, taken, created_at) VALUES (?,?,?,?,?)', retailerId, id, cr.given, cr.taken, at);
   return id;
 }
+/** Several orders in one go (route's standing orders). All or nothing. */
+export function placeOrders(batch: { retailerId: number; lines: { product: Product; qty: number }[] }[], note: string) {
+  const now = Date.now();
+  db.withTransactionSync(() => { for (const b of batch) insertOrder(b.retailerId, b.lines, note, noCrates, now); });
+  changed();
+}
 export function placeOrder(retailerId: number, lines: { product: Product; qty: number }[], note: string, cr: Crates = noCrates) {
   let id = 0;
   db.withTransactionSync(() => { id = insertOrder(retailerId, lines, note, cr, Date.now()); });
@@ -254,6 +268,32 @@ export function deleteOrder(id: number) {
 export const order = (id: number) => db.getFirstSync<Order>('SELECT * FROM orders WHERE id = ?', id);
 export const orderItems = (id: number) => db.getAllSync<Item>('SELECT * FROM order_items WHERE order_id = ?', id);
 export const ordersOf = (rid: number) => db.getAllSync<Order>('SELECT * FROM orders WHERE retailer_id = ? ORDER BY created_at DESC', rid);
+
+// ---- routes + standing orders ----
+export type Saved = { product_id: number | null; qty: number };
+export const routes = () => db.getAllSync<{ route: string }>("SELECT DISTINCT route FROM retailers WHERE route != '' ORDER BY route").map((r) => r.route);
+export const standingOf = (rid: number) => db.getAllSync<Saved>('SELECT product_id, qty FROM standing WHERE retailer_id = ?', rid);
+export function setStanding(rid: number, lines: { product: Product; qty: number }[]) {
+  db.withTransactionSync(() => {
+    db.runSync('DELETE FROM standing WHERE retailer_id = ?', rid);
+    for (const l of lines) if (l.qty > 0) db.runSync('INSERT INTO standing(retailer_id, product_id, qty) VALUES (?,?,?)', rid, l.product.id, l.qty);
+  });
+  changed();
+}
+export const lastOrderOf = (rid: number) => db.getAllSync<Saved>(
+  'SELECT product_id, qty FROM order_items WHERE order_id = (SELECT id FROM orders WHERE retailer_id = ? ORDER BY created_at DESC LIMIT 1)', rid);
+/** Per shop: standing order lines and last order lines with names, for the route list. */
+export function usualAll() {
+  const m = new Map<number, { standing: { name: string; qty: number; product_id: number }[]; last: { name: string; qty: number }[] }>();
+  const get = (id: number) => m.get(id) ?? (m.set(id, { standing: [], last: [] }), m.get(id)!);
+  for (const x of db.getAllSync<{ rid: number; product_id: number; name: string; qty: number }>('SELECT s.retailer_id rid, s.product_id, p.name, s.qty FROM standing s JOIN products p ON p.id = s.product_id ORDER BY p.name'))
+    get(x.rid).standing.push(x);
+  for (const x of db.getAllSync<{ rid: number; name: string; qty: number }>(`SELECT o.retailer_id rid, i.name, i.qty FROM order_items i JOIN orders o ON o.id = i.order_id
+      WHERE o.id IN (SELECT id FROM orders o2 WHERE o2.created_at = (SELECT MAX(created_at) FROM orders o3 WHERE o3.retailer_id = o2.retailer_id))`))
+    get(x.rid).last.push(x);
+  return m;
+}
+export const orderedSince = (t: number) => new Set(db.getAllSync<{ id: number }>('SELECT DISTINCT retailer_id id FROM orders WHERE created_at >= ?', t).map((r) => r.id));
 
 // ---- crates (trays) ----
 export function addCrates(retailerId: number, cr: Crates) {
@@ -346,7 +386,7 @@ export const recent = (limit = 15) => db.getAllSync<Activity>(`
   ORDER BY at DESC LIMIT ?`, limit);
 
 // ---- backup / restore (whole DB as JSON) ----
-const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_items', 'payments', 'returns', 'stock_moves', 'crates'] as const;
+const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_items', 'payments', 'returns', 'stock_moves', 'crates', 'standing'] as const;
 export function exportAll() {
   return JSON.stringify({ app: 'distributor-desk', v: 1, at: Date.now(), data: Object.fromEntries(TABLES.map((t) => [t, db.getAllSync(`SELECT * FROM ${t}`)])) });
 }

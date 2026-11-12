@@ -52,6 +52,10 @@ export default function Home({ navigation }: any) {
         )}
 
         <Btn icon="add-circle" kind="butter" title="New order" onPress={() => navigation.navigate('NewOrder', {})} />
+        <View style={s.row}>
+          <Btn style={{ flex: 1 }} icon="map-outline" title="Today's route" onPress={() => navigation.navigate('Route')} />
+          <Btn style={{ flex: 1 }} kind="ghost" icon="bar-chart-outline" title="Reports" onPress={() => navigation.navigate('Reports')} />
+        </View>
 
         {d.top.length > 0 && (
           <View style={[s.card, { gap: 2 }]}>

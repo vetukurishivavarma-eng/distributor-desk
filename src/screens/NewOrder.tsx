@@ -1,10 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { FlatList, Text, View, Pressable, TextInput, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, useData, Btn, Search, Empty, Pill, ask } from '../ui';
-import { inr, round2, creditOver } from '../logic';
+import { inr, round2, creditOver, linesFrom } from '../logic';
 
 export default function NewOrder({ navigation, route }: any) {
   const [rid, setRid] = useState<number | undefined>(route.params?.retailerId);
@@ -16,6 +16,13 @@ export default function NewOrder({ navigation, route }: any) {
   const [cr, setCr] = useState({ given: '', taken: '' });
   const [data] = useData(() => ({ rs: db.retailers(), ps: db.products() }));
   const shop = data.rs.find((r) => r.id === rid);
+  const standingMode = !!route.params?.standing; // editing the shop's standing (daily) order, not placing one
+  const saved = useMemo(() => rid ? { standing: db.standingOf(rid), last: db.lastOrderOf(rid) } : null, [rid]);
+  const fill = (from: db.Saved[]) => setQty(Object.fromEntries(linesFrom(from, data.ps).map((l) => [l.product.id, l.qty])));
+  useEffect(() => {
+    if (standingMode) navigation.setOptions({ title: 'Standing order' });
+    if (saved && (standingMode || route.params?.fill === 'standing')) fill(saved.standing);
+  }, [saved]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const lines = data.ps.filter((p) => qty[p.id] > 0).map((p) => ({ product: p, qty: qty[p.id] }));
   const total = round2(lines.reduce((a, l) => a + l.qty * l.product.price, 0));
@@ -73,6 +80,13 @@ export default function NewOrder({ navigation, route }: any) {
           <View style={{ flex: 1 }}><Text style={s.h2} numberOfLines={1}>{shop.name}</Text><Text style={s.sub}>Balance due {inr(shop.due)}{shop.credit_limit ? ` · limit ${inr(shop.credit_limit)}` : ''}{shop.crates ? ` · ${shop.crates} crates out` : ''}</Text></View>
           {!route.params?.retailerId && <Text style={{ color: C.blue, fontWeight: '700' }}>Change</Text>}
         </Pressable>
+        {standingMode ? <Text style={s.sub}>Quantities this shop takes on a normal day. Used by "Today's route" to make orders in one tap.</Text>
+          : !lines.length && saved && (saved.standing.length > 0 || saved.last.length > 0) && (
+          <View style={s.row}>
+            {saved.standing.length > 0 && <Btn small style={{ flex: 1 }} kind="ghost" icon="repeat-outline" title="Standing order" onPress={() => fill(saved.standing)} />}
+            {saved.last.length > 0 && <Btn small style={{ flex: 1 }} kind="ghost" icon="copy-outline" title="Repeat last order" onPress={() => fill(saved.last)} />}
+          </View>
+        )}
         <View style={s.row}>
           <View style={{ flex: 1 }}><Search value={q} onChangeText={setQ} placeholder="Search product or code" /></View>
           <Pressable onPress={() => setOnlyCart(!onlyCart)} style={{ padding: 10, borderRadius: 12, backgroundColor: onlyCart ? C.blue : C.blueSoft }} accessibilityLabel="Show only items in this order">
@@ -99,8 +113,8 @@ export default function NewOrder({ navigation, route }: any) {
           );
         }} />
       <View style={{ backgroundColor: C.card, borderTopWidth: 1, borderColor: C.line, padding: 14, gap: 10 }}>
-        {lines.length > 0 && <TextInput value={note} onChangeText={setNote} placeholder="Note (optional)" placeholderTextColor="#9AA2A5" style={{ fontSize: 15, color: C.ink, paddingVertical: 4 }} />}
-        {lines.length > 0 && (
+        {lines.length > 0 && !standingMode && <TextInput value={note} onChangeText={setNote} placeholder="Note (optional)" placeholderTextColor="#9AA2A5" style={{ fontSize: 15, color: C.ink, paddingVertical: 4 }} />}
+        {lines.length > 0 && !standingMode && (
           <View style={s.row}>
             <Ionicons name="file-tray-stacked-outline" size={18} color={C.sub} />
             <TextInput value={cr.given} onChangeText={(t) => setCr({ ...cr, given: t.replace(/\D/g, '') })} placeholder="Crates given" keyboardType="number-pad" placeholderTextColor="#9AA2A5" style={crateIn} />
@@ -112,7 +126,9 @@ export default function NewOrder({ navigation, route }: any) {
             <Text style={s.sub}>{lines.length} item{lines.length === 1 ? '' : 's'}</Text>
             <Text style={[s.h1, s.num, { fontSize: 24 }]}>{inr(total)}</Text>
           </View>
-          <Btn icon="checkmark-circle" title="Place order" disabled={!lines.length} busy={busy} onPress={place} />
+          {standingMode
+            ? <Btn icon="checkmark-circle" title="Save standing order" onPress={() => { db.setStanding(shop.id, lines); navigation.goBack(); }} />
+            : <Btn icon="checkmark-circle" title="Place order" disabled={!lines.length} busy={busy} onPress={place} />}
         </View>
       </View>
     </SafeAreaView>

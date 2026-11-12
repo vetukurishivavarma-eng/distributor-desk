@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, useData, Btn, Sheet, Field, Pill, Search } from '../ui';
-import { inr, reminderText, round2 } from '../logic';
+import { inr, reminderText, round2, daysText, linesFrom } from '../logic';
 import { fmtDate, openWhatsApp } from '../files';
 import { Chip, RetailerForm } from './Retailers';
 
@@ -14,7 +14,7 @@ export default function Retailer({ navigation, route }: any) {
   const id: number = route.params.id;
   const [d] = useData(() => {
     const r = db.retailer(id);
-    return r ? { r, orders: db.ordersOf(id), pays: db.paymentsOf(id), rets: db.returnsOf(id), crs: db.cratesOf(id), age: db.ageOf(r), biz: db.getBiz(), admin: db.isAdmin() } : null;
+    return r ? { r, orders: db.ordersOf(id), pays: db.paymentsOf(id), rets: db.returnsOf(id), crs: db.cratesOf(id), standing: linesFrom(db.standingOf(id), db.products()), age: db.ageOf(r), biz: db.getBiz(), admin: db.isAdmin() } : null;
   }, [id]);
   const [pay, setPay] = useState(false);
   const [amt, setAmt] = useState('');
@@ -25,7 +25,7 @@ export default function Retailer({ navigation, route }: any) {
   const [crt, setCrt] = useState(false);
 
   if (!d) return <View style={s.screen} />;
-  const { r, orders, pays, rets, crs, age, biz, admin } = d;
+  const { r, orders, pays, rets, crs, standing, age, biz, admin } = d;
   const ledger = [
     ...orders.map((o) => ({ k: 'o' + o.id, kind: 'order' as const, id: o.id, amount: o.total, at: o.created_at, sub: `Order #${o.id}` })),
     ...pays.map((p) => ({ k: 'p' + p.id, kind: 'pay' as const, id: p.id, amount: p.amount, at: p.created_at, sub: p.mode + (p.note ? ' · ' + p.note : '') })),
@@ -77,6 +77,7 @@ export default function Retailer({ navigation, route }: any) {
             <View style={{ flex: 1 }}>
               <Text style={[s.h1, { fontSize: 22 }]}>{r.name}</Text>
               <Text style={s.sub}>{[r.area, r.phone ? '+' + r.phone : 'No phone'].filter(Boolean).join(' · ')}</Text>
+              {r.route ? <Text style={s.sub}>Route {r.route} · {daysText(r.route_days)}{r.route_seq ? ` · stop ${r.route_seq}` : ''}</Text> : null}
             </View>
             <Pressable onPress={() => setEdit(r)} hitSlop={10} accessibilityLabel="Edit retailer"><Ionicons name="create-outline" size={22} color={C.blue} /></Pressable>
           </View>
@@ -104,6 +105,14 @@ export default function Retailer({ navigation, route }: any) {
           <Btn style={{ flex: 1 }} kind="ghost" icon="return-down-back-outline" title="Return / damage" onPress={() => setRet(true)} />
           <Btn style={{ flex: 1 }} kind="ghost" icon="file-tray-stacked-outline" title="Crates" onPress={() => setCrt(true)} />
         </View>
+        <Pressable onPress={() => navigation.navigate('NewOrder', { retailerId: r.id, standing: true })} style={[s.card, s.row, { paddingVertical: 10 }]}>
+          <Ionicons name="repeat-outline" size={20} color={C.blue} />
+          <View style={{ flex: 1 }}>
+            <Text style={s.t}>Standing order</Text>
+            <Text style={s.sub} numberOfLines={2}>{standing.length ? standing.map((l) => `${l.product.name} × ${l.qty}`).join(', ') : 'Not set. Tap to set the usual daily quantities.'}</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={C.sub} />
+        </Pressable>
 
         <Text style={[s.label, { marginTop: 6 }]}>Ledger</Text>
         {ledger.length === 0 && <Text style={s.sub}>No orders or payments yet.</Text>}
