@@ -1,7 +1,8 @@
 // Run: npm test  (Node 22+ strips the TS types)
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
-import { parseProducts, parseRetailers, diffProducts, normalizePhone, due, ageingDays, orderText, mapHeaders, num } from '../src/logic.ts';
+import { createHash } from 'node:crypto';
+import { parseProducts, parseRetailers, diffProducts, normalizePhone, due, ageingDays, orderText, mapHeaders, num, deleteBlock, sha256, isPin } from '../src/logic.ts';
 
 // Price list with a title row above the header, the way GCMMF sheets often come.
 const grid = [
@@ -75,3 +76,15 @@ assert.equal(ageingDays([{ total: 100, at: 0 }], 0, 100, 15 * day), 0);
 assert.ok(orderText('Shop', 'Biz', 7, '12 Nov', [{ name: 'Butter', unit: '100 g', qty: 3, price: 56 }], 500).includes('Order total: ₹168'));
 
 console.log('all checks passed');
+
+// Delete guard: history blocks hard delete; a mistaken, unused item can go.
+assert.equal(deleteBlock('product', { orders: 0 }), null);
+assert.match(deleteBlock('product', { orders: 2 })!, /2 past orders/);
+assert.equal(deleteBlock('retailer', { orders: 0, payments: 0, openingDue: 0 }), null);
+assert.match(deleteBlock('retailer', { orders: 0, payments: 1, openingDue: 0 })!, /1 payment/);
+assert.ok(deleteBlock('retailer', { orders: 0, payments: 0, openingDue: 500 }));
+assert.equal(sha256('abc'), createHash('sha256').update('abc').digest('hex'));
+assert.equal(sha256('1234' + 'a'.repeat(80)), createHash('sha256').update('1234' + 'a'.repeat(80)).digest('hex')); // multi-block
+assert.ok(isPin('1234') && !isPin('12a4') && !isPin('123'));
+
+console.log('delete-guard + pin checks passed');

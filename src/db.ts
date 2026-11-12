@@ -1,5 +1,5 @@
 import * as SQLite from 'expo-sqlite';
-import { ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays } from './logic';
+import { ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256 } from './logic';
 
 export const db = SQLite.openDatabaseSync('desk.db');
 
@@ -55,6 +55,31 @@ export function setBiz(b: Biz) {
   changed();
 }
 
+// ---- admin (local PIN, internal app) ----
+// Hash = sha256(salt + pin), salt from SQLite's randomblob. Admin mode lasts until the app is closed.
+let admin = false;
+export const isAdmin = () => admin;
+export const hasAdminPin = () => !!db.getFirstSync('SELECT 1 FROM settings WHERE k = ?', 'admin_pin');
+const pinHash = (pin: string, salt: string) => sha256(salt + pin);
+export function unlockAdmin(pin: string) {
+  const m = Object.fromEntries(db.getAllSync<{ k: string; v: string }>("SELECT k, v FROM settings WHERE k IN ('admin_pin','admin_salt')").map((r) => [r.k, r.v]));
+  admin = !!m.admin_pin && pinHash(pin, m.admin_salt ?? '') === m.admin_pin;
+  changed();
+  return admin;
+}
+/** First run (no PIN yet) or while unlocked. */
+export function setAdminPin(pin: string) {
+  if (hasAdminPin() && !admin) throw new Error('Unlock admin first.');
+  const salt = db.getFirstSync<{ s: string }>('SELECT hex(randomblob(16)) s')!.s;
+  db.withTransactionSync(() => {
+    db.runSync('INSERT OR REPLACE INTO settings(k, v) VALUES (?, ?)', 'admin_salt', salt);
+    db.runSync('INSERT OR REPLACE INTO settings(k, v) VALUES (?, ?)', 'admin_pin', pinHash(pin, salt));
+  });
+  admin = true;
+  changed();
+}
+export function lockAdmin() { admin = false; changed(); }
+
 // ---- products ----
 export const products = () => db.getAllSync<Product>('SELECT * FROM products ORDER BY category, name');
 export const productCount = () => db.getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM products')!.n;
@@ -88,8 +113,15 @@ export function addStock(id: number, qty: number) {
   changed();
 }
 
+/** Reason the product can't be deleted, or null. */
+export const productDeleteBlock = (id: number) =>
+  deleteBlock('product', { orders: db.getFirstSync<{ n: number }>('SELECT COUNT(DISTINCT order_id) n FROM order_items WHERE product_id = ?', id)!.n });
+
+/** Admin only, and only a product never ordered (the "added by mistake" case). */
 export function deleteProduct(id: number) {
-  db.runSync('DELETE FROM products WHERE id = ?', id); // order_items keep name/price copies, so history survives
+  const why = !admin ? 'Admin only.' : productDeleteBlock(id);
+  if (why) throw new Error(why);
+  db.runSync('DELETE FROM products WHERE id = ?', id);
   changed();
 }
 
@@ -110,6 +142,20 @@ export const retailer = (id: number) => {
 export function saveRetailer(r: Pick<Retailer, 'name' | 'phone' | 'area' | 'code' | 'opening_due'> & { id?: number }) {
   if (r.id) db.runSync('UPDATE retailers SET name=?, phone=?, area=?, code=?, opening_due=? WHERE id=?', r.name, r.phone, r.area, r.code, r.opening_due, r.id);
   else db.runSync('INSERT INTO retailers(name, phone, area, code, opening_due, created_at) VALUES (?,?,?,?,?,?)', r.name, r.phone, r.area, r.code, r.opening_due, Date.now());
+  changed();
+}
+
+export function retailerDeleteBlock(id: number) {
+  const n = (sql: string) => db.getFirstSync<{ n: number }>(sql, id)!.n;
+  return deleteBlock('retailer', { orders: n('SELECT COUNT(*) n FROM orders WHERE retailer_id = ?'), payments: n('SELECT COUNT(*) n FROM payments WHERE retailer_id = ?'),
+    openingDue: n('SELECT opening_due n FROM retailers WHERE id = ?') });
+}
+
+/** Admin only, and only a shop with no orders, payments or opening due. */
+export function deleteRetailer(id: number) {
+  const why = !admin ? 'Admin only.' : retailerDeleteBlock(id);
+  if (why) throw new Error(why);
+  db.runSync('DELETE FROM retailers WHERE id = ?', id);
   changed();
 }
 

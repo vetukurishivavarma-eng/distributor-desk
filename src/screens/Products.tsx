@@ -7,6 +7,7 @@ import { inr } from '../logic';
 
 export default function Products({ navigation }: any) {
   const [ps] = useData(() => db.products());
+  const [admin] = useData(() => db.isAdmin());
   const [q, setQ] = useState('');
   const [low, setLow] = useState(false);
   const [edit, setEdit] = useState<Partial<db.Product> | null>(null);
@@ -25,9 +26,13 @@ export default function Products({ navigation }: any) {
     db.saveProduct({ id: edit?.id, name: f.name.trim(), code: f.code.trim(), unit: f.unit.trim(), category: f.category.trim(), price, mrp, stock });
     setEdit(null);
   };
-  const remove = () => Alert.alert('Delete product?', 'Past orders keep their copy of the name and price.', [
-    { text: 'Keep', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => { db.deleteProduct(edit!.id!); setEdit(null); } },
-  ]);
+  const remove = () => {
+    const why = db.productDeleteBlock(edit!.id!);
+    if (why) return Alert.alert(`Can't delete ${edit!.name}`, why);
+    Alert.alert(`Delete "${edit!.name}"?`, 'It has never been ordered. This cannot be undone.', [
+      { text: 'Keep', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => { db.deleteProduct(edit!.id!); setEdit(null); } },
+    ]);
+  };
 
   return (
     <SafeAreaView style={s.screen} edges={['top']}>
@@ -76,7 +81,7 @@ export default function Products({ navigation }: any) {
           <View style={{ flex: 1 }}><Field label="+ Received" value={f.add} onChangeText={(t) => setF({ ...f, add: t })} keyboardType="decimal-pad" placeholder="0" /></View>
         </View>
         <View style={s.row}>
-          {edit?.id ? <Btn kind="danger" icon="trash-outline" title="Delete" onPress={remove} /> : null}
+          {edit?.id && admin ? <Btn kind="danger" icon="trash-outline" title="Delete" onPress={remove} /> : null}
           <Btn style={{ flex: 1 }} icon="checkmark" title="Save" onPress={save} />
         </View>
       </Sheet>

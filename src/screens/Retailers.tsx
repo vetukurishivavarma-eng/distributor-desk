@@ -64,7 +64,8 @@ export function Chip({ on, text, onPress }: { on: boolean; text: string; onPress
   );
 }
 
-export function RetailerForm({ value, onClose }: { value: Partial<db.Retailer> | null; onClose: () => void }) {
+export function RetailerForm({ value, onClose, onDeleted }: { value: Partial<db.Retailer> | null; onClose: () => void; onDeleted?: () => void }) {
+  const [admin] = useData(() => db.isAdmin());
   const [f, setF] = useState<Record<string, string>>({});
   const [key, setKey] = useState<unknown>(null);
   if (value !== key) { // reset the form whenever a different retailer is opened
@@ -80,6 +81,13 @@ export function RetailerForm({ value, onClose }: { value: Partial<db.Retailer> |
     db.saveRetailer({ id: value?.id, name: f.name.trim(), phone, area: f.area.trim(), code: f.code.trim(), opening_due: due });
     onClose();
   };
+  const remove = () => {
+    const why = db.retailerDeleteBlock(value!.id!);
+    if (why) return Alert.alert(`Can't delete ${value!.name}`, why);
+    Alert.alert(`Delete "${value!.name}"?`, 'This shop has no orders, payments or dues. This cannot be undone.', [
+      { text: 'Keep', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => { db.deleteRetailer(value!.id!); onClose(); onDeleted?.(); } },
+    ]);
+  };
   return (
     <Sheet visible={!!value} onClose={onClose} title={value?.id ? 'Edit retailer' : 'New retailer'}>
       <Field label="Shop name" value={f.name} onChangeText={(t) => setF({ ...f, name: t })} autoFocus={!value?.id} />
@@ -88,7 +96,10 @@ export function RetailerForm({ value, onClose }: { value: Partial<db.Retailer> |
         <View style={{ flex: 1 }}><Field label="Area / route" value={f.area} onChangeText={(t) => setF({ ...f, area: t })} /></View>
         <View style={{ flex: 1 }}><Field label="Opening due ₹" value={f.opening_due} onChangeText={(t) => setF({ ...f, opening_due: t })} keyboardType="decimal-pad" /></View>
       </View>
-      <Btn icon="checkmark" title="Save" onPress={save} />
+      <View style={s.row}>
+        {value?.id && admin ? <Btn kind="danger" icon="trash-outline" title="Delete" onPress={remove} /> : null}
+        <Btn style={{ flex: 1 }} icon="checkmark" title="Save" onPress={save} />
+      </View>
     </Sheet>
   );
 }

@@ -2,14 +2,24 @@ import React, { useState } from 'react';
 import { ScrollView, Text, View, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
-import { s, Btn, Field } from '../ui';
-import { inr } from '../logic';
+import { s, Btn, Field, useData } from '../ui';
+import { inr, isPin } from '../logic';
 import { pickBackup, shareFile, writeBackup } from '../files';
 import * as FS from 'expo-file-system';
 
 export default function More({ navigation }: any) {
   const [b, setB] = useState(db.getBiz);
   const [busy, setBusy] = useState('');
+  const [admin] = useData(() => ({ on: db.isAdmin(), hasPin: db.hasAdminPin() }));
+  const [pin, setPin] = useState('');
+  const [pin2, setPin2] = useState('');
+  const unlock = () => { if (!db.unlockAdmin(pin)) Alert.alert('Wrong PIN'); setPin(''); };
+  const savePin = () => {
+    if (!isPin(pin)) return Alert.alert('PIN must be 4 to 8 digits');
+    if (pin !== pin2) return Alert.alert('PINs do not match');
+    db.setAdminPin(pin); setPin(''); setPin2('');
+    Alert.alert('Admin PIN saved', 'Admin mode is on. Delete buttons now show on products and retailers.');
+  };
 
   const run = async (k: string, fn: () => Promise<void>) => {
     setBusy(k);
@@ -49,6 +59,28 @@ export default function More({ navigation }: any) {
           <Field label="GSTIN" value={b.gstin} onChangeText={(t) => setB({ ...b, gstin: t.toUpperCase() })} autoCapitalize="characters" />
           <Field label="Address" value={b.address} onChangeText={(t) => setB({ ...b, address: t })} multiline />
           <Btn icon="checkmark" title="Save details" onPress={() => { db.setBiz(b); Alert.alert('Saved'); }} />
+        </View>
+
+        <View style={[s.card, { gap: 10 }]}>
+          <Text style={s.h2}>Admin</Text>
+          {admin.on ? <>
+            <Text style={s.sub}>Admin mode is on until you lock it or close the app. You can delete products and retailers added by mistake.</Text>
+            <Field label="New PIN (4-8 digits)" value={pin} onChangeText={setPin} keyboardType="number-pad" secureTextEntry maxLength={8} />
+            <Field label="Repeat new PIN" value={pin2} onChangeText={setPin2} keyboardType="number-pad" secureTextEntry maxLength={8} />
+            <View style={s.row}>
+              <Btn style={{ flex: 1 }} kind="ghost" icon="key-outline" title="Change PIN" onPress={savePin} />
+              <Btn style={{ flex: 1 }} icon="lock-closed-outline" title="Lock" onPress={() => { db.lockAdmin(); setPin(''); setPin2(''); }} />
+            </View>
+          </> : admin.hasPin ? <>
+            <Text style={s.sub}>Enter the admin PIN to delete products or retailers.</Text>
+            <Field label="Admin PIN" value={pin} onChangeText={setPin} keyboardType="number-pad" secureTextEntry maxLength={8} onSubmitEditing={unlock} />
+            <Btn icon="lock-open-outline" title="Unlock admin" onPress={unlock} />
+          </> : <>
+            <Text style={s.sub}>No admin PIN yet. Set one now; only someone with this PIN can delete products or retailers.</Text>
+            <Field label="New PIN (4-8 digits)" value={pin} onChangeText={setPin} keyboardType="number-pad" secureTextEntry maxLength={8} />
+            <Field label="Repeat PIN" value={pin2} onChangeText={setPin2} keyboardType="number-pad" secureTextEntry maxLength={8} />
+            <Btn icon="key-outline" title="Set admin PIN" onPress={savePin} />
+          </>}
         </View>
 
         <View style={[s.card, { gap: 10 }]}>

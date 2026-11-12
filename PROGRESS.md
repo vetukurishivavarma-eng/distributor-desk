@@ -4,6 +4,17 @@ Offline-first Android app for a dairy (GCMMF) wholesale distributor: price list 
 orders that reduce stock, per-retailer dues, payments, WhatsApp order/reminder/receipt text, invoice PDF.
 Expo SDK 54 / RN 0.81 / expo-sqlite. No backend, no login. All data on the phone (backup = JSON via share sheet).
 
+## 2026-11-13: admin PIN + delete products/retailers
+- More -> Admin card. First run: no PIN exists, whoever opens it sets a 4-8 digit PIN (do this on install). Stored in
+  `settings` as `admin_pin` = sha256(salt + pin) and `admin_salt` (SQLite randomblob), pure-JS sha256 in logic.ts (no new deps).
+  Unlock with the PIN; admin mode lasts until "Lock" or the app is closed. Change PIN only while unlocked.
+  The PIN travels inside JSON backups (settings table); restoring an old backup restores that backup's PIN (or none).
+  Forgot PIN = no reset in-app (clear app data, then restore a backup).
+- Delete button (product edit sheet, retailer edit sheet) shows only in admin mode, confirms by name, and only
+  hard-deletes items with NO history: product never on an order; retailer with no orders, no payments, opening due 0.
+  Otherwise it says why and does nothing (financial history is never removed). No archive/hide yet.
+- `npm test` (+ delete-guard + sha256 checks) and `tsc` green, `expo export` bundles. NOT built into an APK, NOT device-tested.
+
 ## RESUME HERE (2026-11-12)
 - v1.0.0 (versionCode 1) code complete. `npm test` (logic checks) + `npx tsc --noEmit` green, `expo export` bundles.
 - APK: `npx expo prebuild -p android --clean`, then RE-APPLY by hand (prebuild wipes android/):

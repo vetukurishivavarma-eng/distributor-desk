@@ -103,7 +103,7 @@ export default function Retailer({ navigation, route }: any) {
         <Field label="Note" value={note} onChangeText={setNote} placeholder="Cheque no., UPI ref…" />
         <Btn icon="checkmark" title="Save payment" onPress={savePay} />
       </Sheet>
-      <RetailerForm value={edit} onClose={() => setEdit(null)} />
+      <RetailerForm value={edit} onClose={() => setEdit(null)} onDeleted={() => navigation.goBack()} />
     </SafeAreaView>
   );
 }
