@@ -262,3 +262,8 @@ offline-first on SQLite (4) migrate the owner's phone data up as the starting da
   battery saver / OEM killers may stop the service; the notification must show while on duty).
 - Next ideas: role-filtered pull (delivery downloads everything), rider route trail on a map, cash collected per rider in Dispatch,
   change own password, UPI QR, GST lines on invoice, retailer orders from bills, delivery taking orders, remove APP_KEY from Render.
+- 2026-11-24 late: user asked "where is tracking" -> Dispatch (admin/ops) "Last seen / Open map"; saw "Location: not shared yet".
+  Read-only check of the live DB: only the admin has ever logged in (desk_sessions user 1, desk_devices user 1); delivery login #2 and ops #3
+  have NEVER signed in on any phone; 1 open order assigned to #2; desk_track empty. => expected: next step is installing 1.6.0 on the
+  rider's own phone, logging in as the delivery user, My deliveries -> Turn on location sharing -> "Allow all the time". If still nothing
+  after that with the notification showing, query desk_track again (read-only script pattern: BEGIN READ ONLY on server/.env URL).
