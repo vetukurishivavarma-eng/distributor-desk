@@ -247,3 +247,18 @@ offline-first on SQLite (4) migrate the owner's phone data up as the starting da
 - app.json: expo-location plugin (background + foreground service, permission text). New native modules -> clean prebuild + re-apply signing.
 - Tests: sync-check (track: only delivery posts, only ops/admin reads, junk dropped), all suites green on throwaway PG; upgrade tests from
   1.4.2 (4 cols) and 1.5.0 (2 cols) pass (ad hoc). NOT device-tested: background location on real Android (battery savers may stop it).
+
+## RESUME HERE (2026-11-24 night, laptop) — current: 1.6.0 / versionCode 11, LIVE + PUBLISHED
+- origin/main = everything; server on Render deployed from main (1.5.0 dispatch/returns + 1.6.0 tracking are live).
+- 1.5.0 (vc10) and 1.6.0 (vc11) both published to the update store, signed with desk-release.keystore (f1a9c014...). Phones on 1.4.x/1.5.0
+  get 1.6.0 in-app. APK copy: Downloads\distributor-desk-1.6.0.apk.
+- Laptop build recipe that worked: `npx expo prebuild -p android --clean`, then scratchpad s9sign.py equivalent = gradle.properties
+  (jvmargs -Xmx1536m, parallel=false, workers.max=2, kotlin in-process, arm64-v8a, DESK_STORE_FILE/PASSWORD/KEY_ALIAS/KEY_PASSWORD from
+  ~/distributor-desk-keystore-v2) + app/build.gradle signingConfigs.release used by buildTypes.release; JDK 17; `gradlew assembleRelease`
+  (~10 min). Publish: `ANDROID_HOME=$(cygpath -u "$ANDROID_HOME") PUBLISH_KEY=<from HANDOFF-laptop.md> sh scripts/publish.sh`.
+- Tests on the laptop: throwaway Postgres = `initdb -U test -A trust` in a temp dir + `pg_ctl -o "-p 55432"` (PostgreSQL 17 is installed);
+  DATABASE_URL=postgres://test@127.0.0.1:55432/desk_test; tsx installed OUTSIDE the repo. NEVER the real server/.env URL.
+- NOT device-tested: 1.5.0 dispatch/delivered/unsold flow, 1.6.0 background GPS (check on a real rider phone: "Allow all the time",
+  battery saver / OEM killers may stop the service; the notification must show while on duty).
+- Next ideas: role-filtered pull (delivery downloads everything), rider route trail on a map, cash collected per rider in Dispatch,
+  change own password, UPI QR, GST lines on invoice, retailer orders from bills, delivery taking orders, remove APP_KEY from Render.
