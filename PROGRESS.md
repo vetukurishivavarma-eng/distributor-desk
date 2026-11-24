@@ -190,3 +190,22 @@ offline-first on SQLite (4) migrate the owner's phone data up as the starting da
   4. The signing keystore (`desk-release.keystore` + creds.txt) lives with the USER; a new session needs it uploaded to build an
      update that installs over 1.4.x. Android SDK must be re-installed in a fresh container (cmdline-tools, platforms;android-36,
      build-tools;36.0.0, ndk;27.1.12297006), then `npx expo prebuild -p android --clean` + re-apply signing/gradle.properties (see above).
+
+## RESUME HERE (2026-11-24, end of cloud session) — current: 1.4.2 / versionCode 9, LIVE + published
+- `main` = everything (server deployed on Render from main; laptop: `git fetch origin && git checkout master && git reset --hard origin/main`
+  only if master has nothing of its own, else merge). Push from laptop with `git push origin master:main` (Render auto-deploys main).
+- App: logins (admin/ops/delivery), shared live data (sync), roles, bills delete (admin), auto update (1.4.2+: background download -> Android installer).
+- Server: https://distributor-desk-cloud.onrender.com ; admin page /admin (backups + restore + manual APK upload). Admin account exists (user's).
+- **SIGNING KEY CHANGED**: releases are signed with `desk-release.keystore` (alias `deskkey`, cert SHA-256 f1a9c01460c368da02a60ad075e2c086b4bcf43e3c9dc9c192f026868f95d7ec).
+  The OLD `~/distributor-desk-keystore` (1.0-1.3.x) must NOT be used any more: an APK signed with it will not install over 1.4.x.
+- Laptop build: `npx expo prebuild -p android --clean`, then in android/gradle.properties: `org.gradle.jvmargs=-Xmx1536m`, `org.gradle.parallel=false`,
+  `org.gradle.workers.max=2`, `kotlin.compiler.execution.strategy=in-process`, `reactNativeArchitectures=arm64-v8a`, DESK_STORE_FILE=<path to desk-release.keystore>,
+  DESK_STORE_PASSWORD, DESK_KEY_ALIAS=deskkey, DESK_KEY_PASSWORD; android/app/build.gradle: add `signingConfigs.release` from those props and use it in
+  buildTypes.release (see the cloud session's diff in this file above). JDK 17, `gradlew assembleRelease`.
+- Publish: bump app.json version + versionCode, build, then `PUBLISH_KEY=<key> scripts/publish.sh` (bash; on Windows use Git Bash, needs Android build-tools
+  on PATH via ANDROID_HOME) — or upload at /admin. PUBLISH_KEY lives on Render (env) + with the user; rotate any time on Render.
+- User's standing instruction: merge server changes to main and publish tested APKs WITHOUT asking each time; report what went out.
+- Tests: `npm test`, `npx tsc --noEmit`; server tests need a THROWAWAY Postgres: `server/check-auth.mjs`, `check-admin.mjs`, `check.mjs`,
+  `scripts/db-check.sh` (needs tsx). Never point them at the real DATABASE_URL (they TRUNCATE tables).
+- Ideas not done: role-filtered pull (delivery downloads all data), change own password, wipe local data on logout, UPI QR, GST lines on invoice,
+  returns linked to an order, retailer orders from bills, delivery taking orders, remove APP_KEY from Render.
