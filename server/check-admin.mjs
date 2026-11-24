@@ -1,6 +1,6 @@
 // Backups / restore / APK upload / admin page. Runs against a THROWAWAY Postgres: DATABASE_URL=postgres://... node check-admin.mjs
 import assert from 'node:assert/strict';
-process.env.PORT = '0'; process.env.NO_RESUME = '1';
+process.env.PORT = '0'; process.env.NO_RESUME = '1'; process.env.PUBLISH_KEY = 'k'.repeat(40);
 const { server, pool } = await import('./index.mjs');
 const admin = await import('./admin.mjs');
 await new Promise((r) => (server.listening ? r() : server.once('listening', r)));
@@ -79,6 +79,13 @@ const latest = (await call('GET', '/app/latest', undefined, O)).j;
 assert.equal(latest.version_code, 8); assert.equal(latest.version, '1.4.1');
 const dl = Buffer.from(await (await fetch(base + '/app/apk', { headers: { authorization: `Bearer ${O}` } })).arrayBuffer());
 assert.ok(dl.equals(fake));
+// the build machine's publish key: may upload, nothing else
+const PK = process.env.PUBLISH_KEY;
+const pub = (buf, v, c, key) => call('POST', '/admin/app', buf, undefined, { 'content-type': 'application/vnd.android.package-archive', 'x-version': v, 'x-version-code': c, 'x-publish-key': key });
+assert.equal((await pub(fake, '1.4.2', '9', 'x'.repeat(PK.length))).s, 401);
+assert.equal((await pub(fake, '1.4.2', '9', PK)).s, 200);
+assert.equal((await call('GET', '/admin/backups', undefined, undefined, { 'x-publish-key': PK })).s, 401, 'publish key opens nothing else');
+assert.equal((await call('GET', '/sync/pull?since=0', undefined, undefined, { 'x-publish-key': PK })).s, 401);
 console.log('admin ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users, desk_backups RESTART IDENTITY CASCADE; DELETE FROM desk_app;');
 process.exit(0);

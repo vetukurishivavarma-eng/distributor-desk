@@ -176,6 +176,8 @@ export function checkTotals(b) {
 }
 
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
+// PUBLISH_KEY (env, optional): lets the build machine upload a new APK and NOTHING else (no data access).
+const okPublish = (k) => { const P = process.env.PUBLISH_KEY; return !!P && P.length >= 32 && typeof k === 'string' && k.length === P.length && timingSafeEqual(Buffer.from(k), Buffer.from(P)); };
 const okKey = (k) => !!APP_KEY && typeof k === 'string' && k.length === APP_KEY.length && timingSafeEqual(Buffer.from(k), Buffer.from(APP_KEY));
 // Who may call what. The old access key still opens the two update routes (so 1.3.x phones can fetch the login version).
 const ACCESS = { backup: ['admin'], bills: ['admin', 'ops'], users: ['admin'], admin: ['admin'], app: ['admin', 'ops', 'delivery'] }; // /sync/*: any role, checked per table
@@ -237,6 +239,8 @@ const server = http.createServer(async (req, res) => {
     if (path !== '/health') {
       me = await auth.userFor(pool, req.headers.authorization);
       const legacy = !me && okKey(req.headers['x-key']) && (path === '/app/latest' || path === '/app/apk');
+      const publisher = !me && req.method === 'POST' && path === '/admin/app' && okPublish(req.headers['x-publish-key']);
+      if (publisher) return json(res, 200, await admin.uploadApk(pool, req));
       if (!me && !legacy) throw httpErr(401, 'Please log in.');
       if (me && !ACCESS[area(path)].includes(me.role)) throw httpErr(403, 'Your role cannot do this.');
     }
