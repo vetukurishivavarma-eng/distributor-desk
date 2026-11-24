@@ -17,6 +17,8 @@ import Import from './src/screens/Import';
 import More from './src/screens/More';
 import Reports from './src/screens/Reports';
 import Route, { RouteOrders } from './src/screens/Route';
+import Bills from './src/screens/Bills';
+import './src/cloud'; // starts auto cloud backup
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
@@ -59,6 +61,7 @@ export default function App() {
           <Stack.Screen name="Route" component={Route} options={{ title: "Today's route" }} />
           <Stack.Screen name="RouteOrders" component={RouteOrders} options={{ title: 'Standing orders' }} />
           <Stack.Screen name="Reports" component={Reports} options={{ title: 'Reports' }} />
+          <Stack.Screen name="Bills" component={Bills} options={{ title: 'Bills (AI summary)' }} />
           <Stack.Screen name="Import" component={Import} options={({ route }: any) => ({ title: route.params?.kind === 'products' ? 'Import price list' : 'Import retailers' })} />
         </Stack.Navigator>
       </NavigationContainer>

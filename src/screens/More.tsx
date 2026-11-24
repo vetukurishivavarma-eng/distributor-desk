@@ -6,6 +6,7 @@ import { s, Btn, Field, useData } from '../ui';
 import { inr, isPin, isVpa } from '../logic';
 import { pickBackup, shareFile, writeBackup } from '../files';
 import * as FS from 'expo-file-system';
+import * as cloud from '../cloud';
 
 export default function More({ navigation }: any) {
   const [b, setB] = useState(db.getBiz);
@@ -13,6 +14,7 @@ export default function More({ navigation }: any) {
   const [admin] = useData(() => ({ on: db.isAdmin(), hasPin: db.hasAdminPin() }));
   const [pin, setPin] = useState('');
   const [pin2, setPin2] = useState('');
+  const [cc, setCc] = useState(cloud.cloudConfig);
   const unlock = () => { if (!db.unlockAdmin(pin)) Alert.alert('Wrong PIN'); setPin(''); };
   const savePin = () => {
     if (!isPin(pin)) return Alert.alert('PIN must be 4 to 8 digits');
@@ -34,6 +36,22 @@ export default function More({ navigation }: any) {
       db.restoreAll(json);
       setB(db.getBiz());
       Alert.alert('Restored', 'All data was restored from the backup.');
+    }) },
+  ]);
+  const saveCloud = () => run('cloud', async () => {
+    if (!/^https?:\/\/\S+$/.test(cc.url.trim()) || !cc.key.trim()) throw new Error('Enter the server address (https://...) and the access key.');
+    cloud.setCloudConfig(cc.url, cc.key);
+    await cloud.backupNow();
+    setCc(cloud.cloudConfig());
+    Alert.alert('Cloud backup is on', 'Every change is now copied to the cloud database automatically.');
+  });
+  const cloudNow = () => run('cloudnow', async () => { await cloud.backupNow(); setCc(cloud.cloudConfig()); });
+  const cloudRestore = () => Alert.alert('Restore from cloud?', 'This REPLACES everything on this phone with the latest cloud copy.', [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Restore', style: 'destructive', onPress: () => run('cloudrestore', async () => {
+      const at = await cloud.restoreFromCloud();
+      setB(db.getBiz());
+      Alert.alert('Restored', `Cloud copy from ${new Date(at).toLocaleString('en-IN')} is now on this phone.`);
     }) },
   ]);
   const duesCsv = () => run('csv', async () => {
@@ -94,8 +112,21 @@ export default function More({ navigation }: any) {
         </View>
 
         <View style={[s.card, { gap: 10 }]}>
+          <Text style={s.h2}>Cloud backup & bills</Text>
+          <Text style={s.sub}>{cc.lastAt ? `Last cloud copy: ${new Date(cc.lastAt).toLocaleString('en-IN')}` : 'Not backed up to the cloud yet.'}
+            {cc.lastErr ? `
+Last try failed: ${cc.lastErr}` : ''}</Text>
+          <Field label="Server address" value={cc.url} onChangeText={(t) => setCc({ ...cc, url: t })} autoCapitalize="none" keyboardType="url" placeholder="https://....onrender.com" />
+          <Field label="Access key" value={cc.key} onChangeText={(t) => setCc({ ...cc, key: t })} autoCapitalize="none" secureTextEntry />
+          <Btn icon="cloud-upload-outline" title="Save & back up now" busy={busy === 'cloud'} onPress={saveCloud} />
+          {cc.lastAt > 0 && <Btn kind="ghost" icon="sync-outline" title="Back up to cloud now" busy={busy === 'cloudnow'} onPress={cloudNow} />}
+          <Btn kind="ghost" icon="document-text-outline" title="Bills: upload PDF, AI summary" onPress={() => navigation.navigate('Bills')} />
+          <Btn kind="danger" icon="cloud-download-outline" title="Restore from cloud" busy={busy === 'cloudrestore'} onPress={cloudRestore} />
+        </View>
+
+        <View style={[s.card, { gap: 10 }]}>
           <Text style={s.h2}>Reports & backup</Text>
-          <Text style={s.sub}>All data lives only on this phone. Take a backup every day and keep it in Google Drive or WhatsApp to yourself.</Text>
+          <Text style={s.sub}>With cloud backup on, data is safe if the phone is lost. A file backup is an extra copy you can keep in Google Drive or WhatsApp.</Text>
           <Btn icon="bar-chart-outline" title="Open reports" onPress={() => navigation.navigate('Reports')} />
           <Btn kind="ghost" icon="list-outline" title="Share dues list (CSV)" busy={busy === 'csv'} onPress={duesCsv} />
           <Btn icon="cloud-download-outline" title="Back up now" busy={busy === 'backup'} onPress={backup} />

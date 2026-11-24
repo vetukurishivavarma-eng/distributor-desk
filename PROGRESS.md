@@ -66,3 +66,15 @@ Commits b91c083, 48d93b2, bb8a304, 4e5ad6b, c49a348. `npm test` (all logic check
 - No GST tax lines on invoice (rates are treated as final). Add HSN/GST columns if the distributor bills GST.
 - Single device. Multi-salesman sync would need a backend.
 - Ideas: daily auto-backup reminder, UPI QR on invoice.
+
+## 2026-11-24: cloud backup (Neon Postgres) + bill upload with AI summary — v1.2.0 / vc3
+- `server/` (Node, only dep `pg`): `PUT/GET /backup` stores full JSON snapshots in `desk_snapshots` (keeps last 60, so a
+  wiped phone can never erase the good copy; the phone also refuses to upload an empty DB). `POST /bills` takes a PDF,
+  Gemini 2.5 Flash (free tier, `GEMINI_API_KEY`) reads it into supplier / bill no / date / items / tax / total /
+  summary / warnings; server re-checks the arithmetic and adds warnings. PDF + summary stored in `desk_bills`.
+  Auth = `x-key` header = `APP_KEY`. DB password + AI key live only on the server, never in the APK.
+- `server/.env` (gitignored) has DATABASE_URL + APP_KEY for local runs; `cd server && node --env-file=.env check.mjs`.
+- Deploy: `render.yaml` (rootDir server). Set DATABASE_URL, APP_KEY, GEMINI_API_KEY in Render.
+- Phone: More -> "Cloud backup & bills": server address + access key -> auto backup 15 s after every change;
+  "Restore from cloud". Home / More -> Bills: pick PDF, see summary; admin long-press deletes.
+- Free Gemini tier: Google may use free-tier inputs to improve its models.

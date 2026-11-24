@@ -56,6 +56,7 @@ export default function Home({ navigation }: any) {
           <Btn style={{ flex: 1 }} icon="map-outline" title="Today's route" onPress={() => navigation.navigate('Route')} />
           <Btn style={{ flex: 1 }} kind="ghost" icon="bar-chart-outline" title="Reports" onPress={() => navigation.navigate('Reports')} />
         </View>
+        <Btn kind="ghost" icon="document-text-outline" title="Bills: upload PDF, AI summary" onPress={() => navigation.navigate('Bills')} />
 
         {d.top.length > 0 && (
           <View style={[s.card, { gap: 2 }]}>
