@@ -2,7 +2,7 @@
   "expo": {
     "name": "Distributor Desk",
     "slug": "distributor-desk",
-    "version": "1.4.1",
+    "version": "1.4.2",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "icon": "./assets/icon.png",
@@ -10,7 +10,7 @@
     "splash": { "image": "./assets/icon.png", "resizeMode": "contain", "backgroundColor": "#F6F1E7" },
     "android": {
       "package": "com.distributordesk.app",
-      "versionCode": 8,
+      "versionCode": 9,
       "adaptiveIcon": { "foregroundImage": "./assets/adaptive.png", "backgroundColor": "#1F4E79" },
       "permissions": ["android.permission.REQUEST_INSTALL_PACKAGES"],
       "blockedPermissions": ["android.permission.RECORD_AUDIO", "android.permission.SYSTEM_ALERT_WINDOW", "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"],

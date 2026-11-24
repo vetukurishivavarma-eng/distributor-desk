@@ -24,7 +24,7 @@ export default function More({ navigation }: any) {
   const backup = () => run('backup', async () => shareFile(await writeBackup(db.exportAll()), 'application/json', 'Save backup'));
   const updateNow = () => run('update', async () => {
     const msg = await checkForUpdate(true);
-    if (msg && !msg.endsWith('is available.')) Alert.alert('App update', msg);
+    if (msg && !msg.includes('tap Install')) Alert.alert('App update', msg); // the installer itself is on screen otherwise
   });
   const duesCsv = () => run('csv', async () => {
     const rs = db.retailers().filter((r) => r.due > 0).sort((a, c) => c.due - a.due);
