@@ -89,4 +89,5 @@ Commits b91c083, 48d93b2, bb8a304, 4e5ad6b, c49a348. `npm test` (all logic check
   - **Auto update**: `src/update.ts` (trading-assistant pattern) checks `GET /app/latest` on open (every 6 h), downloads
     `/app/apk` with the access key, opens the installer. APK lives in Postgres `desk_app` (one row). Publish:
     `cd server && node --env-file=.env publish-apk.mjs <apk> <versionCode> <version>`. 1.1.0 phones must get 1.2.0 by file once.
-- NOT live-tested: Gemini (no key yet), Render deploy (no GitHub remote yet), APK on a device.
+- 2026-11-24 Gemini LIVE-tested on the real bill (key in server/.env, AQ. type works via x-goog-api-key): 72 s, both totals + all 15 lines qty/rate/amount/GST exact, 0 warnings; ~7 material codes misread on the blurry scan (FCLCP01 for FGLCP01) -> code match is best-effort, review sheet catches it. gemini-2.5-flash is closed to new keys -> default `gemini-flash-latest,gemini-3.5-flash` with 503 retry.
+- NOT live-tested: Render deploy (no GitHub remote yet), APK on a device.

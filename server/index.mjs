@@ -6,7 +6,9 @@ import pg from 'pg';
 
 const { DATABASE_URL, APP_KEY, GEMINI_API_KEY, PORT = 8080 } = process.env;
 if (!DATABASE_URL || !APP_KEY) throw new Error('DATABASE_URL and APP_KEY must be set');
-const MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash'; // free tier: plenty for ~100 bills a month
+// Free tier, plenty for ~100 bills a month. "-latest" alias so Google retiring a version never breaks the app;
+// the second model is tried when the first is overloaded (503).
+const MODELS = (process.env.GEMINI_MODEL || 'gemini-flash-latest,gemini-3.5-flash').split(',');
 const KEEP = 60; // backup history kept, so a wiped phone uploading an empty copy can never erase the good one
 
 // node-pg does not understand Neon's channel_binding / sslmode params: drop them and turn TLS on directly.
@@ -49,15 +51,20 @@ const SCHEMA = {
 
 export async function readBill(pdfB64) {
   if (!GEMINI_API_KEY) throw httpErr(503, 'GEMINI_API_KEY is not set on the server');
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY },
-    body: JSON.stringify({
-      contents: [{ parts: [{ inline_data: { mime_type: 'application/pdf', data: pdfB64 } }, { text: PROMPT }] }],
-      generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: SCHEMA },
-    }),
+  const req = JSON.stringify({
+    contents: [{ parts: [{ inline_data: { mime_type: 'application/pdf', data: pdfB64 } }, { text: PROMPT }] }],
+    generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: SCHEMA },
   });
+  let res;
+  for (const model of [...MODELS, ...MODELS]) {
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY }, body: req,
+    });
+    if (res.status !== 503 && res.status !== 500) break;
+    await new Promise((r) => setTimeout(r, 3000));
+  }
   const j = await res.json().catch(() => ({}));
+  if (res.status === 503 || res.status === 500) throw httpErr(503, 'The free AI is busy right now. Try again in a few minutes.');
   if (res.status === 429) throw httpErr(429, 'The free AI limit is used up for now. Try again in a minute.');
   if (!res.ok) throw httpErr(502, `AI error: ${j.error?.message ?? res.status}`);
   const text = j.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('');
