@@ -5,17 +5,20 @@
 import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import pg from 'pg';
-import { pdfText, ocrPdf, uprightPages } from './pages.mjs';
-import { parseBills, summarize } from './parse.mjs';
+import { pdfText, ocrPdf, pagesForAi } from './pages.mjs';
+import { parseBills, parseRows, summarize } from './parse.mjs';
 
 const { DATABASE_URL, APP_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY, PORT = 8080 } = process.env;
 if (!DATABASE_URL || !APP_KEY) throw new Error('DATABASE_URL and APP_KEY must be set');
-// Free models only, tried in order until one gives an answer whose arithmetic checks out. Order = scores on the real
-// GCMMF bill (2026-11-24, 15 lines): dots + ling 15/15 lines and 15/15 codes; Gemini 15/15 lines, 9/15 codes;
-// nemotron 12/15; openrouter/free (random free model) 15/15, 9/15. Free models are often rate-limited, hence the chain.
-const ENGINES = (process.env.AI_ENGINES || [
-  'or:dots-studio/dots-3-note-preview:free', 'or:inclusionai/ling-3.2-flash:free', 'gemini:gemini-flash-latest',
-  'or:nvidia/nemotron-3.5-super-vl:free', 'or:openrouter/free',
+// Free models only. Speed comes from (1) a compact row answer instead of JSON (6-14 s instead of 60-110 s per model,
+// measured on the real bill) and (2) racing: several requests at once, the first answer that PROVES out wins.
+// Phase A: Gemini Flash-Lite (~5 s, own free quota) on the raw PDF and on the pages turned 0 / 270 / 90 degrees
+// (orientation is not guessed; the wrong turn simply fails the checks). Phase B, only if nothing proved:
+// OpenRouter free models + Gemini Flash on the best-looking turn.
+const FAST = (process.env.AI_FAST || 'gemini:gemini-flash-lite-latest').split(',');
+const BACKUP = (process.env.AI_BACKUP || [
+  'or:nvidia/nemotron-3.5-super-vl:free', 'or:dots-studio/dots-3-note-preview:free', 'gemini:gemini-flash-latest',
+  'or:inclusionai/ling-3.2-flash:free',
 ].join(',')).split(',');
 const KEEP = 60; // backup history kept, so a wiped phone uploading an empty copy can never erase the good one
 
@@ -34,102 +37,98 @@ ALTER TABLE desk_bills ADD COLUMN IF NOT EXISTS error TEXT;
 CREATE TABLE IF NOT EXISTS desk_app(id INT PRIMARY KEY DEFAULT 1 CHECK (id = 1), version_code INT NOT NULL, version TEXT NOT NULL,
   apk BYTEA NOT NULL, at TIMESTAMPTZ NOT NULL DEFAULT now());`);
 
-const PROMPT = `These are scanned supplier tax invoices (GCMMF / Amul) received by a dairy wholesale distributor in India.
-A PDF can hold several separate invoices (each page often has its own Bill No): return one entry in "invoices" per Bill No.
-Pages may be rotated or photographed at an angle: read them anyway. Copy numbers exactly as printed, without commas or
-currency symbols. If a value is not printed use "" or 0; never guess.
-For each line: "code" = the material code inside the description (e.g. "040120 - STDCP01 - Amul Shakti 24x500 ml Pouch"
-gives hsn "040120", code "STDCP01", name "Amul Shakti 24x500 ml Pouch"). "units_per_case" = the Unit/Case column,
-"qty" = the number in Quantity (CS/CR) and "qty_unit" its unit (CRT, CAR, EA...), "rate" = Basic Rate per case,
-"amount" = Amount (INR) before tax, "tax" = CGST amount + SGST amount (0 if none), "line_total" = Total Amount.
-Return only the data; no summary or comments.`;
-const N = { type: 'NUMBER' }, S = { type: 'STRING' };
-const SCHEMA = {
-  type: 'OBJECT',
-  properties: {
-    invoices: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
-      supplier: S, bill_no: S, bill_date: { type: 'STRING', description: 'YYYY-MM-DD' }, buyer: S, po_no: S,
-      items: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
-        hsn: S, code: S, name: S, batch: S, mrp: N, units_per_case: N, qty: N, qty_unit: S, rate: N, amount: N, tax: N, line_total: N },
-        required: ['code', 'name', 'units_per_case', 'qty', 'rate', 'amount'] } },
-      crates_in_invoice: N, taxable: N, tax: N, total: N },
-      required: ['bill_no', 'bill_date', 'items', 'total'] } },
-  },
-  required: ['invoices'],
-};
+const PROMPT = `Scanned GCMMF (Amul) tax invoices; each page may be a separate invoice with its own Bill No.
+Copy every number exactly as printed. Output ONLY these text lines, no JSON, no commentary, no markdown:
+BILL|<bill no>|<bill date dd.mm.yyyy>|<Net Invoice Amount>|<No.of Cases>/<Packs>
+then one line per item row of that invoice:
+<HSN> - <material code> - <description>|<MRP>|<Unit/Case>|<quantity number>|<quantity unit CRT/CAR/EA>|<Basic Rate>|<Amount>|<CGST amount + SGST amount, 0 if none>`;
 
-const FORMAT = `Return ONLY JSON, no other text: {"invoices":[{"supplier":"","bill_no":"","bill_date":"YYYY-MM-DD","po_no":"",
-"items":[{"hsn":"","code":"","name":"","batch":"","mrp":0,"units_per_case":0,"qty":0,"qty_unit":"","rate":0,"amount":0,"tax":0,"line_total":0}],
-"crates_in_invoice":0,"tax":0,"total":0}]}`;
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-
-async function askEngine(engine, pdfB64, pages) {
+async function ask(engine, input, signal) {
   const i = engine.indexOf(':'), kind = engine.slice(0, i), model = engine.slice(i + 1);
-  const signal = AbortSignal.timeout(240_000);
   if (kind === 'gemini') {
     if (!GEMINI_API_KEY) throw new Error('no GEMINI_API_KEY');
-    // Gemini reads the PDF itself, sideways pages included.
+    const parts = input.pdf ? [{ inline_data: { mime_type: 'application/pdf', data: input.pdf } }]
+      : input.imgs.map((d) => ({ inline_data: { mime_type: 'image/jpeg', data: d } }));
     const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: 'POST', signal, headers: { 'content-type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY },
-      body: JSON.stringify({ contents: [{ parts: [{ inline_data: { mime_type: 'application/pdf', data: pdfB64 } }, { text: PROMPT }] }],
-        generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: SCHEMA } }),
+      body: JSON.stringify({ contents: [{ parts: [...parts, { text: PROMPT }] }], generationConfig: { temperature: 0 } }),
     });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(`${r.status} ${j.error?.message ?? ''}`.slice(0, 200));
-    return j.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('');
+    if (!r.ok) throw new Error(`${r.status} ${j.error?.message ?? ''}`.slice(0, 160));
+    return j.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
   }
   if (!OPENROUTER_API_KEY) throw new Error('no OPENROUTER_API_KEY');
-  const imgs = await pages();
+  if (!input.imgs) throw new Error('needs images');
   const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST', signal, headers: { 'content-type': 'application/json', authorization: `Bearer ${OPENROUTER_API_KEY}` },
-    body: JSON.stringify({ model, temperature: 0, messages: [{ role: 'user', content: [
-      ...imgs.map((d) => ({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${d}` } })),
-      { type: 'text', text: `${PROMPT}\n${FORMAT}` }] }] }),
+    body: JSON.stringify({ model, temperature: 0, reasoning: { enabled: false }, messages: [{ role: 'user', content: [
+      ...input.imgs.map((d) => ({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${d}` } })), { type: 'text', text: PROMPT }] }] }),
   });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || j.error) throw new Error(`${r.status} ${j.error?.metadata?.raw ?? j.error?.message ?? ''}`.slice(0, 200));
-  return j.choices?.[0]?.message?.content;
+  if (!r.ok || j.error) throw new Error(`${r.status} ${j.error?.metadata?.raw ?? j.error?.message ?? ''}`.slice(0, 160));
+  return j.choices?.[0]?.message?.content ?? '';
 }
 
-const parseJson = (txt) => { const s = String(txt ?? ''); return JSON.parse(s.slice(s.indexOf('{'), s.lastIndexOf('}') + 1)); };
-const usable = (b) => Array.isArray(b?.invoices) && b.invoices.length > 0 && b.invoices.every((i) => i.items?.length && i.bill_no);
+/** Run attempts at once; resolve with the first answer that proves out (others are cancelled), else the closest one. */
+function race(attempts, timeoutMs = 90_000) {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  const tried = [];
+  return new Promise((resolve) => {
+    let left = attempts.length;
+    if (!left) resolve({ best: null, tried });
+    for (const { label, run } of attempts) {
+      const t0 = Date.now();
+      run(ac.signal).then((text) => {
+        const r = parseRows(text);
+        r.label = label;
+        tried.push(r);
+        console.log('bill try', label, `${((Date.now() - t0) / 1000).toFixed(0)}s`, r.ok ? 'PROVED' : r.problems.slice(0, 2).join(' | '));
+        if (r.ok) { ac.abort(); resolve({ best: r, tried }); }
+      }, (e) => { if (!ac.signal.aborted) console.log('bill try', label, 'failed', e.message); })
+        .finally(() => { if (--left === 0) { clearTimeout(timer); resolve({ best: null, tried }); } });
+    }
+  });
+}
+const closest = (rs) => rs.filter((r) => r.invoices.some((i) => i.items.length))
+  .sort((a, b) => a.problems.length - b.problems.length || b.invoices.reduce((s, i) => s + i.items.length, 0) - a.invoices.reduce((s, i) => s + i.items.length, 0))[0] ?? null;
 
-/** Code first (text layer, then OCR), AI only if code cannot prove the bill. Summary + warnings always by code. */
-export async function readBill(pdfB64, engines = ENGINES) {
+/** Code first (PDF text layer), then the free-model race. Summary + warnings always by code. */
+export async function readBill(pdfB64) {
   const pdf = Buffer.from(pdfB64, 'base64');
-  const done = (b, source) => { b.warnings = []; checkTotals(b); b.source = source; b.summary = summarize(b); return b; };
+  const t0 = Date.now();
+  const done = (r, source) => {
+    const b = { invoices: r.invoices }; checkTotals(b);
+    b.warnings = r.ok ? [] : r.problems; b.source = source; b.summary = summarize(b);
+    console.log('bill read by', source, `in ${((Date.now() - t0) / 1000).toFixed(0)}s`, r.ok ? 'proved' : `${r.problems.length} problems`);
+    return b;
+  };
   const text = await pdfText(pdf).catch(() => '');
   if (text.trim()) {
     const r = parseBills(text);
-    console.log('bill text layer', r.ok ? 'proved' : r.problems.slice(0, 3).join(' | '));
     if (r.ok) return done(r, 'pdf-text');
+    console.log('bill text layer not proved', r.problems.slice(0, 2).join(' | '));
   }
-  let angle = 0;
-  try {
-    const o = await ocrPdf(pdf); angle = o.angle;
-    const r = parseBills(o.text);
-    console.log('bill ocr, rotated', angle, r.ok ? 'proved' : r.problems.slice(0, 3).join(' | '));
+  if (process.env.USE_OCR) { // off by default: ~3 min on the free server and phone scans rarely prove out
+    const r = parseBills((await ocrPdf(pdf)).text);
     if (r.ok) return done(r, 'ocr');
-  } catch (e) { console.log('bill ocr failed', e.message); }
-
-  let rendered;
-  const pages = () => (rendered ??= uprightPages(pdf, angle));
-  let best = null;
-  for (const engine of engines) {
-    try {
-      const b = parseJson(await askEngine(engine, pdfB64, pages));
-      if (!usable(b)) throw new Error('answer had no bill lines');
-      done(b, engine);
-      console.log('bill engine answered', engine, `${b.warnings.length} warnings`, b.warnings.slice(0, 3).join(' | '));
-      if (!b.warnings.length) return b;
-      if (!best || b.warnings.length < best.warnings.length) best = b;
-    } catch (e) {
-      console.log('bill engine failed', engine, e.message);
-      await wait(1500);
-    }
   }
-  if (best) return best;
-  throw new Error('Could not read this bill (scan unclear and all free AI models busy). Tap Retry in a few minutes.');
+  const pages = pagesForAi(pdf);
+  const A = [];
+  for (const e of FAST) {
+    A.push({ label: `${e} pdf`, run: (s) => ask(e, { pdf: pdfB64 }, s) });
+    for (const a of [0, 270, 90]) A.push({ label: `${e} ${a}`, angle: a, run: async (s) => ask(e, { imgs: await (await pages).at(a) }, s) });
+  }
+  const a = await race(A, 60_000);
+  if (a.best) return done(a.best, a.best.label);
+  // Best-looking turn from phase A (most lines, fewest problems), else the usual phone-scanner turn.
+  const near = closest(a.tried);
+  const angle = A.find((x) => x.label === near?.label)?.angle ?? 270;
+  const b = await race(BACKUP.map((e) => ({ label: `${e} ${angle}`, run: async (s) => ask(e, { imgs: await (await pages).at(angle) }, s) })), 150_000);
+  if (b.best) return done(b.best, b.best.label);
+  const best = closest([...a.tried, ...b.tried]);
+  if (best) return done(best, best.label);
+  throw new Error('Could not read this bill (all free AI models busy). Tap Retry in a minute.');
 }
 
 // Bills are read in the background, one at a time (free models take 1-2 min each and the server is small).

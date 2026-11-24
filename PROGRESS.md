@@ -114,3 +114,9 @@ Commits b91c083, 48d93b2, bb8a304, 4e5ad6b, c49a348. `npm test` (all logic check
   = printed "No.of Cases / Packs". AI prompt no longer asks for summary/warnings. Results on the real phone scan: OpenCV-prepped
   OCR text parses 15/15 lines (fixture `server/ocr-sample.txt`, in check.mjs); the JS pipeline reads it 12/15 -> not proved -> AI
   (dots 15/15). So: digital PDFs and clean scans = zero AI; poor phone scans still use AI. Misread qty (55 vs 5) is rejected (test).
+- 2026-11-24 round 5 **speed** (user: 5 min per bill unacceptable, free models only): live had taken 299 s (OCR ~3 min on
+  Render's free CPU + sequential models). Now: OCR off by default (USE_OCR=1 to enable); AI answers compact pipe rows
+  (`parseRows`, read from the right) instead of JSON = 6-14 s per model; RACE: phase A Gemini Flash-Lite on raw PDF + pages
+  turned 0/270/90 at once (orientation not guessed; stripe heuristic tried and failed), first answer that proves wins; phase B
+  (nemotron, dots, Gemini Flash, ling) on the best-looking turn. New proof rule `costOk`: rate/units must be 50-100% of MRP
+  (caught dots swapping two rows, totals still matched). Local e2e: 17 s, proved, 15/15 lines.

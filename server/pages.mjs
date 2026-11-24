@@ -118,3 +118,15 @@ export async function uprightPages(pdfBytes, angle) {
   }
   return pages;
 }
+
+/** Pages rendered once for vision models; at(angle) gives upright-candidate JPEGs (base64). Orientation is not guessed:
+ * the caller tries 0 / 270 / 90 in parallel and keeps the answer that proves out (a stripe heuristic was tried and failed). */
+export async function pagesForAi(pdfBytes) {
+  const { getDocumentProxy, renderPageAsImage } = await import('unpdf');
+  const pdf = await getDocumentProxy(new Uint8Array(pdfBytes));
+  const pngs = [];
+  for (let i = 1; i <= Math.min(pdf.numPages, MAX_PAGES); i++) pngs.push(await renderPageAsImage(new Uint8Array(pdfBytes), i, { canvasImport, scale: AI_SCALE }));
+  const cache = new Map();
+  const at = (a) => { if (!cache.has(a)) cache.set(a, Promise.all(pngs.map(async (p) => (await rotated(p, a, 'image/jpeg')).toString('base64')))); return cache.get(a); };
+  return { at };
+}

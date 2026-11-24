@@ -23,6 +23,8 @@ const intOf = (tok) => +String(tok).replace(/[SsO]/g, (ch) => (ch === 'O' ? '0' 
 
 // Printed with 3 decimals ("122.000"); OCR may drop the point ("4000" = 4.000).
 const q3 = (t) => (t.includes(".") ? +t : t.length >= 4 ? +t / 1000 : +t);
+/** Cost per packet (rate / units per case) must sit between 50% and 100% of MRP: catches rows whose numbers got swapped. */
+export const costOk = (it) => !(it.mrp > 0) || ((r) => r >= 0.5 && r <= 1.0)(it.rate / (it.units_per_case || 1) / it.mrp);
 const near = (a, b, tol = 0.05) => Math.abs(a - b) <= tol;
 const r2 = (n) => Math.round(n * 100) / 100;
 const NUM = /[0-9][0-9.,]*/g;
@@ -88,9 +90,16 @@ export function parseBills(text) {
     if (cr) cur.crates_in_invoice = +cr[1];
     if (HSN_LINE.test(line)) {
       const it = parseLine(line);
+      if (it && !costOk(it)) problems.push(`${it.code}: cost vs MRP not plausible`);
       if (it) cur.items.push(it); else problems.push(`could not read: ${line.trim().slice(0, 80)}`);
     }
   }
+  prove(invoices, problems);
+  return { ok: invoices.length > 0 && problems.length === 0, invoices, problems };
+}
+
+/** The same checks for every source (text, OCR, AI): lines + GST = printed net, cases/packs = printed counts. */
+export function prove(invoices, problems = []) {
   for (const inv of invoices) {
     const sum = inv.items.reduce((a, i) => a + i.amount + i.tax, 0);
     if (!inv.items.length) problems.push(`bill ${inv.bill_no}: no lines`);
@@ -103,6 +112,46 @@ export function parseBills(text) {
     else if (inv.items.some((i) => i.repaired)) problems.push(`bill ${inv.bill_no}: a rate was repaired but the case count is not readable`);
     for (const i of inv.items) delete i.repaired;
   }
+  return problems;
+}
+
+/** Compact AI answer ("BILL|no|date|net|cases/packs" then "code - description|mrp|unit/case|qty|unit|rate|amount|tax" rows)
+ * -> { ok, invoices, problems }. Read from the right so models that split HSN/code into extra columns still parse. */
+export function parseRows(text) {
+  const invoices = [], problems = [];
+  let cur = null;
+  const n = (s) => Number(String(s ?? '').replace(/[,₹\s]/g, ''));
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    const f = raw.split('|').map((s) => s.trim().replace(/^[*`]+|[*`]+$/g, ''));
+    if (f.length < 3) continue;
+    if (/^BILL/i.test(f[0])) {
+      const rest = f.slice(1).join('|');
+      const no = rest.match(/\d{10}/)?.[0], d = rest.match(/(\d{2})[.\-/](\d{2})[.\-/](\d{4})/);
+      if (!no) continue;
+      const after = f.slice(1).filter((x) => !/\d{10}/.test(x) && !/\d{2}[.\-/]\d{2}[.\-/]\d{4}/.test(x));
+      const cp = after.find((x) => /^\d+(\.\d+)?\s*\/\s*\d+(\.\d+)?$/.test(x));
+      cur = invoices.find((i) => i.bill_no === no);
+      if (!cur) {
+        cur = { supplier: 'GCMMF (Amul)', bill_no: no, bill_date: d ? `${d[3]}-${d[2]}-${d[1]}` : '', items: [], total: n(after.find((x) => x !== cp && n(x) > 0)) || 0 };
+        if (cp) { const [c, pk] = cp.split('/').map(n); cur.cases = c; cur.packs = pk; }
+        invoices.push(cur);
+      }
+      continue;
+    }
+    if (!cur || f.length < 8) continue;
+    const [mrp, upc, qty, unit, rate, amount, tax] = f.slice(-7);
+    const left = f.slice(0, -7).join(' - ');
+    const code = left.match(/\b[A-Z]{4,6}\d{1,4}\b/)?.[0];
+    if (!code || !(n(qty) > 0)) continue;
+    const hsn = left.match(/\b0\d{5}\b/)?.[0] ?? '';
+    const name = left.replace(/\b0\d{5}\b/, '').replace(code, '').replace(/^[\s\-|]+|[\s\-|]+$/g, '').replace(/\s*-\s*-\s*/g, ' - ').trim();
+    const it = { hsn, code, name, mrp: n(mrp), units_per_case: n(upc), qty: n(qty), qty_unit: unit.toUpperCase(), rate: n(rate), amount: n(amount), tax: n(tax) || 0 };
+    if (!near(it.qty * it.rate, it.amount, 0.03 + it.qty * 0.006)) problems.push(`${code}: ${it.qty} x ${it.rate} != ${it.amount}`);
+    else if (it.tax && ![0.05, 0.12, 0.18].some((g) => near(it.tax, it.amount * g, Math.max(0.05, it.amount * 0.002)))) problems.push(`${code}: GST ${it.tax} is not 5/12/18% of ${it.amount}`);
+    if (!costOk(it)) problems.push(`${code}: cost per packet ${(it.rate / (it.units_per_case || 1)).toFixed(2)} vs MRP ${it.mrp} is not plausible`);
+    cur.items.push(it);
+  }
+  prove(invoices, problems);
   return { ok: invoices.length > 0 && problems.length === 0, invoices, problems };
 }
 
