@@ -71,7 +71,7 @@ export default function Order({ navigation, route }: any) {
         <Text style={[s.sub, { textAlign: 'center' }]}>PDF opens the share sheet: pick WhatsApp, then the retailer.</Text>
         {route.params.fresh
           ? <Btn kind="ghost" icon="add" title="Another order" onPress={() => navigation.replace('NewOrder', {})} />
-          : <Btn kind="danger" icon="trash-outline" title="Cancel order" onPress={cancel} />}
+          : db.isOps() ? <Btn kind="danger" icon="trash-outline" title="Cancel order" onPress={cancel} /> : null}
       </ScrollView>
     </SafeAreaView>
   );

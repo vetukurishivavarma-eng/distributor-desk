@@ -34,15 +34,15 @@ export default function Home({ navigation }: any) {
         </View>
 
         <View style={s.row}>
-          <Stat icon="cart-outline" label="Sales today" value={inr(d.t.sales)} />
+          {db.isOps() && <Stat icon="cart-outline" label="Sales today" value={inr(d.t.sales)} />}
           <Stat icon="wallet-outline" label="Collected" value={inr(d.t.collected)} tone={C.green} />
         </View>
-        <View style={s.row}>
+        {db.isOps() && <View style={s.row}>
           <Stat icon="receipt-outline" label="Orders today" value={String(d.t.orders)} />
           <Stat icon="alert-circle-outline" label="Low stock" value={String(d.t.lowStock)} tone={d.t.lowStock ? C.red : C.ink} />
-        </View>
+        </View>}
 
-        {(d.products === 0 || d.shops === 0) && (
+        {db.isOps() && (d.products === 0 || d.shops === 0) && (
           <View style={[s.card, { backgroundColor: C.butterSoft, borderColor: '#F0D9A8', gap: 10 }]}>
             <Text style={s.h2}>Set up in two steps</Text>
             <Text style={s.sub}>Import your GCMMF price list and your retailer list from Excel. Everything stays on this phone.</Text>
@@ -51,12 +51,12 @@ export default function Home({ navigation }: any) {
           </View>
         )}
 
-        <Btn icon="add-circle" kind="butter" title="New order" onPress={() => navigation.navigate('NewOrder', {})} />
+        {db.isOps() && <Btn icon="add-circle" kind="butter" title="New order" onPress={() => navigation.navigate('NewOrder', {})} />}
         <View style={s.row}>
           <Btn style={{ flex: 1 }} icon="map-outline" title="Today's route" onPress={() => navigation.navigate('Route')} />
-          <Btn style={{ flex: 1 }} kind="ghost" icon="bar-chart-outline" title="Reports" onPress={() => navigation.navigate('Reports')} />
+          {db.isOps() && <Btn style={{ flex: 1 }} kind="ghost" icon="bar-chart-outline" title="Reports" onPress={() => navigation.navigate('Reports')} />}
         </View>
-        <Btn kind="ghost" icon="document-text-outline" title="Bills: upload PDF, AI summary" onPress={() => navigation.navigate('Bills')} />
+        {db.isOps() && <Btn kind="ghost" icon="document-text-outline" title="Bills: upload PDF, AI summary" onPress={() => navigation.navigate('Bills')} />}
 
         {d.top.length > 0 && (
           <View style={[s.card, { gap: 2 }]}>

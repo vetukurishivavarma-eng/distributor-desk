@@ -39,7 +39,7 @@ export default function NewOrder({ navigation, route }: any) {
     const over = creditOver(shop!.due, total, shop!.credit_limit);
     if (over) {
       const msg = `Credit limit ${inr(shop!.credit_limit)}. This order takes the due to ${inr(shop!.due + total)}, ${inr(over)} over the limit.`;
-      if (!db.isAdmin()) return Alert.alert('Over credit limit', msg + '\n\nCollect a payment first, or an admin can override (More -> Admin -> Unlock).');
+      if (!db.isAdmin()) return Alert.alert('Over credit limit', msg + '\n\nCollect a payment first, or ask an admin to place the order.');
       if (!(await ask('Over credit limit', msg + '\n\nOverride as admin?', 'Override'))) return;
     }
     const short = lines.filter((l) => l.qty > l.product.stock);

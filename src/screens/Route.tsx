@@ -34,7 +34,7 @@ export default function Route({ navigation }: any) {
           <Text style={[{ fontSize: 26, fontWeight: '800', color: '#fff' }, s.num]}>{shops.length} shops · {inr(due)} due</Text>
           <Text style={{ color: '#BFD3E6' }}>{shops.filter((r) => d.done.has(r.id)).length} ordered today</Text>
         </View>
-        {pending > 0 && <Btn kind="butter" icon="flash-outline" title={`Make standing orders (${pending} shops)`} onPress={() => navigation.navigate('RouteOrders', { route })} />}
+        {db.isOps() && pending > 0 && <Btn kind="butter" icon="flash-outline" title={`Make standing orders (${pending} shops)`} onPress={() => navigation.navigate('RouteOrders', { route })} />}
         {shops.length === 0 && <Text style={s.sub}>No shop on this route is set for today.</Text>}
         {shops.map((r, i) => {
           const u = d.usual.get(r.id);
@@ -53,8 +53,8 @@ export default function Route({ navigation }: any) {
                   {r.crates > 0 && <Pill tone="butter" text={`${r.crates} crates`} />}
                 </View>
               </View>
-              <Pressable onPress={() => navigation.navigate('NewOrder', { retailerId: r.id, fill: 'standing' })} hitSlop={8} accessibilityLabel={'Order for ' + r.name}
-                style={{ padding: 9, borderRadius: 10, backgroundColor: C.blueSoft }}><Ionicons name="cart-outline" size={20} color={C.blue} /></Pressable>
+              {db.isOps() && <Pressable onPress={() => navigation.navigate('NewOrder', { retailerId: r.id, fill: 'standing' })} hitSlop={8} accessibilityLabel={'Order for ' + r.name}
+                style={{ padding: 9, borderRadius: 10, backgroundColor: C.blueSoft }}><Ionicons name="cart-outline" size={20} color={C.blue} /></Pressable>}
             </Pressable>
           );
         })}

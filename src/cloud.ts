@@ -1,6 +1,6 @@
 // Cloud copy of everything on the phone (Postgres via our small server) + bill reading.
 // The login lives in its own table, outside the backup, so restoring never logs you out.
-import { db, exportAll, restoreAll, subscribe } from './db';
+import { db, exportAll, restoreAll, setRole, subscribe } from './db';
 
 db.execSync('CREATE TABLE IF NOT EXISTS cloud(k TEXT PRIMARY KEY, v TEXT NOT NULL)');
 const get = (k: string) => db.getFirstSync<{ v: string }>('SELECT v FROM cloud WHERE k = ?', k)?.v ?? '';
@@ -20,9 +20,10 @@ export const cloudConfig = () => ({ url: SERVER_URL, lastAt: Number(get('last_at
 const listeners = new Set<() => void>();
 export const onSession = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 const setSession = (s: { token: string; user: User } | null) => {
-  put('token', s?.token ?? ''); put('user', s ? JSON.stringify(s.user) : '');
+  put('token', s?.token ?? ''); put('user', s ? JSON.stringify(s.user) : ''); setRole(s?.user.role ?? null);
   listeners.forEach((f) => f());
 };
+setRole(session()?.user.role ?? null);
 // Old versions kept a server address and access key here; they are not used any more.
 db.runSync("DELETE FROM cloud WHERE k IN ('url', 'key')");
 

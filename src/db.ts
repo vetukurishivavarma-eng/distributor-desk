@@ -80,36 +80,24 @@ export function getBiz(): Biz {
   return { name: m.name || 'My Distribution', phone: m.phone || '', gstin: m.gstin || '', address: m.address || '', upi: m.upi || '' };
 }
 export function setBiz(b: Biz) {
+  need('admin');
   db.withTransactionSync(() => {
     for (const [k, v] of Object.entries(b)) db.runSync('INSERT OR REPLACE INTO settings(k, v) VALUES (?, ?)', k, v.trim());
   });
   changed();
 }
 
-// ---- admin (local PIN, internal app) ----
-// Hash = sha256(salt + pin), salt from SQLite's randomblob. Admin mode lasts until the app is closed.
-let admin = false;
-export const isAdmin = () => admin;
-export const hasAdminPin = () => !!db.getFirstSync('SELECT 1 FROM settings WHERE k = ?', 'admin_pin');
-const pinHash = (pin: string, salt: string) => sha256(salt + pin);
-export function unlockAdmin(pin: string) {
-  const m = Object.fromEntries(db.getAllSync<{ k: string; v: string }>("SELECT k, v FROM settings WHERE k IN ('admin_pin','admin_salt')").map((r) => [r.k, r.v]));
-  admin = !!m.admin_pin && pinHash(pin, m.admin_salt ?? '') === m.admin_pin;
-  changed();
-  return admin;
-}
-/** First run (no PIN yet) or while unlocked. */
-export function setAdminPin(pin: string) {
-  if (hasAdminPin() && !admin) throw new Error('Unlock admin first.');
-  const salt = db.getFirstSync<{ s: string }>('SELECT hex(randomblob(16)) s')!.s;
-  db.withTransactionSync(() => {
-    db.runSync('INSERT OR REPLACE INTO settings(k, v) VALUES (?, ?)', 'admin_salt', salt);
-    db.runSync('INSERT OR REPLACE INTO settings(k, v) VALUES (?, ?)', 'admin_pin', pinHash(pin, salt));
-  });
-  admin = true;
-  changed();
-}
-export function lockAdmin() { admin = false; changed(); }
+// ---- roles ----
+// The role comes from the server login (cloud.ts sets it). admin = everything; ops = daily work (orders, catalog, stock, bills,
+// reports); delivery = route, collect payments, returns, crates. This replaces the old local admin PIN.
+export type Role = 'admin' | 'ops' | 'delivery';
+let role: Role | null = null;
+export const setRole = (r: Role | null) => { role = r; changed(); };
+export const isAdmin = () => role === 'admin';
+export const isOps = () => role === 'admin' || role === 'ops';
+const need = (level: 'ops' | 'admin') => {
+  if (level === 'admin' ? !isAdmin() : !isOps()) throw new Error(level === 'admin' ? 'Admin only.' : 'Your login cannot do this. Ask an admin or ops user.');
+};
 
 // ---- products ----
 export const products = () => db.getAllSync<Product>('SELECT * FROM products ORDER BY category, name');
@@ -117,6 +105,7 @@ export const productCount = () => db.getFirstSync<{ n: number }>('SELECT COUNT(*
 export const existingForDiff = () => db.getAllSync<Existing>('SELECT id, code, name, unit, price, mrp FROM products');
 
 export function applyPriceImport(changes: PriceChange[], added: ProductIn[], updateStock: boolean) {
+  need('ops');
   const now = Date.now();
   db.withTransactionSync(() => {
     for (const c of changes) {
@@ -142,11 +131,12 @@ const move = (id: number, kind: 'recv' | 'adj', qty: number, at = Date.now()) =>
 
 /** `stock` = the "stock now" field (changing it on an existing product is a correction: admin only); `received` is added on top. */
 export function saveProduct(p: Pick<Product, 'name' | 'code' | 'unit' | 'category' | 'price' | 'mrp' | 'stock' | 'low_at'> & { id?: number }, received = 0) {
+  need('ops');
   const now = Date.now();
   let id = p.id ?? 0;
   db.withTransactionSync(() => {
     const old = p.id ? db.getFirstSync<{ stock: number }>('SELECT stock FROM products WHERE id = ?', p.id)!.stock : 0;
-    if (p.id && p.stock !== old && !admin) throw new Error('Only admin can correct "Stock now". Use "+ Received" for new stock.');
+    if (p.id && p.stock !== old && !isAdmin()) throw new Error('Only admin can correct "Stock now". Use "+ Received" for new stock.');
     if (p.id) db.runSync('UPDATE products SET name=?, code=?, unit=?, category=?, price=?, mrp=?, stock=?, low_at=?, updated_at=? WHERE id=?',
       p.name, p.code, p.unit, p.category, p.price, p.mrp, p.stock + received, p.low_at, now, p.id);
     else id = db.runSync('INSERT INTO products(name, code, unit, category, price, mrp, stock, low_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
@@ -164,7 +154,7 @@ export const productDeleteBlock = (id: number) =>
 
 /** Admin only, and only a product never ordered (the "added by mistake" case). */
 export function deleteProduct(id: number) {
-  const why = !admin ? 'Admin only.' : productDeleteBlock(id);
+  const why = !isAdmin() ? 'Admin only.' : productDeleteBlock(id);
   if (why) throw new Error(why);
   db.runSync('DELETE FROM products WHERE id = ?', id);
   changed();
@@ -188,8 +178,9 @@ export const retailer = (id: number) => {
 
 type RetailerSave = Pick<Retailer, 'name' | 'phone' | 'area' | 'code' | 'opening_due' | 'credit_limit' | 'route' | 'route_days' | 'route_seq'> & { id?: number };
 export function saveRetailer(r: RetailerSave) {
+  need('ops');
   const old = r.id ? db.getFirstSync<{ l: number }>('SELECT credit_limit l FROM retailers WHERE id = ?', r.id)!.l : 0;
-  if (r.credit_limit !== old && !admin) throw new Error('Only admin can change the credit limit.');
+  if (r.credit_limit !== old && !isAdmin()) throw new Error('Only admin can change the credit limit.');
   const v = [r.name, r.phone, r.area, r.code, r.opening_due, r.credit_limit, r.route, r.route_days, r.route_seq];
   if (r.id) db.runSync('UPDATE retailers SET name=?, phone=?, area=?, code=?, opening_due=?, credit_limit=?, route=?, route_days=?, route_seq=? WHERE id=?', [...v, r.id]);
   else db.runSync('INSERT INTO retailers(name, phone, area, code, opening_due, credit_limit, route, route_days, route_seq, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)', [...v, Date.now()]);
@@ -204,7 +195,7 @@ export function retailerDeleteBlock(id: number) {
 
 /** Admin only, and only a shop with no orders, payments or opening due. */
 export function deleteRetailer(id: number) {
-  const why = !admin ? 'Admin only.' : retailerDeleteBlock(id);
+  const why = !isAdmin() ? 'Admin only.' : retailerDeleteBlock(id);
   if (why) throw new Error(why);
   db.runSync('DELETE FROM retailers WHERE id = ?', id);
   changed();
@@ -212,6 +203,7 @@ export function deleteRetailer(id: number) {
 
 /** Upsert by code, else by name (case-insensitive). Opening due only set on new retailers. */
 export function importRetailers(list: RetailerIn[]) {
+  need('ops');
   let added = 0, updated = 0;
   db.withTransactionSync(() => {
     for (const r of list) {
@@ -247,11 +239,13 @@ function insertOrder(retailerId: number, lines: { product: Product; qty: number 
 }
 /** Several orders in one go (route's standing orders). All or nothing. */
 export function placeOrders(batch: { retailerId: number; lines: { product: Product; qty: number }[] }[], note: string) {
+  need('ops');
   const now = Date.now();
   db.withTransactionSync(() => { for (const b of batch) insertOrder(b.retailerId, b.lines, note, noCrates, now); });
   changed();
 }
 export function placeOrder(retailerId: number, lines: { product: Product; qty: number }[], note: string, cr: Crates = noCrates) {
+  need('ops');
   let id = 0;
   db.withTransactionSync(() => { id = insertOrder(retailerId, lines, note, cr, Date.now()); });
   changed();
@@ -260,6 +254,7 @@ export function placeOrder(retailerId: number, lines: { product: Product; qty: n
 
 /** Cancel an order: stock goes back, due drops. */
 export function deleteOrder(id: number) {
+  need('ops');
   db.withTransactionSync(() => {
     for (const it of db.getAllSync<Item>('SELECT * FROM order_items WHERE order_id = ?', id))
       if (it.product_id) db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', it.qty, it.product_id);
@@ -277,6 +272,7 @@ export type Saved = { product_id: number | null; qty: number };
 export const routes = () => db.getAllSync<{ route: string }>("SELECT DISTINCT route FROM retailers WHERE route != '' ORDER BY route").map((r) => r.route);
 export const standingOf = (rid: number) => db.getAllSync<Saved>('SELECT product_id, qty FROM standing WHERE retailer_id = ?', rid);
 export function setStanding(rid: number, lines: { product: Product; qty: number }[]) {
+  need('ops');
   db.withTransactionSync(() => {
     db.runSync('DELETE FROM standing WHERE retailer_id = ?', rid);
     for (const l of lines) if (l.qty > 0) db.runSync('INSERT INTO standing(retailer_id, product_id, qty) VALUES (?,?,?)', rid, l.product.id, l.qty);
@@ -304,7 +300,7 @@ export function addCrates(retailerId: number, cr: Crates) {
   changed();
 }
 export function deleteCrates(id: number) {
-  if (!admin) throw new Error('Admin only.');
+  if (!isAdmin()) throw new Error('Admin only.');
   db.runSync('DELETE FROM crates WHERE id = ?', id);
   changed();
 }
@@ -317,7 +313,7 @@ export function addPayment(retailerId: number, amount: number, mode: string, not
   db.runSync('INSERT INTO payments(retailer_id, amount, mode, note, created_at) VALUES (?,?,?,?,?)', retailerId, round2(amount), mode, note, Date.now());
   changed();
 }
-export function deletePayment(id: number) { db.runSync('DELETE FROM payments WHERE id = ?', id); changed(); }
+export function deletePayment(id: number) { need('ops'); db.runSync('DELETE FROM payments WHERE id = ?', id); changed(); }
 export const paymentsOf = (rid: number) => db.getAllSync<Payment>('SELECT * FROM payments WHERE retailer_id = ? ORDER BY created_at DESC', rid);
 
 export function ageOf(r: RetailerRow) {
@@ -350,7 +346,7 @@ export function addReturn(x: { retailerId: number | null; product: Product; qty:
 }
 /** Admin only: undo a return (credit and stock effect both reversed). */
 export function deleteReturn(id: number) {
-  if (!admin) throw new Error('Admin only.');
+  if (!isAdmin()) throw new Error('Admin only.');
   const x = db.getFirstSync<Return>('SELECT * FROM returns WHERE id = ?', id);
   if (!x) return;
   db.withTransactionSync(() => {
@@ -430,6 +426,7 @@ export type NewProduct = { name: string; code: string; unit: string; category: s
 /** Lines with productId = null and a newProduct create that product first (stock starts at the bill's packets). */
 export function receiveBill(bill: { bill_no: string; supplier: string; bill_date: string; total: number },
   lines: { productId: number | null; newProduct?: NewProduct; units: number }[]) {
+  need('ops');
   if (!bill.bill_no) throw new Error('This bill has no bill number.');
   const now = Date.now();
   db.withTransactionSync(() => {
@@ -460,6 +457,7 @@ export function exportAll() {
   return JSON.stringify({ app: 'distributor-desk', v: 1, at: Date.now(), data: Object.fromEntries(TABLES.map((t) => [t, db.getAllSync(`SELECT * FROM ${t}`)])) });
 }
 export function restoreAll(json: string) {
+  need('admin');
   const b = JSON.parse(json);
   if (b?.app !== 'distributor-desk' || !b.data) throw new Error('Not a backup file from this app.');
   db.withTransactionSync(() => {

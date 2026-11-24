@@ -25,7 +25,7 @@ export default function Retailers({ navigation }: any) {
       <View style={[s.pad, { paddingBottom: 6 }]}>
         <View style={[s.row, { justifyContent: 'space-between' }]}>
           <Text style={s.h1}>Retailers</Text>
-          <Btn small kind="ghost" icon="person-add-outline" title="Add" onPress={() => setEdit({})} />
+          {db.isOps() && <Btn small kind="ghost" icon="person-add-outline" title="Add" onPress={() => setEdit({})} />}
         </View>
         <Search value={q} onChangeText={setQ} placeholder="Search shop, phone or area" />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
@@ -37,7 +37,7 @@ export default function Retailers({ navigation }: any) {
       </View>
       <FlatList data={list} keyExtractor={(r) => String(r.id)} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24, gap: 8 }}
         ListEmptyComponent={<Empty icon="people-outline" title={rs.length ? 'No match' : 'No retailers yet'} hint={rs.length ? 'Try another search.' : 'Import your list from Excel, or add shops one by one.'}>
-          {!rs.length && <Btn icon="document-outline" title="Import from Excel" onPress={() => navigation.navigate('Import', { kind: 'retailers' })} />}
+          {!rs.length && db.isOps() && <Btn icon="document-outline" title="Import from Excel" onPress={() => navigation.navigate('Import', { kind: 'retailers' })} />}
         </Empty>}
         renderItem={({ item: r }) => (
           <Pressable onPress={() => navigation.navigate('Retailer', { id: r.id })} style={[s.card, s.row]}>

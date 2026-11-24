@@ -20,6 +20,7 @@ import Route, { RouteOrders } from './src/screens/Route';
 import Bills from './src/screens/Bills';
 import Users from './src/screens/Users';
 import Login from './src/screens/Login';
+import { isOps } from './src/db';
 import { session, onSession } from './src/cloud'; // also starts auto cloud backup
 import { startAutoUpdate } from './src/update';
 
@@ -41,7 +42,7 @@ function Tabs() {
     })}>
       <Tab.Screen name="Home" component={Home} />
       <Tab.Screen name="Retailers" component={Retailers} />
-      <Tab.Screen name="Products" component={Products} />
+      {isOps() && <Tab.Screen name="Products" component={Products} />}
       <Tab.Screen name="More" component={More} />
     </Tab.Navigator>
   );

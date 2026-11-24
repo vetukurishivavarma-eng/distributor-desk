@@ -137,3 +137,11 @@ offline-first on SQLite (4) migrate the owner's phone data up as the starting da
   only on an admin login (until shared sync). Old url/key rows are deleted from the `cloud` table.
 - Tests: `cd server && DATABASE_URL=postgres://... node check-auth.mjs` (needs a throwaway Postgres; passes locally on PG16). `npm test`, `tsc`, `expo export` green.
 - NOT done / NOT tested: deploy of this server, APK build (user's laptop has the signing key), device test, role gating in screens.
+- 2026-11-24 stage 2 DONE (still 1.4.0/vc7, not yet built): **roles in the app**. `db.ts` holds the role (set by cloud.ts from the login);
+  `isAdmin()` = admin login (the local admin PIN and its More card are GONE), `isOps()` = admin or ops, `need('ops'|'admin')` throws in the
+  data layer. Matrix: **delivery** = Home (collected + total to collect + Today's route), Retailers (view), Retailer screen (Payment, Remind,
+  Call, Return/damage, Crates), More (log out, update). No Products tab, no New order / standing orders / retailer edit / Reports / Bills /
+  Import. **ops** = all of that plus orders, cancel order, delete payment, products + retailers add/edit, imports, stock in/damaged, bills,
+  reports, dues CSV. **admin** = ops plus users, delete products/retailers/returns/crates, credit limit + override, "stock now" correction,
+  business details, file backup / restore, cloud backup / restore. To change who can do what, edit the `need(...)` calls in db.ts and the
+  `db.isOps()` / `db.isAdmin()` checks in the screens. tsc, npm test, expo export green; NOT device-tested.

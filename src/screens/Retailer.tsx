@@ -57,13 +57,13 @@ export default function Retailer({ navigation, route }: any) {
   ]);
 
   const removeRet = (xid: number, amount: number) => {
-    if (!admin) return Alert.alert('Admin only', 'Unlock admin in More to delete a return.');
+    if (!admin) return Alert.alert('Admin only', 'Only an admin login can delete a return.');
     Alert.alert('Delete this return?', `${inr(amount)} will be added back to the due and stock reversed.`, [
       { text: 'Keep', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => db.deleteReturn(xid) },
     ]);
   };
   const removeCrate = (cid: number) => {
-    if (!admin) return Alert.alert('Admin only', 'Unlock admin in More to delete a crate entry.');
+    if (!admin) return Alert.alert('Admin only', 'Only an admin login can delete a crate entry.');
     Alert.alert('Delete this crate entry?', '', [{ text: 'Keep', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => db.deleteCrates(cid) }]);
   };
   const ICON = { order: ['cube-outline', C.blue], pay: ['cash-outline', C.green], ret: ['return-down-back-outline', '#8A5A0B'], crate: ['file-tray-stacked-outline', C.sub] } as const;
@@ -79,7 +79,7 @@ export default function Retailer({ navigation, route }: any) {
               <Text style={s.sub}>{[r.area, r.phone ? '+' + r.phone : 'No phone'].filter(Boolean).join(' · ')}</Text>
               {r.route ? <Text style={s.sub}>Route {r.route} · {daysText(r.route_days)}{r.route_seq ? ` · stop ${r.route_seq}` : ''}</Text> : null}
             </View>
-            <Pressable onPress={() => setEdit(r)} hitSlop={10} accessibilityLabel="Edit retailer"><Ionicons name="create-outline" size={22} color={C.blue} /></Pressable>
+            {db.isOps() && <Pressable onPress={() => setEdit(r)} hitSlop={10} accessibilityLabel="Edit retailer"><Ionicons name="create-outline" size={22} color={C.blue} /></Pressable>}
           </View>
           <View style={{ marginTop: 14 }}>
             <Text style={s.label}>{r.due >= 0 ? 'Balance due' : 'Advance'}</Text>
@@ -94,7 +94,7 @@ export default function Retailer({ navigation, route }: any) {
         </View>
 
         <View style={s.row}>
-          <Btn style={{ flex: 1 }} icon="cart-outline" title="New order" onPress={() => navigation.navigate('NewOrder', { retailerId: r.id })} />
+          {db.isOps() && <Btn style={{ flex: 1 }} icon="cart-outline" title="New order" onPress={() => navigation.navigate('NewOrder', { retailerId: r.id })} />}
           <Btn style={{ flex: 1 }} kind="butter" icon="cash-outline" title="Payment" onPress={() => { setAmt(r.due > 0 ? String(r.due) : ''); setPay(true); }} />
         </View>
         <View style={s.row}>
@@ -105,14 +105,14 @@ export default function Retailer({ navigation, route }: any) {
           <Btn style={{ flex: 1 }} kind="ghost" icon="return-down-back-outline" title="Return / damage" onPress={() => setRet(true)} />
           <Btn style={{ flex: 1 }} kind="ghost" icon="file-tray-stacked-outline" title="Crates" onPress={() => setCrt(true)} />
         </View>
-        <Pressable onPress={() => navigation.navigate('NewOrder', { retailerId: r.id, standing: true })} style={[s.card, s.row, { paddingVertical: 10 }]}>
+        {db.isOps() && <Pressable onPress={() => navigation.navigate('NewOrder', { retailerId: r.id, standing: true })} style={[s.card, s.row, { paddingVertical: 10 }]}>
           <Ionicons name="repeat-outline" size={20} color={C.blue} />
           <View style={{ flex: 1 }}>
             <Text style={s.t}>Standing order</Text>
             <Text style={s.sub} numberOfLines={2}>{standing.length ? standing.map((l) => `${l.product.name} × ${l.qty}`).join(', ') : 'Not set. Tap to set the usual daily quantities.'}</Text>
           </View>
           <Ionicons name="chevron-forward" size={16} color={C.sub} />
-        </Pressable>
+        </Pressable>}
 
         <Text style={[s.label, { marginTop: 6 }]}>Ledger</Text>
         {ledger.length === 0 && <Text style={s.sub}>No orders or payments yet.</Text>}
