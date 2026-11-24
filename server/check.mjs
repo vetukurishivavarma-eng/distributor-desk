@@ -4,9 +4,13 @@ process.env.PORT = '0';
 const { server, pool, checkTotals } = await import('./index.mjs');
 await new Promise((r) => server.listening ? r() : server.once('listening', r));
 const base = `http://127.0.0.1:${server.address().port}`;
-const H = { 'x-key': process.env.APP_KEY, 'content-type': 'application/json' };
+// log in as a throwaway admin (created straight in the DB, removed at the end)
+const { hashPassword } = await import('./auth.mjs');
+await pool.query("INSERT INTO desk_users(username, name, role, pass) VALUES ('check-admin', 'check', 'admin', $1)", [hashPassword('check-pass-1')]);
+const tok = (await (await fetch(base + '/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'check-admin', password: 'check-pass-1' }) })).json()).token;
+const H = { authorization: `Bearer ${tok}`, 'content-type': 'application/json' };
 
-assert.equal((await fetch(base + '/backup', { headers: { 'x-key': 'nope' } })).status, 401);
+assert.equal((await fetch(base + '/backup', { headers: { authorization: 'Bearer nope' } })).status, 401);
 const snap = { app: 'distributor-desk', v: 1, at: Date.now(), data: { products: [{ id: 1, name: 'Taaza ₹ 500ml' }] } };
 const put = await fetch(base + '/backup', { method: 'PUT', headers: H, body: JSON.stringify(snap) });
 assert.equal(put.status, 200);
@@ -53,5 +57,6 @@ assert.equal(parseBills(['Bill No. / Date 1166103563/22.11.2026',
 assert.equal(parseLine('no item here'), null);
 console.log('code bill parser checks passed');
 
+await pool.query("DELETE FROM desk_users WHERE username = 'check-admin'");
 server.close(); await pool.end();
 console.log('cloud checks passed');

@@ -1,18 +1,20 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ScrollView, Text, View, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { s, Btn, Field } from '../ui';
 import { inr, isVpa } from '../logic';
-import { pickBackup, shareFile, writeBackup } from '../files';
+import { shareFile, writeBackup } from '../files';
 import * as FS from 'expo-file-system';
 import * as cloud from '../cloud';
 import { appVersion, checkForUpdate } from '../update';
+import { onSyncStatus, syncNow, syncStatus } from '../sync';
 
 export default function More({ navigation }: any) {
   const [b, setB] = useState(db.getBiz);
   const [busy, setBusy] = useState('');
-  const [cc, setCc] = useState(cloud.cloudConfig);
+  const [st, setSt] = useState(syncStatus);
+  useEffect(() => onSyncStatus(() => setSt(syncStatus())), []);
   const me = cloud.session()?.user;
 
   const run = async (k: string, fn: () => Promise<void>) => {
@@ -20,29 +22,10 @@ export default function More({ navigation }: any) {
     try { await fn(); } catch (e: any) { Alert.alert('Something went wrong', e.message ?? String(e)); } finally { setBusy(''); }
   };
   const backup = () => run('backup', async () => shareFile(await writeBackup(db.exportAll()), 'application/json', 'Save backup'));
-  const restore = () => Alert.alert('Restore from backup?', 'This REPLACES everything on this phone with the backup file.', [
-    { text: 'Cancel', style: 'cancel' },
-    { text: 'Choose file', style: 'destructive', onPress: () => run('restore', async () => {
-      const json = await pickBackup();
-      if (!json) return;
-      db.restoreAll(json);
-      setB(db.getBiz());
-      Alert.alert('Restored', 'All data was restored from the backup.');
-    }) },
-  ]);
   const updateNow = () => run('update', async () => {
     const msg = await checkForUpdate(true);
     if (msg && !msg.endsWith('is available.')) Alert.alert('App update', msg);
   });
-  const cloudNow = () => run('cloudnow', async () => { await cloud.backupNow(); setCc(cloud.cloudConfig()); });
-  const cloudRestore = () => Alert.alert('Restore from cloud?', 'This REPLACES everything on this phone with the latest cloud copy.', [
-    { text: 'Cancel', style: 'cancel' },
-    { text: 'Restore', style: 'destructive', onPress: () => run('cloudrestore', async () => {
-      const at = await cloud.restoreFromCloud();
-      setB(db.getBiz());
-      Alert.alert('Restored', `Cloud copy from ${new Date(at).toLocaleString('en-IN')} is now on this phone.`);
-    }) },
-  ]);
   const duesCsv = () => run('csv', async () => {
     const rs = db.retailers().filter((r) => r.due > 0).sort((a, c) => c.due - a.due);
     const q = (v: string) => `"${v.replace(/"/g, '""')}"`;
@@ -79,26 +62,24 @@ export default function More({ navigation }: any) {
         </View>}
 
         <View style={[s.card, { gap: 10 }]}>
-          <Text style={s.h2}>Cloud backup & bills</Text>
-          <Text style={s.sub}>{cc.lastAt ? `Last cloud copy: ${new Date(cc.lastAt).toLocaleString('en-IN')}` : 'Not backed up to the cloud yet.'}
-            {cc.lastErr ? `
-Last try failed: ${cc.lastErr}` : ''}</Text>
+          <Text style={s.h2}>Shared data & account</Text>
+          <Text style={s.sub}>{st.busy ? 'Syncing with the server...' : st.lastAt ? `Last synced: ${new Date(st.lastAt).toLocaleString('en-IN')}` : 'Not synced yet.'}
+            {st.lastErr ? `\nLast try failed: ${st.lastErr}` : ''}</Text>
+          <Text style={s.sub}>All phones share the same shops, orders and stock through the server. Changes sync by themselves; it works offline and catches up later.</Text>
           <Text style={s.t}>Logged in as {me?.name} ({me?.role})</Text>
           {me?.role === 'admin' && <Btn kind="ghost" icon="people-outline" title="Users (admin, ops, delivery)" onPress={() => navigation.navigate('Users')} />}
-          {me?.role === 'admin' && <Btn icon="cloud-upload-outline" title="Back up now" busy={busy === 'cloudnow'} onPress={cloudNow} />}
+          <Btn icon="sync-outline" title="Sync now" busy={st.busy} onPress={() => run('sync', () => syncNow())} />
           {db.isOps() && <Btn kind="ghost" icon="document-text-outline" title="Bills: upload PDF, AI summary" onPress={() => navigation.navigate('Bills')} />}
           <Btn kind="ghost" icon="log-out-outline" title="Log out" onPress={() => cloud.signOut()} />
-          {me?.role === 'admin' && <Btn kind="danger" icon="cloud-download-outline" title="Restore from cloud" busy={busy === 'cloudrestore'} onPress={cloudRestore} />}
           <Btn kind="ghost" icon="arrow-up-circle-outline" title={`Check for updates (this is ${appVersion()})`} busy={busy === 'update'} onPress={updateNow} />
         </View>
 
         <View style={[s.card, { gap: 10 }]}>
           <Text style={s.h2}>Reports & backup</Text>
-          <Text style={s.sub}>With cloud backup on, data is safe if the phone is lost. A file backup is an extra copy you can keep in Google Drive or WhatsApp.</Text>
+          <Text style={s.sub}>Your data lives on the server, so a lost phone loses nothing. A file copy is an extra you can keep in Google Drive or WhatsApp.</Text>
           {db.isOps() && <Btn icon="bar-chart-outline" title="Open reports" onPress={() => navigation.navigate('Reports')} />}
           {db.isOps() && <Btn kind="ghost" icon="list-outline" title="Share dues list (CSV)" busy={busy === 'csv'} onPress={duesCsv} />}
-          {db.isAdmin() && <Btn icon="cloud-download-outline" title="Back up now" busy={busy === 'backup'} onPress={backup} />}
-          {db.isAdmin() && <Btn kind="danger" icon="refresh-outline" title="Restore from backup" busy={busy === 'restore'} onPress={restore} />}
+          {db.isAdmin() && <Btn icon="cloud-download-outline" title="Save a file copy" busy={busy === 'backup'} onPress={backup} />}
         </View>
       </ScrollView>
     </SafeAreaView>

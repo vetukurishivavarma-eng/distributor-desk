@@ -1,0 +1,89 @@
+// Local database schema + the triggers that record every change for syncing. Pure strings (no Expo import) so Node tests can load it.
+// This is a NEW database file (desk2.db): shared data starts fresh, rows get ids from the phone's device number (see db.ts newId).
+
+export type Spec = { t: string; keys: string[]; cols: string[]; update?: string; children?: [table: string, col: string][] };
+
+/** Every synced table. `update` = the columns whose change counts (products.stock is derived, never synced or flagged). */
+export const SPECS: Spec[] = [
+  { t: 'settings', keys: ['k'], cols: ['k', 'v'] },
+  { t: 'products', keys: ['id'], cols: ['id', 'code', 'name', 'category', 'unit', 'price', 'mrp', 'low_at', 'updated_at'],
+    update: 'code, name, category, unit, price, mrp, low_at, updated_at', children: [['stock_moves', 'product_id'], ['standing', 'product_id']] },
+  { t: 'retailers', keys: ['id'], cols: ['id', 'code', 'name', 'phone', 'area', 'opening_due', 'created_at', 'credit_limit', 'route', 'route_days', 'route_seq'],
+    children: [['standing', 'retailer_id']] },
+  { t: 'orders', keys: ['id'], cols: ['id', 'retailer_id', 'total', 'note', 'created_at'], children: [['order_items', 'order_id'], ['crates', 'order_id']] },
+  { t: 'order_items', keys: ['id'], cols: ['id', 'order_id', 'product_id', 'name', 'unit', 'qty', 'price'] },
+  { t: 'payments', keys: ['id'], cols: ['id', 'retailer_id', 'amount', 'mode', 'note', 'created_at'] },
+  { t: 'returns', keys: ['id'], cols: ['id', 'retailer_id', 'product_id', 'name', 'unit', 'qty', 'price', 'reason', 'restock', 'created_at'] },
+  { t: 'stock_moves', keys: ['id'], cols: ['id', 'product_id', 'kind', 'qty', 'created_at'] },
+  { t: 'crates', keys: ['id'], cols: ['id', 'retailer_id', 'order_id', 'given', 'taken', 'created_at'] },
+  { t: 'standing', keys: ['retailer_id', 'product_id'], cols: ['retailer_id', 'product_id', 'qty'] },
+  { t: 'purchases', keys: ['id'], cols: ['id', 'bill_no', 'supplier', 'bill_date', 'total', 'units', 'created_at'] },
+];
+
+export const TABLES_SQL = `
+CREATE TABLE IF NOT EXISTS products(
+  id INTEGER PRIMARY KEY, code TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, category TEXT NOT NULL DEFAULT '',
+  unit TEXT NOT NULL DEFAULT '', price REAL NOT NULL, mrp REAL NOT NULL DEFAULT 0, stock REAL NOT NULL DEFAULT 0,
+  low_at REAL NOT NULL DEFAULT 5, updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS retailers(
+  id INTEGER PRIMARY KEY, code TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '',
+  area TEXT NOT NULL DEFAULT '', opening_due REAL NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
+  credit_limit REAL NOT NULL DEFAULT 0, route TEXT NOT NULL DEFAULT '', route_days INTEGER NOT NULL DEFAULT 127, route_seq INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS orders(
+  id INTEGER PRIMARY KEY, retailer_id INTEGER NOT NULL REFERENCES retailers(id), total REAL NOT NULL,
+  note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS order_items(
+  id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE, product_id INTEGER, name TEXT NOT NULL,
+  unit TEXT NOT NULL DEFAULT '', qty REAL NOT NULL, price REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS payments(
+  id INTEGER PRIMARY KEY, retailer_id INTEGER NOT NULL REFERENCES retailers(id), amount REAL NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'Cash', note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS returns(
+  id INTEGER PRIMARY KEY, retailer_id INTEGER REFERENCES retailers(id), product_id INTEGER, name TEXT NOT NULL,
+  unit TEXT NOT NULL DEFAULT '', qty REAL NOT NULL, price REAL NOT NULL, reason TEXT NOT NULL DEFAULT '',
+  restock INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS stock_moves(
+  id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, qty REAL NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS crates(
+  id INTEGER PRIMARY KEY, retailer_id INTEGER NOT NULL REFERENCES retailers(id), order_id INTEGER REFERENCES orders(id) ON DELETE CASCADE,
+  given INTEGER NOT NULL DEFAULT 0, taken INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS standing(
+  retailer_id INTEGER NOT NULL REFERENCES retailers(id) ON DELETE CASCADE, product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  qty REAL NOT NULL, PRIMARY KEY(retailer_id, product_id));
+CREATE TABLE IF NOT EXISTS purchases(
+  id INTEGER PRIMARY KEY, bill_no TEXT NOT NULL, supplier TEXT NOT NULL DEFAULT '', bill_date TEXT NOT NULL DEFAULT '',
+  total REAL NOT NULL, units REAL NOT NULL, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_orders_r ON orders(retailer_id);
+CREATE INDEX IF NOT EXISTS ix_orders_at ON orders(created_at);
+CREATE INDEX IF NOT EXISTS ix_pay_r ON payments(retailer_id);
+CREATE INDEX IF NOT EXISTS ix_items_o ON order_items(order_id);
+CREATE INDEX IF NOT EXISTS ix_ret_r ON returns(retailer_id);
+CREATE INDEX IF NOT EXISTS ix_crates_r ON crates(retailer_id);
+CREATE INDEX IF NOT EXISTS ix_moves_p ON stock_moves(product_id);
+CREATE INDEX IF NOT EXISTS ix_items_p ON order_items(product_id);
+
+-- sync bookkeeping (never synced): the dirty list, the "applying a pull" flag, and small state (device number, id counter, cursor)
+CREATE TABLE IF NOT EXISTS outbox(t TEXT NOT NULL, k TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY(t, k));
+CREATE TABLE IF NOT EXISTS syncflag(on_ INTEGER NOT NULL);
+INSERT INTO syncflag SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM syncflag);
+CREATE TABLE IF NOT EXISTS sync_state(k TEXT PRIMARY KEY, v TEXT NOT NULL);
+`;
+
+const NOW_MS = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
+const key = (row: 'NEW' | 'OLD', keys: string[]) => keys.map((c) => `${row}.${c}`).join(" || ':' || ");
+
+/** One trigger per insert / update / delete on every synced table: it only notes WHICH row changed (and when). The row itself is read at push time. */
+export const TRIGGERS_SQL = SPECS.map((s) => {
+  const mk = (name: string, ev: string, row: 'NEW' | 'OLD') =>
+    `CREATE TRIGGER IF NOT EXISTS sy_${name}_${s.t} AFTER ${ev} ON ${s.t} WHEN (SELECT on_ FROM syncflag) = 0 BEGIN
+       INSERT OR REPLACE INTO outbox(t, k, ts) VALUES ('${s.t}', ${key(row, s.keys)}, ${NOW_MS}); END;`;
+  return [mk('i', 'INSERT', 'NEW'), mk('u', `UPDATE${s.update ? ' OF ' + s.update : ''}`, 'NEW'), mk('d', 'DELETE', 'OLD')].join('\n');
+}).join('\n');
+
+/** products.stock = stock moves - delivered + shop returns put back - godown damage. Derived, so two phones can never disagree. */
+export const RECOMPUTE_STOCK_SQL = `UPDATE products SET stock = ROUND(
+    COALESCE((SELECT SUM(qty) FROM stock_moves m WHERE m.product_id = products.id), 0)
+  - COALESCE((SELECT SUM(qty) FROM order_items i WHERE i.product_id = products.id), 0)
+  + COALESCE((SELECT SUM(CASE WHEN r.retailer_id IS NULL THEN -r.qty WHEN r.restock = 1 THEN r.qty ELSE 0 END) FROM returns r WHERE r.product_id = products.id), 0), 3)`;

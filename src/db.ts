@@ -1,66 +1,39 @@
 import * as SQLite from 'expo-sqlite';
+import { TABLES_SQL, TRIGGERS_SQL } from './schema';
+import type { Sql } from './syncengine';
 import { EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets } from './logic';
 
-export const db = SQLite.openDatabaseSync('desk.db');
+// desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
+export const db = SQLite.openDatabaseSync('desk2.db');
+db.execSync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+db.execSync(TABLES_SQL);
+db.execSync(TRIGGERS_SQL);
 
-db.execSync(`
-PRAGMA journal_mode = WAL;
-PRAGMA foreign_keys = ON;
-CREATE TABLE IF NOT EXISTS products(
-  id INTEGER PRIMARY KEY, code TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, category TEXT NOT NULL DEFAULT '',
-  unit TEXT NOT NULL DEFAULT '', price REAL NOT NULL, mrp REAL NOT NULL DEFAULT 0, stock REAL NOT NULL DEFAULT 0,
-  updated_at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS retailers(
-  id INTEGER PRIMARY KEY, code TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '',
-  area TEXT NOT NULL DEFAULT '', opening_due REAL NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS orders(
-  id INTEGER PRIMARY KEY, retailer_id INTEGER NOT NULL REFERENCES retailers(id), total REAL NOT NULL,
-  note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS order_items(
-  order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE, product_id INTEGER, name TEXT NOT NULL,
-  unit TEXT NOT NULL DEFAULT '', qty REAL NOT NULL, price REAL NOT NULL);
-CREATE TABLE IF NOT EXISTS payments(
-  id INTEGER PRIMARY KEY, retailer_id INTEGER NOT NULL REFERENCES retailers(id), amount REAL NOT NULL,
-  mode TEXT NOT NULL DEFAULT 'Cash', note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS ix_orders_r ON orders(retailer_id);
-CREATE INDEX IF NOT EXISTS ix_pay_r ON payments(retailer_id);
-CREATE INDEX IF NOT EXISTS ix_items_o ON order_items(order_id);
-CREATE TABLE IF NOT EXISTS returns(
-  id INTEGER PRIMARY KEY, retailer_id INTEGER REFERENCES retailers(id), product_id INTEGER, name TEXT NOT NULL,
-  unit TEXT NOT NULL DEFAULT '', qty REAL NOT NULL, price REAL NOT NULL, reason TEXT NOT NULL DEFAULT '',
-  restock INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS stock_moves(
-  id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL, qty REAL NOT NULL, created_at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS crates(
-  id INTEGER PRIMARY KEY, retailer_id INTEGER NOT NULL REFERENCES retailers(id), order_id INTEGER REFERENCES orders(id) ON DELETE CASCADE,
-  given INTEGER NOT NULL DEFAULT 0, taken INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS ix_crates_r ON crates(retailer_id);
-CREATE TABLE IF NOT EXISTS standing(
-  retailer_id INTEGER NOT NULL REFERENCES retailers(id) ON DELETE CASCADE, product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
-  qty REAL NOT NULL, PRIMARY KEY(retailer_id, product_id));
-CREATE INDEX IF NOT EXISTS ix_ret_r ON returns(retailer_id);
-CREATE INDEX IF NOT EXISTS ix_orders_at ON orders(created_at);
-CREATE TABLE IF NOT EXISTS purchases(
-  id INTEGER PRIMARY KEY, bill_no TEXT NOT NULL UNIQUE, supplier TEXT NOT NULL DEFAULT '', bill_date TEXT NOT NULL DEFAULT '',
-  total REAL NOT NULL, units REAL NOT NULL, created_at INTEGER NOT NULL);
-`);
-
-// ---- migrations: add columns to installs from older versions (never drop data) ----
-function addCol(table: string, col: string, def: string) {
-  if (!db.getAllSync<{ name: string }>(`PRAGMA table_info(${table})`).some((c) => c.name === col)) db.execSync(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+// ---- ids that are unique across phones: device number * 1e9 + counter (the server hands out device numbers at login) ----
+const state = (k: string) => db.getFirstSync<{ v: string }>('SELECT v FROM sync_state WHERE k = ?', k)?.v;
+const setState = (k: string, v: string) => db.runSync('INSERT OR REPLACE INTO sync_state(k, v) VALUES (?, ?)', k, v);
+export const deviceNo = () => Number(state('device')) || 0;
+export const setDevice = (n: number) => setState('device', String(n));
+function newId() {
+  const dev = deviceNo();
+  if (!dev) throw new Error('This phone is not registered with the server yet. Log in again.');
+  const c = (Number(state('idc')) || 0) + 1;
+  setState('idc', String(c));
+  return dev * 1e9 + c;
 }
-addCol('products', 'low_at', 'REAL NOT NULL DEFAULT 5');
-addCol('retailers', 'credit_limit', 'REAL NOT NULL DEFAULT 0'); // 0 = no limit
-addCol('retailers', 'route', "TEXT NOT NULL DEFAULT ''");
-addCol('retailers', 'route_days', `INTEGER NOT NULL DEFAULT ${EVERY_DAY}`); // weekday bitmask, bit 0 = Sunday
-addCol('retailers', 'route_seq', 'INTEGER NOT NULL DEFAULT 0'); // visit order on the route, 0 = not set
 
 // ---- change notification: screens reload when data changes ----
 const listeners = new Set<() => void>();
 export const subscribe = (fn: () => void) => (listeners.add(fn), () => void listeners.delete(fn));
 const changed = () => listeners.forEach((f) => f());
+/** Called by the sync after it applied rows from the server. */
+export const notifyChanged = changed;
+
+/** The engine's view of this database. */
+export const syncSql: Sql = {
+  all: (sql, ...p) => db.getAllSync(sql, ...p) as any[], first: (sql, ...p) => (db.getFirstSync(sql, ...p) ?? undefined) as any,
+  run: (sql, ...p) => { db.runSync(sql, ...p); }, exec: (sql) => db.execSync(sql), tx: (fn) => db.withTransactionSync(fn),
+};
 
 // ---- types ----
 export type Product = { id: number; code: string; name: string; category: string; unit: string; price: number; mrp: number; stock: number; low_at: number; updated_at: number };
@@ -117,8 +90,9 @@ export function applyPriceImport(changes: PriceChange[], added: ProductIn[], upd
     }
     for (const p of added) {
       const stock = updateStock ? p.stock ?? 0 : 0; // a 'Case Qty' column is not stock unless the user says so
-      const id = db.runSync('INSERT INTO products(code, name, category, unit, price, mrp, stock, updated_at) VALUES (?,?,?,?,?,?,?,?)',
-        p.code, p.name, p.category, p.unit, p.price, p.mrp, stock, now).lastInsertRowId;
+      const id = newId();
+      db.runSync('INSERT INTO products(id, code, name, category, unit, price, mrp, stock, updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
+        id, p.code, p.name, p.category, p.unit, p.price, p.mrp, stock, now);
       if (stock) move(id, 'adj', stock, now);
     }
   });
@@ -127,7 +101,7 @@ export function applyPriceImport(changes: PriceChange[], added: ProductIn[], upd
 
 /** Every stock change that isn't an order or a return is logged here, so the day-wise stock report adds up. */
 const move = (id: number, kind: 'recv' | 'adj', qty: number, at = Date.now()) =>
-  db.runSync('INSERT INTO stock_moves(product_id, kind, qty, created_at) VALUES (?,?,?,?)', id, kind, qty, at);
+  db.runSync('INSERT INTO stock_moves(id, product_id, kind, qty, created_at) VALUES (?,?,?,?,?)', newId(), id, kind, qty, at);
 
 /** `stock` = the "stock now" field (changing it on an existing product is a correction: admin only); `received` is added on top. */
 export function saveProduct(p: Pick<Product, 'name' | 'code' | 'unit' | 'category' | 'price' | 'mrp' | 'stock' | 'low_at'> & { id?: number }, received = 0) {
@@ -139,8 +113,11 @@ export function saveProduct(p: Pick<Product, 'name' | 'code' | 'unit' | 'categor
     if (p.id && p.stock !== old && !isAdmin()) throw new Error('Only admin can correct "Stock now". Use "+ Received" for new stock.');
     if (p.id) db.runSync('UPDATE products SET name=?, code=?, unit=?, category=?, price=?, mrp=?, stock=?, low_at=?, updated_at=? WHERE id=?',
       p.name, p.code, p.unit, p.category, p.price, p.mrp, p.stock + received, p.low_at, now, p.id);
-    else id = db.runSync('INSERT INTO products(name, code, unit, category, price, mrp, stock, low_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
-      p.name, p.code, p.unit, p.category, p.price, p.mrp, p.stock + received, p.low_at, now).lastInsertRowId;
+    else {
+      id = newId();
+      db.runSync('INSERT INTO products(id, name, code, unit, category, price, mrp, stock, low_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+        id, p.name, p.code, p.unit, p.category, p.price, p.mrp, p.stock + received, p.low_at, now);
+    }
     if (p.stock !== old) move(id, 'adj', p.stock - old, now);
     if (received) move(id, 'recv', received, now);
   });
@@ -156,7 +133,10 @@ export const productDeleteBlock = (id: number) =>
 export function deleteProduct(id: number) {
   const why = !isAdmin() ? 'Admin only.' : productDeleteBlock(id);
   if (why) throw new Error(why);
-  db.runSync('DELETE FROM products WHERE id = ?', id);
+  db.withTransactionSync(() => { // children first, so every delete is recorded for sync
+    db.runSync('DELETE FROM stock_moves WHERE product_id = ?', id); db.runSync('DELETE FROM standing WHERE product_id = ?', id);
+    db.runSync('DELETE FROM products WHERE id = ?', id);
+  });
   changed();
 }
 
@@ -183,7 +163,7 @@ export function saveRetailer(r: RetailerSave) {
   if (r.credit_limit !== old && !isAdmin()) throw new Error('Only admin can change the credit limit.');
   const v = [r.name, r.phone, r.area, r.code, r.opening_due, r.credit_limit, r.route, r.route_days, r.route_seq];
   if (r.id) db.runSync('UPDATE retailers SET name=?, phone=?, area=?, code=?, opening_due=?, credit_limit=?, route=?, route_days=?, route_seq=? WHERE id=?', [...v, r.id]);
-  else db.runSync('INSERT INTO retailers(name, phone, area, code, opening_due, credit_limit, route, route_days, route_seq, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)', [...v, Date.now()]);
+  else db.runSync('INSERT INTO retailers(id, name, phone, area, code, opening_due, credit_limit, route, route_days, route_seq, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)', [newId(), ...v, Date.now()]);
   changed();
 }
 
@@ -197,7 +177,7 @@ export function retailerDeleteBlock(id: number) {
 export function deleteRetailer(id: number) {
   const why = !isAdmin() ? 'Admin only.' : retailerDeleteBlock(id);
   if (why) throw new Error(why);
-  db.runSync('DELETE FROM retailers WHERE id = ?', id);
+  db.withTransactionSync(() => { db.runSync('DELETE FROM standing WHERE retailer_id = ?', id); db.runSync('DELETE FROM retailers WHERE id = ?', id); });
   changed();
 }
 
@@ -215,7 +195,7 @@ export function importRetailers(list: RetailerIn[]) {
           r.phone, r.phone, r.area, r.area, r.code, r.code, hit.id);
         updated++;
       } else {
-        db.runSync('INSERT INTO retailers(name, phone, area, code, opening_due, created_at) VALUES (?,?,?,?,?,?)', r.name, r.phone, r.area, r.code, r.openingDue, Date.now());
+        db.runSync('INSERT INTO retailers(id, name, phone, area, code, opening_due, created_at) VALUES (?,?,?,?,?,?,?)', newId(), r.name, r.phone, r.area, r.code, r.openingDue, Date.now());
         added++;
       }
     }
@@ -229,12 +209,13 @@ export type Crates = { given: number; taken: number };
 const noCrates: Crates = { given: 0, taken: 0 };
 function insertOrder(retailerId: number, lines: { product: Product; qty: number }[], note: string, cr: Crates, at: number) {
   const total = round2(lines.reduce((s, l) => s + l.qty * l.product.price, 0));
-  const id = db.runSync('INSERT INTO orders(retailer_id, total, note, created_at) VALUES (?,?,?,?)', retailerId, total, note, at).lastInsertRowId;
+  const id = newId();
+  db.runSync('INSERT INTO orders(id, retailer_id, total, note, created_at) VALUES (?,?,?,?,?)', id, retailerId, total, note, at);
   for (const { product: p, qty } of lines) {
-    db.runSync('INSERT INTO order_items(order_id, product_id, name, unit, qty, price) VALUES (?,?,?,?,?,?)', id, p.id, p.name, p.unit, qty, p.price);
+    db.runSync('INSERT INTO order_items(id, order_id, product_id, name, unit, qty, price) VALUES (?,?,?,?,?,?,?)', newId(), id, p.id, p.name, p.unit, qty, p.price);
     db.runSync('UPDATE products SET stock = stock - ? WHERE id = ?', qty, p.id);
   }
-  if (cr.given || cr.taken) db.runSync('INSERT INTO crates(retailer_id, order_id, given, taken, created_at) VALUES (?,?,?,?,?)', retailerId, id, cr.given, cr.taken, at);
+  if (cr.given || cr.taken) db.runSync('INSERT INTO crates(id, retailer_id, order_id, given, taken, created_at) VALUES (?,?,?,?,?,?)', newId(), retailerId, id, cr.given, cr.taken, at);
   return id;
 }
 /** Several orders in one go (route's standing orders). All or nothing. */
@@ -258,6 +239,7 @@ export function deleteOrder(id: number) {
   db.withTransactionSync(() => {
     for (const it of db.getAllSync<Item>('SELECT * FROM order_items WHERE order_id = ?', id))
       if (it.product_id) db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', it.qty, it.product_id);
+    db.runSync('DELETE FROM crates WHERE order_id = ?', id); db.runSync('DELETE FROM order_items WHERE order_id = ?', id);
     db.runSync('DELETE FROM orders WHERE id = ?', id);
   });
   changed();
@@ -296,7 +278,7 @@ export const orderedSince = (t: number) => new Set(db.getAllSync<{ id: number }>
 
 // ---- crates (trays) ----
 export function addCrates(retailerId: number, cr: Crates) {
-  db.runSync('INSERT INTO crates(retailer_id, given, taken, created_at) VALUES (?,?,?,?)', retailerId, cr.given, cr.taken, Date.now());
+  db.runSync('INSERT INTO crates(id, retailer_id, given, taken, created_at) VALUES (?,?,?,?,?)', newId(), retailerId, cr.given, cr.taken, Date.now());
   changed();
 }
 export function deleteCrates(id: number) {
@@ -310,7 +292,7 @@ export const cratesBetween = (from: number, to: number) => db.getFirstSync<Crate
 
 // ---- payments ----
 export function addPayment(retailerId: number, amount: number, mode: string, note: string) {
-  db.runSync('INSERT INTO payments(retailer_id, amount, mode, note, created_at) VALUES (?,?,?,?,?)', retailerId, round2(amount), mode, note, Date.now());
+  db.runSync('INSERT INTO payments(id, retailer_id, amount, mode, note, created_at) VALUES (?,?,?,?,?,?)', newId(), retailerId, round2(amount), mode, note, Date.now());
   changed();
 }
 export function deletePayment(id: number) { need('ops'); db.runSync('DELETE FROM payments WHERE id = ?', id); changed(); }
@@ -337,8 +319,8 @@ export const lastPaymentOf = (rid: number) => db.getFirstSync<Payment>('SELECT *
 /** retailerId set: shop return, credited to its dues; restock = good packets back into stock. retailerId null: damaged in godown, stock goes down. */
 export function addReturn(x: { retailerId: number | null; product: Product; qty: number; price: number; reason: string; restock: boolean }) {
   db.withTransactionSync(() => {
-    db.runSync('INSERT INTO returns(retailer_id, product_id, name, unit, qty, price, reason, restock, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
-      x.retailerId, x.product.id, x.product.name, x.product.unit, x.qty, round2(x.price), x.reason, x.restock ? 1 : 0, Date.now());
+    db.runSync('INSERT INTO returns(id, retailer_id, product_id, name, unit, qty, price, reason, restock, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      newId(), x.retailerId, x.product.id, x.product.name, x.product.unit, x.qty, round2(x.price), x.reason, x.restock ? 1 : 0, Date.now());
     const d = x.retailerId == null ? -x.qty : x.restock ? x.qty : 0;
     if (d) db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', d, x.product.id);
   });
@@ -438,36 +420,22 @@ export function receiveBill(bill: { bill_no: string; supplier: string; bill_date
       if (id == null) {
         if (!l.newProduct) continue;
         const p = l.newProduct;
-        id = db.runSync('INSERT INTO products(name, code, unit, category, price, mrp, stock, low_at, updated_at) VALUES (?,?,?,?,?,?,0,5,?)',
-          p.name, p.code, p.unit, p.category, p.price, p.mrp, now).lastInsertRowId;
+        id = newId();
+        db.runSync('INSERT INTO products(id, name, code, unit, category, price, mrp, stock, low_at, updated_at) VALUES (?,?,?,?,?,?,?,0,5,?)',
+          id, p.name, p.code, p.unit, p.category, p.price, p.mrp, now);
       }
       db.runSync('UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?', l.units, now, id);
       move(id, 'recv', l.units, now);
       units += l.units;
     }
-    db.runSync('INSERT INTO purchases(bill_no, supplier, bill_date, total, units, created_at) VALUES (?,?,?,?,?,?)',
-      bill.bill_no, bill.supplier, bill.bill_date, bill.total, units, now);
+    db.runSync('INSERT INTO purchases(id, bill_no, supplier, bill_date, total, units, created_at) VALUES (?,?,?,?,?,?,?)',
+      newId(), bill.bill_no, bill.supplier, bill.bill_date, bill.total, units, now);
   });
   changed();
 }
 
-// ---- backup / restore (whole DB as JSON) ----
+// ---- file copy (share sheet). Restoring a file is gone: the server holds the shared data, a restore would fork it. ----
 const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_items', 'payments', 'returns', 'stock_moves', 'crates', 'standing', 'purchases'] as const;
 export function exportAll() {
   return JSON.stringify({ app: 'distributor-desk', v: 1, at: Date.now(), data: Object.fromEntries(TABLES.map((t) => [t, db.getAllSync(`SELECT * FROM ${t}`)])) });
-}
-export function restoreAll(json: string) {
-  need('admin');
-  const b = JSON.parse(json);
-  if (b?.app !== 'distributor-desk' || !b.data) throw new Error('Not a backup file from this app.');
-  db.withTransactionSync(() => {
-    for (const t of [...TABLES].reverse()) db.runSync(`DELETE FROM ${t}`);
-    for (const t of TABLES) {
-      for (const row of (b.data[t] ?? []) as Record<string, SQLite.SQLiteBindValue>[]) {
-        const cols = Object.keys(row).filter((c) => /^[a-z_]+$/.test(c)); // keys come from a file: never trust them as SQL
-        db.runSync(`INSERT INTO ${t}(${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`, cols.map((c) => row[c]));
-      }
-    }
-  });
-  changed();
 }

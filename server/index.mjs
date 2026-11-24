@@ -7,6 +7,7 @@ import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import pg from 'pg';
 import * as auth from './auth.mjs';
+import * as sync from './sync.mjs';
 import { pdfText, ocrPdf, pagesForAi } from './pages.mjs';
 import { parseBills, parseRows, summarize } from './parse.mjs';
 
@@ -29,6 +30,7 @@ const u = new URL(DATABASE_URL);
 u.searchParams.delete('channel_binding'); u.searchParams.delete('sslmode');
 const pool = new pg.Pool({ connectionString: u.toString(), ssl: ['localhost', '127.0.0.1'].includes(u.hostname) ? false : true, max: 3 });
 await auth.initAuth(pool);
+await sync.initSync(pool);
 
 await pool.query(`
 CREATE TABLE IF NOT EXISTS desk_snapshots(id SERIAL PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT now(), bytes INT NOT NULL, data JSONB NOT NULL);
@@ -170,7 +172,7 @@ export function checkTotals(b) {
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
 const okKey = (k) => !!APP_KEY && typeof k === 'string' && k.length === APP_KEY.length && timingSafeEqual(Buffer.from(k), Buffer.from(APP_KEY));
 // Who may call what. The old access key still opens the two update routes (so 1.3.x phones can fetch the login version).
-const ACCESS = { backup: ['admin'], bills: ['admin', 'ops'], users: ['admin'], app: ['admin', 'ops', 'delivery'] };
+const ACCESS = { backup: ['admin'], bills: ['admin', 'ops'], users: ['admin'], app: ['admin', 'ops', 'delivery'] }; // /sync/*: any role, checked per table
 const area = (path) => path.startsWith('/bills') ? 'bills' : path.startsWith('/backup') ? 'backup' : path.startsWith('/users') ? 'users' : 'app';
 
 async function body(req, limit) {
@@ -214,7 +216,7 @@ const server = http.createServer(async (req, res) => {
   let status = 200, out, me = null;
   const json = (r, st, o) => r.writeHead(st, { 'content-type': 'application/json' }).end(JSON.stringify(o));
   try {
-    const known = fn || del || retry || (req.method === 'GET' && path === '/app/apk') || path.startsWith('/auth/') || path.startsWith('/users');
+    const known = fn || del || retry || (req.method === 'GET' && path === '/app/apk') || path.startsWith('/auth/') || path.startsWith('/users') || path.startsWith('/sync/');
     if (!known) throw httpErr(404, 'Not found');
     const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress).split(',')[0].trim();
     const authBody = async () => await body(req, 20e3);
@@ -233,6 +235,9 @@ const server = http.createServer(async (req, res) => {
     if (path === '/users' && req.method === 'POST') return json(res, 200, await auth.addUser(pool, await authBody()));
     const upd = path.match(/^\/users\/(\d+)$/);
     if (upd && req.method === 'PATCH') return json(res, 200, await auth.updateUser(pool, +upd[1], await authBody(), me));
+    if (path === '/sync/device' && req.method === 'POST') return json(res, 200, await sync.newDevice(pool, me));
+    if (path === '/sync/push' && req.method === 'POST') return json(res, 200, await sync.push(pool, me, await body(req, 10e6)));
+    if (path === '/sync/pull' && req.method === 'GET') { const q = new URL(req.url, 'http://x').searchParams; return json(res, 200, await sync.pull(pool, q.get('since'), q.get('limit'))); }
     if (!fn && !del && !retry && path !== '/app/apk') throw httpErr(404, 'Not found');
     if (path === '/app/apk') {
       // ponytail: whole APK (~30 MB) loaded in memory per download; fine for a handful of phones.

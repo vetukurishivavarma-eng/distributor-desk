@@ -23,6 +23,7 @@ import Login from './src/screens/Login';
 import { isOps } from './src/db';
 import { session, onSession } from './src/cloud'; // also starts auto cloud backup
 import { startAutoUpdate } from './src/update';
+import { startSync } from './src/sync';
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
@@ -55,6 +56,7 @@ export default function App() {
   const [who, setWho] = useState(session);
   useEffect(() => onSession(() => setWho(session())), []);
   useEffect(() => (who ? startAutoUpdate(setUpdating) : undefined), [who?.token]);
+  useEffect(() => (who ? startSync() : undefined), [who?.token]);
   return (
     <SafeAreaProvider>
       {/* edge-to-edge: the window never resizes for the keyboard, so pad the whole app once here */}

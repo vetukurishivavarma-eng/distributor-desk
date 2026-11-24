@@ -1,6 +1,6 @@
-// Cloud copy of everything on the phone (Postgres via our small server) + bill reading.
+// Server connection: login session, users, supplier-bill reading. (Shared data sync itself is in sync.ts.)
 // The login lives in its own table, outside the backup, so restoring never logs you out.
-import { db, exportAll, restoreAll, setRole, subscribe } from './db';
+import { db, deviceNo, setDevice, setRole } from './db';
 
 db.execSync('CREATE TABLE IF NOT EXISTS cloud(k TEXT PRIMARY KEY, v TEXT NOT NULL)');
 const get = (k: string) => db.getFirstSync<{ v: string }>('SELECT v FROM cloud WHERE k = ?', k)?.v ?? '';
@@ -16,7 +16,6 @@ export const session = (): { token: string; user: User } | null => {
   const token = get('token'), user = get('user');
   try { return token && user ? { token, user: JSON.parse(user) } : null; } catch { return null; }
 };
-export const cloudConfig = () => ({ url: SERVER_URL, lastAt: Number(get('last_at')) || 0, lastErr: get('last_err') });
 const listeners = new Set<() => void>();
 export const onSession = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 const setSession = (s: { token: string; user: User } | null) => {
@@ -27,7 +26,7 @@ setRole(session()?.user.role ?? null);
 // Old versions kept a server address and access key here; they are not used any more.
 db.runSync("DELETE FROM cloud WHERE k IN ('url', 'key')");
 
-async function call<T>(method: string, path: string, body?: unknown, auth = true): Promise<T> {
+export async function call<T>(method: string, path: string, body?: unknown, auth = true): Promise<T> {
   const tok = session()?.token;
   if (auth && !tok) throw new Error('Please log in first.');
   const ac = new AbortController();
@@ -52,43 +51,16 @@ export const needsSetup = async () => (await call<{ needsSetup: boolean }>('GET'
 export async function signIn(setup: boolean, username: string, password: string, name?: string) {
   const r = await call<{ token: string; user: User }>('POST', setup ? '/auth/setup' : '/auth/login', { username, password, name }, false);
   setSession(r);
+  // Every phone install has a device number: row ids it creates are device * 1e9 + counter, so two phones never clash.
+  if (!deviceNo()) {
+    try { setDevice((await call<{ n: number }>('POST', '/sync/device')).n); }
+    catch (e) { setSession(null); throw new Error('Logged in, but this phone could not be registered with the server. ' + (e as Error).message); }
+  }
 }
 export async function signOut() { try { await call('POST', '/auth/logout'); } catch { /* offline: still log out here */ } setSession(null); }
 export const users = () => call<AppUser[]>('GET', '/users');
 export const addUser = (u: { username: string; password: string; name: string; role: Role }) => call<AppUser>('POST', '/users', u);
 export const updateUser = (id: number, u: Partial<{ role: Role; active: boolean; password: string; name: string }>) => call<AppUser>('PATCH', `/users/${id}`, u);
-
-const hasData = () => db.getFirstSync<{ n: number }>('SELECT (SELECT COUNT(*) FROM products) + (SELECT COUNT(*) FROM retailers) n')!.n > 0;
-
-let running: Promise<void> | null = null;
-let again = false;
-/** Upload the whole database. Never uploads an empty phone (server also keeps 60 older copies). */
-export function backupNow(): Promise<void> {
-  if (running) { again = true; return running; }
-  running = (async () => {
-    try {
-      if (!hasData()) return;
-      await call('PUT', '/backup', JSON.parse(exportAll()));
-      put('last_at', String(Date.now())); put('last_err', '');
-    } catch (e: any) { put('last_err', e.message); throw e; }
-    finally { running = null; if (again) { again = false; backupNow().catch(() => {}); } }
-  })();
-  return running;
-}
-
-export async function restoreFromCloud() {
-  const r = await call<{ at: string; data: unknown }>('GET', '/backup');
-  restoreAll(JSON.stringify(r.data));
-  return r.at;
-}
-
-// Auto backup 15 s after the last change, whenever the cloud is set up. Failures are kept for the More screen.
-let timer: ReturnType<typeof setTimeout> | undefined;
-subscribe(() => {
-  if (session()?.user.role !== 'admin') return; // until shared sync arrives only the admin phone backs up
-  clearTimeout(timer);
-  timer = setTimeout(() => backupNow().catch(() => {}), 15_000);
-});
 
 // ---- bills ----
 export type BillItem = { code: string; name: string; hsn?: string; batch?: string; mrp?: number; units_per_case: number; qty: number;

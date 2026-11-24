@@ -145,3 +145,24 @@ offline-first on SQLite (4) migrate the owner's phone data up as the starting da
   reports, dues CSV. **admin** = ops plus users, delete products/retailers/returns/crates, credit limit + override, "stock now" correction,
   business details, file backup / restore, cloud backup / restore. To change who can do what, edit the `need(...)` calls in db.ts and the
   `db.isOps()` / `db.isAdmin()` checks in the screens. tsc, npm test, expo export green; NOT device-tested.
+- 2026-11-24 stage 3 DONE (still 1.4.0/vc7, unreleased): **shared live data**. Fresh start: new local file `desk2.db` (old `desk.db` stays on the phone, unused).
+  - Design: nearly everything is an append-only fact (orders, items, payments, returns, crates, stock_moves, purchases); dues are derived by SQL and
+    `products.stock` is DERIVED (moves - delivered + shop returns restocked - godown damage) and never synced -> recomputed after each pull
+    (`RECOMPUTE_STOCK_SQL`); the app still keeps a running cache locally and a test proves both give the same number. Mutable rows (products, retailers,
+    standing, settings) are last-write-wins by timestamp.
+  - Phone (`src/schema.ts`, `src/syncengine.ts`, `src/sync.ts`): SQLite TRIGGERS note every insert/update/delete in `outbox` (table + key + ms); push reads the
+    current row (gone = delete) and sends it, then pulls rows with seq > cursor and applies them (FKs off during apply, flag stops the triggers, rows with
+    unsent local edits are skipped so a local edit is never overwritten). Sync runs after login, on app foreground, every 60 s, 3 s after any local change;
+    More -> "Sync now" + status. IDs = device_no * 1e9 + counter (device number from `POST /sync/device` at login; `newId()` in db.ts) so phones never clash.
+    All deletes in db.ts are explicit child-first so each is recorded (cancel order = crates, items, order).
+  - Server (`sync.mjs`): `desk_rows(t,k,d,ts,deleted,seq)`, push under an advisory lock (seq order == commit order, a puller never skips a row), pull paged 500.
+    Role rules ON THE SERVER: delivery may write payments/returns/crates only and delete nothing; ops write everything except settings and may delete orders,
+    items, crates, payments, standing; admin all. Ops edits to a shop never change its credit limit (server keeps the old). A refused change is rolled
+    back on the phone (server sends the current row back). A phone with a wrong clock is clamped to now+60 s.
+  - Removed: whole-snapshot cloud backup/restore + file restore (a restore would fork the shared data). `Save a file copy` (share sheet) stays.
+  - Tests (all pass on local PG16): `scripts/db-check.sh` runs `sync-check.mts` (2 admin/ops phones + delivery + brand-new phone: concurrent sales on two phones, same-row
+    conflict, dirty-row protection, cancel, composite-key delete, role rejects, credit-limit guard, 1200-row paging) and `db-check.mts` (the REAL db.ts with
+    expo-sqlite swapped for node:sqlite: orders/returns/bills/standing/cancel/delete, then a second phone ends with identical rows AND identical stock).
+    Needs tsx outside the repo (`npm i tsx` in /tmp). `server/check.mjs`, `check-auth.mjs`, `npm test`, tsc, expo export green.
+  - Known limits: every role pulls ALL data (delivery sees prices/orders too; hide in UI only); free Render sleeps (first sync after idle ~50 s);
+    two phones editing the same row offline: latest timestamp wins (no merge); NOT device-tested, no APK built yet.
