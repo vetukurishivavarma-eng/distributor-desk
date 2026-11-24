@@ -96,13 +96,14 @@ const usable = (b) => Array.isArray(b?.invoices) && b.invoices.length > 0 && b.i
 /** Try each free engine; the first answer whose sums check out wins, else the one with the fewest warnings. */
 export async function readBill(pdfB64, engines = ENGINES) {
   let rendered;
-  const pages = () => (rendered ??= uprightPages(Buffer.from(pdfB64, 'base64')).then((r) => r.pages));
+  const pages = () => (rendered ??= uprightPages(Buffer.from(pdfB64, 'base64')).then((r) => (console.log('bill pages', r.pages.length, 'rotated', r.angle), r.pages)));
   let best = null;
   for (const engine of engines) {
     try {
       const b = parseJson(await askEngine(engine, pdfB64, pages));
       if (!usable(b)) throw new Error('answer had no bill lines');
       checkTotals(b); b.engine = engine;
+      console.log('bill engine answered', engine, `${b.warnings.length} warnings`, b.warnings.slice(0, 3).join(' | '));
       if (!b.warnings.length) return b;
       if (!best || b.warnings.length < best.warnings.length) best = b;
     } catch (e) {
