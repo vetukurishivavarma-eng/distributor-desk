@@ -102,3 +102,8 @@ Commits b91c083, 48d93b2, bb8a304, 4e5ad6b, c49a348. `npm test` (all logic check
   - App: Bills polls every 8 s while reading; Retry on failure. "Add to stock": unmatched lines default to NEW product
     (`productFromLine`: name/code/pack size/category from HSN/MRP, price = cost per packet -> owner sets selling price) so they
     can go straight into a sale cart (New order). Env on Render now also needs OPENROUTER_API_KEY.
+- 2026-11-24 DEPLOYED: GitHub private `vetukurishivavarma-eng/distributor-desk` (main; local branch is master -> `git push origin master:main`).
+  Render "Appilication Dev" workspace, free, Singapore: **https://distributor-desk-cloud.onrender.com** (srv-dc2jbd67bikc738rulg0),
+  build `cd server && npm ci`, start `cd server && node index.mjs`, env DATABASE_URL/APP_KEY/OPENROUTER_API_KEY/GEMINI_API_KEY/NODE_VERSION=22.
+  Live test with real bill: upload 1.5 s, done in 284 s, 15/15 lines 0 warnings via nemotron (dots answered with warnings, ling 429,
+  gemini 503). Update store holds 1.3.0/vc4. Phone setup: More -> Cloud backup & bills -> that URL + APP_KEY (in server/.env).
