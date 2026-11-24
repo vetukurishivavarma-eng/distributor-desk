@@ -8,7 +8,7 @@ const { TABLES_SQL, TRIGGERS_SQL } = await import('../src/schema.ts');
 const E = await import('../src/syncengine.ts');
 await new Promise<void>((r) => (server.listening ? r() : server.once('listening', r)));
 const base = `http://127.0.0.1:${(server.address() as any).port}`;
-await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
+await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users, desk_track RESTART IDENTITY CASCADE');
 
 const api = async (m: string, p: string, body?: any, tok?: string) => {
   const r = await fetch(base + p, { method: m, headers: { 'content-type': 'application/json', ...(tok ? { authorization: `Bearer ${tok}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
@@ -181,8 +181,16 @@ assert.equal(new Set([A.id(), B.id(), D.id(), N.id()]).size, 4);
   const old = await all('');
   assert.ok(!old.some((r: any) => r.t === 'deliveries') && old.some((r: any) => r.t === 'returns'));
   assert.ok((await all('&v=2')).some((r: any) => r.t === 'deliveries'));
+  // live GPS: only delivery logins post; only ops/admin read; junk points dropped
+  const t0 = Date.now();
+  assert.deepEqual(await api('POST', '/track', { points: [{ at: t0 - 60e3, lat: 17.7, lng: 83.3, acc: 12 }, { at: t0, lat: 17.71, lng: 83.31 },
+    { at: t0, lat: 0, lng: 0 }, { at: t0 + 864e5, lat: 17, lng: 83 }, { at: 'x', lat: 1, lng: 1 }] }, tokens.delivery), { saved: 2 });
+  await assert.rejects(api('POST', '/track', { points: [{ at: t0, lat: 1, lng: 1 }] }, tokens.ops), /403/);
+  await assert.rejects(api('GET', '/track/latest', undefined, tokens.delivery), /403/);
+  const last = (await api('GET', '/track/latest', undefined, tokens.ops)).find((x: any) => x.user_id === rider.id);
+  assert.equal(last.lat, 17.71); assert.equal(last.at, t0); assert.equal(last.today, 2);
   await A.sync();
 }
 console.log('sync ok');
-await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
+await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users, desk_track RESTART IDENTITY CASCADE');
 process.exit(0);
