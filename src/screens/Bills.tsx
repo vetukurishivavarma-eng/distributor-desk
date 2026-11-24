@@ -24,11 +24,11 @@ export default function Bills({ navigation }: any) {
     try { setList(await bills()); } catch (e: any) { if (!quiet) setErr(e.message); } finally { if (!quiet) setBusy(''); }
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
-  // While a bill is being read on the server, refresh every 8 s.
+  // While a bill is being read on the server, refresh every 4 s.
   const reading = list.some((b) => b.status === 'reading');
   useEffect(() => {
     if (!reading) return;
-    const t = setInterval(() => load(true), 8000);
+    const t = setInterval(() => load(true), 4000);
     return () => clearInterval(t);
   }, [reading, load]);
 
@@ -66,7 +66,7 @@ export default function Bills({ navigation }: any) {
       ) : <>
         <View style={[s.card, { gap: 10 }]}>
           <Text style={s.h2}>Upload a GCMMF bill</Text>
-          <Text style={s.sub}>Pick the PDF (scanned or sideways is fine; one PDF can hold several bills). The AI reads every line in 1-3 minutes; you can leave this screen meanwhile. Then "Add to stock" puts the packets into stock, ready to sell from New order.</Text>
+          <Text style={s.sub}>Pick the PDF (scanned or sideways is fine; one PDF can hold several bills). It is read in about 30 seconds (up to a minute if the server was asleep); you can leave this screen meanwhile. Then "Add to stock" puts the packets into stock, ready to sell from New order.</Text>
           <Btn icon="document-attach-outline" kind="butter" title="Choose PDF bill" busy={busy === 'up'} onPress={upload} />
           {thisMonth.length > 0 && <Text style={s.sub}>This month: {thisMonth.length} uploads, {inr(thisMonth.reduce((a, b) => a + (b.summary!.total || 0), 0))}</Text>}
         </View>
@@ -80,7 +80,7 @@ export default function Bills({ navigation }: any) {
                 <View style={{ flex: 1 }}>
                   <Text style={s.h2} numberOfLines={1}>{b.file_name}</Text>
                   <Text style={[s.sub, b.status === 'failed' && { color: C.red }]}>
-                    {b.status === 'reading' ? 'Reading the bill... usually 1-3 minutes' : b.error || 'Could not read this bill.'}
+                    {b.status === 'reading' ? 'Reading the bill... usually about 30 seconds' : b.error || 'Could not read this bill.'}
                   </Text>
                 </View>
               </View>
