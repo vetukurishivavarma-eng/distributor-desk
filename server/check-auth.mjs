@@ -42,6 +42,11 @@ assert.equal((await call('GET', '/users', null, A)).j.length, 3);
 assert.equal((await call('GET', '/app/latest', null, null, { 'x-key': 'legacy-key' })).s, 200);
 assert.equal((await call('GET', '/bills', null, null, { 'x-key': 'legacy-key' })).s, 401);
 assert.equal((await call('GET', '/backup', null, null, { 'x-key': 'legacy-key' })).s, 401);
+// deleting an uploaded bill: admin only
+const billId = (await pool.query("INSERT INTO desk_bills(file_name, pdf, status) VALUES ('t.pdf', '\\x00', 'failed') RETURNING id")).rows[0].id;
+assert.equal((await call('DELETE', `/bills/${billId}`, null, O)).s, 403);
+assert.equal((await call('DELETE', `/bills/${billId}`, null, A)).s, 200);
+assert.equal((await call('DELETE', `/bills/${billId}`, null, A)).s, 404);
 // wrong login
 assert.equal((await call('POST', '/auth/login', { username: 'ops1', password: 'nope' })).s, 401);
 assert.equal((await call('POST', '/auth/login', { username: 'ghost', password: 'nope' })).s, 401);

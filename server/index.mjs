@@ -266,7 +266,12 @@ const server = http.createServer(async (req, res) => {
       const { rowCount } = await pool.query("UPDATE desk_bills SET status = 'reading', error = NULL WHERE id = $1 AND status = 'failed'", [retry[1]]);
       if (rowCount) readLater(+retry[1]);
       out = { ok: true };
-    } else out = del ? (await pool.query('DELETE FROM desk_bills WHERE id = $1', [del[1]]), { ok: true }) : await fn(req);
+    } else if (del) {
+      if (me?.role !== 'admin') throw httpErr(403, 'Only an admin can delete bills.');
+      const { rowCount } = await pool.query('DELETE FROM desk_bills WHERE id = $1', [del[1]]);
+      if (!rowCount) throw httpErr(404, 'That bill is already gone.');
+      out = { ok: true };
+    } else out = await fn(req);
   } catch (e) {
     status = e.status ?? 500; out = { error: e.status ? e.message : 'Server error' };
     if (!e.status) console.error(e);

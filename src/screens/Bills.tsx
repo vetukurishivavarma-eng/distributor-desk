@@ -50,7 +50,7 @@ export default function Bills({ navigation }: any) {
   };
 
   const remove = async (b: Bill) => {
-    if (!(await ask('Delete this bill?', `${b.file_name}\nStock already added from it stays.`, 'Delete'))) return;
+    if (!(await ask('Delete this bill?', `${b.file_name}\n\nThis removes the uploaded PDF and its summary from the server, for everyone. Stock already added from it stays.`, 'Delete'))) return;
     try { await deleteBill(b.id); setList((l) => l.filter((x) => x.id !== b.id)); } catch (e: any) { Alert.alert('Could not delete', e.message); }
   };
 
@@ -74,7 +74,7 @@ export default function Bills({ navigation }: any) {
         {list.length === 0 && busy !== 'load' && !err && <Empty icon="receipt-outline" title="No bills yet" hint="Uploaded bills and their summaries show here." />}
         {list.map((b) => {
           if (b.status !== 'done' || !b.summary) return (
-            <Pressable key={b.id} onLongPress={() => db.isAdmin() && remove(b)} style={[s.card, { gap: 8 }]}>
+            <View key={b.id} style={[s.card, { gap: 8 }]}>
               <View style={s.row}>
                 {b.status === 'reading' ? <ActivityIndicator color={C.blue} /> : null}
                 <View style={{ flex: 1 }}>
@@ -84,12 +84,15 @@ export default function Bills({ navigation }: any) {
                   </Text>
                 </View>
               </View>
-              {b.status === 'failed' && <Btn small icon="refresh" title="Retry" onPress={() => retry(b)} />}
-            </Pressable>
+              <View style={s.row}>
+                {b.status === 'failed' && <Btn small style={{ flex: 1 }} icon="refresh" title="Retry" onPress={() => retry(b)} />}
+                {db.isAdmin() && <Btn small kind="danger" icon="trash-outline" title="Delete" onPress={() => remove(b)} />}
+              </View>
+            </View>
           );
           const x = b.summary, isOpen = open === b.id;
           return (
-            <Pressable key={b.id} onPress={() => setOpen(isOpen ? null : b.id)} onLongPress={() => db.isAdmin() && remove(b)} style={[s.card, { gap: 8 }]}>
+            <Pressable key={b.id} onPress={() => setOpen(isOpen ? null : b.id)} style={[s.card, { gap: 8 }]}>
               <View style={[s.row, { justifyContent: 'space-between' }]}>
                 <View style={{ flex: 1 }}>
                   <Text style={s.h2} numberOfLines={1}>{x.invoices.map((i) => i.bill_no).filter(Boolean).join(', ') || b.file_name}</Text>
@@ -122,8 +125,8 @@ export default function Bills({ navigation }: any) {
                     {!received.has(inv.bill_no) && <Btn small icon="cube-outline" title="Add to stock" onPress={() => setReceiving(inv)} />}
                   </View>
                 ))}
-                {db.isAdmin() && <Text style={s.sub}>Long-press to delete.</Text>}
               </>}
+              {db.isAdmin() && <Btn small kind="danger" icon="trash-outline" title="Delete bill" style={{ alignSelf: 'flex-start' }} onPress={() => remove(b)} />}
             </Pressable>
           );
         })}
