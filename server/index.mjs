@@ -1,9 +1,12 @@
-// Distributor Desk cloud: keeps phone backups in Postgres and reads supplier bills (PDF) with free AI models.
+// Distributor Desk cloud: keeps phone backups in Postgres and reads supplier bills (PDF).
+// Bills are read by CODE first (PDF text layer, else OCR + a GCMMF parser that must prove every number);
+// free AI models are only called when the code cannot prove the bill.
 // Env: DATABASE_URL, APP_KEY (the phone sends it as x-key), OPENROUTER_API_KEY, GEMINI_API_KEY, PORT.
 import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import pg from 'pg';
-import { uprightPages } from './pages.mjs';
+import { pdfText, ocrPdf, uprightPages } from './pages.mjs';
+import { parseBills, summarize } from './parse.mjs';
 
 const { DATABASE_URL, APP_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY, PORT = 8080 } = process.env;
 if (!DATABASE_URL || !APP_KEY) throw new Error('DATABASE_URL and APP_KEY must be set');
@@ -39,8 +42,7 @@ For each line: "code" = the material code inside the description (e.g. "040120 -
 gives hsn "040120", code "STDCP01", name "Amul Shakti 24x500 ml Pouch"). "units_per_case" = the Unit/Case column,
 "qty" = the number in Quantity (CS/CR) and "qty_unit" its unit (CRT, CAR, EA...), "rate" = Basic Rate per case,
 "amount" = Amount (INR) before tax, "tax" = CGST amount + SGST amount (0 if none), "line_total" = Total Amount.
-"summary" = 2-4 short plain-English lines for the owner: how many bills, what came in, grand total, anything unusual.
-Put problems (unreadable values, totals that do not add up) in "warnings".`;
+Return only the data; no summary or comments.`;
 const N = { type: 'NUMBER' }, S = { type: 'STRING' };
 const SCHEMA = {
   type: 'OBJECT',
@@ -52,14 +54,13 @@ const SCHEMA = {
         required: ['code', 'name', 'units_per_case', 'qty', 'rate', 'amount'] } },
       crates_in_invoice: N, taxable: N, tax: N, total: N },
       required: ['bill_no', 'bill_date', 'items', 'total'] } },
-    summary: S, warnings: { type: 'ARRAY', items: S },
   },
-  required: ['invoices', 'summary', 'warnings'],
+  required: ['invoices'],
 };
 
 const FORMAT = `Return ONLY JSON, no other text: {"invoices":[{"supplier":"","bill_no":"","bill_date":"YYYY-MM-DD","po_no":"",
 "items":[{"hsn":"","code":"","name":"","batch":"","mrp":0,"units_per_case":0,"qty":0,"qty_unit":"","rate":0,"amount":0,"tax":0,"line_total":0}],
-"crates_in_invoice":0,"tax":0,"total":0}],"summary":"","warnings":[]}`;
+"crates_in_invoice":0,"tax":0,"total":0}]}`;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function askEngine(engine, pdfB64, pages) {
@@ -93,16 +94,32 @@ async function askEngine(engine, pdfB64, pages) {
 const parseJson = (txt) => { const s = String(txt ?? ''); return JSON.parse(s.slice(s.indexOf('{'), s.lastIndexOf('}') + 1)); };
 const usable = (b) => Array.isArray(b?.invoices) && b.invoices.length > 0 && b.invoices.every((i) => i.items?.length && i.bill_no);
 
-/** Try each free engine; the first answer whose sums check out wins, else the one with the fewest warnings. */
+/** Code first (text layer, then OCR), AI only if code cannot prove the bill. Summary + warnings always by code. */
 export async function readBill(pdfB64, engines = ENGINES) {
+  const pdf = Buffer.from(pdfB64, 'base64');
+  const done = (b, source) => { b.warnings = []; checkTotals(b); b.source = source; b.summary = summarize(b); return b; };
+  const text = await pdfText(pdf).catch(() => '');
+  if (text.trim()) {
+    const r = parseBills(text);
+    console.log('bill text layer', r.ok ? 'proved' : r.problems.slice(0, 3).join(' | '));
+    if (r.ok) return done(r, 'pdf-text');
+  }
+  let angle = 0;
+  try {
+    const o = await ocrPdf(pdf); angle = o.angle;
+    const r = parseBills(o.text);
+    console.log('bill ocr, rotated', angle, r.ok ? 'proved' : r.problems.slice(0, 3).join(' | '));
+    if (r.ok) return done(r, 'ocr');
+  } catch (e) { console.log('bill ocr failed', e.message); }
+
   let rendered;
-  const pages = () => (rendered ??= uprightPages(Buffer.from(pdfB64, 'base64')).then((r) => (console.log('bill pages', r.pages.length, 'rotated', r.angle), r.pages)));
+  const pages = () => (rendered ??= uprightPages(pdf, angle));
   let best = null;
   for (const engine of engines) {
     try {
       const b = parseJson(await askEngine(engine, pdfB64, pages));
       if (!usable(b)) throw new Error('answer had no bill lines');
-      checkTotals(b); b.engine = engine;
+      done(b, engine);
       console.log('bill engine answered', engine, `${b.warnings.length} warnings`, b.warnings.slice(0, 3).join(' | '));
       if (!b.warnings.length) return b;
       if (!best || b.warnings.length < best.warnings.length) best = b;
@@ -112,7 +129,7 @@ export async function readBill(pdfB64, engines = ENGINES) {
     }
   }
   if (best) return best;
-  throw new Error('All free AI models are busy or could not read this bill. Tap Retry in a few minutes.');
+  throw new Error('Could not read this bill (scan unclear and all free AI models busy). Tap Retry in a few minutes.');
 }
 
 // Bills are read in the background, one at a time (free models take 1-2 min each and the server is small).
@@ -130,7 +147,7 @@ const readLater = (id) => (queue = queue.then(async () => {
 
 /** Do our own arithmetic so a misread number shows up as a warning instead of being trusted. */
 export function checkTotals(b) {
-  b.invoices ??= []; b.warnings ??= [];
+  b.invoices ??= []; b.warnings = [];
   const near = (x, y, tol) => Math.abs(x - y) <= tol;
   for (const inv of b.invoices) {
     inv.items ??= [];

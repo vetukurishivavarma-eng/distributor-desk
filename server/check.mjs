@@ -24,5 +24,34 @@ const bad = checkTotals({ invoices: [{ bill_no: '1', items: [{ name: 'A', qty: 2
 assert.equal(bad.warnings.length, 2);
 assert.equal((await (await fetch(base + '/app/latest', { headers: H })).json()).version_code >= 0, true);
 
+// ---- code-only bill reading (no AI): real OCR text of the GCMMF scan, grid lines erased ----
+const { parseBills, parseLine, summarize, fixCode, money } = await import('./parse.mjs');
+const truth = JSON.parse((await import('node:fs')).readFileSync(new URL('./bill-sample.json', import.meta.url), 'utf8'));
+const pb = parseBills((await import('node:fs')).readFileSync(new URL('./ocr-sample.txt', import.meta.url), 'utf8'));
+assert.equal(pb.ok, true, pb.problems.join('; '));
+for (const ti of truth.invoices) {
+  const g = pb.invoices.find((i) => i.bill_no === ti.bill_no);
+  assert.equal(g.total, ti.total);
+  for (const it of ti.items) {
+    const x = g.items.find((x) => Math.abs(x.amount - it.amount) < 0.011);
+    assert.ok(x, `line ${it.code} ${it.amount} missing`);
+    for (const k of ['units_per_case', 'qty', 'rate', 'tax']) assert.ok(Math.abs(x[k] - it[k]) < 0.011, `${it.code} ${k} ${x[k]} != ${it[k]}`);
+  }
+}
+assert.match(summarize(pb), /2 bills, total ₹1,19,125/);
+assert.equal(fixCode('STDCPO1'), 'STDCP01'); assert.equal(fixCode('TONCPOZ'), 'TONCP02');
+assert.equal(money('60762'), 607.62); assert.equal(money('727.20'), 727.2);
+// A misread quantity must never get through: 55 crates where the bill says 5 (rate "repaired" to fit) fails the case count.
+const bad55 = parseBills(['Bill No. / Date 1167154079/22.11.2026',
+  '040390 - CUDCP113 - Amul Masti Curd Pouch 80x140 Gm Crate | 24.11.2026 10.00 80 607.62 55 CRT 3038.10 2.50 75.95 2.50 75.95 3190.00',
+  'No.of Cases / Packs 5.000 / 0.000', 'Net Invoice 3190.00'].join('\n'));
+assert.equal(bad55.ok, false);
+// Amount and line total both misread the same way: the printed net amount catches it.
+assert.equal(parseBills(['Bill No. / Date 1166103563/22.11.2026',
+  '040120 - STDCP01 - Amul Shakti 24x500 ml Pouch 20.11.2026 33.00 24 727.20 4 CRT 2900.80 0.00 2900.80',
+  'No.of Cases / Packs 4.000 / 0.000', 'Net Invoice 2908.80'].join('\n')).ok, false);
+assert.equal(parseLine('no item here'), null);
+console.log('code bill parser checks passed');
+
 server.close(); await pool.end();
 console.log('cloud checks passed');

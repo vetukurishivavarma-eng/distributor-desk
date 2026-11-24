@@ -107,3 +107,10 @@ Commits b91c083, 48d93b2, bb8a304, 4e5ad6b, c49a348. `npm test` (all logic check
   build `cd server && npm ci`, start `cd server && node index.mjs`, env DATABASE_URL/APP_KEY/OPENROUTER_API_KEY/GEMINI_API_KEY/NODE_VERSION=22.
   Live test with real bill: upload 1.5 s, done in 284 s, 15/15 lines 0 warnings via nemotron (dots answered with warnings, ling 429,
   gemini 503). Update store holds 1.3.0/vc4. Phone setup: More -> Cloud backup & bills -> that URL + APP_KEY (in server/.env).
+- 2026-11-24 round 4 **code before AI** (user: "do through code what code can do"): `server/parse.mjs` = GCMMF bill parser
+  (no AI) + code-written summary. Order: PDF text layer -> OCR (Tesseract, grid lines erased by `cleanGrid` in pages.mjs, AI_SCALE
+  render smoothed x1.6) -> AI chain only if the parser cannot PROVE the bill. Proof = every line qty x rate = amount (2-of-3
+  clue vote with printed amount / line total), GST halves = 2.5% each, lines + GST = printed Net Invoice (+-2), and crates/packs
+  = printed "No.of Cases / Packs". AI prompt no longer asks for summary/warnings. Results on the real phone scan: OpenCV-prepped
+  OCR text parses 15/15 lines (fixture `server/ocr-sample.txt`, in check.mjs); the JS pipeline reads it 12/15 -> not proved -> AI
+  (dots 15/15). So: digital PDFs and clean scans = zero AI; poor phone scans still use AI. Misread qty (55 vs 5) is rejected (test).
