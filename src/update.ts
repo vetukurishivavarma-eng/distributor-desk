@@ -7,8 +7,10 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as IntentLauncher from 'expo-intent-launcher';
 import { cloudConfig } from './cloud';
 
-const EVERY_MS = 6 * 3600e3;
+const EVERY_MS = 10 * 60e3; // on launch, on return to the app (at most every 10 min), after saving cloud settings, or by button
 let last = 0, asking = false;
+let progress: (s: string) => void = () => {};
+export const appVersion = () => `${Constants.expoConfig?.version ?? '?'} (${Constants.expoConfig?.android?.versionCode ?? '?'})`;
 
 async function install(onProgress: (s: string) => void) {
   const { url, key } = cloudConfig();
@@ -23,28 +25,32 @@ async function install(onProgress: (s: string) => void) {
   });
 }
 
-async function check(onProgress: (s: string) => void) {
+/** Ask the server for the newest version; offers it if newer. Returns a status line (used by the "Check for updates" button). */
+export async function checkForUpdate(force = false): Promise<string> {
   const { url, key } = cloudConfig();
-  if (!url || !key || asking || Date.now() - last < EVERY_MS) return;
-  last = Date.now();
-  try {
-    const r = await (await fetch(`${url}/app/latest`, { headers: { 'x-key': key } })).json();
-    const mine = Constants.expoConfig?.android?.versionCode ?? 0;
-    if (!(r.version_code > mine)) return;
-    asking = true;
-    Alert.alert(`Update available: ${r.version}`, `You have ${Constants.expoConfig?.version}. Your data stays as it is.`, [
-      { text: 'Later', style: 'cancel', onPress: () => { asking = false; } },
-      { text: 'Update', onPress: () => install(onProgress)
-          .catch((e) => Alert.alert('Update failed', String(e?.message ?? e)))
-          .finally(() => { asking = false; onProgress(''); }) },
-    ], { cancelable: false });
-  } catch { /* offline or server asleep: try next time */ }
+  if (!url || !key) return 'Set the server address and access key first.';
+  if (asking) return 'An update is already on screen.';
+  if (!force && Date.now() - last < EVERY_MS) return '';
+  const r = await (await fetch(`${url}/app/latest`, { headers: { 'x-key': key } })).json();
+  last = Date.now(); // only after the server answered: a sleeping server is retried on the next open
+  const mine = Constants.expoConfig?.android?.versionCode ?? 0;
+  if (!(r.version_code > mine)) return `You have the latest version, ${appVersion()}.`;
+  asking = true;
+  Alert.alert(`Update available: ${r.version}`, `You have ${Constants.expoConfig?.version}. Your data stays as it is.`, [
+    { text: 'Later', style: 'cancel', onPress: () => { asking = false; } },
+    { text: 'Update', onPress: () => install(progress)
+        .catch((e) => Alert.alert('Update failed', String(e?.message ?? e)))
+        .finally(() => { asking = false; progress(''); }) },
+  ], { cancelable: false });
+  return `Version ${r.version} is available.`;
 }
 
-/** Check on launch and whenever the app comes back to the front (at most every 6 hours). */
+/** Check on launch and whenever the app comes back to the front. */
 export function startAutoUpdate(onProgress: (s: string) => void) {
   if (Platform.OS !== 'android') return () => {};
-  check(onProgress);
-  const sub = AppState.addEventListener('change', (st) => { if (st === 'active') check(onProgress); });
+  progress = onProgress;
+  const check = () => { checkForUpdate().catch(() => { /* offline or server asleep: next time */ }); };
+  check();
+  const sub = AppState.addEventListener('change', (st) => { if (st === 'active') check(); });
   return () => sub.remove();
 }

@@ -7,6 +7,7 @@ import { inr, isPin, isVpa } from '../logic';
 import { pickBackup, shareFile, writeBackup } from '../files';
 import * as FS from 'expo-file-system';
 import * as cloud from '../cloud';
+import { appVersion, checkForUpdate } from '../update';
 
 export default function More({ navigation }: any) {
   const [b, setB] = useState(db.getBiz);
@@ -44,6 +45,11 @@ export default function More({ navigation }: any) {
     await cloud.backupNow();
     setCc(cloud.cloudConfig());
     Alert.alert('Cloud backup is on', 'Every change is now copied to the cloud database automatically.');
+    checkForUpdate(true).catch(() => {});
+  });
+  const updateNow = () => run('update', async () => {
+    const msg = await checkForUpdate(true);
+    if (msg && !msg.endsWith('is available.')) Alert.alert('App update', msg);
   });
   const cloudNow = () => run('cloudnow', async () => { await cloud.backupNow(); setCc(cloud.cloudConfig()); });
   const cloudRestore = () => Alert.alert('Restore from cloud?', 'This REPLACES everything on this phone with the latest cloud copy.', [
@@ -122,6 +128,7 @@ Last try failed: ${cc.lastErr}` : ''}</Text>
           {cc.lastAt > 0 && <Btn kind="ghost" icon="sync-outline" title="Back up to cloud now" busy={busy === 'cloudnow'} onPress={cloudNow} />}
           <Btn kind="ghost" icon="document-text-outline" title="Bills: upload PDF, AI summary" onPress={() => navigation.navigate('Bills')} />
           <Btn kind="danger" icon="cloud-download-outline" title="Restore from cloud" busy={busy === 'cloudrestore'} onPress={cloudRestore} />
+          <Btn kind="ghost" icon="arrow-up-circle-outline" title={`Check for updates (this is ${appVersion()})`} busy={busy === 'update'} onPress={updateNow} />
         </View>
 
         <View style={[s.card, { gap: 10 }]}>
