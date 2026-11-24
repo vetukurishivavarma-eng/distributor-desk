@@ -166,3 +166,9 @@ offline-first on SQLite (4) migrate the owner's phone data up as the starting da
     Needs tsx outside the repo (`npm i tsx` in /tmp). `server/check.mjs`, `check-auth.mjs`, `npm test`, tsc, expo export green.
   - Known limits: every role pulls ALL data (delivery sees prices/orders too; hide in UI only); free Render sleeps (first sync after idle ~50 s);
     two phones editing the same row offline: latest timestamp wins (no merge); NOT device-tested, no APK built yet.
+- 2026-11-24 LIVE: branch merged to main (fast-forward 88d2547), Render deployed, `/auth/status` answered. APK 1.4.0/vc7 built IN THE CLOUD SESSION
+  (Android SDK + JDK 21 there) and signed with a **NEW key** (`desk-release.keystore`, alias `deskkey`, passwords in creds.txt, all sent to the user,
+  NOT in the repo; cert SHA-256 f1a9c014...). New key => 1.3.x phones must uninstall then install by file once ("App not installed" otherwise).
+  User installed it and created the admin. NOT yet published to the update store (needs DATABASE_URL from the laptop's server/.env).
+  Build notes: `npx expo prebuild -p android --clean`, then gradle.properties: arm64-v8a only, parallel=false, workers.max=2, DESK_* signing props;
+  app/build.gradle signingConfigs.release; Maven Central throttles (429) the cloud proxy -> retry loop.
