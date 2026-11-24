@@ -73,3 +73,12 @@ export const bills = () => call<Bill[]>('GET', '/bills');
 export const uploadBill = (name: string, pdf: string) => call<Bill>('POST', '/bills', { name, pdf });
 export const retryBill = (id: number) => call('POST', `/bills/${id}/retry`);
 export const deleteBill = (id: number) => call('DELETE', `/bills/${id}`);
+
+// ---- delivery logins for assigning orders (ops/admin); cached so Dispatch works offline ----
+export type Rider = { id: number; name: string };
+export const cachedRiders = (): Rider[] => { try { return JSON.parse(get('riders') || '[]'); } catch { return []; } };
+export async function riders(): Promise<Rider[]> {
+  const r = await call<Rider[]>('GET', '/users/delivery');
+  put('riders', JSON.stringify(r));
+  return r;
+}

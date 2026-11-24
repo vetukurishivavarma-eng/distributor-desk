@@ -1,5 +1,5 @@
 import * as SQLite from 'expo-sqlite';
-import { TABLES_SQL, TRIGGERS_SQL } from './schema';
+import { TABLES_SQL, TRIGGERS_SQL, migrate } from './schema';
 import type { Sql } from './syncengine';
 import { EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets } from './logic';
 
@@ -7,6 +7,10 @@ import { EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, a
 export const db = SQLite.openDatabaseSync('desk2.db');
 db.execSync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
 db.execSync(TABLES_SQL);
+// Upgrading from 1.4.x: the server held back rows this phone did not understand (deliveries), and old pulls dropped the new
+// columns. Pull everything once more (safe: applying is idempotent and unsent local edits are never overwritten).
+if (migrate((s) => db.execSync(s), (t) => db.getAllSync<{ name: string }>(`PRAGMA table_info(${t})`).map((c) => c.name)) > 0)
+  db.runSync("INSERT OR REPLACE INTO sync_state(k, v) VALUES ('cursor', '0')");
 db.execSync(TRIGGERS_SQL);
 
 // ---- ids that are unique across phones: device number * 1e9 + counter (the server hands out device numbers at login) ----
@@ -39,9 +43,9 @@ export const syncSql: Sql = {
 export type Product = { id: number; code: string; name: string; category: string; unit: string; price: number; mrp: number; stock: number; low_at: number; updated_at: number };
 export type Retailer = { id: number; code: string; name: string; phone: string; area: string; opening_due: number; credit_limit: number; route: string; route_days: number; route_seq: number; created_at: number };
 export type RetailerRow = Retailer & { ordered: number; paid: number; returned: number; crates: number; due: number; last_order: number | null };
-export type Order = { id: number; retailer_id: number; total: number; note: string; created_at: number };
-export type Item = { order_id: number; product_id: number | null; name: string; unit: string; qty: number; price: number };
-export type Return = { id: number; retailer_id: number | null; product_id: number | null; name: string; unit: string; qty: number; price: number; reason: string; restock: number; created_at: number };
+export type Order = { id: number; retailer_id: number; total: number; note: string; created_at: number; assigned_to: number; assigned_name: string };
+export type Item = { id: number; order_id: number; product_id: number | null; name: string; unit: string; qty: number; price: number };
+export type Return = { id: number; retailer_id: number | null; product_id: number | null; name: string; unit: string; qty: number; price: number; reason: string; restock: number; created_at: number; order_id: number | null; item_id: number | null };
 export type Crate = { id: number; retailer_id: number; order_id: number | null; given: number; taken: number; created_at: number };
 export type Payment = { id: number; retailer_id: number; amount: number; mode: string; note: string; created_at: number };
 
@@ -236,6 +240,8 @@ export function placeOrder(retailerId: number, lines: { product: Product; qty: n
 /** Cancel an order: stock goes back, due drops. */
 export function deleteOrder(id: number) {
   need('ops');
+  if (db.getFirstSync('SELECT 1 FROM deliveries WHERE order_id = ? UNION ALL SELECT 1 FROM returns WHERE order_id = ?', id, id))
+    throw new Error('This order was delivered or has returns: it cannot be cancelled. Record a return instead.');
   db.withTransactionSync(() => {
     for (const it of db.getAllSync<Item>('SELECT * FROM order_items WHERE order_id = ?', id))
       if (it.product_id) db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', it.qty, it.product_id);
@@ -246,6 +252,7 @@ export function deleteOrder(id: number) {
 }
 
 export const order = (id: number) => db.getFirstSync<Order>('SELECT * FROM orders WHERE id = ?', id);
+export const deliveryOf = (orderId: number) => db.getFirstSync<{ user_id: number; at: number }>('SELECT user_id, at FROM deliveries WHERE order_id = ? ORDER BY at LIMIT 1', orderId);
 export const orderItems = (id: number) => db.getAllSync<Item>('SELECT * FROM order_items WHERE order_id = ?', id);
 export const ordersOf = (rid: number) => db.getAllSync<Order>('SELECT * FROM orders WHERE retailer_id = ? ORDER BY created_at DESC', rid);
 
@@ -323,6 +330,72 @@ export function addReturn(x: { retailerId: number | null; product: Product; qty:
       newId(), x.retailerId, x.product.id, x.product.name, x.product.unit, x.qty, round2(x.price), x.reason, x.restock ? 1 : 0, Date.now());
     const d = x.retailerId == null ? -x.qty : x.restock ? x.qty : 0;
     if (d) db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', d, x.product.id);
+  });
+  changed();
+}
+
+// ---- returns linked to an order line: credit at THAT order's rate, never more than was delivered ----
+export type OrderLine = Item & { returned: number; left: number };
+/** Order lines with what already came back and what can still come back. */
+export function orderLines(orderId: number): OrderLine[] {
+  return db.getAllSync<Item & { returned: number }>(`SELECT i.*, COALESCE((SELECT SUM(r.qty) FROM returns r WHERE r.item_id = i.id), 0) returned
+    FROM order_items i WHERE i.order_id = ? ORDER BY i.id`, orderId).map((l) => ({ ...l, left: round2(l.qty - l.returned) }));
+}
+function insertLinkedReturn(orderId: number, line: OrderLine, retailerId: number, qty: number, reason: string, restock: boolean, at: number) {
+  if (!(qty > 0)) return;
+  if (qty > line.left + 1e-9) throw new Error(`${line.name}: only ${line.left} can come back from this order (${line.qty} delivered, ${line.returned} already returned).`);
+  db.runSync(`INSERT INTO returns(id, retailer_id, product_id, name, unit, qty, price, reason, restock, created_at, order_id, item_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, newId(), retailerId, line.product_id, line.name, line.unit, qty, line.price, reason, restock ? 1 : 0, at, orderId, line.id);
+  if (restock && line.product_id) db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', qty, line.product_id);
+}
+/** Return from a specific order (any role that may record returns): qty per order line id. */
+export function addOrderReturn(orderId: number, qtys: Record<number, number>, reason: string, restock: boolean) {
+  const o = order(orderId);
+  if (!o) throw new Error('Order not found.');
+  const lines = orderLines(orderId), now = Date.now();
+  db.withTransactionSync(() => { for (const l of lines) insertLinkedReturn(orderId, l, o.retailer_id, qtys[l.id] ?? 0, reason, restock, now); });
+  changed();
+}
+
+// ---- dispatch: orders assigned to delivery logins, delivered / unsold ----
+export const UNSOLD = 'Unsold';
+/** Ops: give orders to a delivery login (id 0 = take them back). Delivered orders stay where they are. */
+export function assignOrders(orderIds: number[], userId: number, userName: string) {
+  need('ops');
+  db.withTransactionSync(() => {
+    for (const id of orderIds) db.runSync(`UPDATE orders SET assigned_to = ?, assigned_name = ? WHERE id = ?
+      AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.order_id = orders.id)`, userId, userId ? userName : '', id);
+  });
+  changed();
+}
+export type DispatchLine = OrderLine;
+export type DispatchOrder = Order & { shop: string; phone: string; area: string; route: string; route_seq: number; delivered_at: number | null; lines: DispatchLine[] };
+/** Orders made since `from`, plus older ones still out for delivery. `onlyUser` = a delivery login's own list. */
+export function dispatchOrders(from: number, onlyUser?: number): DispatchOrder[] {
+  const os = db.getAllSync<Omit<DispatchOrder, 'lines'>>(`SELECT o.*, r.name shop, r.phone, r.area, r.route, r.route_seq,
+      (SELECT MIN(d.at) FROM deliveries d WHERE d.order_id = o.id) delivered_at
+    FROM orders o JOIN retailers r ON r.id = o.retailer_id
+    WHERE (o.created_at >= ? OR (o.assigned_to > 0 AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.order_id = o.id)))
+      AND (? = 0 OR o.assigned_to = ?)
+    ORDER BY r.route, r.route_seq, r.name`, from, onlyUser ?? 0, onlyUser ?? 0);
+  return os.map((o) => ({ ...o, lines: orderLines(o.id) }));
+}
+/**
+ * The shop kept `kept[lineId]` of each line; the rest comes back as an 'Unsold' return linked to the order (credited at the order's
+ * rate, back into stock). Then the order is marked delivered. Once only.
+ */
+export function markDelivered(orderId: number, kept: Record<number, number>, userId: number) {
+  const o = order(orderId);
+  if (!o) throw new Error('Order not found.');
+  if (db.getFirstSync('SELECT 1 FROM deliveries WHERE order_id = ?', orderId)) throw new Error('Already marked delivered.');
+  const lines = orderLines(orderId), now = Date.now();
+  db.withTransactionSync(() => {
+    for (const l of lines) {
+      const k = kept[l.id] ?? l.left;
+      if (!(k >= 0) || k > l.left + 1e-9) throw new Error(`${l.name}: kept must be 0 to ${l.left}.`);
+      insertLinkedReturn(orderId, l, o.retailer_id, round2(l.left - k), UNSOLD, true, now);
+    }
+    db.runSync('INSERT INTO deliveries(id, order_id, user_id, at) VALUES (?,?,?,?)', newId(), orderId, userId, now);
   });
   changed();
 }

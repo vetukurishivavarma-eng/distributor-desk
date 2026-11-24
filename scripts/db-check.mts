@@ -26,7 +26,7 @@ const api = async (m: string, p: string, body?: any, tok?: string) => {
   const j: any = await r.json(); if (!r.ok) throw new Error(`${r.status} ${j.error}`); return j;
 };
 const tok = (await api('POST', '/auth/setup', { username: 'boss', password: 'secret1' })).token;
-const tr = { push: (changes: any) => api('POST', '/sync/push', { changes }, tok), pull: (since: number) => api('GET', `/sync/pull?since=${since}&limit=500`, undefined, tok) };
+const tr = { push: (changes: any) => api('POST', '/sync/push', { changes }, tok), pull: (since: number) => api('GET', `/sync/pull?since=${since}&limit=500&v=2`, undefined, tok) };
 
 // --- phone A = the real db.ts ---
 assert.throws(() => D.saveProduct({ name: 'x', code: '', unit: '', category: '', price: 1, mrp: 0, stock: 0, low_at: 5 }), /Your login cannot do this|not registered/);
@@ -57,6 +57,34 @@ D.deleteOrder(cancelId);
 D.setBiz({ name: 'Test Dist', phone: '1', gstin: '', address: '', upi: 'a@b' });
 assert.ok(D.syncSql.all('SELECT * FROM outbox').length > 20, 'triggers recorded the changes');
 
+// --- dispatch + delivered/unsold + returns linked to an order (real db.ts) ---
+{
+  const dueOf = (id: number) => D.retailers().find((r) => r.id === id)!.due;
+  const stockT = () => D.products().find((x) => x.id === p1)!.stock;
+  D.assignOrders([o2], 77, 'Rider');
+  assert.equal(D.order(o2)!.assigned_name, 'Rider');
+  const [l2] = D.orderLines(o2);
+  assert.equal(l2.qty, 10);
+  const due0 = dueOf(r2.id), st0 = stockT();
+  assert.throws(() => D.markDelivered(o2, { [l2.id]: 11 }, 77), /kept must be 0 to 10/);
+  D.markDelivered(o2, { [l2.id]: 8 }, 77); // shop kept 8 of 10
+  assert.equal(stockT(), st0 + 2, '2 unsold back in stock');
+  assert.equal(Math.round((due0 - dueOf(r2.id)) * 100) / 100, 2 * 27, 'credited 2 at the order rate');
+  assert.deepEqual(D.orderLines(o2).map((l) => [l.returned, l.left]), [[2, 8]]);
+  assert.throws(() => D.markDelivered(o2, {}, 77), /Already marked delivered/);
+  assert.throws(() => D.deleteOrder(o2), /cannot be cancelled/);
+  D.assignOrders([o2], 0, ''); // a delivered order stays with its rider
+  assert.equal(D.order(o2)!.assigned_to, 77);
+  const d = D.dispatchOrders(0).find((o) => o.id === o2)!;
+  assert.ok(d.delivered_at && d.lines[0].returned === 2);
+  assert.equal(D.dispatchOrders(0, 77).length, 1, 'rider sees only own orders');
+  // a later shop return against order 1: capped at what was delivered, priced at that order
+  const lT = D.orderLines(o1).find((l) => l.product_id === p1)!;
+  assert.throws(() => D.addOrderReturn(o1, { [lT.id]: 41 }, 'Leaked', false), /only 40 can come back/);
+  D.addOrderReturn(o1, { [lT.id]: 5 }, 'Leaked', false);
+  assert.equal(D.orderLines(o1).find((l) => l.id === lT.id)!.left, 35);
+}
+
 const a = await E.syncOnce(D.syncSql, tr);
 assert.equal(a.rejected, 0);
 
@@ -77,6 +105,9 @@ same('SELECT * FROM standing ORDER BY product_id');
 same('SELECT k, v FROM settings ORDER BY k');
 same('SELECT bill_no, units FROM purchases');
 same('SELECT id, kind, qty FROM stock_moves ORDER BY id');
+same('SELECT id, order_id, item_id, qty, price, reason, restock FROM returns ORDER BY id');
+same('SELECT order_id, user_id FROM deliveries ORDER BY id');
+same('SELECT id, assigned_to, assigned_name FROM orders ORDER BY id');
 // the local running stock (maintained by db.ts) equals what the derivation gives on the other phone
 const stockOf = (s: any) => s.all('SELECT name, stock FROM products ORDER BY name').map((r: any) => `${r.name}:${r.stock}`).join(',');
 console.log('stock A', stockOf(D.syncSql), '| B', stockOf(bsql));

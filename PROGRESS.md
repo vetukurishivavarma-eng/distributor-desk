@@ -209,3 +209,26 @@ offline-first on SQLite (4) migrate the owner's phone data up as the starting da
   `scripts/db-check.sh` (needs tsx). Never point them at the real DATABASE_URL (they TRUNCATE tables).
 - Ideas not done: role-filtered pull (delivery downloads all data), change own password, wipe local data on logout, UPI QR, GST lines on invoice,
   returns linked to an order, retailer orders from bills, delivery taking orders, remove APP_KEY from Render.
+
+## 2026-11-24 (laptop) 1.5.0 / vc10 — returns linked to orders + dispatch to delivery logins
+- **Returns linked to an order line**: `returns.order_id` / `item_id`. Order screen: per line sent / back / kept, Ordered − Returned = Net,
+  "Return from this order" (Leaked / Spoiled / Returned good). Credit = THAT order's rate, qty capped at what is left on the line.
+  Invoice PDF bills kept qty only. A delivered order (or one with returns) can no longer be cancelled.
+  Old-style Retailer → Return / damage (not linked) still works.
+- **Dispatch** (ops/admin, Home): delivery logins from `GET /users/delivery` (admin+ops; cached for offline). Assign one order or all open
+  orders of a route (`orders.assigned_to` / `assigned_name`, ops only; delivered orders keep their rider). Per rider: out / kept / back.
+  "Left in godown" = products.stock (derived: moves − delivered + unsold restocked).
+- **My deliveries** (delivery login, Home): only my orders (assigned_to = my server user id), my load, steppers per line ("kept 9 of 10")
+  -> `db.markDelivered`: shortfall = `Unsold` return linked to the line (restock, order rate) + a `deliveries` row (new synced table).
+- **Server enforces** (sync.mjs `checkLinked`): delivery may write `deliveries` only for orders assigned to it (user_id forced to the login);
+  any linked return: line must belong to the order, total returned <= line qty, price/product/name forced from the order line.
+- **Compat**: pull takes `v` (SCHEMA_VERSION=2 in schema.ts); without it the server never sends `deliveries` rows (a 1.4.x phone's sync would
+  throw on the unknown table). On first start of 1.5.0 `migrate()` ALTERs the 4 new columns and resets the pull cursor to 0 (one full
+  re-pull) so nothing held back is missed. Known: a 1.4.x phone editing an order row would push it without assigned_* (orders are almost
+  never edited; everyone auto-updates).
+- Tests (throwaway PG only): sync-check.mts block 11 (assign, refuse unassigned "delivered", forced rate + user, over-return and wrong-line
+  refused + rolled back, old phone never gets deliveries), db-check.mts (real db.ts: kept 8/10 -> stock +2, due −2×27, no double delivery,
+  no cancel, capped later return; phone B identical incl. returns/deliveries/assignments), upgrade-from-1.4.2 migration (ad hoc, passed),
+  scripts/check.ts loads(). Fixed a flaky pre-existing sync-check case (#4 relied on two edits landing in the same millisecond).
+  `scripts/db-check.sh` now works in Git Bash on Windows (cygpath). Laptop throwaway PG: initdb in scratch, port 55432, user test (trust).
+- NOT device-tested.

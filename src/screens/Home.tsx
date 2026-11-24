@@ -52,11 +52,15 @@ export default function Home({ navigation }: any) {
         )}
 
         {db.isOps() && <Btn icon="add-circle" kind="butter" title="New order" onPress={() => navigation.navigate('NewOrder', {})} />}
+        {!db.isOps() && <Btn icon="bicycle-outline" kind="butter" title="My deliveries" onPress={() => navigation.navigate('MyDeliveries')} />}
         <View style={s.row}>
           <Btn style={{ flex: 1 }} icon="map-outline" title="Today's route" onPress={() => navigation.navigate('Route')} />
           {db.isOps() && <Btn style={{ flex: 1 }} kind="ghost" icon="bar-chart-outline" title="Reports" onPress={() => navigation.navigate('Reports')} />}
         </View>
-        {db.isOps() && <Btn kind="ghost" icon="document-text-outline" title="Bills: upload PDF, AI summary" onPress={() => navigation.navigate('Bills')} />}
+        {db.isOps() && <View style={s.row}>
+          <Btn style={{ flex: 1 }} kind="ghost" icon="document-text-outline" title="Bills" onPress={() => navigation.navigate('Bills')} />
+          <Btn style={{ flex: 1 }} kind="ghost" icon="bicycle-outline" title="Dispatch" onPress={() => navigation.navigate('Dispatch')} />
+        </View>}
 
         {d.top.length > 0 && (
           <View style={[s.card, { gap: 2 }]}>

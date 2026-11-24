@@ -180,8 +180,8 @@ const httpErr = (status, message) => Object.assign(new Error(message), { status 
 const okPublish = (k) => { const P = process.env.PUBLISH_KEY; return !!P && P.length >= 32 && typeof k === 'string' && k.length === P.length && timingSafeEqual(Buffer.from(k), Buffer.from(P)); };
 const okKey = (k) => !!APP_KEY && typeof k === 'string' && k.length === APP_KEY.length && timingSafeEqual(Buffer.from(k), Buffer.from(APP_KEY));
 // Who may call what. The old access key still opens the two update routes (so 1.3.x phones can fetch the login version).
-const ACCESS = { backup: ['admin'], bills: ['admin', 'ops'], users: ['admin'], admin: ['admin'], app: ['admin', 'ops', 'delivery'] }; // /sync/*: any role, checked per table
-const area = (path) => path.startsWith('/bills') ? 'bills' : path.startsWith('/backup') ? 'backup' : path.startsWith('/users') ? 'users' : path.startsWith('/admin/') ? 'admin' : 'app';
+const ACCESS = { backup: ['admin'], bills: ['admin', 'ops'], users: ['admin'], staff: ['admin', 'ops'], admin: ['admin'], app: ['admin', 'ops', 'delivery'] }; // /sync/*: any role, checked per table
+const area = (path) => path === '/users/delivery' ? 'staff' : path.startsWith('/bills') ? 'bills' : path.startsWith('/backup') ? 'backup' : path.startsWith('/users') ? 'users' : path.startsWith('/admin/') ? 'admin' : 'app';
 
 async function body(req, limit) {
   const chunks = []; let n = 0;
@@ -246,13 +246,15 @@ const server = http.createServer(async (req, res) => {
     }
     if (path === '/auth/me') return json(res, 200, me);
     if (path === '/auth/logout' && req.method === 'POST') { await auth.logout(pool, req.headers.authorization); return json(res, 200, { ok: true }); }
+    // Ops needs the delivery logins (id + name only) to assign orders.
+    if (path === '/users/delivery' && req.method === 'GET') return json(res, 200, (await auth.listUsers(pool)).filter((u) => u.role === 'delivery' && u.active).map(({ id, name }) => ({ id, name })));
     if (path === '/users' && req.method === 'GET') return json(res, 200, await auth.listUsers(pool));
     if (path === '/users' && req.method === 'POST') return json(res, 200, await auth.addUser(pool, await authBody()));
     const upd = path.match(/^\/users\/(\d+)$/);
     if (upd && req.method === 'PATCH') return json(res, 200, await auth.updateUser(pool, +upd[1], await authBody(), me));
     if (path === '/sync/device' && req.method === 'POST') return json(res, 200, await sync.newDevice(pool, me));
     if (path === '/sync/push' && req.method === 'POST') return json(res, 200, await sync.push(pool, me, await body(req, 10e6)));
-    if (path === '/sync/pull' && req.method === 'GET') { const q = new URL(req.url, 'http://x').searchParams; return json(res, 200, await sync.pull(pool, q.get('since'), q.get('limit'))); }
+    if (path === '/sync/pull' && req.method === 'GET') { const q = new URL(req.url, 'http://x').searchParams; return json(res, 200, await sync.pull(pool, q.get('since'), q.get('limit'), q.get('v'))); }
     if (path === '/admin/backups' && req.method === 'GET') return json(res, 200, await admin.listBackups(pool));
     if (path === '/admin/backups' && req.method === 'POST') return json(res, 200, await admin.backupNow(pool, 'manual'));
     const rst = req.method === 'POST' && path.match(/^\/admin\/backups\/(\d+)\/restore$/);

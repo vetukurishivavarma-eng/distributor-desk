@@ -403,3 +403,25 @@ export function productFromLine(l: BillLine & { hsn?: string }) {
   return { name: l.name.trim(), code: l.code.trim(), unit: m ? `${+m[1]} ${u}` : '', category,
     price: round2((l.rate || 0) / (l.units_per_case || 1)), mrp: l.mrp || 0 };
 }
+
+// ---- dispatch loads: per delivery login, what went out, what shops kept, what came back ----
+export type LoadLine = { product_id: number | null; name: string; unit: string; qty: number; returned: number };
+export type LoadOrder = { assigned_to: number; delivered_at: number | null; lines: LoadLine[] };
+export type LoadRow = { key: string; name: string; unit: string; loaded: number; kept: number; back: number };
+/** Map of delivery user id (0 = not assigned) -> product rows. kept/back count only delivered orders. */
+export function loads(orders: LoadOrder[]) {
+  const by = new Map<number, Map<string, LoadRow>>();
+  for (const o of orders) {
+    const m = by.get(o.assigned_to) ?? new Map<string, LoadRow>();
+    by.set(o.assigned_to, m);
+    for (const l of o.lines) {
+      const key = l.product_id != null ? `p${l.product_id}` : `n${l.name}|${l.unit}`;
+      const r = m.get(key) ?? { key, name: l.name, unit: l.unit, loaded: 0, kept: 0, back: 0 };
+      r.loaded = round2(r.loaded + l.qty);
+      if (o.delivered_at) { r.kept = round2(r.kept + l.qty - l.returned); r.back = round2(r.back + l.returned); }
+      m.set(key, r);
+    }
+  }
+  return new Map([...by].map(([u, m]) => [u, [...m.values()].sort((a, b) => a.name.localeCompare(b.name))]));
+}
+export const sumOf = (rows: LoadRow[], k: 'loaded' | 'kept' | 'back') => round2(rows.reduce((s, r) => s + r[k], 0));
