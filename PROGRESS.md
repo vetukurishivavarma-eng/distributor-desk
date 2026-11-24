@@ -121,3 +121,4 @@ Commits b91c083, 48d93b2, bb8a304, 4e5ad6b, c49a348. `npm test` (all logic check
   (nemotron, dots, Gemini Flash, ling) on the best-looking turn. New proof rule `costOk`: rate/units must be 50-100% of MRP
   (caught dots swapping two rows, totals still matched). Local e2e: 17 s, proved, 15/15 lines.
 - Live after speed work: 29 s server-side (37 s seen by client poll), proved 15/15 (Flash-Lite all failed checks, nemotron won phase B in 9 s). App 1.3.1/vc5 (text ~30 s, poll 4 s) PUBLISHED to update store; client has 1.3.0 -> should be offered 1.3.1 in-app (first real auto-update test).
+- 1.3.1 not offered on user's phone: updater checked at most every 6 h (timer set even when server asleep), only after cloud settings saved. 1.3.2/vc6 PUBLISHED: 10 min recheck, timer only after a server answer, check after saving cloud settings, More -> Check for updates (shows version). /app/apk download verified byte-identical. User must fully close + reopen 1.3.0 once.
