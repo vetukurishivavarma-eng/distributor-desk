@@ -42,6 +42,9 @@ CREATE TABLE IF NOT EXISTS standing(
   qty REAL NOT NULL, PRIMARY KEY(retailer_id, product_id));
 CREATE INDEX IF NOT EXISTS ix_ret_r ON returns(retailer_id);
 CREATE INDEX IF NOT EXISTS ix_orders_at ON orders(created_at);
+CREATE TABLE IF NOT EXISTS purchases(
+  id INTEGER PRIMARY KEY, bill_no TEXT NOT NULL UNIQUE, supplier TEXT NOT NULL DEFAULT '', bill_date TEXT NOT NULL DEFAULT '',
+  total REAL NOT NULL, units REAL NOT NULL, created_at INTEGER NOT NULL);
 `);
 
 // ---- migrations: add columns to installs from older versions (never drop data) ----
@@ -420,8 +423,29 @@ export function sales(from: number, to: number) {
   };
 }
 
+// ---- supplier bills -> stock received ----
+export const receivedBillNos = () => new Set(db.getAllSync<{ bill_no: string }>('SELECT bill_no FROM purchases').map((r) => r.bill_no));
+/** Add a supplier bill's packets to stock (one 'recv' move per product). A bill number can only be received once. */
+export function receiveBill(bill: { bill_no: string; supplier: string; bill_date: string; total: number }, lines: { productId: number; units: number }[]) {
+  if (!bill.bill_no) throw new Error('This bill has no bill number.');
+  const now = Date.now();
+  db.withTransactionSync(() => {
+    if (db.getFirstSync('SELECT 1 FROM purchases WHERE bill_no = ?', bill.bill_no)) throw new Error(`Bill ${bill.bill_no} is already in stock.`);
+    let units = 0;
+    for (const l of lines) {
+      if (!(l.units > 0)) continue;
+      db.runSync('UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?', l.units, now, l.productId);
+      move(l.productId, 'recv', l.units, now);
+      units += l.units;
+    }
+    db.runSync('INSERT INTO purchases(bill_no, supplier, bill_date, total, units, created_at) VALUES (?,?,?,?,?,?)',
+      bill.bill_no, bill.supplier, bill.bill_date, bill.total, units, now);
+  });
+  changed();
+}
+
 // ---- backup / restore (whole DB as JSON) ----
-const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_items', 'payments', 'returns', 'stock_moves', 'crates', 'standing'] as const;
+const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_items', 'payments', 'returns', 'stock_moves', 'crates', 'standing', 'purchases'] as const;
 export function exportAll() {
   return JSON.stringify({ app: 'distributor-desk', v: 1, at: Date.now(), data: Object.fromEntries(TABLES.map((t) => [t, db.getAllSync(`SELECT * FROM ${t}`)])) });
 }

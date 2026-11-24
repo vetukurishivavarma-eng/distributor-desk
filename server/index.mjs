@@ -17,24 +17,34 @@ const pool = new pg.Pool({ connectionString: u.toString(), ssl: true, max: 3 });
 await pool.query(`
 CREATE TABLE IF NOT EXISTS desk_snapshots(id SERIAL PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT now(), bytes INT NOT NULL, data JSONB NOT NULL);
 CREATE TABLE IF NOT EXISTS desk_bills(id SERIAL PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT now(), file_name TEXT NOT NULL,
-  pdf BYTEA NOT NULL, summary JSONB NOT NULL);`);
+  pdf BYTEA NOT NULL, summary JSONB NOT NULL);
+CREATE TABLE IF NOT EXISTS desk_app(id INT PRIMARY KEY DEFAULT 1 CHECK (id = 1), version_code INT NOT NULL, version TEXT NOT NULL,
+  apk BYTEA NOT NULL, at TIMESTAMPTZ NOT NULL DEFAULT now());`);
 
-const PROMPT = `You are reading a supplier bill / tax invoice (usually 2 pages) received by a dairy (Amul / GCMMF) wholesale distributor in India.
-Read every page. Return JSON only. Use numbers without currency symbols or commas. If a value is not on the bill use "" or 0; never guess.
-"summary" = 2-4 short plain-English lines a busy shop owner can read: who billed, for what, total, anything unusual
-(price changes, missing items, tax mismatch, totals that do not add up). Put such problems in "warnings".`;
+const PROMPT = `These are scanned supplier tax invoices (GCMMF / Amul) received by a dairy wholesale distributor in India.
+A PDF can hold several separate invoices (each page often has its own Bill No): return one entry in "invoices" per Bill No.
+Pages may be rotated or photographed at an angle: read them anyway. Copy numbers exactly as printed, without commas or
+currency symbols. If a value is not printed use "" or 0; never guess.
+For each line: "code" = the material code inside the description (e.g. "040120 - STDCP01 - Amul Shakti 24x500 ml Pouch"
+gives hsn "040120", code "STDCP01", name "Amul Shakti 24x500 ml Pouch"). "units_per_case" = the Unit/Case column,
+"qty" = the number in Quantity (CS/CR) and "qty_unit" its unit (CRT, CAR, EA...), "rate" = Basic Rate per case,
+"amount" = Amount (INR) before tax, "tax" = CGST amount + SGST amount (0 if none), "line_total" = Total Amount.
+"summary" = 2-4 short plain-English lines for the owner: how many bills, what came in, grand total, anything unusual.
+Put problems (unreadable values, totals that do not add up) in "warnings".`;
+const N = { type: 'NUMBER' }, S = { type: 'STRING' };
 const SCHEMA = {
   type: 'OBJECT',
   properties: {
-    supplier: { type: 'STRING' }, bill_no: { type: 'STRING' }, bill_date: { type: 'STRING', description: 'YYYY-MM-DD' },
-    buyer: { type: 'STRING' }, gstin_supplier: { type: 'STRING' },
-    items: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
-      name: { type: 'STRING' }, qty: { type: 'NUMBER' }, unit: { type: 'STRING' }, rate: { type: 'NUMBER' }, amount: { type: 'NUMBER' } },
-      required: ['name', 'qty', 'amount'] } },
-    taxable: { type: 'NUMBER' }, tax: { type: 'NUMBER' }, total: { type: 'NUMBER' },
-    summary: { type: 'STRING' }, warnings: { type: 'ARRAY', items: { type: 'STRING' } },
+    invoices: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
+      supplier: S, bill_no: S, bill_date: { type: 'STRING', description: 'YYYY-MM-DD' }, buyer: S, po_no: S,
+      items: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
+        hsn: S, code: S, name: S, batch: S, mrp: N, units_per_case: N, qty: N, qty_unit: S, rate: N, amount: N, tax: N, line_total: N },
+        required: ['code', 'name', 'units_per_case', 'qty', 'rate', 'amount'] } },
+      crates_in_invoice: N, taxable: N, tax: N, total: N },
+      required: ['bill_no', 'bill_date', 'items', 'total'] } },
+    summary: S, warnings: { type: 'ARRAY', items: S },
   },
-  required: ['supplier', 'bill_no', 'bill_date', 'items', 'total', 'summary', 'warnings'],
+  required: ['invoices', 'summary', 'warnings'],
 };
 
 export async function readBill(pdfB64) {
@@ -57,14 +67,21 @@ export async function readBill(pdfB64) {
 
 /** Do our own arithmetic so a misread number shows up as a warning instead of being trusted. */
 export function checkTotals(b) {
-  b.items ??= []; b.warnings ??= [];
-  const sum = Math.round(b.items.reduce((a, it) => a + (Number(it.amount) || 0), 0) * 100) / 100;
-  b.items_sum = sum;
-  const base = b.taxable || sum;
-  if (b.total && Math.abs(base + (b.tax || 0) - b.total) > Math.max(2, b.total * 0.01))
-    b.warnings.push(`Check totals: items ${sum} + tax ${b.tax || 0} does not match bill total ${b.total}.`);
-  for (const it of b.items) if (it.rate && it.qty && Math.abs(it.rate * it.qty - it.amount) > Math.max(1, it.amount * 0.02))
-    b.warnings.push(`${it.name}: ${it.qty} x ${it.rate} is not ${it.amount}.`);
+  b.invoices ??= []; b.warnings ??= [];
+  const near = (x, y, tol) => Math.abs(x - y) <= tol;
+  for (const inv of b.invoices) {
+    inv.items ??= [];
+    const r2 = (n) => Math.round(n * 100) / 100;
+    inv.items_sum = r2(inv.items.reduce((a, it) => a + (Number(it.amount) || 0), 0));
+    inv.tax_sum = r2(inv.items.reduce((a, it) => a + (Number(it.tax) || 0), 0));
+    const tag = `Bill ${inv.bill_no || '?'}`;
+    for (const it of inv.items) if (it.rate && it.qty && !near(it.rate * it.qty, it.amount, Math.max(1, it.amount * 0.01)))
+      b.warnings.push(`${tag}, ${it.name}: ${it.qty} x ${it.rate} is not ${it.amount}.`);
+    // Net invoice amount is printed rounded to the rupee, hence the tolerance.
+    if (inv.total && !near(inv.items_sum + inv.tax_sum, inv.total, 2))
+      b.warnings.push(`${tag}: items ${inv.items_sum} + tax ${inv.tax_sum} does not match bill total ${inv.total}.`);
+  }
+  b.total = Math.round(b.invoices.reduce((a, i) => a + (Number(i.total) || 0), 0) * 100) / 100;
   return b;
 }
 
@@ -100,6 +117,7 @@ const routes = {
       [String(name || 'bill.pdf').slice(0, 200), Buffer.from(pdf, 'base64'), summary]);
     return rows[0];
   },
+  'GET /app/latest': async () => (await pool.query('SELECT version_code, version, length(apk) bytes, at FROM desk_app')).rows[0] ?? { version_code: 0 },
   'GET /bills': async () => (await pool.query('SELECT id, at, file_name, summary FROM desk_bills ORDER BY id DESC LIMIT 200')).rows,
 };
 
@@ -109,8 +127,15 @@ const server = http.createServer(async (req, res) => {
   const fn = routes[`${req.method} ${path}`];
   let status = 200, out;
   try {
-    if (!fn && !del) throw httpErr(404, 'Not found');
+    if (!fn && !del && !(req.method === 'GET' && path === '/app/apk')) throw httpErr(404, 'Not found');
     if (path !== '/health' && !okKey(req.headers['x-key'])) throw httpErr(401, 'Wrong access key');
+    if (path === '/app/apk') {
+      // ponytail: whole APK (~30 MB) loaded in memory per download; fine for a handful of phones.
+      const { rows } = await pool.query('SELECT version, apk FROM desk_app');
+      if (!rows[0]) throw httpErr(404, 'No app uploaded yet');
+      return res.writeHead(200, { 'content-type': 'application/vnd.android.package-archive', 'content-length': rows[0].apk.length,
+        'content-disposition': `attachment; filename="distributor-desk-${rows[0].version}.apk"` }).end(rows[0].apk);
+    }
     out = del ? (await pool.query('DELETE FROM desk_bills WHERE id = $1', [del[1]]), { ok: true }) : await fn(req);
   } catch (e) {
     status = e.status ?? 500; out = { error: e.status ? e.message : 'Server error' };

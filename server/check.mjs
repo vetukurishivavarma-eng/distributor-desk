@@ -16,10 +16,13 @@ assert.equal((await fetch(base + '/backup', { method: 'PUT', headers: H, body: '
 assert.equal((await fetch(base + '/bills', { method: 'POST', headers: H, body: JSON.stringify({ pdf: 'aGVsbG8=' }) })).status, 400);
 await pool.query('DELETE FROM desk_snapshots WHERE id = $1', [got.id]);
 
-const ok = checkTotals({ items: [{ name: 'A', qty: 2, rate: 10, amount: 20 }], tax: 1, total: 21, warnings: [] });
-assert.deepEqual(ok.warnings, []);
-const bad = checkTotals({ items: [{ name: 'A', qty: 2, rate: 10, amount: 25 }], tax: 0, total: 100, warnings: [] });
+// Real GCMMF bill (2 invoices, read by hand from the scan): must pass with no warnings.
+const real = checkTotals(JSON.parse((await import('node:fs')).readFileSync(new URL('./bill-sample.json', import.meta.url), 'utf8')));
+assert.deepEqual(real.warnings, []);
+assert.equal(real.total, 91066 + 28059);
+const bad = checkTotals({ invoices: [{ bill_no: '1', items: [{ name: 'A', qty: 2, rate: 10, amount: 25 }], total: 100 }] });
 assert.equal(bad.warnings.length, 2);
+assert.equal((await (await fetch(base + '/app/latest', { headers: H })).json()).version_code >= 0, true);
 
 server.close(); await pool.end();
 console.log('cloud checks passed');

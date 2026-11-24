@@ -1,9 +1,9 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { KeyboardAvoidingView } from 'react-native';
+import { KeyboardAvoidingView, Text } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { C } from './src/ui';
@@ -19,6 +19,7 @@ import Reports from './src/screens/Reports';
 import Route, { RouteOrders } from './src/screens/Route';
 import Bills from './src/screens/Bills';
 import './src/cloud'; // starts auto cloud backup
+import { startAutoUpdate } from './src/update';
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
@@ -47,11 +48,14 @@ function Tabs() {
 const theme = { ...DefaultTheme, colors: { ...DefaultTheme.colors, background: C.bg, card: C.card, primary: C.blue, text: C.ink, border: C.line } };
 
 export default function App() {
+  const [updating, setUpdating] = useState('');
+  useEffect(() => startAutoUpdate(setUpdating), []);
   return (
     <SafeAreaProvider>
       {/* edge-to-edge: the window never resizes for the keyboard, so pad the whole app once here */}
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <StatusBar style="dark" />
+      {updating ? <Text style={{ backgroundColor: C.blue, color: '#fff', textAlign: 'center', paddingTop: 36, paddingBottom: 8, fontWeight: '700' }}>{updating}</Text> : null}
       <NavigationContainer theme={theme}>
         <Stack.Navigator screenOptions={{ headerStyle: { backgroundColor: C.bg }, headerShadowVisible: false, headerTitleStyle: { fontWeight: '800', color: C.ink }, headerTintColor: C.blue }}>
           <Stack.Screen name="Tabs" component={Tabs} options={{ headerShown: false }} />

@@ -361,3 +361,34 @@ export function periodRange(p: Period, now: number): [number, number] {
   if (p === 'This month') return [new Date(y, m, 1).getTime(), new Date(y, m + 1, 1).getTime()];
   return [new Date(y, m - 1, 1).getTime(), new Date(y, m, 1).getTime()];
 }
+
+// ---- supplier bill -> stock received ----
+export type BillLine = { code: string; name: string; units_per_case: number; qty: number; rate: number; amount: number; mrp?: number };
+/** Packets received: cases x units per case (EA lines have units_per_case 1). */
+export const billUnits = (l: BillLine) => round2((l.qty || 0) * (l.units_per_case || 1));
+/** Pack size as "500ml" / "1l" / "200g" (bill says "24x500 ml", price list says "500 ml"). */
+const sizeOf = (s: string) => {
+  const m = s.toLowerCase().match(/(\d+(?:\.\d+)?)\s*(ml|ltr|lt|l|kg|gm|g)\b/);
+  if (!m) return '';
+  const u = { ltr: 'l', lt: 'l', gm: 'g' }[m[2]] ?? m[2];
+  return +m[1] + u;
+};
+const NOISE = new Set(['amul', 'pouch', 'crate', 'carton', 'bucket', 'pack', 'tetra', 'cup', 'box', 'ml', 'l', 'ltr', 'kg', 'g', 'gm']);
+const words = (s: string) => s.toLowerCase().replace(/\d+(\.\d+)?\s*x\s*\d+(\.\d+)?/g, ' ').replace(/[^a-z]+/g, ' ').split(' ').filter((w) => w.length > 1 && !NOISE.has(w));
+
+/** Product for a bill line: same material code first, else same pack size + most name words in common. null = ask the user. */
+export function matchLine<P extends { id: number; code: string; name: string; unit: string }>(l: BillLine, products: P[]): P | null {
+  const code = l.code.trim().toLowerCase();
+  if (code) { const p = products.find((x) => x.code.trim().toLowerCase() === code); if (p) return p; }
+  const size = sizeOf(l.name), w = words(l.name);
+  let best: P | null = null, bestScore = 0;
+  for (const p of products) {
+    if (size && sizeOf(`${p.name} ${p.unit}`) !== size) continue;
+    const pw = words(p.name);
+    if (!pw.length) continue;
+    const hit = pw.filter((x) => w.includes(x)).length;
+    const score = hit / Math.max(pw.length, w.length);
+    if (hit === pw.length && score > bestScore) { best = p; bestScore = score; } // every product word must be on the bill line
+  }
+  return best;
+}

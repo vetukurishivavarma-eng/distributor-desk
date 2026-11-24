@@ -182,3 +182,26 @@ console.log('upi + ageing checks passed');
   assert.deepEqual(XLSX.utils.sheet_to_json(XLSX.read(bytes, { type: 'array' }).Sheets.Products), [{ Product: 'Amul Gold', Qty: 20, 'Value (Rs)': 670 }]);
 }
 console.log('day-book + sales report checks passed');
+
+// ---- bill lines -> products (real GCMMF bill lines) ----
+{
+  const { matchLine, billUnits } = await import('../src/logic.ts');
+  const prods = [
+    { id: 1, code: 'S001', name: 'Gold Milk', unit: '500 ml' },
+    { id: 2, code: '', name: 'Gold Milk', unit: '1 L' },
+    { id: 3, code: 'S002', name: 'Taaza Toned Milk', unit: '500 ml' },
+    { id: 4, code: 'CUDCP99', name: 'Masti Curd', unit: '450 g' },
+    { id: 5, code: '', name: 'Gold Special Milk', unit: '500 ml' },
+  ];
+  const L = (code: string, name: string, upc = 24, qty = 2) => ({ code, name, units_per_case: upc, qty, rate: 1, amount: 1 });
+  assert.equal(matchLine(L('CUDCP99', 'Amul Masti Curd Pouch 24x450 Gm Crate'), prods)?.id, 4); // by code
+  assert.equal(matchLine(L('FGLCP01', 'Amul Gold 24x500 ml Pouch'), prods)?.id, undefined); // "milk" not on the line: ask
+  const prods2 = prods.map((p) => ({ ...p, name: p.name.replace(' Milk', '') }));
+  assert.equal(matchLine(L('FGLCP01', 'Amul Gold 24x500 ml Pouch'), prods2)?.id, 1);
+  assert.equal(matchLine(L('FGLCP02', 'Amul Gold 12x1 L Pouch', 12), prods2)?.id, 2); // size picks 1 L
+  assert.equal(matchLine(L('FGLCP22', 'Amul Gold Special 24x500 ml Pouch'), prods2)?.id, 5); // more words wins
+  assert.equal(matchLine(L('X', 'Amul Masti Dahi 5 Kg Bucket', 1), prods2), null);
+  assert.equal(billUnits(L('', '', 24, 22)), 528);
+  assert.equal(billUnits({ ...L('', '', 1, 3) }), 3);
+  console.log('bill matching checks passed');
+}

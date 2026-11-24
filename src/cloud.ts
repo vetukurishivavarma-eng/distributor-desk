@@ -61,12 +61,11 @@ subscribe(() => {
 });
 
 // ---- bills ----
-export type BillItem = { name: string; qty: number; unit?: string; rate?: number; amount: number };
-export type Bill = {
-  id: number; at: string; file_name: string;
-  summary: { supplier: string; bill_no: string; bill_date: string; buyer?: string; items: BillItem[]; items_sum: number;
-    taxable?: number; tax?: number; total: number; summary: string; warnings: string[] };
-};
+export type BillItem = { code: string; name: string; hsn?: string; batch?: string; mrp?: number; units_per_case: number; qty: number;
+  qty_unit?: string; rate: number; amount: number; tax?: number; line_total?: number };
+export type Invoice = { supplier: string; bill_no: string; bill_date: string; po_no?: string; items: BillItem[];
+  items_sum: number; tax_sum: number; total: number };
+export type Bill = { id: number; at: string; file_name: string; summary: { invoices: Invoice[]; total: number; summary: string; warnings: string[] } };
 export const bills = () => call<Bill[]>('GET', '/bills');
 export const uploadBill = (name: string, pdf: string) => call<Bill>('POST', '/bills', { name, pdf });
 export const deleteBill = (id: number) => call('DELETE', `/bills/${id}`);

@@ -78,3 +78,15 @@ Commits b91c083, 48d93b2, bb8a304, 4e5ad6b, c49a348. `npm test` (all logic check
 - Phone: More -> "Cloud backup & bills": server address + access key -> auto backup 15 s after every change;
   "Restore from cloud". Home / More -> Bills: pick PDF, see summary; admin long-press deletes.
 - Free Gemini tier: Google may use free-tier inputs to improve its models.
+- SAME DAY, round 2 (user sent the real bill = `Downloads\DocScanner 24 Nov 2026 8-46 am.pdf`, scanned, 2 pages = 2 separate
+  GCMMF invoices to the distributor: milk no-GST 1166103563 = 91066, curd 5% GST 1167154079 = 28059):
+  - AI now returns `invoices[]` (one per Bill No) with code (STDCP01...), units/case, qty (CRT/CAR/EA), case rate, amount, GST.
+    Server re-checks qty x rate and items + GST = net (+-2 rupee rounding). Hand-read fixture `server/bill-sample.json` passes.
+  - "Orders from bills" = interpreted as **purchase -> stock in**: Bills -> per invoice "Add to stock": lines auto-match products
+    by material code, else pack size + name words (`matchLine` in logic.ts, tested); user fixes/skips unmatched; packets =
+    cases x units/case; `purchases` table (bill_no UNIQUE -> a bill can't be stocked twice), 'recv' stock moves. NOT: making
+    retailer orders from bills (ask user if that was meant).
+  - **Auto update**: `src/update.ts` (trading-assistant pattern) checks `GET /app/latest` on open (every 6 h), downloads
+    `/app/apk` with the access key, opens the installer. APK lives in Postgres `desk_app` (one row). Publish:
+    `cd server && node --env-file=.env publish-apk.mjs <apk> <versionCode> <version>`. 1.1.0 phones must get 1.2.0 by file once.
+- NOT live-tested: Gemini (no key yet), Render deploy (no GitHub remote yet), APK on a device.
