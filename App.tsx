@@ -20,6 +20,7 @@ import Route, { RouteOrders } from './src/screens/Route';
 import Bills from './src/screens/Bills';
 import Users from './src/screens/Users';
 import Dispatch, { MyDeliveries } from './src/screens/Dispatch';
+import { startDutyWatch } from './src/track'; // also defines the background location task at startup
 import Login from './src/screens/Login';
 import { isOps } from './src/db';
 import { session, onSession } from './src/cloud'; // also starts auto cloud backup
@@ -55,6 +56,7 @@ function Tabs() {
 const theme = { ...DefaultTheme, colors: { ...DefaultTheme.colors, background: C.bg, card: C.card, primary: C.blue, text: C.ink, border: C.line } };
 
 export default function App() {
+  useEffect(() => startDutyWatch(), []);
   const [updating, setUpdating] = useState('');
   const [who, setWho] = useState(session);
   useEffect(() => onSession(() => setWho(session())), []);

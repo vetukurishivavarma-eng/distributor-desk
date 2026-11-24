@@ -2,20 +2,45 @@
   "expo": {
     "name": "Distributor Desk",
     "slug": "distributor-desk",
-    "version": "1.5.0",
+    "version": "1.6.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "icon": "./assets/icon.png",
     "backgroundColor": "#F6F1E7",
-    "splash": { "image": "./assets/icon.png", "resizeMode": "contain", "backgroundColor": "#F6F1E7" },
+    "splash": {
+      "image": "./assets/icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#F6F1E7"
+    },
     "android": {
       "package": "com.distributordesk.app",
-      "versionCode": 10,
-      "adaptiveIcon": { "foregroundImage": "./assets/adaptive.png", "backgroundColor": "#1F4E79" },
-      "permissions": ["android.permission.REQUEST_INSTALL_PACKAGES"],
-      "blockedPermissions": ["android.permission.RECORD_AUDIO", "android.permission.SYSTEM_ALERT_WINDOW", "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"],
+      "versionCode": 11,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive.png",
+        "backgroundColor": "#1F4E79"
+      },
+      "permissions": [
+        "android.permission.REQUEST_INSTALL_PACKAGES"
+      ],
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ],
       "allowBackup": false
     },
-    "plugins": ["expo-sqlite"]
+    "plugins": [
+      "expo-sqlite",
+      [
+        "expo-location",
+        {
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true,
+          "locationAlwaysAndWhenInUsePermission": "Shares your location with the office only while you have deliveries today.",
+          "locationWhenInUsePermission": "Shares your location with the office only while you have deliveries today."
+        }
+      ]
+    ]
   }
 }

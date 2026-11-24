@@ -232,3 +232,18 @@ offline-first on SQLite (4) migrate the owner's phone data up as the starting da
   scripts/check.ts loads(). Fixed a flaky pre-existing sync-check case (#4 relied on two edits landing in the same millisecond).
   `scripts/db-check.sh` now works in Git Bash on Windows (cygpath). Laptop throwaway PG: initdb in scratch, port 55432, user test (trust).
 - NOT device-tested.
+
+## 2026-11-24 (laptop) 1.6.0 / vc11 — live GPS of delivery logins (user chose "Live GPS on duty")
+- 1.5.0/vc10 PUBLISHED first (new key f1a9c014..., `scripts/publish.sh` now works in Git Bash: uses apksigner.bat).
+- **On duty** = a delivery login with undelivered orders (today, or older still assigned). `src/track.ts`: expo-location background updates
+  (Balanced, every ~2 min / 50 m) with Android foreground notification "Sharing location for deliveries"; started/stopped by
+  `startDutyWatch()` (App.tsx) on data change / foreground / login-logout; stops when all shops are done or on log out. Points queue in
+  SQLite `track_queue` (offline) -> `POST /track` (delivery role only). Needs "Allow all the time": My deliveries shows a "Turn on location
+  sharing" card (opens Settings if refused).
+- Server `track.mjs`: `desk_track` (user_id, at, lat, lng, acc), 7 days kept, junk points dropped; `GET /track/latest` (ops/admin) = last point
+  per rider + points today. Kept OUT of the shared sync on purpose.
+- Ops/admin: Dispatch rider rows show "Last seen N min ago · Open map" (Google Maps link, no API key; red if > 15 min with shops pending).
+- **Proof of delivery**: "Delivered" stores lat/lng on the `deliveries` row (new columns, migrated); Order screen "Where delivered ›".
+- app.json: expo-location plugin (background + foreground service, permission text). New native modules -> clean prebuild + re-apply signing.
+- Tests: sync-check (track: only delivery posts, only ops/admin reads, junk dropped), all suites green on throwaway PG; upgrade tests from
+  1.4.2 (4 cols) and 1.5.0 (2 cols) pass (ad hoc). NOT device-tested: background location on real Android (battery savers may stop it).

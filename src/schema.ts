@@ -20,7 +20,7 @@ export const SPECS: Spec[] = [
   { t: 'standing', keys: ['retailer_id', 'product_id'], cols: ['retailer_id', 'product_id', 'qty'] },
   { t: 'purchases', keys: ['id'], cols: ['id', 'bill_no', 'supplier', 'bill_date', 'total', 'units', 'created_at'] },
   // "Order delivered" by a delivery login (what the shop did not keep is a return linked to the order, reason 'Unsold').
-  { t: 'deliveries', keys: ['id'], cols: ['id', 'order_id', 'user_id', 'at'] },
+  { t: 'deliveries', keys: ['id'], cols: ['id', 'order_id', 'user_id', 'at', 'lat', 'lng'] },
 ];
 
 export const TABLES_SQL = `
@@ -59,7 +59,8 @@ CREATE TABLE IF NOT EXISTS purchases(
   id INTEGER PRIMARY KEY, bill_no TEXT NOT NULL, supplier TEXT NOT NULL DEFAULT '', bill_date TEXT NOT NULL DEFAULT '',
   total REAL NOT NULL, units REAL NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS deliveries(
-  id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE, user_id INTEGER NOT NULL, at INTEGER NOT NULL);
+  id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE, user_id INTEGER NOT NULL, at INTEGER NOT NULL,
+  lat REAL, lng REAL);
 CREATE INDEX IF NOT EXISTS ix_orders_r ON orders(retailer_id);
 CREATE INDEX IF NOT EXISTS ix_orders_at ON orders(created_at);
 CREATE INDEX IF NOT EXISTS ix_pay_r ON payments(retailer_id);
@@ -87,6 +88,8 @@ export const ADDED_COLUMNS: [table: string, col: string, def: string][] = [
   ['orders', 'assigned_name', "TEXT NOT NULL DEFAULT ''"],
   ['returns', 'order_id', 'INTEGER'], // the order this came back from (NULL = old style shop return)
   ['returns', 'item_id', 'INTEGER'], // the order line: caps the qty and fixes the rate
+  ['deliveries', 'lat', 'REAL'], // where "delivered" was marked (1.6.0)
+  ['deliveries', 'lng', 'REAL'],
 ];
 /** Run after TABLES_SQL: adds missing columns, then the indexes that need them. `cols(t)` = current column names. */
 export function migrate(exec: (sql: string) => void, cols: (t: string) => string[]): number {

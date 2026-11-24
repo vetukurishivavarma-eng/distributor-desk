@@ -252,7 +252,7 @@ export function deleteOrder(id: number) {
 }
 
 export const order = (id: number) => db.getFirstSync<Order>('SELECT * FROM orders WHERE id = ?', id);
-export const deliveryOf = (orderId: number) => db.getFirstSync<{ user_id: number; at: number }>('SELECT user_id, at FROM deliveries WHERE order_id = ? ORDER BY at LIMIT 1', orderId);
+export const deliveryOf = (orderId: number) => db.getFirstSync<{ user_id: number; at: number; lat: number | null; lng: number | null }>('SELECT user_id, at, lat, lng FROM deliveries WHERE order_id = ? ORDER BY at LIMIT 1', orderId);
 export const orderItems = (id: number) => db.getAllSync<Item>('SELECT * FROM order_items WHERE order_id = ?', id);
 export const ordersOf = (rid: number) => db.getAllSync<Order>('SELECT * FROM orders WHERE retailer_id = ? ORDER BY created_at DESC', rid);
 
@@ -384,7 +384,7 @@ export function dispatchOrders(from: number, onlyUser?: number): DispatchOrder[]
  * The shop kept `kept[lineId]` of each line; the rest comes back as an 'Unsold' return linked to the order (credited at the order's
  * rate, back into stock). Then the order is marked delivered. Once only.
  */
-export function markDelivered(orderId: number, kept: Record<number, number>, userId: number) {
+export function markDelivered(orderId: number, kept: Record<number, number>, userId: number, pos: { lat: number; lng: number } | null = null) {
   const o = order(orderId);
   if (!o) throw new Error('Order not found.');
   if (db.getFirstSync('SELECT 1 FROM deliveries WHERE order_id = ?', orderId)) throw new Error('Already marked delivered.');
@@ -395,7 +395,7 @@ export function markDelivered(orderId: number, kept: Record<number, number>, use
       if (!(k >= 0) || k > l.left + 1e-9) throw new Error(`${l.name}: kept must be 0 to ${l.left}.`);
       insertLinkedReturn(orderId, l, o.retailer_id, round2(l.left - k), UNSOLD, true, now);
     }
-    db.runSync('INSERT INTO deliveries(id, order_id, user_id, at) VALUES (?,?,?,?)', newId(), orderId, userId, now);
+    db.runSync('INSERT INTO deliveries(id, order_id, user_id, at, lat, lng) VALUES (?,?,?,?,?,?)', newId(), orderId, userId, now, pos?.lat ?? null, pos?.lng ?? null);
   });
   changed();
 }

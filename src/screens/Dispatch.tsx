@@ -1,5 +1,5 @@
-import React, { useCallback, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
@@ -8,6 +8,9 @@ import { C, s, useData, Btn, Pill, Sheet, Empty } from '../ui';
 import { dayStart, loads, sumOf, LoadRow } from '../logic';
 import { Chip } from './Retailers';
 import { Stepper } from './Order';
+import * as track from '../track';
+
+const ago = (t: number) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
 
 const pkts = (rows: LoadRow[], k: 'loaded' | 'kept' | 'back') => `${sumOf(rows, k)} pkts`;
 
@@ -21,7 +24,14 @@ export default function Dispatch({ navigation }: any) {
   const [rs, setRs] = useState<cloud.Rider[]>(cloud.cachedRiders);
   const [route, setRoute] = useState('');
   const [pick, setPick] = useState<number[] | null>(null);
-  useFocusEffect(useCallback(() => { cloud.riders().then(setRs).catch(() => {}); }, []));
+  const [spots, setSpots] = useState<cloud.RiderSpot[]>([]);
+  useFocusEffect(useCallback(() => {
+    cloud.riders().then(setRs).catch(() => {});
+    const load = () => cloud.riderSpots().then(setSpots).catch(() => {});
+    load();
+    const t = setInterval(load, 60_000); // positions arrive every ~2 min
+    return () => clearInterval(t);
+  }, []));
 
   const L = useMemo(() => loads(d.orders), [d.orders]);
   const nameOf = (id: number) => rs.find((r) => r.id === id)?.name ?? d.orders.find((o) => o.assigned_to === id)?.assigned_name ?? 'Delivery';
@@ -52,6 +62,16 @@ export default function Dispatch({ navigation }: any) {
                   {os.length > 0 && <Pill tone={done === os.length ? 'green' : 'blue'} text={`${done}/${os.length} delivered`} />}
                 </View>
                 <Text style={s.sub}>{os.length ? `Out: ${pkts(rows, 'loaded')}${done ? ` · kept ${pkts(rows, 'kept')} · back ${pkts(rows, 'back')}` : ''}` : 'Nothing today'}</Text>
+                {pid > 0 && (() => {
+                  const sp = spots.find((x) => x.user_id === pid);
+                  if (!sp) return <Text style={s.sub}>Location: not shared yet</Text>;
+                  return (
+                    <Pressable onPress={() => Linking.openURL(track.mapsUrl(sp.lat, sp.lng))} style={s.row} accessibilityRole="link">
+                      <Text style={[s.sub, Date.now() - sp.at > 15 * 60000 && os.some((o) => !o.delivered_at) && { color: C.red }]}>Last seen {ago(sp.at)}</Text>
+                      <Text style={{ color: C.blue, fontWeight: '700', fontSize: 13 }}>Open map ›</Text>
+                    </Pressable>
+                  );
+                })()}
               </View>
             );
           })}
@@ -111,11 +131,28 @@ export function MyDeliveries({ navigation }: any) {
   const me = cloud.session()?.user;
   const [d] = useData(() => ({ orders: me ? db.dispatchOrders(dayStart(Date.now()), me.id) : [] }), [me?.id]);
   const [open, setOpen] = useState<db.DispatchOrder | null>(null);
+  const [loc, setLoc] = useState<track.TrackState | null>(null);
+  const pending = d.orders.some((o) => !o.delivered_at);
+  useEffect(() => { track.syncTracking().then(() => track.trackState()).then(setLoc); }, [pending]);
+  const turnOn = async () => {
+    const ok = await track.askPermission();
+    setLoc(await track.trackState());
+    if (!ok) Alert.alert('Location needed', 'In the next screen choose "Allow all the time" for location, so the office can see where deliveries are while your phone is in your pocket.',
+      [{ text: 'Later' }, { text: 'Open settings', onPress: () => Linking.openSettings() }]);
+  };
   const rows = loads(d.orders).get(me?.id ?? -1) ?? [];
   const done = d.orders.filter((o) => o.delivered_at).length;
   return (
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <ScrollView contentContainerStyle={s.pad}>
+        {pending && loc === 'needs-permission' && (
+          <View style={[s.card, { gap: 8, backgroundColor: C.butterSoft, borderColor: '#F0D9A8' }]}>
+            <Text style={s.h2}>Share your location</Text>
+            <Text style={s.sub}>While you have deliveries today the office sees where you are (every ~2 min). It stops by itself when all shops are done.</Text>
+            <Btn icon="navigate-outline" title="Turn on location sharing" onPress={turnOn} />
+          </View>
+        )}
+        {pending && loc === 'on' && <Pill tone="green" text="Sharing location with the office until all shops are done" />}
         {!d.orders.length ? <Empty icon="bicycle-outline" title="Nothing to deliver yet" hint="When the office gives you orders they show here (they sync by themselves; pull in More → Sync now if you are in a hurry)." /> : <>
           <View style={[s.card, { gap: 6 }]}>
             <View style={[s.row, { justifyContent: 'space-between' }]}>
@@ -154,8 +191,11 @@ export function MyDeliveries({ navigation }: any) {
 function MarkSheet({ o, userId, onClose }: { o: db.DispatchOrder; userId: number; onClose: () => void }) {
   const [kept, setKept] = useState<Record<number, number>>(() => Object.fromEntries(o.lines.map((l) => [l.id, l.left])));
   const back = o.lines.reduce((a, l) => a + l.left - kept[l.id], 0);
-  const save = () => {
-    try { db.markDelivered(o.id, kept, userId); onClose(); } catch (e: any) { Alert.alert('Could not save', e.message); }
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    const pos = await track.stampPosition(); // proof of delivery; null if no permission / no fix
+    try { db.markDelivered(o.id, kept, userId, pos); onClose(); } catch (e: any) { Alert.alert('Could not save', e.message); } finally { setBusy(false); }
   };
   return (
     <Sheet visible onClose={onClose} title={o.shop}>
@@ -172,7 +212,7 @@ function MarkSheet({ o, userId, onClose }: { o: db.DispatchOrder; userId: number
           </View>
         ))}
       </ScrollView>
-      <Btn icon="checkmark-done" kind={back ? 'butter' : 'primary'} title={back ? `Delivered (${back} back as unsold)` : 'Delivered all'} onPress={save} />
+      <Btn icon="checkmark-done" kind={back ? 'butter' : 'primary'} busy={busy} title={back ? `Delivered (${back} back as unsold)` : 'Delivered all'} onPress={save} />
     </Sheet>
   );
 }

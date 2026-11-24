@@ -82,3 +82,7 @@ export async function riders(): Promise<Rider[]> {
   put('riders', JSON.stringify(r));
   return r;
 }
+
+// ---- live GPS of delivery logins (ops/admin) ----
+export type RiderSpot = { user_id: number; name: string; at: number; lat: number; lng: number; acc: number | null; today: number };
+export const riderSpots = () => call<RiderSpot[]>('GET', '/track/latest');
