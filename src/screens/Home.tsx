@@ -45,7 +45,7 @@ export default function Home({ navigation }: any) {
         {db.isOps() && (d.products === 0 || d.shops === 0) && (
           <View style={[s.card, { backgroundColor: C.butterSoft, borderColor: '#F0D9A8', gap: 10 }]}>
             <Text style={s.h2}>Set up in two steps</Text>
-            <Text style={s.sub}>Import your GCMMF price list and your retailer list from Excel. Everything stays on this phone.</Text>
+            <Text style={s.sub}>Import your GCMMF price list and your retailer list from Excel. They are shared with everyone who logs in.</Text>
             {d.products === 0 && <Btn icon="pricetags-outline" title="1. Import price list" onPress={() => navigation.navigate('Import', { kind: 'products' })} />}
             {d.shops === 0 && <Btn icon="people-outline" kind={d.products ? 'primary' : 'ghost'} title="2. Import retailers" onPress={() => navigation.navigate('Import', { kind: 'retailers' })} />}
           </View>

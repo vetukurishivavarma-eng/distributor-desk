@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { KeyboardAvoidingView, Text } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
@@ -33,11 +33,13 @@ const ICONS: Record<string, [keyof typeof Ionicons.glyphMap, keyof typeof Ionico
 };
 
 function Tabs() {
+  // The app draws edge to edge: lift the tab bar above Android's own navigation buttons / gesture bar.
+  const bottom = useSafeAreaInsets().bottom;
   return (
     <Tab.Navigator screenOptions={({ route }) => ({
       headerShown: false,
       tabBarActiveTintColor: C.blue, tabBarInactiveTintColor: C.sub,
-      tabBarStyle: { backgroundColor: C.card, borderTopColor: C.line, height: 62, paddingBottom: 8, paddingTop: 6 },
+      tabBarStyle: { backgroundColor: C.card, borderTopColor: C.line, height: 62 + bottom, paddingBottom: 8 + bottom, paddingTop: 6 },
       tabBarLabelStyle: { fontWeight: '700', fontSize: 11 },
       tabBarIcon: ({ focused, color }) => <Ionicons name={ICONS[route.name][focused ? 0 : 1]} size={23} color={color} />,
     })}>
