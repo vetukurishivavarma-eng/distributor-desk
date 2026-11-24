@@ -179,3 +179,14 @@ offline-first on SQLite (4) migrate the owner's phone data up as the starting da
   converges at its next sync and an older unsent phone edit cannot undo it. (2) **Publish app**: upload APK + version + code from the browser
   (`POST /admin/app`, raw body, admin only, must contain AndroidManifest.xml, version code must go UP). Strict CSP, values shown via textContent.
   Tests: `server/check-admin.mjs` (throwaway PG) + driven in Chromium at 390 px. All other tests still green.
+- 2026-11-24 **1.4.1/vc8**: admin "Delete bill" button (server: bill delete admin-only); tab bar + bottom sheets use the bottom safe-area inset
+  (edge-to-edge put them under Android's 3-button bar). Same key as 1.4.0 -> in-app update.
+- **RELEASE PROCESS (user said: always merge server changes to main and publish built APKs without asking; still report what went out)**:
+  1. bump `app.json` version/versionCode (and android/app/build.gradle if not re-running prebuild), run tests.
+  2. build: `/tmp/claude-0/build.sh`-style loop (`cd android && ./gradlew assembleRelease`, retry on Maven 429).
+  3. `PUBLISH_KEY=... scripts/publish.sh` (reads version from the APK, uploads to /admin/app). PUBLISH_KEY is an env var on Render
+     (only allows APK upload, no data). It is NOT stored anywhere durable: a new session sets a fresh one with the Render MCP tool
+     (`update_environment_variables`, service srv-dc2jbd67bikc738rulg0, workspace tea-d7veehugvqtc73cjtc40) and uses it.
+  4. The signing keystore (`desk-release.keystore` + creds.txt) lives with the USER; a new session needs it uploaded to build an
+     update that installs over 1.4.x. Android SDK must be re-installed in a fresh container (cmdline-tools, platforms;android-36,
+     build-tools;36.0.0, ndk;27.1.12297006), then `npx expo prebuild -p android --clean` + re-apply signing/gradle.properties (see above).
