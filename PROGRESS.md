@@ -172,3 +172,10 @@ offline-first on SQLite (4) migrate the owner's phone data up as the starting da
   User installed it and created the admin. NOT yet published to the update store (needs DATABASE_URL from the laptop's server/.env).
   Build notes: `npx expo prebuild -p android --clean`, then gradle.properties: arm64-v8a only, parallel=false, workers.max=2, DESK_* signing props;
   app/build.gradle signingConfigs.release; Maven Central throttles (429) the cloud proxy -> retry loop.
+- 2026-11-24 **admin web page** `https://distributor-desk-cloud.onrender.com/admin` (server/public/admin.html + admin.js, server/admin.mjs; no APK change):
+  admin login only. (1) **Backups**: `desk_backups` = gzipped copy of all `desk_rows`; a DAILY one is taken the first time the server is used each day
+  (checked on every request, throttled 10 min; the free server sleeps so no timer) + "Back up now"; newest 30 kept. **Restore** first saves a
+  "before restore" copy (undo), then rewrites every backed-up row with a fresh timestamp + new seq and tombstones rows added since -> every phone
+  converges at its next sync and an older unsent phone edit cannot undo it. (2) **Publish app**: upload APK + version + code from the browser
+  (`POST /admin/app`, raw body, admin only, must contain AndroidManifest.xml, version code must go UP). Strict CSP, values shown via textContent.
+  Tests: `server/check-admin.mjs` (throwaway PG) + driven in Chromium at 390 px. All other tests still green.

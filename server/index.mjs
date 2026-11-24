@@ -8,6 +8,8 @@ import { timingSafeEqual } from 'node:crypto';
 import pg from 'pg';
 import * as auth from './auth.mjs';
 import * as sync from './sync.mjs';
+import * as admin from './admin.mjs';
+import { readFileSync } from 'node:fs';
 import { pdfText, ocrPdf, pagesForAi } from './pages.mjs';
 import { parseBills, parseRows, summarize } from './parse.mjs';
 
@@ -31,6 +33,10 @@ u.searchParams.delete('channel_binding'); u.searchParams.delete('sslmode');
 const pool = new pg.Pool({ connectionString: u.toString(), ssl: ['localhost', '127.0.0.1'].includes(u.hostname) ? false : true, max: 3 });
 await auth.initAuth(pool);
 await sync.initSync(pool);
+await admin.initAdmin(pool);
+// The admin web page (backups, publish a new app version). Static files; every action on it needs an admin login.
+const PAGE = { '/admin': ['text/html; charset=utf-8', readFileSync(new URL('./public/admin.html', import.meta.url))],
+  '/admin.js': ['text/javascript; charset=utf-8', readFileSync(new URL('./public/admin.js', import.meta.url))] };
 
 await pool.query(`
 CREATE TABLE IF NOT EXISTS desk_snapshots(id SERIAL PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT now(), bytes INT NOT NULL, data JSONB NOT NULL);
@@ -172,8 +178,8 @@ export function checkTotals(b) {
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
 const okKey = (k) => !!APP_KEY && typeof k === 'string' && k.length === APP_KEY.length && timingSafeEqual(Buffer.from(k), Buffer.from(APP_KEY));
 // Who may call what. The old access key still opens the two update routes (so 1.3.x phones can fetch the login version).
-const ACCESS = { backup: ['admin'], bills: ['admin', 'ops'], users: ['admin'], app: ['admin', 'ops', 'delivery'] }; // /sync/*: any role, checked per table
-const area = (path) => path.startsWith('/bills') ? 'bills' : path.startsWith('/backup') ? 'backup' : path.startsWith('/users') ? 'users' : 'app';
+const ACCESS = { backup: ['admin'], bills: ['admin', 'ops'], users: ['admin'], admin: ['admin'], app: ['admin', 'ops', 'delivery'] }; // /sync/*: any role, checked per table
+const area = (path) => path.startsWith('/bills') ? 'bills' : path.startsWith('/backup') ? 'backup' : path.startsWith('/users') ? 'users' : path.startsWith('/admin/') ? 'admin' : 'app';
 
 async function body(req, limit) {
   const chunks = []; let n = 0;
@@ -216,7 +222,12 @@ const server = http.createServer(async (req, res) => {
   let status = 200, out, me = null;
   const json = (r, st, o) => r.writeHead(st, { 'content-type': 'application/json' }).end(JSON.stringify(o));
   try {
-    const known = fn || del || retry || (req.method === 'GET' && path === '/app/apk') || path.startsWith('/auth/') || path.startsWith('/users') || path.startsWith('/sync/');
+    admin.maybeDailyBackup(pool);
+    if (req.method === 'GET' && PAGE[path]) {
+      return res.writeHead(200, { 'content-type': PAGE[path][0], 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer',
+        'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'" }).end(PAGE[path][1]);
+    }
+    const known = fn || del || retry || (req.method === 'GET' && path === '/app/apk') || path.startsWith('/auth/') || path.startsWith('/users') || path.startsWith('/sync/') || path.startsWith('/admin/');
     if (!known) throw httpErr(404, 'Not found');
     const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress).split(',')[0].trim();
     const authBody = async () => await body(req, 20e3);
@@ -238,6 +249,11 @@ const server = http.createServer(async (req, res) => {
     if (path === '/sync/device' && req.method === 'POST') return json(res, 200, await sync.newDevice(pool, me));
     if (path === '/sync/push' && req.method === 'POST') return json(res, 200, await sync.push(pool, me, await body(req, 10e6)));
     if (path === '/sync/pull' && req.method === 'GET') { const q = new URL(req.url, 'http://x').searchParams; return json(res, 200, await sync.pull(pool, q.get('since'), q.get('limit'))); }
+    if (path === '/admin/backups' && req.method === 'GET') return json(res, 200, await admin.listBackups(pool));
+    if (path === '/admin/backups' && req.method === 'POST') return json(res, 200, await admin.backupNow(pool, 'manual'));
+    const rst = req.method === 'POST' && path.match(/^\/admin\/backups\/(\d+)\/restore$/);
+    if (rst) return json(res, 200, await admin.restore(pool, +rst[1]));
+    if (path === '/admin/app' && req.method === 'POST') return json(res, 200, await admin.uploadApk(pool, req));
     if (!fn && !del && !retry && path !== '/app/apk') throw httpErr(404, 'Not found');
     if (path === '/app/apk') {
       // ponytail: whole APK (~30 MB) loaded in memory per download; fine for a handful of phones.
@@ -258,6 +274,7 @@ const server = http.createServer(async (req, res) => {
   res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(out));
 });
 server.listen(PORT, () => console.log(`desk cloud on :${PORT}`));
+if (!process.env.NO_RESUME) admin.maybeDailyBackup(pool); // also checked on every request (the free server sleeps)
 // A restart (deploy, free-tier sleep) mid-read leaves bills at 'reading': pick them up again.
 if (!process.env.NO_RESUME) for (const r of (await pool.query("SELECT id FROM desk_bills WHERE status = 'reading' ORDER BY id")).rows) readLater(r.id);
 export { server, pool };

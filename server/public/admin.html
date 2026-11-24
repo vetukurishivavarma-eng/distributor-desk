@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Desk Admin</title>
+<style>
+  :root { --bg:#F6F1E7; --card:#FFFDF8; --ink:#1C2B33; --sub:#6A7479; --line:#E6DFD0; --blue:#1F4E79; --blueSoft:#E3ECF4; --red:#B4441C; --redSoft:#F8E3DA; --green:#2E7350; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font: 16px/1.45 system-ui, -apple-system, Roboto, sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 20px 16px 48px; display: grid; gap: 14px; }
+  h1 { font-size: 26px; margin: 8px 0 0; letter-spacing: -0.5px; } h2 { font-size: 18px; margin: 0 0 6px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:14px; display:grid; gap:10px; }
+  .sub { color:var(--sub); font-size:14px; } .err { color:var(--red); font-weight:600; } .ok { color:var(--green); font-weight:600; }
+  label { font-size:12px; font-weight:700; color:var(--sub); text-transform:uppercase; letter-spacing:.8px; display:grid; gap:5px; }
+  input { font:inherit; padding:11px 13px; border:1px solid var(--line); border-radius:12px; background:#fff; color:var(--ink); width:100%; }
+  button { font:inherit; font-weight:700; border:0; border-radius:12px; padding:12px 16px; background:var(--blue); color:#fff; cursor:pointer; }
+  button.ghost { background:var(--blueSoft); color:var(--blue); } button.danger { background:var(--redSoft); color:var(--red); }
+  button:disabled { opacity:.5; }
+  .row { display:flex; gap:10px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
+  .list { display:grid; gap:8px; } .item { border:1px solid var(--line); border-radius:12px; padding:10px 12px; display:flex; gap:10px; align-items:center; justify-content:space-between; }
+  .item div { min-width:0; } progress { width:100%; } [hidden] { display:none !important; }
+</style></head>
+<body><main>
+  <h1>Distributor Desk admin</h1>
+  <section class="card" id="login">
+    <h2>Log in</h2><p class="sub">Admin account only (the one you made in the app).</p>
+    <label>Username <input id="u" autocomplete="username" autocapitalize="none"></label>
+    <label>Password <input id="p" type="password" autocomplete="current-password"></label>
+    <button id="go">Log in</button><p class="err" id="loginErr"></p>
+  </section>
+  <div id="app" hidden style="display:grid;gap:14px">
+    <div class="row"><span class="sub" id="who"></span><button class="ghost" id="out">Log out</button></div>
+    <section class="card">
+      <h2>Backups of the shared data</h2>
+      <p class="sub">The server keeps one automatic copy a day (taken the first time the server is used that day) and the last 30 copies in all.
+        Restoring puts every phone back to that copy at its next sync. A "before restore" copy is made first, so you can undo a restore.</p>
+      <button id="now">Back up now</button><p id="bMsg"></p>
+      <div class="list" id="list"></div>
+    </section>
+    <section class="card">
+      <h2>Publish a new app version</h2>
+      <p class="sub" id="cur">Loading...</p>
+      <label>APK file <input id="file" type="file" accept=".apk,application/vnd.android.package-archive"></label>
+      <div class="row" style="flex-wrap:nowrap">
+        <label style="flex:1">Version <input id="ver" placeholder="1.4.1" inputmode="decimal"></label>
+        <label style="flex:1">Version code <input id="code" placeholder="8" inputmode="numeric"></label>
+      </div>
+      <button id="up">Upload</button><progress id="prog" max="1" value="0" hidden></progress><p id="uMsg"></p>
+      <p class="sub">Phones offer the update within about 10 minutes, or right away from More &rarr; Check for updates. The APK must be signed with the same key as the installed app.</p>
+    </section>
+  </div>
+</main><script src="/admin.js"></script></body></html>
