@@ -91,3 +91,14 @@ Commits b91c083, 48d93b2, bb8a304, 4e5ad6b, c49a348. `npm test` (all logic check
     `cd server && node --env-file=.env publish-apk.mjs <apk> <versionCode> <version>`. 1.1.0 phones must get 1.2.0 by file once.
 - 2026-11-24 Gemini LIVE-tested on the real bill (key in server/.env, AQ. type works via x-goog-api-key): 72 s, both totals + all 15 lines qty/rate/amount/GST exact, 0 warnings; ~7 material codes misread on the blurry scan (FCLCP01 for FGLCP01) -> code match is best-effort, review sheet catches it. gemini-2.5-flash is closed to new keys -> default `gemini-flash-latest,gemini-3.5-flash` with 503 retry.
 - NOT live-tested: Render deploy (no GitHub remote yet), APK on a device.
+- 2026-11-24 round 3 (v1.3.0/vc4): **free-model bake-off on the real bill** (upright pages; 15 lines): dots-studio/dots-3-note-preview
+  15/15 lines + 15/15 codes (twice), inclusionai/ling-3.2-flash 15/15 + 15/15, openrouter/free 15/15 + 9/15, Gemini flash-latest
+  15/15 + 9/15, nemotron-3.5-super-vl 12/15 + 15/15; gemma-4 x2 + particle-1 always 429; nemotron-nano returned nothing.
+  SIDEWAYS pages: dots fell to 4/15 -> server `pages.mjs` renders pages (unpdf + @napi-rs/canvas) and picks rotation by Tesseract
+  confidence (from Order Desk ocr.ts), 33 s, 134 MB. Fixture codes corrected (FCLCP22/01/02, I had misread FGL...).
+  - Server: engine chain (AI_ENGINES env overrides) dots -> ling -> gemini (raw PDF) -> nemotron -> openrouter/free; first answer
+    whose sums check out wins. Bills read in the BACKGROUND (status reading/done/failed, POST /bills/:id/retry, queue of 1,
+    resumes 'reading' rows on boot). Local e2e: upload 0.7 s, done in 123 s via dots, 15/15, 0 warnings.
+  - App: Bills polls every 8 s while reading; Retry on failure. "Add to stock": unmatched lines default to NEW product
+    (`productFromLine`: name/code/pack size/category from HSN/MRP, price = cost per packet -> owner sets selling price) so they
+    can go straight into a sale cart (New order). Env on Render now also needs OPENROUTER_API_KEY.

@@ -426,7 +426,10 @@ export function sales(from: number, to: number) {
 // ---- supplier bills -> stock received ----
 export const receivedBillNos = () => new Set(db.getAllSync<{ bill_no: string }>('SELECT bill_no FROM purchases').map((r) => r.bill_no));
 /** Add a supplier bill's packets to stock (one 'recv' move per product). A bill number can only be received once. */
-export function receiveBill(bill: { bill_no: string; supplier: string; bill_date: string; total: number }, lines: { productId: number; units: number }[]) {
+export type NewProduct = { name: string; code: string; unit: string; category: string; price: number; mrp: number };
+/** Lines with productId = null and a newProduct create that product first (stock starts at the bill's packets). */
+export function receiveBill(bill: { bill_no: string; supplier: string; bill_date: string; total: number },
+  lines: { productId: number | null; newProduct?: NewProduct; units: number }[]) {
   if (!bill.bill_no) throw new Error('This bill has no bill number.');
   const now = Date.now();
   db.withTransactionSync(() => {
@@ -434,8 +437,15 @@ export function receiveBill(bill: { bill_no: string; supplier: string; bill_date
     let units = 0;
     for (const l of lines) {
       if (!(l.units > 0)) continue;
-      db.runSync('UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?', l.units, now, l.productId);
-      move(l.productId, 'recv', l.units, now);
+      let id = l.productId;
+      if (id == null) {
+        if (!l.newProduct) continue;
+        const p = l.newProduct;
+        id = db.runSync('INSERT INTO products(name, code, unit, category, price, mrp, stock, low_at, updated_at) VALUES (?,?,?,?,?,?,0,5,?)',
+          p.name, p.code, p.unit, p.category, p.price, p.mrp, now).lastInsertRowId;
+      }
+      db.runSync('UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?', l.units, now, id);
+      move(id, 'recv', l.units, now);
       units += l.units;
     }
     db.runSync('INSERT INTO purchases(bill_no, supplier, bill_date, total, units, created_at) VALUES (?,?,?,?,?,?)',

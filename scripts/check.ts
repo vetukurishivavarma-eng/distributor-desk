@@ -195,13 +195,21 @@ console.log('day-book + sales report checks passed');
   ];
   const L = (code: string, name: string, upc = 24, qty = 2) => ({ code, name, units_per_case: upc, qty, rate: 1, amount: 1 });
   assert.equal(matchLine(L('CUDCP99', 'Amul Masti Curd Pouch 24x450 Gm Crate'), prods)?.id, 4); // by code
-  assert.equal(matchLine(L('FGLCP01', 'Amul Gold 24x500 ml Pouch'), prods)?.id, undefined); // "milk" not on the line: ask
+  assert.equal(matchLine(L('FCLCP01', 'Amul Gold 24x500 ml Pouch'), prods)?.id, undefined); // "milk" not on the line: ask
   const prods2 = prods.map((p) => ({ ...p, name: p.name.replace(' Milk', '') }));
-  assert.equal(matchLine(L('FGLCP01', 'Amul Gold 24x500 ml Pouch'), prods2)?.id, 1);
-  assert.equal(matchLine(L('FGLCP02', 'Amul Gold 12x1 L Pouch', 12), prods2)?.id, 2); // size picks 1 L
-  assert.equal(matchLine(L('FGLCP22', 'Amul Gold Special 24x500 ml Pouch'), prods2)?.id, 5); // more words wins
+  assert.equal(matchLine(L('FCLCP01', 'Amul Gold 24x500 ml Pouch'), prods2)?.id, 1);
+  assert.equal(matchLine(L('FCLCP02', 'Amul Gold 12x1 L Pouch', 12), prods2)?.id, 2); // size picks 1 L
+  assert.equal(matchLine(L('FCLCP22', 'Amul Gold Special 24x500 ml Pouch'), prods2)?.id, 5); // more words wins
   assert.equal(matchLine(L('X', 'Amul Masti Dahi 5 Kg Bucket', 1), prods2), null);
   assert.equal(billUnits(L('', '', 24, 22)), 528);
   assert.equal(billUnits({ ...L('', '', 1, 3) }), 3);
   console.log('bill matching checks passed');
+}
+{
+  const { productFromLine } = await import('../src/logic.ts');
+  const p = productFromLine({ hsn: '040120', code: 'STDCP01', name: 'Amul Shakti 24x500 ml Pouch', units_per_case: 24, qty: 4, rate: 727.2, amount: 2908.8, mrp: 33 });
+  assert.deepEqual(p, { name: 'Amul Shakti 24x500 ml Pouch', code: 'STDCP01', unit: '500 ml', category: 'Milk', price: 30.3, mrp: 33 });
+  assert.equal(productFromLine({ code: 'CUDBP45', name: 'Amul Masti Dahi 5 Kg Bucket', units_per_case: 1, qty: 1, rate: 352.15, amount: 352.15 }).unit, '5 kg');
+  assert.equal(productFromLine({ hsn: '040390', code: 'X', name: 'Amul Gold 12x1 L Pouch', units_per_case: 12, qty: 1, rate: 794.04, amount: 794.04 }).unit, '1 L');
+  console.log('new-product-from-bill checks passed');
 }

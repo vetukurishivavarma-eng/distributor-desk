@@ -65,7 +65,9 @@ export type BillItem = { code: string; name: string; hsn?: string; batch?: strin
   qty_unit?: string; rate: number; amount: number; tax?: number; line_total?: number };
 export type Invoice = { supplier: string; bill_no: string; bill_date: string; po_no?: string; items: BillItem[];
   items_sum: number; tax_sum: number; total: number };
-export type Bill = { id: number; at: string; file_name: string; summary: { invoices: Invoice[]; total: number; summary: string; warnings: string[] } };
+export type Bill = { id: number; at: string; file_name: string; status: 'reading' | 'done' | 'failed'; error: string | null;
+  summary: { invoices: Invoice[]; total: number; summary: string; warnings: string[]; engine?: string } | null };
 export const bills = () => call<Bill[]>('GET', '/bills');
 export const uploadBill = (name: string, pdf: string) => call<Bill>('POST', '/bills', { name, pdf });
+export const retryBill = (id: number) => call('POST', `/bills/${id}/retry`);
 export const deleteBill = (id: number) => call('DELETE', `/bills/${id}`);

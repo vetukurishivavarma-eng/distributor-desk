@@ -392,3 +392,14 @@ export function matchLine<P extends { id: number; code: string; name: string; un
   }
   return best;
 }
+
+/** New product from a bill line nobody has yet. Price starts at cost per packet: the owner sets the selling price. */
+export function productFromLine(l: BillLine & { hsn?: string }) {
+  const m = l.name.match(/(\d+(?:\.\d+)?)\s*(ml|ltr|lt|l|kg|gm|g)\b/i);
+  const u = m ? ({ ml: 'ml', ltr: 'L', lt: 'L', l: 'L', kg: 'kg', gm: 'g', g: 'g' } as Record<string, string>)[m[2].toLowerCase()] : '';
+  const hsn = (l.hsn ?? '').slice(0, 4), n = l.name.toLowerCase();
+  const category = hsn === '0401' ? 'Milk' : hsn === '0403' || /curd|dahi|buttermilk|lassi/.test(n) ? 'Curd & buttermilk'
+    : hsn === '0406' || /paneer|cheese/.test(n) ? 'Paneer & cheese' : hsn === '0405' || /butter|ghee/.test(n) ? 'Butter & ghee' : /milk/.test(n) ? 'Milk' : 'Other';
+  return { name: l.name.trim(), code: l.code.trim(), unit: m ? `${+m[1]} ${u}` : '', category,
+    price: round2((l.rate || 0) / (l.units_per_case || 1)), mrp: l.mrp || 0 };
+}

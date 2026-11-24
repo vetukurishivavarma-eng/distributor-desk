@@ -2,9 +2,9 @@
  {"supplier":"Gujarat Co-operative Milk Marketing Federation Ltd","bill_no":"1166103563","bill_date":"2026-11-22","total":91066,
   "items":[
    {"code":"STDCP01","name":"Amul Shakti 24x500 ml Pouch","mrp":33,"units_per_case":24,"qty":4,"qty_unit":"CRT","rate":727.2,"amount":2908.8,"tax":0},
-   {"code":"FGLCP22","name":"Amul Gold Special 24x500 ml Pouch","mrp":37,"units_per_case":24,"qty":2,"qty_unit":"CRT","rate":799.2,"amount":1598.4,"tax":0},
-   {"code":"FGLCP01","name":"Amul Gold 24x500 ml Pouch","mrp":36,"units_per_case":24,"qty":22,"qty_unit":"CRT","rate":795,"amount":17490,"tax":0},
-   {"code":"FGLCP02","name":"Amul Gold 12x1 L Pouch","mrp":72,"units_per_case":12,"qty":44,"qty_unit":"CRT","rate":794.04,"amount":34937.76,"tax":0},
+   {"code":"FCLCP22","name":"Amul Gold Special 24x500 ml Pouch","mrp":37,"units_per_case":24,"qty":2,"qty_unit":"CRT","rate":799.2,"amount":1598.4,"tax":0},
+   {"code":"FCLCP01","name":"Amul Gold 24x500 ml Pouch","mrp":36,"units_per_case":24,"qty":22,"qty_unit":"CRT","rate":795,"amount":17490,"tax":0},
+   {"code":"FCLCP02","name":"Amul Gold 12x1 L Pouch","mrp":72,"units_per_case":12,"qty":44,"qty_unit":"CRT","rate":794.04,"amount":34937.76,"tax":0},
    {"code":"TONCP02","name":"Amul Taaza 24x500 ml Pouch","mrp":30,"units_per_case":24,"qty":36,"qty_unit":"CRT","rate":652.2,"amount":23479.2,"tax":0},
    {"code":"TONIP14","name":"Amul Taaza 2x6 L Pouch","mrp":321,"units_per_case":2,"qty":4,"qty_unit":"CRT","rate":616.8,"amount":2467.2,"tax":0},
    {"code":"TONCP46","name":"Amul Taaza 60x180 ml Pouch","mrp":10,"units_per_case":60,"qty":6,"qty_unit":"CRT","rate":519.97,"amount":3119.83,"tax":0},

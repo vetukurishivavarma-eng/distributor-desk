@@ -1,14 +1,19 @@
-// Distributor Desk cloud: keeps phone backups in Postgres and reads supplier bills (PDF) with a free Gemini model.
-// Env: DATABASE_URL, APP_KEY (the phone sends it as x-key), GEMINI_API_KEY, PORT.
+// Distributor Desk cloud: keeps phone backups in Postgres and reads supplier bills (PDF) with free AI models.
+// Env: DATABASE_URL, APP_KEY (the phone sends it as x-key), OPENROUTER_API_KEY, GEMINI_API_KEY, PORT.
 import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import pg from 'pg';
+import { uprightPages } from './pages.mjs';
 
-const { DATABASE_URL, APP_KEY, GEMINI_API_KEY, PORT = 8080 } = process.env;
+const { DATABASE_URL, APP_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY, PORT = 8080 } = process.env;
 if (!DATABASE_URL || !APP_KEY) throw new Error('DATABASE_URL and APP_KEY must be set');
-// Free tier, plenty for ~100 bills a month. "-latest" alias so Google retiring a version never breaks the app;
-// the second model is tried when the first is overloaded (503).
-const MODELS = (process.env.GEMINI_MODEL || 'gemini-flash-latest,gemini-3.5-flash').split(',');
+// Free models only, tried in order until one gives an answer whose arithmetic checks out. Order = scores on the real
+// GCMMF bill (2026-11-24, 15 lines): dots + ling 15/15 lines and 15/15 codes; Gemini 15/15 lines, 9/15 codes;
+// nemotron 12/15; openrouter/free (random free model) 15/15, 9/15. Free models are often rate-limited, hence the chain.
+const ENGINES = (process.env.AI_ENGINES || [
+  'or:dots-studio/dots-3-note-preview:free', 'or:inclusionai/ling-3.2-flash:free', 'gemini:gemini-flash-latest',
+  'or:nvidia/nemotron-3.5-super-vl:free', 'or:openrouter/free',
+].join(',')).split(',');
 const KEEP = 60; // backup history kept, so a wiped phone uploading an empty copy can never erase the good one
 
 // node-pg does not understand Neon's channel_binding / sslmode params: drop them and turn TLS on directly.
@@ -20,6 +25,9 @@ await pool.query(`
 CREATE TABLE IF NOT EXISTS desk_snapshots(id SERIAL PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT now(), bytes INT NOT NULL, data JSONB NOT NULL);
 CREATE TABLE IF NOT EXISTS desk_bills(id SERIAL PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT now(), file_name TEXT NOT NULL,
   pdf BYTEA NOT NULL, summary JSONB NOT NULL);
+ALTER TABLE desk_bills ALTER COLUMN summary DROP NOT NULL;
+ALTER TABLE desk_bills ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'done';
+ALTER TABLE desk_bills ADD COLUMN IF NOT EXISTS error TEXT;
 CREATE TABLE IF NOT EXISTS desk_app(id INT PRIMARY KEY DEFAULT 1 CHECK (id = 1), version_code INT NOT NULL, version TEXT NOT NULL,
   apk BYTEA NOT NULL, at TIMESTAMPTZ NOT NULL DEFAULT now());`);
 
@@ -49,28 +57,75 @@ const SCHEMA = {
   required: ['invoices', 'summary', 'warnings'],
 };
 
-export async function readBill(pdfB64) {
-  if (!GEMINI_API_KEY) throw httpErr(503, 'GEMINI_API_KEY is not set on the server');
-  const req = JSON.stringify({
-    contents: [{ parts: [{ inline_data: { mime_type: 'application/pdf', data: pdfB64 } }, { text: PROMPT }] }],
-    generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: SCHEMA },
-  });
-  let res;
-  for (const model of [...MODELS, ...MODELS]) {
-    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY }, body: req,
+const FORMAT = `Return ONLY JSON, no other text: {"invoices":[{"supplier":"","bill_no":"","bill_date":"YYYY-MM-DD","po_no":"",
+"items":[{"hsn":"","code":"","name":"","batch":"","mrp":0,"units_per_case":0,"qty":0,"qty_unit":"","rate":0,"amount":0,"tax":0,"line_total":0}],
+"crates_in_invoice":0,"tax":0,"total":0}],"summary":"","warnings":[]}`;
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function askEngine(engine, pdfB64, pages) {
+  const i = engine.indexOf(':'), kind = engine.slice(0, i), model = engine.slice(i + 1);
+  const signal = AbortSignal.timeout(240_000);
+  if (kind === 'gemini') {
+    if (!GEMINI_API_KEY) throw new Error('no GEMINI_API_KEY');
+    // Gemini reads the PDF itself, sideways pages included.
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST', signal, headers: { 'content-type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY },
+      body: JSON.stringify({ contents: [{ parts: [{ inline_data: { mime_type: 'application/pdf', data: pdfB64 } }, { text: PROMPT }] }],
+        generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: SCHEMA } }),
     });
-    if (res.status !== 503 && res.status !== 500) break;
-    await new Promise((r) => setTimeout(r, 3000));
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(`${r.status} ${j.error?.message ?? ''}`.slice(0, 200));
+    return j.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('');
   }
-  const j = await res.json().catch(() => ({}));
-  if (res.status === 503 || res.status === 500) throw httpErr(503, 'The free AI is busy right now. Try again in a few minutes.');
-  if (res.status === 429) throw httpErr(429, 'The free AI limit is used up for now. Try again in a minute.');
-  if (!res.ok) throw httpErr(502, `AI error: ${j.error?.message ?? res.status}`);
-  const text = j.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('');
-  if (!text) throw httpErr(502, 'The AI could not read this PDF.');
-  return checkTotals(JSON.parse(text));
+  if (!OPENROUTER_API_KEY) throw new Error('no OPENROUTER_API_KEY');
+  const imgs = await pages();
+  const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    method: 'POST', signal, headers: { 'content-type': 'application/json', authorization: `Bearer ${OPENROUTER_API_KEY}` },
+    body: JSON.stringify({ model, temperature: 0, messages: [{ role: 'user', content: [
+      ...imgs.map((d) => ({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${d}` } })),
+      { type: 'text', text: `${PROMPT}\n${FORMAT}` }] }] }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) throw new Error(`${r.status} ${j.error?.metadata?.raw ?? j.error?.message ?? ''}`.slice(0, 200));
+  return j.choices?.[0]?.message?.content;
 }
+
+const parseJson = (txt) => { const s = String(txt ?? ''); return JSON.parse(s.slice(s.indexOf('{'), s.lastIndexOf('}') + 1)); };
+const usable = (b) => Array.isArray(b?.invoices) && b.invoices.length > 0 && b.invoices.every((i) => i.items?.length && i.bill_no);
+
+/** Try each free engine; the first answer whose sums check out wins, else the one with the fewest warnings. */
+export async function readBill(pdfB64, engines = ENGINES) {
+  let rendered;
+  const pages = () => (rendered ??= uprightPages(Buffer.from(pdfB64, 'base64')).then((r) => r.pages));
+  let best = null;
+  for (const engine of engines) {
+    try {
+      const b = parseJson(await askEngine(engine, pdfB64, pages));
+      if (!usable(b)) throw new Error('answer had no bill lines');
+      checkTotals(b); b.engine = engine;
+      if (!b.warnings.length) return b;
+      if (!best || b.warnings.length < best.warnings.length) best = b;
+    } catch (e) {
+      console.log('bill engine failed', engine, e.message);
+      await wait(1500);
+    }
+  }
+  if (best) return best;
+  throw new Error('All free AI models are busy or could not read this bill. Tap Retry in a few minutes.');
+}
+
+// Bills are read in the background, one at a time (free models take 1-2 min each and the server is small).
+let queue = Promise.resolve();
+const readLater = (id) => (queue = queue.then(async () => {
+  const { rows } = await pool.query('SELECT pdf FROM desk_bills WHERE id = $1', [id]);
+  if (!rows[0]) return;
+  try {
+    const summary = await readBill(rows[0].pdf.toString('base64'));
+    await pool.query("UPDATE desk_bills SET status = 'done', summary = $2, error = NULL WHERE id = $1", [id, summary]);
+  } catch (e) {
+    await pool.query("UPDATE desk_bills SET status = 'failed', error = $2 WHERE id = $1", [id, e.message]);
+  }
+}).catch((e) => console.error('bill queue', e)));
 
 /** Do our own arithmetic so a misread number shows up as a warning instead of being trusted. */
 export function checkTotals(b) {
@@ -119,22 +174,23 @@ const routes = {
   'POST /bills': async (req) => {
     const { name, pdf } = await body(req, 20e6);
     if (typeof pdf !== 'string' || !Buffer.from(pdf.slice(0, 8), 'base64').toString('latin1').startsWith('%PDF')) throw httpErr(400, 'That is not a PDF file');
-    const summary = await readBill(pdf);
-    const { rows } = await pool.query('INSERT INTO desk_bills(file_name, pdf, summary) VALUES ($1, $2, $3) RETURNING id, at, file_name, summary',
-      [String(name || 'bill.pdf').slice(0, 200), Buffer.from(pdf, 'base64'), summary]);
+    const { rows } = await pool.query("INSERT INTO desk_bills(file_name, pdf, status) VALUES ($1, $2, 'reading') RETURNING id, at, file_name, summary, status, error",
+      [String(name || 'bill.pdf').slice(0, 200), Buffer.from(pdf, 'base64')]);
+    readLater(rows[0].id);
     return rows[0];
   },
   'GET /app/latest': async () => (await pool.query('SELECT version_code, version, length(apk) bytes, at FROM desk_app')).rows[0] ?? { version_code: 0 },
-  'GET /bills': async () => (await pool.query('SELECT id, at, file_name, summary FROM desk_bills ORDER BY id DESC LIMIT 200')).rows,
+  'GET /bills': async () => (await pool.query('SELECT id, at, file_name, summary, status, error FROM desk_bills ORDER BY id DESC LIMIT 200')).rows,
 };
 
 const server = http.createServer(async (req, res) => {
   const path = new URL(req.url, 'http://x').pathname.replace(/\/+$/, '');
   const del = req.method === 'DELETE' && path.match(/^\/bills\/(\d+)$/);
+  const retry = req.method === 'POST' && path.match(/^\/bills\/(\d+)\/retry$/);
   const fn = routes[`${req.method} ${path}`];
   let status = 200, out;
   try {
-    if (!fn && !del && !(req.method === 'GET' && path === '/app/apk')) throw httpErr(404, 'Not found');
+    if (!fn && !del && !retry && !(req.method === 'GET' && path === '/app/apk')) throw httpErr(404, 'Not found');
     if (path !== '/health' && !okKey(req.headers['x-key'])) throw httpErr(401, 'Wrong access key');
     if (path === '/app/apk') {
       // ponytail: whole APK (~30 MB) loaded in memory per download; fine for a handful of phones.
@@ -143,7 +199,11 @@ const server = http.createServer(async (req, res) => {
       return res.writeHead(200, { 'content-type': 'application/vnd.android.package-archive', 'content-length': rows[0].apk.length,
         'content-disposition': `attachment; filename="distributor-desk-${rows[0].version}.apk"` }).end(rows[0].apk);
     }
-    out = del ? (await pool.query('DELETE FROM desk_bills WHERE id = $1', [del[1]]), { ok: true }) : await fn(req);
+    if (retry) {
+      const { rowCount } = await pool.query("UPDATE desk_bills SET status = 'reading', error = NULL WHERE id = $1 AND status = 'failed'", [retry[1]]);
+      if (rowCount) readLater(+retry[1]);
+      out = { ok: true };
+    } else out = del ? (await pool.query('DELETE FROM desk_bills WHERE id = $1', [del[1]]), { ok: true }) : await fn(req);
   } catch (e) {
     status = e.status ?? 500; out = { error: e.status ? e.message : 'Server error' };
     if (!e.status) console.error(e);
@@ -151,4 +211,6 @@ const server = http.createServer(async (req, res) => {
   res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(out));
 });
 server.listen(PORT, () => console.log(`desk cloud on :${PORT}`));
+// A restart (deploy, free-tier sleep) mid-read leaves bills at 'reading': pick them up again.
+if (!process.env.NO_RESUME) for (const r of (await pool.query("SELECT id FROM desk_bills WHERE status = 'reading' ORDER BY id")).rows) readLater(r.id);
 export { server, pool };

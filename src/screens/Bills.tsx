@@ -1,11 +1,11 @@
-import React, { useCallback, useMemo, useState } from 'react';
-import { Alert, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { s, C, Btn, Empty, Pill, Sheet, Search, ask, useData } from '../ui';
-import { inr, matchLine, billUnits } from '../logic';
-import { Bill, Invoice, bills, cloudConfig, deleteBill, uploadBill } from '../cloud';
+import { inr, matchLine, billUnits, productFromLine } from '../logic';
+import { Bill, Invoice, bills, cloudConfig, deleteBill, retryBill, uploadBill } from '../cloud';
 import * as db from '../db';
 
 export default function Bills({ navigation }: any) {
@@ -17,12 +17,20 @@ export default function Bills({ navigation }: any) {
   const [received] = useData(db.receivedBillNos);
   const ready = !!cloudConfig().url;
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (quiet = false) => {
     if (!cloudConfig().url) return;
-    setBusy('load'); setErr('');
-    try { setList(await bills()); } catch (e: any) { setErr(e.message); } finally { setBusy(''); }
+    if (!quiet) setBusy('load');
+    setErr('');
+    try { setList(await bills()); } catch (e: any) { if (!quiet) setErr(e.message); } finally { if (!quiet) setBusy(''); }
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  // While a bill is being read on the server, refresh every 8 s.
+  const reading = list.some((b) => b.status === 'reading');
+  useEffect(() => {
+    if (!reading) return;
+    const t = setInterval(() => load(true), 8000);
+    return () => clearInterval(t);
+  }, [reading, load]);
 
   const upload = async () => {
     const res = await DocumentPicker.getDocumentAsync({ type: 'application/pdf', copyToCacheDirectory: true });
@@ -33,7 +41,12 @@ export default function Bills({ navigation }: any) {
     try {
       const b = await uploadBill(a.name, await new File(a.uri).base64());
       setList((l) => [b, ...l]); setOpen(b.id);
-    } catch (e: any) { Alert.alert('Could not read the bill', e.message); } finally { setBusy(''); }
+    } catch (e: any) { Alert.alert('Could not upload the bill', e.message); } finally { setBusy(''); }
+  };
+
+  const retry = async (b: Bill) => {
+    try { await retryBill(b.id); setList((l) => l.map((x) => x.id === b.id ? { ...x, status: 'reading', error: null } : x)); }
+    catch (e: any) { Alert.alert('Could not retry', e.message); }
   };
 
   const remove = async (b: Bill) => {
@@ -42,7 +55,7 @@ export default function Bills({ navigation }: any) {
   };
 
   const month = new Date().toISOString().slice(0, 7);
-  const thisMonth = list.filter((b) => b.at.slice(0, 7) === month);
+  const thisMonth = list.filter((b) => b.at.slice(0, 7) === month && b.summary);
 
   return (
     <ScrollView style={s.screen} contentContainerStyle={s.pad} refreshControl={<RefreshControl refreshing={busy === 'load'} onRefresh={load} />}>
@@ -53,13 +66,27 @@ export default function Bills({ navigation }: any) {
       ) : <>
         <View style={[s.card, { gap: 10 }]}>
           <Text style={s.h2}>Upload a GCMMF bill</Text>
-          <Text style={s.sub}>Pick the PDF (scanned is fine; one PDF can hold several bills). The AI reads every line, then "Add to stock" puts the packets into your stock. Takes about 20-60 seconds.</Text>
-          <Btn icon="document-attach-outline" kind="butter" title={busy === 'up' ? 'Reading the bill...' : 'Choose PDF bill'} busy={busy === 'up'} onPress={upload} />
-          {thisMonth.length > 0 && <Text style={s.sub}>This month: {thisMonth.length} uploads, {inr(thisMonth.reduce((a, b) => a + (b.summary.total || 0), 0))}</Text>}
+          <Text style={s.sub}>Pick the PDF (scanned or sideways is fine; one PDF can hold several bills). The AI reads every line in 1-3 minutes; you can leave this screen meanwhile. Then "Add to stock" puts the packets into stock, ready to sell from New order.</Text>
+          <Btn icon="document-attach-outline" kind="butter" title="Choose PDF bill" busy={busy === 'up'} onPress={upload} />
+          {thisMonth.length > 0 && <Text style={s.sub}>This month: {thisMonth.length} uploads, {inr(thisMonth.reduce((a, b) => a + (b.summary!.total || 0), 0))}</Text>}
         </View>
         {err ? <Text style={{ color: C.red }}>{err}</Text> : null}
         {list.length === 0 && busy !== 'load' && !err && <Empty icon="receipt-outline" title="No bills yet" hint="Uploaded bills and their summaries show here." />}
         {list.map((b) => {
+          if (b.status !== 'done' || !b.summary) return (
+            <Pressable key={b.id} onLongPress={() => db.isAdmin() && remove(b)} style={[s.card, { gap: 8 }]}>
+              <View style={s.row}>
+                {b.status === 'reading' ? <ActivityIndicator color={C.blue} /> : null}
+                <View style={{ flex: 1 }}>
+                  <Text style={s.h2} numberOfLines={1}>{b.file_name}</Text>
+                  <Text style={[s.sub, b.status === 'failed' && { color: C.red }]}>
+                    {b.status === 'reading' ? 'Reading the bill... usually 1-3 minutes' : b.error || 'Could not read this bill.'}
+                  </Text>
+                </View>
+              </View>
+              {b.status === 'failed' && <Btn small icon="refresh" title="Retry" onPress={() => retry(b)} />}
+            </Pressable>
+          );
           const x = b.summary, isOpen = open === b.id;
           return (
             <Pressable key={b.id} onPress={() => setOpen(isOpen ? null : b.id)} onLongPress={() => db.isAdmin() && remove(b)} style={[s.card, { gap: 8 }]}>
@@ -70,7 +97,11 @@ export default function Bills({ navigation }: any) {
                 </View>
                 <Text style={[s.h2, s.num]}>{inr(x.total || 0)}</Text>
               </View>
-              {x.warnings?.length > 0 && <Pill tone="red" text={`${x.warnings.length} to check`} />}
+              <View style={[s.row, { flexWrap: 'wrap', gap: 6 }]}>
+                {x.warnings?.length > 0 && <Pill tone="red" text={`${x.warnings.length} to check`} />}
+                {x.invoices.every((i) => received.has(i.bill_no)) ? <Pill tone="green" text="All in stock" />
+                  : <Pill tone="butter" text={`${x.invoices.filter((i) => !received.has(i.bill_no)).length} to add to stock`} />}
+              </View>
               <Text style={s.t}>{x.summary}</Text>
               {isOpen && <>
                 {x.warnings?.map((w, i) => <Text key={i} style={{ color: C.red, fontSize: 13 }}>• {w}</Text>)}
@@ -97,25 +128,34 @@ export default function Bills({ navigation }: any) {
           );
         })}
       </>}
-      {receiving && <Receive inv={receiving} onClose={() => setReceiving(null)} />}
+      {receiving && <Receive inv={receiving} onClose={() => setReceiving(null)} onDone={() => navigation.navigate('Tabs', { screen: 'Products' })} />}
     </ScrollView>
   );
 }
 
-/** Review screen: each bill line -> a product (auto-matched by code / name + pack size), packets = cases x units per case. */
-function Receive({ inv, onClose }: { inv: Invoice; onClose: () => void }) {
+type Pick = number | 'new' | null; // product id, create a new product, or skip
+
+/** Review: each bill line -> existing product (matched by code / name + pack size) or a new product. Packets = cases x units per case. */
+function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; onDone: () => void }) {
   const products = useMemo(db.products, []);
-  const [pick, setPick] = useState(() => inv.items.map((it) => matchLine(it, products)?.id ?? null));
+  const [pick, setPick] = useState<Pick[]>(() => inv.items.map((it) => matchLine(it, products)?.id ?? 'new'));
   const [choosing, setChoosing] = useState<number | null>(null);
   const [q, setQ] = useState('');
-  const missing = pick.filter((p) => p == null).length;
+  const setAt = (i: number, v: Pick) => { setPick((x) => x.map((p, j) => j === i ? v : p)); setChoosing(null); setQ(''); };
+  const created = pick.filter((p) => p === 'new').length;
 
-  const save = async () => {
-    if (missing && !(await ask(`${missing} line${missing === 1 ? '' : 's'} not matched`, 'Those lines will be skipped (not added to stock). Continue?', 'Add the rest'))) return;
+  const save = () => {
     try {
-      db.receiveBill(inv, inv.items.flatMap((it, i) => pick[i] == null ? [] : [{ productId: pick[i]!, units: billUnits(it) }]));
+      db.receiveBill(inv, inv.items.flatMap((it, i) => pick[i] == null ? [] : [{
+        productId: pick[i] === 'new' ? null : pick[i] as number,
+        newProduct: pick[i] === 'new' ? productFromLine(it) : undefined,
+        units: billUnits(it),
+      }]));
       onClose();
-      Alert.alert('Added to stock', `Bill ${inv.bill_no} is now in your stock.`);
+      Alert.alert('Added to stock', created
+        ? `Bill ${inv.bill_no} is in stock. ${created} new product${created === 1 ? '' : 's'} added at cost price: set the selling price in Products before billing shops.`
+        : `Bill ${inv.bill_no} is in stock. Sell it from New order.`,
+        created ? [{ text: 'Later' }, { text: 'Open Products', onPress: onDone }] : undefined);
     } catch (e: any) { Alert.alert('Could not add', e.message); }
   };
 
@@ -126,16 +166,18 @@ function Receive({ inv, onClose }: { inv: Invoice; onClose: () => void }) {
     return (
       <Sheet visible onClose={() => setChoosing(null)} title="Which product is this?">
         <Text style={s.sub}>{it.code} · {it.name}</Text>
-        <Search value={q} onChangeText={setQ} placeholder="Search products" />
-        <ScrollView style={{ maxHeight: 360 }} keyboardShouldPersistTaps="handled">
+        <Search value={q} onChangeText={setQ} placeholder="Search your products" />
+        <ScrollView style={{ maxHeight: 340 }} keyboardShouldPersistTaps="handled">
+          <Pressable onPress={() => setAt(choosing, 'new')} style={{ paddingVertical: 12, borderBottomWidth: 1, borderColor: C.line }}>
+            <Text style={{ color: C.blue, fontWeight: '700' }}>+ New product from the bill</Text>
+          </Pressable>
           {shown.map((p) => (
-            <Pressable key={p.id} onPress={() => { setPick((x) => x.map((v, i) => i === choosing ? p.id : v)); setChoosing(null); setQ(''); }}
-              style={{ paddingVertical: 11, borderBottomWidth: 1, borderColor: C.line }}>
+            <Pressable key={p.id} onPress={() => setAt(choosing, p.id)} style={{ paddingVertical: 11, borderBottomWidth: 1, borderColor: C.line }}>
               <Text style={s.t}>{p.name} <Text style={s.sub}>{p.unit}{p.code ? ` · ${p.code}` : ''}</Text></Text>
             </Pressable>
           ))}
-          <Pressable onPress={() => { setPick((x) => x.map((v, i) => i === choosing ? null : v)); setChoosing(null); }} style={{ paddingVertical: 12 }}>
-            <Text style={{ color: C.red, fontWeight: '700' }}>Skip this line</Text>
+          <Pressable onPress={() => setAt(choosing, null)} style={{ paddingVertical: 12 }}>
+            <Text style={{ color: C.red, fontWeight: '700' }}>Skip this line (do not add to stock)</Text>
           </Pressable>
         </ScrollView>
       </Sheet>
@@ -144,18 +186,20 @@ function Receive({ inv, onClose }: { inv: Invoice; onClose: () => void }) {
 
   return (
     <Sheet visible onClose={onClose} title={`Add bill ${inv.bill_no} to stock`}>
-      <Text style={s.sub}>Tap a line to change its product. Packets = cases × units per case.</Text>
+      <Text style={s.sub}>Tap a line to change it. Green = your product, blue = new product made from the bill.</Text>
       <ScrollView style={{ maxHeight: 420 }}>
         {inv.items.map((it, i) => {
-          const p = products.find((x) => x.id === pick[i]);
+          const p = typeof pick[i] === 'number' ? products.find((x) => x.id === pick[i]) : undefined;
+          const np = pick[i] === 'new' ? productFromLine(it) : undefined;
           return (
             <Pressable key={i} onPress={() => setChoosing(i)} style={{ paddingVertical: 9, borderBottomWidth: 1, borderColor: C.line, gap: 2 }}>
               <View style={[s.row, { justifyContent: 'space-between' }]}>
                 <Text style={[s.t, { flex: 1, fontSize: 14 }]}>{it.name}</Text>
-                <Text style={[s.t, s.num, { fontWeight: '700' }]}>+{billUnits(it)}</Text>
+                <Text style={[s.t, s.num, { fontWeight: '700', color: pick[i] == null ? C.sub : C.ink }]}>{pick[i] == null ? 'skip' : `+${billUnits(it)}`}</Text>
               </View>
-              <Text style={{ fontSize: 13, color: p ? C.green : C.red }}>
-                {p ? `→ ${p.name} ${p.unit}` : '→ not matched, tap to choose'}  <Text style={s.sub}>({it.qty} × {it.units_per_case || 1})</Text>
+              <Text style={{ fontSize: 13, color: p ? C.green : np ? C.blue : C.red }}>
+                {p ? `→ ${p.name} ${p.unit}` : np ? `→ new: ${np.category}, ${np.unit || 'unit'}, cost ${inr(np.price)}` : '→ skipped'}
+                <Text style={s.sub}>  ({it.qty} × {it.units_per_case || 1})</Text>
               </Text>
             </Pressable>
           );
