@@ -16,6 +16,7 @@ export default function More({ navigation }: any) {
   const [pin, setPin] = useState('');
   const [pin2, setPin2] = useState('');
   const [cc, setCc] = useState(cloud.cloudConfig);
+  const me = cloud.session()?.user;
   const unlock = () => { if (!db.unlockAdmin(pin)) Alert.alert('Wrong PIN'); setPin(''); };
   const savePin = () => {
     if (!isPin(pin)) return Alert.alert('PIN must be 4 to 8 digits');
@@ -39,14 +40,6 @@ export default function More({ navigation }: any) {
       Alert.alert('Restored', 'All data was restored from the backup.');
     }) },
   ]);
-  const saveCloud = () => run('cloud', async () => {
-    if (!/^https?:\/\/\S+$/.test(cc.url.trim()) || !cc.key.trim()) throw new Error('Enter the server address (https://...) and the access key.');
-    cloud.setCloudConfig(cc.url, cc.key);
-    await cloud.backupNow();
-    setCc(cloud.cloudConfig());
-    Alert.alert('Cloud backup is on', 'Every change is now copied to the cloud database automatically.');
-    checkForUpdate(true).catch(() => {});
-  });
   const updateNow = () => run('update', async () => {
     const msg = await checkForUpdate(true);
     if (msg && !msg.endsWith('is available.')) Alert.alert('App update', msg);
@@ -122,12 +115,12 @@ export default function More({ navigation }: any) {
           <Text style={s.sub}>{cc.lastAt ? `Last cloud copy: ${new Date(cc.lastAt).toLocaleString('en-IN')}` : 'Not backed up to the cloud yet.'}
             {cc.lastErr ? `
 Last try failed: ${cc.lastErr}` : ''}</Text>
-          <Field label="Server address" value={cc.url} onChangeText={(t) => setCc({ ...cc, url: t })} autoCapitalize="none" keyboardType="url" placeholder="https://....onrender.com" />
-          <Field label="Access key" value={cc.key} onChangeText={(t) => setCc({ ...cc, key: t })} autoCapitalize="none" secureTextEntry />
-          <Btn icon="cloud-upload-outline" title="Save & back up now" busy={busy === 'cloud'} onPress={saveCloud} />
-          {cc.lastAt > 0 && <Btn kind="ghost" icon="sync-outline" title="Back up to cloud now" busy={busy === 'cloudnow'} onPress={cloudNow} />}
+          <Text style={s.t}>Logged in as {me?.name} ({me?.role})</Text>
+          {me?.role === 'admin' && <Btn kind="ghost" icon="people-outline" title="Users (admin, ops, delivery)" onPress={() => navigation.navigate('Users')} />}
+          {me?.role === 'admin' && <Btn icon="cloud-upload-outline" title="Back up now" busy={busy === 'cloudnow'} onPress={cloudNow} />}
           <Btn kind="ghost" icon="document-text-outline" title="Bills: upload PDF, AI summary" onPress={() => navigation.navigate('Bills')} />
-          <Btn kind="danger" icon="cloud-download-outline" title="Restore from cloud" busy={busy === 'cloudrestore'} onPress={cloudRestore} />
+          <Btn kind="ghost" icon="log-out-outline" title="Log out" onPress={() => cloud.signOut()} />
+          {me?.role === 'admin' && <Btn kind="danger" icon="cloud-download-outline" title="Restore from cloud" busy={busy === 'cloudrestore'} onPress={cloudRestore} />}
           <Btn kind="ghost" icon="arrow-up-circle-outline" title={`Check for updates (this is ${appVersion()})`} busy={busy === 'update'} onPress={updateNow} />
         </View>
 

@@ -1,0 +1,63 @@
+import React, { useCallback, useState } from 'react';
+import { Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import { Btn, Field, Pill, Sheet, C, s } from '../ui';
+import { AppUser, Role, addUser, session, updateUser, users } from '../cloud';
+
+const ROLE_HELP: Record<Role, string> = {
+  admin: 'Everything, including users and deleting',
+  ops: 'Orders, payments, stock, bills, reports',
+  delivery: 'Route, collections, returns, crates',
+};
+
+export default function Users() {
+  const [list, setList] = useState<AppUser[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [sheet, setSheet] = useState<null | 'new' | AppUser>(null);
+  const [f, setF] = useState({ name: '', username: '', password: '', role: 'ops' as Role });
+  const me = session()?.user;
+
+  const load = useCallback(async () => {
+    setBusy(true);
+    try { setList(await users()); } catch (e: any) { Alert.alert('Could not load users', e.message); } finally { setBusy(false); }
+  }, []);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  const open = (u: 'new' | AppUser) => { setF(u === 'new' ? { name: '', username: '', password: '', role: 'ops' } : { name: u.name, username: u.username, password: '', role: u.role }); setSheet(u); };
+  const save = async () => {
+    try {
+      if (sheet === 'new') await addUser(f);
+      else if (sheet) await updateUser(sheet.id, { name: f.name, role: f.role, ...(f.password ? { password: f.password } : {}) });
+      setSheet(null); load();
+    } catch (e: any) { Alert.alert('Not saved', e.message); }
+  };
+  const toggle = async (u: AppUser) => { try { await updateUser(u.id, { active: !u.active }); setSheet(null); load(); } catch (e: any) { Alert.alert('Not changed', e.message); } };
+
+  return (
+    <ScrollView style={s.screen} contentContainerStyle={s.pad} refreshControl={<RefreshControl refreshing={busy} onRefresh={load} />}>
+      <Btn icon="person-add-outline" title="Add a user" onPress={() => open('new')} />
+      {list.map((u) => (
+        <View key={u.id} style={[s.card, s.row, { justifyContent: 'space-between', opacity: u.active ? 1 : 0.5 }]}>
+          <View style={{ flex: 1 }}>
+            <Text style={s.h2}>{u.name}{u.id === me?.id ? ' (you)' : ''}</Text>
+            <Text style={s.sub}>{u.username}{u.active ? '' : ' · switched off'}</Text>
+          </View>
+          <Pill text={u.role} tone={u.role === 'admin' ? 'butter' : u.role === 'ops' ? 'blue' : 'green'} />
+          <Btn small kind="ghost" title="Edit" onPress={() => open(u)} />
+        </View>
+      ))}
+      <Sheet visible={!!sheet} onClose={() => setSheet(null)} title={sheet === 'new' ? 'New user' : 'Edit user'}>
+        <Field label="Name" value={f.name} onChangeText={(t) => setF({ ...f, name: t })} />
+        <Field label="Username" value={f.username} onChangeText={(t) => setF({ ...f, username: t })} autoCapitalize="none" editable={sheet === 'new'} />
+        <Field label={sheet === 'new' ? 'Password (min 6)' : 'New password (leave empty to keep)'} value={f.password} onChangeText={(t) => setF({ ...f, password: t })} autoCapitalize="none" />
+        <Text style={s.label}>Role</Text>
+        <View style={[s.row, { flexWrap: 'wrap' }]}>
+          {(['admin', 'ops', 'delivery'] as Role[]).map((r) => <Btn key={r} small kind={f.role === r ? 'primary' : 'ghost'} title={r} onPress={() => setF({ ...f, role: r })} />)}
+        </View>
+        <Text style={s.sub}>{ROLE_HELP[f.role]}</Text>
+        <Btn icon="checkmark" title="Save" onPress={save} />
+        {sheet && sheet !== 'new' && sheet.id !== me?.id ? <Btn kind="danger" title={sheet.active ? 'Switch this user off' : 'Switch this user on'} onPress={() => toggle(sheet)} /> : null}
+      </Sheet>
+    </ScrollView>
+  );
+}

@@ -1,15 +1,17 @@
 // Distributor Desk cloud: keeps phone backups in Postgres and reads supplier bills (PDF).
 // Bills are read by CODE first (PDF text layer, else OCR + a GCMMF parser that must prove every number);
 // free AI models are only called when the code cannot prove the bill.
-// Env: DATABASE_URL, APP_KEY (the phone sends it as x-key), OPENROUTER_API_KEY, GEMINI_API_KEY, PORT.
+// Env: DATABASE_URL, OPENROUTER_API_KEY, GEMINI_API_KEY, PORT. Optional APP_KEY: only lets old (login-less) app versions
+// download the update; remove it once every phone is on the login version.
 import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import pg from 'pg';
+import * as auth from './auth.mjs';
 import { pdfText, ocrPdf, pagesForAi } from './pages.mjs';
 import { parseBills, parseRows, summarize } from './parse.mjs';
 
 const { DATABASE_URL, APP_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY, PORT = 8080 } = process.env;
-if (!DATABASE_URL || !APP_KEY) throw new Error('DATABASE_URL and APP_KEY must be set');
+if (!DATABASE_URL) throw new Error('DATABASE_URL must be set');
 // Free models only. Speed comes from (1) a compact row answer instead of JSON (6-14 s instead of 60-110 s per model,
 // measured on the real bill) and (2) racing: several requests at once, the first answer that PROVES out wins.
 // Phase A: Gemini Flash-Lite (~5 s, own free quota) on the raw PDF and on the pages turned 0 / 270 / 90 degrees
@@ -25,7 +27,8 @@ const KEEP = 60; // backup history kept, so a wiped phone uploading an empty cop
 // node-pg does not understand Neon's channel_binding / sslmode params: drop them and turn TLS on directly.
 const u = new URL(DATABASE_URL);
 u.searchParams.delete('channel_binding'); u.searchParams.delete('sslmode');
-const pool = new pg.Pool({ connectionString: u.toString(), ssl: true, max: 3 });
+const pool = new pg.Pool({ connectionString: u.toString(), ssl: ['localhost', '127.0.0.1'].includes(u.hostname) ? false : true, max: 3 });
+await auth.initAuth(pool);
 
 await pool.query(`
 CREATE TABLE IF NOT EXISTS desk_snapshots(id SERIAL PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT now(), bytes INT NOT NULL, data JSONB NOT NULL);
@@ -165,7 +168,10 @@ export function checkTotals(b) {
 }
 
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
-const okKey = (k) => typeof k === 'string' && k.length === APP_KEY.length && timingSafeEqual(Buffer.from(k), Buffer.from(APP_KEY));
+const okKey = (k) => !!APP_KEY && typeof k === 'string' && k.length === APP_KEY.length && timingSafeEqual(Buffer.from(k), Buffer.from(APP_KEY));
+// Who may call what. The old access key still opens the two update routes (so 1.3.x phones can fetch the login version).
+const ACCESS = { backup: ['admin'], bills: ['admin', 'ops'], users: ['admin'], app: ['admin', 'ops', 'delivery'] };
+const area = (path) => path.startsWith('/bills') ? 'bills' : path.startsWith('/backup') ? 'backup' : path.startsWith('/users') ? 'users' : 'app';
 
 async function body(req, limit) {
   const chunks = []; let n = 0;
@@ -205,10 +211,29 @@ const server = http.createServer(async (req, res) => {
   const del = req.method === 'DELETE' && path.match(/^\/bills\/(\d+)$/);
   const retry = req.method === 'POST' && path.match(/^\/bills\/(\d+)\/retry$/);
   const fn = routes[`${req.method} ${path}`];
-  let status = 200, out;
+  let status = 200, out, me = null;
+  const json = (r, st, o) => r.writeHead(st, { 'content-type': 'application/json' }).end(JSON.stringify(o));
   try {
-    if (!fn && !del && !retry && !(req.method === 'GET' && path === '/app/apk')) throw httpErr(404, 'Not found');
-    if (path !== '/health' && !okKey(req.headers['x-key'])) throw httpErr(401, 'Wrong access key');
+    const known = fn || del || retry || (req.method === 'GET' && path === '/app/apk') || path.startsWith('/auth/') || path.startsWith('/users');
+    if (!known) throw httpErr(404, 'Not found');
+    const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress).split(',')[0].trim();
+    const authBody = async () => await body(req, 20e3);
+    if (path === '/auth/status' && req.method === 'GET') return json(res, 200, await auth.status(pool));
+    if (path === '/auth/setup' && req.method === 'POST') return json(res, 200, await auth.setup(pool, await authBody()));
+    if (path === '/auth/login' && req.method === 'POST') return json(res, 200, await auth.login(pool, await authBody(), ip));
+    if (path !== '/health') {
+      me = await auth.userFor(pool, req.headers.authorization);
+      const legacy = !me && okKey(req.headers['x-key']) && (path === '/app/latest' || path === '/app/apk');
+      if (!me && !legacy) throw httpErr(401, 'Please log in.');
+      if (me && !ACCESS[area(path)].includes(me.role)) throw httpErr(403, 'Your role cannot do this.');
+    }
+    if (path === '/auth/me') return json(res, 200, me);
+    if (path === '/auth/logout' && req.method === 'POST') { await auth.logout(pool, req.headers.authorization); return json(res, 200, { ok: true }); }
+    if (path === '/users' && req.method === 'GET') return json(res, 200, await auth.listUsers(pool));
+    if (path === '/users' && req.method === 'POST') return json(res, 200, await auth.addUser(pool, await authBody()));
+    const upd = path.match(/^\/users\/(\d+)$/);
+    if (upd && req.method === 'PATCH') return json(res, 200, await auth.updateUser(pool, +upd[1], await authBody(), me));
+    if (!fn && !del && !retry && path !== '/app/apk') throw httpErr(404, 'Not found');
     if (path === '/app/apk') {
       // ponytail: whole APK (~30 MB) loaded in memory per download; fine for a handful of phones.
       const { rows } = await pool.query('SELECT version, apk FROM desk_app');

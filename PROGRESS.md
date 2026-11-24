@@ -122,3 +122,18 @@ Commits b91c083, 48d93b2, bb8a304, 4e5ad6b, c49a348. `npm test` (all logic check
   (caught dots swapping two rows, totals still matched). Local e2e: 17 s, proved, 15/15 lines.
 - Live after speed work: 29 s server-side (37 s seen by client poll), proved 15/15 (Flash-Lite all failed checks, nemotron won phase B in 9 s). App 1.3.1/vc5 (text ~30 s, poll 4 s) PUBLISHED to update store; client has 1.3.0 -> should be offered 1.3.1 in-app (first real auto-update test).
 - 1.3.1 not offered on user's phone: updater checked at most every 6 h (timer set even when server asleep), only after cloud settings saved. 1.3.2/vc6 PUBLISHED: 10 min recheck, timer only after a server answer, check after saving cloud settings, More -> Check for updates (shows version). /app/apk download verified byte-identical. User must fully close + reopen 1.3.0 once.
+
+## 2026-11-24 round 6: LOGINS (v1.4.0 / vc7) — stage 1 of 4 toward shared live data
+User decisions: roles admin / ops / delivery; server address hardcoded, access key removed; first person to open the app becomes admin;
+data to be SHARED live via the server (not per phone). Plan: (1) logins [DONE, below] (2) role gating of screens (delivery = route,
+collections, returns, crates only) (3) shared data: per-table id/updated_at/deleted columns, push+pull sync, last write wins, phone stays
+offline-first on SQLite (4) migrate the owner's phone data up as the starting data set, drop the snapshot backup for normal use.
+- Server `auth.mjs`: `desk_users`, `desk_sessions` (token = 32 random bytes, only sha256 stored, 90 days), scrypt passwords, login throttle
+  (8 wrong / 15 min per user+IP). `POST /auth/setup` works ONLY while no user exists (first = admin) -> **create the admin right after deploy**.
+  Admin adds users via `/users` (never leaves 0 active admins; deactivate / password reset ends that user's sessions).
+  Role gates: /users admin; /backup admin; /bills admin+ops; /app/* all. Old `x-key` (env APP_KEY, now optional) opens ONLY /app/latest and
+  /app/apk so 1.3.x phones can fetch this build; delete APP_KEY on Render once everyone has updated.
+- App: `SERVER_URL` hardcoded in cloud.ts; Login screen gates the app; More shows who is logged in, Users (admin), Log out; auto-backup runs
+  only on an admin login (until shared sync). Old url/key rows are deleted from the `cloud` table.
+- Tests: `cd server && DATABASE_URL=postgres://... node check-auth.mjs` (needs a throwaway Postgres; passes locally on PG16). `npm test`, `tsc`, `expo export` green.
+- NOT done / NOT tested: deploy of this server, APK build (user's laptop has the signing key), device test, role gating in screens.

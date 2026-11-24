@@ -1,0 +1,129 @@
+// Accounts for Distributor Desk: admin / ops / delivery. Passwords are scrypt-hashed, sessions are random tokens
+// (only their sha256 is stored). The first account ever created becomes admin; after that, only an admin adds users.
+import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
+
+export const ROLES = ['admin', 'ops', 'delivery'];
+const SESSION_DAYS = 90;
+const sha = (s) => createHash('sha256').update(s).digest('hex');
+const httpErr = (status, message) => Object.assign(new Error(message), { status });
+
+export function hashPassword(pw) {
+  const salt = randomBytes(16).toString('hex');
+  return `scrypt$${salt}$${scryptSync(pw, salt, 32).toString('hex')}`;
+}
+export function checkPassword(pw, stored) {
+  const [kind, salt, hash] = String(stored).split('$');
+  if (kind !== 'scrypt' || !salt || !hash) return false;
+  const a = Buffer.from(hash, 'hex'), b = scryptSync(pw, salt, 32);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+const cleanUser = (s) => String(s ?? '').trim().toLowerCase();
+function validate({ username, password, name, role }, needPassword = true) {
+  const u = cleanUser(username);
+  if (!/^[a-z0-9._-]{3,30}$/.test(u)) throw httpErr(400, 'Username: 3 to 30 letters, digits, dot, dash or underscore.');
+  if (needPassword && (typeof password !== 'string' || password.length < 6)) throw httpErr(400, 'Password must be at least 6 characters.');
+  if (role !== undefined && !ROLES.includes(role)) throw httpErr(400, 'Role must be admin, ops or delivery.');
+  return { username: u, name: String(name ?? '').trim().slice(0, 60) || u };
+}
+
+export async function initAuth(pool) {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS desk_users(id SERIAL PRIMARY KEY, username TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('admin','ops','delivery')), pass TEXT NOT NULL, active BOOLEAN NOT NULL DEFAULT true,
+      at TIMESTAMPTZ NOT NULL DEFAULT now());
+    CREATE TABLE IF NOT EXISTS desk_sessions(token TEXT PRIMARY KEY, user_id INT NOT NULL REFERENCES desk_users(id) ON DELETE CASCADE,
+      at TIMESTAMPTZ NOT NULL DEFAULT now(), expires TIMESTAMPTZ NOT NULL);`);
+}
+
+// Slow down password guessing: 8 wrong tries per username+address per 15 minutes.
+const fails = new Map();
+function throttle(key, bad) {
+  const now = Date.now();
+  const f = (fails.get(key) ?? []).filter((t) => now - t < 15 * 60e3);
+  if (!bad && f.length >= 8) throw httpErr(429, 'Too many wrong tries. Wait 15 minutes.');
+  if (bad) f.push(now);
+  fails.set(key, f);
+}
+
+async function newSession(pool, user) {
+  const token = randomBytes(32).toString('hex');
+  await pool.query("INSERT INTO desk_sessions(token, user_id, expires) VALUES ($1, $2, now() + $3 * interval '1 day')", [sha(token), user.id, SESSION_DAYS]);
+  return { token, user: { id: user.id, username: user.username, name: user.name, role: user.role } };
+}
+
+export async function status(pool) {
+  return { needsSetup: (await pool.query('SELECT 1 FROM desk_users LIMIT 1')).rowCount === 0 };
+}
+
+/** Only works while no user exists: the first person to open the app becomes admin. */
+export async function setup(pool, b) {
+  const v = validate({ ...b, role: 'admin' });
+  const c = await pool.connect();
+  try {
+    await c.query('BEGIN');
+    await c.query('LOCK TABLE desk_users IN EXCLUSIVE MODE');
+    if ((await c.query('SELECT 1 FROM desk_users LIMIT 1')).rowCount) throw httpErr(409, 'Setup is already done. Ask your admin for a login.');
+    const { rows } = await c.query("INSERT INTO desk_users(username, name, role, pass) VALUES ($1, $2, 'admin', $3) RETURNING id, username, name, role",
+      [v.username, v.name, hashPassword(b.password)]);
+    await c.query('COMMIT');
+    return newSession(pool, rows[0]);
+  } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
+}
+
+export async function login(pool, b, ip) {
+  const u = cleanUser(b?.username), key = `${u}|${ip}`;
+  throttle(key, false);
+  const { rows } = await pool.query('SELECT id, username, name, role, pass, active FROM desk_users WHERE username = $1', [u]);
+  const r = rows[0];
+  // Same work whether or not the user exists, so timing does not reveal usernames.
+  const ok = checkPassword(String(b?.password ?? ''), r?.pass ?? 'scrypt$00$00');
+  if (!r || !ok || !r.active) { throttle(key, true); throw httpErr(401, 'Wrong username or password.'); }
+  fails.delete(key);
+  return newSession(pool, r);
+}
+
+/** User for a Bearer token, or null. */
+export async function userFor(pool, header) {
+  const m = /^Bearer ([0-9a-f]{64})$/.exec(header ?? '');
+  if (!m) return null;
+  const { rows } = await pool.query(
+    'SELECT u.id, u.username, u.name, u.role FROM desk_sessions s JOIN desk_users u ON u.id = s.user_id WHERE s.token = $1 AND s.expires > now() AND u.active',
+    [sha(m[1])]);
+  return rows[0] ?? null;
+}
+
+export const logout = (pool, header) => {
+  const m = /^Bearer ([0-9a-f]{64})$/.exec(header ?? '');
+  return m ? pool.query('DELETE FROM desk_sessions WHERE token = $1', [sha(m[1])]) : null;
+};
+
+// ---- user management (admin) ----
+export const listUsers = async (pool) => (await pool.query('SELECT id, username, name, role, active, at FROM desk_users ORDER BY id')).rows;
+
+export async function addUser(pool, b) {
+  const v = validate(b);
+  if (!ROLES.includes(b.role)) throw httpErr(400, 'Pick a role.');
+  try {
+    return (await pool.query('INSERT INTO desk_users(username, name, role, pass) VALUES ($1, $2, $3, $4) RETURNING id, username, name, role, active, at',
+      [v.username, v.name, b.role, hashPassword(b.password)])).rows[0];
+  } catch (e) { throw e.code === '23505' ? httpErr(409, 'That username is taken.') : e; }
+}
+
+/** Change role / name / active / password. Never leaves the business without an active admin. */
+export async function updateUser(pool, id, b, me) {
+  const { rows } = await pool.query('SELECT id, role, active FROM desk_users WHERE id = $1', [id]);
+  if (!rows[0]) throw httpErr(404, 'No such user');
+  const role = b.role ?? rows[0].role, active = b.active ?? rows[0].active;
+  if (!ROLES.includes(role)) throw httpErr(400, 'Role must be admin, ops or delivery.');
+  if (b.password !== undefined && (typeof b.password !== 'string' || b.password.length < 6)) throw httpErr(400, 'Password must be at least 6 characters.');
+  if ((role !== 'admin' || !active) && rows[0].role === 'admin' && rows[0].active) {
+    const n = (await pool.query("SELECT count(*)::int n FROM desk_users WHERE role = 'admin' AND active AND id <> $1", [id])).rows[0].n;
+    if (!n) throw httpErr(400, 'There must be at least one active admin.');
+  }
+  await pool.query('UPDATE desk_users SET role = $2, active = $3, name = COALESCE($4, name), pass = COALESCE($5, pass) WHERE id = $1',
+    [id, role, active, b.name ? String(b.name).trim().slice(0, 60) : null, b.password ? hashPassword(b.password) : null]);
+  // A password reset or a deactivation ends that person's sessions (except the admin's own current one).
+  if (b.password || !active) await pool.query('DELETE FROM desk_sessions WHERE user_id = $1 AND ($2::int IS NULL OR user_id <> $2)', [id, me?.id ?? null]);
+  return (await pool.query('SELECT id, username, name, role, active, at FROM desk_users WHERE id = $1', [id])).rows[0];
+}

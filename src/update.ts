@@ -1,11 +1,11 @@
-// In-app updates from our own server (APK kept in Postgres, behind the access key, never a public link).
+// In-app updates from our own server (APK kept in Postgres, behind the login, never a public link).
 // Publish: cd server && node --env-file=.env publish-apk.mjs <apk> <versionCode> <version>
 // Installs over the old app only if signed with the same key (~/distributor-desk-keystore).
 import { Alert, AppState, Platform } from 'react-native';
 import Constants from 'expo-constants';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as IntentLauncher from 'expo-intent-launcher';
-import { cloudConfig } from './cloud';
+import { SERVER_URL, session } from './cloud';
 
 const EVERY_MS = 10 * 60e3; // on launch, on return to the app (at most every 10 min), after saving cloud settings, or by button
 let last = 0, asking = false;
@@ -13,10 +13,10 @@ let progress: (s: string) => void = () => {};
 export const appVersion = () => `${Constants.expoConfig?.version ?? '?'} (${Constants.expoConfig?.android?.versionCode ?? '?'})`;
 
 async function install(onProgress: (s: string) => void) {
-  const { url, key } = cloudConfig();
+  const url = SERVER_URL, token = session()?.token ?? '';
   const target = `${FileSystem.cacheDirectory}distributor-desk-update.apk`;
   await FileSystem.deleteAsync(target, { idempotent: true });
-  const dl = FileSystem.createDownloadResumable(`${url}/app/apk`, target, { headers: { 'x-key': key } }, (e) =>
+  const dl = FileSystem.createDownloadResumable(`${url}/app/apk`, target, { headers: { authorization: `Bearer ${token}` } }, (e) =>
     onProgress(e.totalBytesExpectedToWrite ? `Downloading update... ${Math.round((e.totalBytesWritten / e.totalBytesExpectedToWrite) * 100)}%` : 'Downloading update...'));
   const res = await dl.downloadAsync();
   if (!res || res.status !== 200) throw new Error(`Download failed (${res?.status ?? 'cancelled'})`);
@@ -27,11 +27,11 @@ async function install(onProgress: (s: string) => void) {
 
 /** Ask the server for the newest version; offers it if newer. Returns a status line (used by the "Check for updates" button). */
 export async function checkForUpdate(force = false): Promise<string> {
-  const { url, key } = cloudConfig();
-  if (!url || !key) return 'Set the server address and access key first.';
+  const url = SERVER_URL, token = session()?.token;
+  if (!token) return 'Log in first.';
   if (asking) return 'An update is already on screen.';
   if (!force && Date.now() - last < EVERY_MS) return '';
-  const r = await (await fetch(`${url}/app/latest`, { headers: { 'x-key': key } })).json();
+  const r = await (await fetch(`${url}/app/latest`, { headers: { authorization: `Bearer ${token}` } })).json();
   last = Date.now(); // only after the server answered: a sleeping server is retried on the next open
   const mine = Constants.expoConfig?.android?.versionCode ?? 0;
   if (!(r.version_code > mine)) return `You have the latest version, ${appVersion()}.`;

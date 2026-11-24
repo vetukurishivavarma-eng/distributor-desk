@@ -5,7 +5,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { s, C, Btn, Empty, Pill, Sheet, Search, ask, useData } from '../ui';
 import { inr, matchLine, billUnits, productFromLine } from '../logic';
-import { Bill, Invoice, bills, cloudConfig, deleteBill, retryBill, uploadBill } from '../cloud';
+import { Bill, Invoice, bills, deleteBill, retryBill, session, uploadBill } from '../cloud';
 import * as db from '../db';
 
 export default function Bills({ navigation }: any) {
@@ -15,10 +15,10 @@ export default function Bills({ navigation }: any) {
   const [err, setErr] = useState('');
   const [receiving, setReceiving] = useState<Invoice | null>(null);
   const [received] = useData(db.receivedBillNos);
-  const ready = !!cloudConfig().url;
+  const ready = !!session();
 
   const load = useCallback(async (quiet = false) => {
-    if (!cloudConfig().url) return;
+    if (!session()) return;
     if (!quiet) setBusy('load');
     setErr('');
     try { setList(await bills()); } catch (e: any) { if (!quiet) setErr(e.message); } finally { if (!quiet) setBusy(''); }
@@ -60,7 +60,7 @@ export default function Bills({ navigation }: any) {
   return (
     <ScrollView style={s.screen} contentContainerStyle={s.pad} refreshControl={<RefreshControl refreshing={busy === 'load'} onRefresh={load} />}>
       {!ready ? (
-        <Empty icon="cloud-offline-outline" title="Cloud is not set up" hint="Bills are read on the cloud server. Add the server address and access key in More.">
+        <Empty icon="cloud-offline-outline" title="Not logged in" hint="Bills are read on the cloud server. Log in first.">
           <Btn icon="settings-outline" title="Open More" onPress={() => navigation.navigate('Tabs', { screen: 'More' })} />
         </Empty>
       ) : <>
