@@ -191,7 +191,7 @@ offline-first on SQLite (4) migrate the owner's phone data up as the starting da
      update that installs over 1.4.x. Android SDK must be re-installed in a fresh container (cmdline-tools, platforms;android-36,
      build-tools;36.0.0, ndk;27.1.12297006), then `npx expo prebuild -p android --clean` + re-apply signing/gradle.properties (see above).
 
-## RESUME HERE (2026-11-24, end of cloud session) — current: 1.4.2 / versionCode 9, LIVE + published
+## (superseded, see the LAST "RESUME HERE") RESUME HERE (2026-11-24, end of cloud session) — current: 1.4.2 / versionCode 9, LIVE + published
 - `main` = everything (server deployed on Render from main; laptop: `git fetch origin && git checkout master && git reset --hard origin/main`
   only if master has nothing of its own, else merge). Push from laptop with `git push origin master:main` (Render auto-deploys main).
 - App: logins (admin/ops/delivery), shared live data (sync), roles, bills delete (admin), auto update (1.4.2+: background download -> Android installer).
@@ -248,7 +248,7 @@ offline-first on SQLite (4) migrate the owner's phone data up as the starting da
 - Tests: sync-check (track: only delivery posts, only ops/admin reads, junk dropped), all suites green on throwaway PG; upgrade tests from
   1.4.2 (4 cols) and 1.5.0 (2 cols) pass (ad hoc). NOT device-tested: background location on real Android (battery savers may stop it).
 
-## RESUME HERE (2026-11-24 night, laptop) — current: 1.6.0 / versionCode 11, LIVE + PUBLISHED
+## (superseded, see the LAST "RESUME HERE") RESUME HERE (2026-11-24 night, laptop) — current: 1.6.0 / versionCode 11, LIVE + PUBLISHED
 - origin/main = everything; server on Render deployed from main (1.5.0 dispatch/returns + 1.6.0 tracking are live).
 - 1.5.0 (vc10) and 1.6.0 (vc11) both published to the update store, signed with desk-release.keystore (f1a9c014...). Phones on 1.4.x/1.5.0
   get 1.6.0 in-app. APK copy: Downloads\distributor-desk-1.6.0.apk.
@@ -267,7 +267,7 @@ offline-first on SQLite (4) migrate the owner's phone data up as the starting da
   have NEVER signed in on any phone; 1 open order assigned to #2; desk_track empty. => expected: next step is installing 1.6.0 on the
   rider's own phone, logging in as the delivery user, My deliveries -> Turn on location sharing -> "Allow all the time". If still nothing
   after that with the notification showing, query desk_track again (read-only script pattern: BEGIN READ ONLY on server/.env URL).
-## 2026-11-25: client call (Telugu, "Call_Mavayyaa") -> requirements; v1.5.0 = landing price + profit
+## 2026-11-25: client call (Telugu, "Call_Mavayyaa") -> requirements; landing price + profit (shipped as 1.7.0)
 - Call summary (Whisper large-v3 translation, rough): GCMMF indent at night via GCMMF software, bill next morning differs (pushed packets,
   rate changes) -> reconcile vs GCMMF account; pricing landing price X -> rate to shops Y (our choice) -> shop sells at MRP; 3 routes/vans
   (Ajay, Murthy, Dinesh) load at stock point, deliver, bring back leftovers -> reconcile; collections on delivery or later by Prasad (ops head);
@@ -302,3 +302,33 @@ offline-first on SQLite (4) migrate the owner's phone data up as the starting da
   "small X" = smallest, "old" loses, "(crt)" x per_crate); unmatched names reported after import (milk list not received yet:
   Taaza, Gold, Shakti, Gold Spl, Small milk ... stay unmatched until milk products exist; re-import the retailer file then).
   Open: client to confirm "Not sure" rows (Skykane = Sky Park?, Svs = Venkateswara?, Kanaka = ?) - imported as separate shops with dues as-is.
+
+## RESUME HERE (2026-11-26, cloud session) — current: 1.8.0 / versionCode 13, LIVE + PUBLISHED
+**Before anything: `git fetch origin` and compare with origin/main; ask the server what is published (`/app/latest`, or publish.sh refuses a lower code).
+Two sessions (laptop + cloud) shipped in parallel on 24-25 Nov; the cloud session merged rather than overwrote.**
+- History: 1.4.x logins + shared sync -> 1.5.0 (laptop: order-linked returns, dispatch to delivery logins) -> 1.6.0 (laptop: live GPS on duty)
+  -> 1.7.0 (cloud: landing price + profit, merged with 1.5/1.6; Intune-locked file message) -> 1.8.0 (cloud: client sheet importer).
+- Live: server https://distributor-desk-cloud.onrender.com (Render, deploys from `main`), admin page `/admin` (backups, restore, manual APK upload).
+- Signing: `desk-release.keystore`, alias `deskkey`, cert SHA-256 f1a9c014...d7ec (passwords: user's HANDOFF-laptop.md). Old keystore = never.
+- Publishing: `PUBLISH_KEY=... scripts/publish.sh` (value in HANDOFF-laptop.md and on Render). Standing rule from the user: test, build,
+  push to main, publish WITHOUT asking; then report what went out. Phones (1.4.2+) download in the background and show Android's Install screen.
+- Schema changes: add new columns to `ADDED_COLUMNS` in src/schema.ts (+ SPECS cols, + TABLES_SQL); `migrate` ALTERs old phones and resets
+  the pull cursor; TRIGGERS_SQL is DROP+CREATE each start. Server-side checks live in server/sync.mjs (roles, returns capped to the order line).
+- Tests (all green at 38b4615): `npm test`; `npx tsc --noEmit`; with a THROWAWAY Postgres: `scripts/db-check.sh` (TSX=path to tsx),
+  `server/check-auth.mjs`, `server/check-admin.mjs`, `server/check.mjs`. NEVER point them at the real DATABASE_URL (they TRUNCATE).
+- Client data (Uttamam Infra, WhatsApp DOC-20261126-WA0095 retailers / WA0096 non-milk products): user is importing them in 1.8.0
+  (products FIRST, then retailers). Not in the repo (client data).
+
+### Waiting on the user / client
+1. **Milk product list** (Taaza, Gold, Gold 1L, Shakti, Gold Spl, Small milk, Taaza 1L, Gold Spl 1L, Taaza 6L crate): then import it and
+   re-import the retailer file -> milk standing orders fill in (no duplicate shops/dues). Check `matchUsual` on the real names first.
+2. "Not sure" rows: Skykane Rs 4,043 (= Sky Park?), Svs Rs 917 (= Venkateswara?), Kanaka Rs 300 (Kanaka Kirana or Kanaka Maha Lakshmi?).
+3. The client's existing "daily tracker" sheet (to copy its columns for the daily tally).
+4. Do van drivers use the app themselves (delivery logins + GPS) or does ops enter loads/returns? Same rate for all shops?
+
+### Next to build (agreed order from the client call)
+1. Van load / return reconciliation per route (laptop's Dispatch covers per-login loads; extend to route vans Ajay/Murthy/Ganesh + leftovers back to stock).
+2. Daily closing tally ("daily tracker"): opening, purchases, sales, profit, cash in hand, bank, GCMMF balance, dues, crates; marked closed with +/- notes; month-end profit.
+3. GCMMF night indent vs morning bill + GCMMF account ledger.
+4. Full crate accounting (products.per_crate exists now): crates with GCMMF / stock point / vans / shops, Rs 150 deposit, 300 owned.
+5. Walk-in counter sales; physical stock count with variance; who collected each payment + cash handover.
