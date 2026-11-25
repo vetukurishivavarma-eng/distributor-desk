@@ -39,9 +39,12 @@ export async function shareFile(uri: string, mimeType: string, dialogTitle: stri
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const fmtDate = (t: number) => new Date(t).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 
-export async function invoicePdf(biz: Biz, r: Retailer, o: Order, items: Item[], balance: number) {
-  const rows = items.map((it, i) => `<tr><td>${i + 1}</td><td>${esc(it.name)}<small>${esc(it.unit)}</small></td>
-    <td class=n>${it.qty}</td><td class=n>${inr(it.price)}</td><td class=n>${inr(it.qty * it.price)}</td></tr>`).join('');
+/** Bills what the shop kept: lines carry `returned` (unsold / returned against this order), billed qty = qty - returned. */
+export async function invoicePdf(biz: Biz, r: Retailer, o: Order, items: (Item & { returned?: number })[], balance: number) {
+  const kept = (it: Item & { returned?: number }) => Math.round((it.qty - (it.returned ?? 0)) * 1000) / 1000;
+  const rows = items.filter((it) => kept(it) > 0).map((it, i) => `<tr><td>${i + 1}</td><td>${esc(it.name)}<small>${esc(it.unit)}${it.returned ? ` · ${it.qty} sent, ${it.returned} returned` : ''}</small></td>
+    <td class=n>${kept(it)}</td><td class=n>${inr(it.price)}</td><td class=n>${inr(kept(it) * it.price)}</td></tr>`).join('');
+  const billed = Math.round(items.reduce((a, it) => a + kept(it) * it.price, 0) * 100) / 100;
   const html = `<!doctype html><html><head><meta charset=utf-8><style>
     *{box-sizing:border-box} body{font-family:Helvetica,Arial,sans-serif;color:#1d2a30;margin:28px;font-size:12px}
     .top{display:flex;justify-content:space-between;border-bottom:3px solid #1f4e79;padding-bottom:14px}
@@ -57,7 +60,7 @@ export async function invoicePdf(biz: Biz, r: Retailer, o: Order, items: Item[],
   <div style="text-align:right"><h2>INVOICE</h2><div>No. <b>${o.id}</b></div><div>${fmtDate(o.created_at)}</div></div></div>
   <div class=to><span class=muted>Bill to</span><br><b style="font-size:14px">${esc(r.name)}</b><br>${esc(r.area)}${r.phone ? ' · +' + esc(r.phone) : ''}</div>
   <table><tr><th>#</th><th>Item</th><th class=n>Qty</th><th class=n>Rate</th><th class=n>Amount</th></tr>${rows}</table>
-  <div class=sum><div class=big><span>Invoice total</span><span>${inr(o.total)}</span></div>
+  <div class=sum><div class=big><span>Invoice total</span><span>${inr(billed)}</span></div>
   <div class=due><span>Total balance due</span><span>${inr(balance)}</span></div></div>
   ${o.note ? `<p class=muted>Note: ${esc(o.note)}</p>` : ''}
   ${biz.upi ? `<div class=to style="margin-top:22px"><b>Pay by UPI:</b> ${esc(biz.upi)} <span class=muted>(GPay / PhonePe / Paytm)</span>

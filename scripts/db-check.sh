@@ -4,6 +4,7 @@
 set -e
 cd "$(dirname "$0")/.."
 TMP=$(mktemp -d)
+command -v cygpath >/dev/null && TMP=$(cygpath -m "$TMP") # Git Bash on Windows: Node needs a C:/ path
 export STUB_FILE="$TMP/expo-sqlite.mjs"
 cat > "$TMP/tsconfig.json" <<JSON
 { "compilerOptions": { "baseUrl": ".", "paths": { "expo-sqlite": ["$STUB_FILE"] }, "allowJs": true, "module": "esnext", "moduleResolution": "bundler" } }

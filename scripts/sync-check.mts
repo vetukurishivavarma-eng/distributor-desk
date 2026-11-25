@@ -8,7 +8,7 @@ const { TABLES_SQL, TRIGGERS_SQL } = await import('../src/schema.ts');
 const E = await import('../src/syncengine.ts');
 await new Promise<void>((r) => (server.listening ? r() : server.once('listening', r)));
 const base = `http://127.0.0.1:${(server.address() as any).port}`;
-await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
+await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users, desk_track RESTART IDENTITY CASCADE');
 
 const api = async (m: string, p: string, body?: any, tok?: string) => {
   const r = await fetch(base + p, { method: m, headers: { 'content-type': 'application/json', ...(tok ? { authorization: `Bearer ${tok}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
@@ -31,7 +31,7 @@ async function phone(role: keyof typeof tokens) {
   const dev = (await api('POST', '/sync/device', {}, tokens[role])).n; let c = 0;
   const tr = {
     push: (changes: any) => api('POST', '/sync/push', { changes }, tokens[role]),
-    pull: (since: number) => api('GET', `/sync/pull?since=${since}&limit=500`, undefined, tokens[role]),
+    pull: (since: number) => api('GET', `/sync/pull?since=${since}&limit=500&v=2`, undefined, tokens[role]),
   };
   return { d, id: () => dev * 1e9 + ++c, sync: () => E.syncOnce(d, tr), q: (s: string, ...p: any[]) => d.all(s, ...p) };
 }
@@ -81,8 +81,10 @@ await A.sync(); await B.sync(); await A.sync();
 assert.equal(A.q('SELECT price p FROM products')[0].p, 27); assert.equal(B.q('SELECT price p FROM products')[0].p, 27);
 
 // 4. a local unsent edit is never overwritten by a pull
-B.d.run('UPDATE products SET name = ?, updated_at = ? WHERE id = ?', 'Milk 500ml', Date.now(), P1);
+// The sync clock is the time the change was recorded (outbox ts), so A edits first and B a moment later (B is newer).
 A.d.run('UPDATE products SET name = ?, updated_at = ? WHERE id = ?', 'Milk X', Date.now() - 5000, P1);
+await new Promise((r) => setTimeout(r, 5));
+B.d.run('UPDATE products SET name = ?, updated_at = ? WHERE id = ?', 'Milk 500ml', Date.now(), P1);
 await A.sync(); // server now has A's older-stamped name... B pulls while its own edit is still dirty:
 await B.sync();
 assert.equal(B.q('SELECT name FROM products')[0].name, 'Milk 500ml');
@@ -131,6 +133,64 @@ assert.equal(N.q('SELECT COUNT(*) n FROM payments')[0].n, 1202);
 assert.equal(stock(N, P1), 93);
 // 10. ids never collide between phones
 assert.equal(new Set([A.id(), B.id(), D.id(), N.id()]).size, 4);
+// 11. delivery: assignment, "delivered", unsold = return linked to the order line (all enforced by the server)
+{
+  const rider = (await api('GET', '/users', undefined, admin)).find((u: any) => u.username === 'rider');
+  assert.deepEqual(await api('GET', '/users/delivery', undefined, tokens.ops), [{ id: rider.id, name: rider.name }]);
+  await assert.rejects(api('GET', '/users/delivery', undefined, tokens.delivery), /403/);
+  const O2 = B.id(), L2 = B.id();
+  B.d.run('INSERT INTO orders(id, retailer_id, total, created_at) VALUES (?,?,?,?)', O2, R, 300, Date.now());
+  B.d.run('INSERT INTO order_items(id, order_id, product_id, name, qty, price) VALUES (?,?,?,?,?,?)', L2, O2, P1, 'Milk', 10, 30);
+  await B.sync(); await D.sync();
+  const s0 = stock(B, P1);
+  // not assigned to the rider yet: "delivered" is refused and rolled back on the phone
+  D.d.run('INSERT INTO deliveries(id, order_id, user_id, at) VALUES (?,?,?,?)', D.id(), O2, rider.id, Date.now());
+  assert.equal((await D.sync()).rejected, 1);
+  assert.equal(D.q('SELECT COUNT(*) n FROM deliveries WHERE order_id = ?', O2)[0].n, 0);
+  // ops assigns the order; the rider's phone gets it
+  B.d.run('UPDATE orders SET assigned_to = ?, assigned_name = ? WHERE id = ?', rider.id, 'Rider', O2);
+  await B.sync(); await D.sync();
+  assert.equal(D.q('SELECT assigned_to FROM orders WHERE id = ?', O2)[0].assigned_to, rider.id);
+  // shop kept 9 of 10: 1 unsold, sent with a wrong price (99) and a wrong user -> server stores the order's rate (30) and the real user
+  const RET = D.id();
+  D.d.run(`INSERT INTO returns(id, retailer_id, product_id, name, qty, price, reason, restock, created_at, order_id, item_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`, RET, R, P1, 'Milk', 1, 99, 'Unsold', 1, Date.now(), O2, L2);
+  D.d.run('INSERT INTO deliveries(id, order_id, user_id, at) VALUES (?,?,?,?)', D.id(), O2, 12345, Date.now());
+  assert.equal((await D.sync()).rejected, 0);
+  await D.sync(); await B.sync();
+  assert.equal(B.q('SELECT price FROM returns WHERE id = ?', RET)[0].price, 30, 'credit at the order rate');
+  assert.equal(D.q('SELECT price FROM returns WHERE id = ?', RET)[0].price, 30, 'rider phone corrected too');
+  assert.equal(B.q('SELECT user_id FROM deliveries WHERE order_id = ?', O2)[0].user_id, rider.id);
+  assert.equal(stock(B, P1), s0 + 1, 'unsold is back in stock (derived)');
+  // 10 more back from an order of 10 with 1 already back: refused
+  D.d.run(`INSERT INTO returns(id, retailer_id, product_id, name, qty, price, reason, restock, created_at, order_id, item_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`, D.id(), R, P1, 'Milk', 10, 30, 'Returned good', 1, Date.now(), O2, L2);
+  assert.equal((await D.sync()).rejected, 1);
+  // a line that is not in that order: refused
+  D.d.run(`INSERT INTO returns(id, retailer_id, product_id, name, qty, price, reason, restock, created_at, order_id, item_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`, D.id(), R, P1, 'Milk', 1, 30, 'Leaked', 0, Date.now(), O1, L2);
+  assert.equal((await D.sync()).rejected, 1);
+  assert.equal(D.q('SELECT COUNT(*) n FROM returns WHERE item_id = ?', L2)[0].n, 1, 'refused returns rolled back');
+  // the exact remainder (9) is fine
+  D.d.run(`INSERT INTO returns(id, retailer_id, product_id, name, qty, price, reason, restock, created_at, order_id, item_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`, D.id(), R, P1, 'Milk', 9, 30, 'Spoiled / expired', 0, Date.now(), O2, L2);
+  assert.equal((await D.sync()).rejected, 0);
+  // a 1.4.x phone (no v) is never sent deliveries rows (its sync would stop on an unknown table)
+  const all = async (v: string) => { const out: any[] = []; for (let s = 0, more = true; more;) {
+    const p = await api('GET', `/sync/pull?since=${s}&limit=1000${v}`, undefined, tokens.ops); out.push(...p.rows); s = p.seq; more = p.more; } return out; };
+  const old = await all('');
+  assert.ok(!old.some((r: any) => r.t === 'deliveries') && old.some((r: any) => r.t === 'returns'));
+  assert.ok((await all('&v=2')).some((r: any) => r.t === 'deliveries'));
+  // live GPS: only delivery logins post; only ops/admin read; junk points dropped
+  const t0 = Date.now();
+  assert.deepEqual(await api('POST', '/track', { points: [{ at: t0 - 60e3, lat: 17.7, lng: 83.3, acc: 12 }, { at: t0, lat: 17.71, lng: 83.31 },
+    { at: t0, lat: 0, lng: 0 }, { at: t0 + 864e5, lat: 17, lng: 83 }, { at: 'x', lat: 1, lng: 1 }] }, tokens.delivery), { saved: 2 });
+  await assert.rejects(api('POST', '/track', { points: [{ at: t0, lat: 1, lng: 1 }] }, tokens.ops), /403/);
+  await assert.rejects(api('GET', '/track/latest', undefined, tokens.delivery), /403/);
+  const last = (await api('GET', '/track/latest', undefined, tokens.ops)).find((x: any) => x.user_id === rider.id);
+  assert.equal(last.lat, 17.71); assert.equal(last.at, t0); assert.equal(last.today, 2);
+  await A.sync();
+}
 console.log('sync ok');
-await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
+await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users, desk_track RESTART IDENTITY CASCADE');
 process.exit(0);

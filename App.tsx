@@ -19,6 +19,8 @@ import Reports from './src/screens/Reports';
 import Route, { RouteOrders } from './src/screens/Route';
 import Bills from './src/screens/Bills';
 import Users from './src/screens/Users';
+import Dispatch, { MyDeliveries } from './src/screens/Dispatch';
+import { startDutyWatch } from './src/track'; // also defines the background location task at startup
 import Login from './src/screens/Login';
 import { isOps } from './src/db';
 import { session, onSession } from './src/cloud'; // also starts auto cloud backup
@@ -54,6 +56,7 @@ function Tabs() {
 const theme = { ...DefaultTheme, colors: { ...DefaultTheme.colors, background: C.bg, card: C.card, primary: C.blue, text: C.ink, border: C.line } };
 
 export default function App() {
+  useEffect(() => startDutyWatch(), []);
   const [updating, setUpdating] = useState('');
   const [who, setWho] = useState(session);
   useEffect(() => onSession(() => setWho(session())), []);
@@ -76,6 +79,8 @@ export default function App() {
           <Stack.Screen name="Reports" component={Reports} options={{ title: 'Reports' }} />
           <Stack.Screen name="Users" component={Users} options={{ title: 'Users' }} />
           <Stack.Screen name="Bills" component={Bills} options={{ title: 'Bills (AI summary)' }} />
+          <Stack.Screen name="Dispatch" component={Dispatch} options={{ title: 'Dispatch' }} />
+          <Stack.Screen name="MyDeliveries" component={MyDeliveries} options={{ title: 'My deliveries' }} />
           <Stack.Screen name="Import" component={Import} options={({ route }: any) => ({ title: route.params?.kind === 'products' ? 'Import price list' : 'Import retailers' })} />
         </Stack.Navigator>
       </NavigationContainer>}

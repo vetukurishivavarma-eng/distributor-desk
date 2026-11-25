@@ -213,7 +213,17 @@ console.log('day-book + sales report checks passed');
   assert.equal(productFromLine({ hsn: '040390', code: 'X', name: 'Amul Gold 12x1 L Pouch', units_per_case: 12, qty: 1, rate: 794.04, amount: 794.04 }).unit, '1 L');
   console.log('new-product-from-bill checks passed');
 }
-
+{
+  const { loads, sumOf } = await import('../src/logic.ts');
+  const L = loads([
+    { assigned_to: 5, delivered_at: null, lines: [{ product_id: 7, name: 'Gold', unit: '500 ml', qty: 10, returned: 0 }] },
+    { assigned_to: 5, delivered_at: 9, lines: [{ product_id: 7, name: 'Gold', unit: '500 ml', qty: 10, returned: 1 }, { product_id: 8, name: 'Curd', unit: '1 kg', qty: 2, returned: 0 }] },
+    { assigned_to: 0, delivered_at: null, lines: [{ product_id: 8, name: 'Curd', unit: '1 kg', qty: 3, returned: 0 }] },
+  ]);
+  assert.deepEqual(L.get(5)!.map((r) => [r.name, r.loaded, r.kept, r.back]), [['Curd', 2, 2, 0], ['Gold', 20, 9, 1]]);
+  assert.equal(sumOf(L.get(5)!, 'loaded'), 22); assert.equal(sumOf(L.get(0)!, 'loaded'), 3);
+  console.log('dispatch load checks passed');
+}
 // ---- profit: landing price -> rate to shops ----
 {
   const { landingCost, profitReport } = await import('../src/logic.ts');

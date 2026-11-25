@@ -3,10 +3,11 @@ import { AppState } from 'react-native';
 import { notifyChanged, subscribe, syncSql } from './db';
 import { getState, setState, syncOnce, Transport } from './syncengine';
 import { call, onSession, session } from './cloud';
+import { SCHEMA_VERSION } from './schema';
 
 const transport: Transport = {
   push: (changes) => call('POST', '/sync/push', { changes }),
-  pull: (since) => call('GET', `/sync/pull?since=${since}&limit=500`),
+  pull: (since) => call('GET', `/sync/pull?since=${since}&limit=500&v=${SCHEMA_VERSION}`),
 };
 
 let running: Promise<void> | null = null;

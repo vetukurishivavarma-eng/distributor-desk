@@ -3,9 +3,9 @@
 // Writes are serialized with an advisory lock so seq order == commit order and a puller can never skip a row.
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
 
-export const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_items', 'payments', 'returns', 'stock_moves', 'crates', 'standing', 'purchases'];
+export const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_items', 'payments', 'returns', 'stock_moves', 'crates', 'standing', 'purchases', 'deliveries'];
 // Who may write which table, and which tables they may delete from (a delete is a tombstone row).
-const WRITE = { admin: TABLES, ops: TABLES.filter((t) => t !== 'settings'), delivery: ['payments', 'returns', 'crates'] };
+const WRITE = { admin: TABLES, ops: TABLES.filter((t) => t !== 'settings'), delivery: ['payments', 'returns', 'crates', 'deliveries'] };
 const DELETE = { admin: TABLES, ops: ['orders', 'order_items', 'crates', 'payments', 'standing'], delivery: [] };
 const MAX_CHANGES = 500;
 
@@ -44,6 +44,11 @@ export async function push(pool, me, body) {
       const ts = Math.min(ch.ts, now + 60_000); // a phone with a wrong clock cannot win forever
       if (cur && Number(cur.ts) > ts) continue; // older than what the server has: ignore, the puller brings the newer one
       let d = ch.d;
+      if (!del) {
+        const why = await checkLinked(c, me, ch.t, ch.k, d);
+        if (typeof why === 'string') { rejected.push({ ...ch, cur: cur ? rowOut(cur) : null, why }); continue; }
+        d = why;
+      }
       // Ops may edit a shop but never its credit limit (admin only): keep what the server has.
       if (!del && ch.t === 'retailers' && me.role !== 'admin') d = { ...d, credit_limit: cur && !cur.deleted ? cur.d.credit_limit ?? 0 : 0 };
       await c.query(`INSERT INTO desk_rows(t, k, d, ts, deleted, seq, by_user) VALUES ($1, $2, $3, $4, $5, nextval('desk_row_seq'), $6)
@@ -55,8 +60,35 @@ export async function push(pool, me, body) {
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
 }
 
-export async function pull(pool, since, limit = 500) {
+const live = async (c, t, k) => (await c.query('SELECT d FROM desk_rows WHERE t = $1 AND k = $2 AND NOT deleted', [t, String(k)])).rows[0]?.d ?? null;
+/**
+ * Rules the phone also follows, enforced here so no phone can get round them. Returns the row to store, or a reason to refuse.
+ * - "delivered" (deliveries): only for an existing order; a delivery login only for orders assigned to it; who = the logged-in user.
+ * - a return linked to an order line: the line must belong to that order, total returned <= delivered qty, credit at the order's rate.
+ */
+async function checkLinked(c, me, t, k, d) {
+  if (t === 'deliveries') {
+    const o = await live(c, 'orders', d.order_id);
+    if (!o) return 'Order not found.';
+    if (me.role === 'delivery' && Number(o.assigned_to) !== me.id) return 'This order is not assigned to you.';
+    return { ...d, user_id: me.id };
+  }
+  if (t === 'returns' && d.item_id != null) {
+    const it = await live(c, 'order_items', d.item_id);
+    if (!it || String(it.order_id) !== String(d.order_id)) return 'That order line does not exist.';
+    const qty = Number(d.qty);
+    const others = Number((await c.query(`SELECT COALESCE(SUM((d->>'qty')::numeric), 0) s FROM desk_rows
+      WHERE t = 'returns' AND NOT deleted AND d->>'item_id' = $1 AND k <> $2`, [String(d.item_id), k])).rows[0].s);
+    if (!(qty > 0) || others + qty > Number(it.qty) + 1e-9) return `Only ${Math.max(0, Number(it.qty) - others)} of ${it.name} can come back from this order.`;
+    return { ...d, price: it.price, product_id: it.product_id, name: it.name, unit: it.unit, ...(it.cost != null ? { cost: it.cost } : {}) }; // landing price of that sale
+  }
+  return d;
+}
+
+/** `v` = the phone's schema version. Phones before 1.5.0 (no v) do not know the deliveries table: their sync would stop on it. */
+export async function pull(pool, since, limit = 500, v = 0) {
   const n = Math.max(0, Number(since) || 0), lim = Math.min(1000, Math.max(1, Number(limit) || 500));
-  const { rows } = await pool.query('SELECT t, k, d, ts, deleted, seq FROM desk_rows WHERE seq > $1 ORDER BY seq LIMIT $2', [n, lim]);
+  const { rows } = await pool.query(`SELECT t, k, d, ts, deleted, seq FROM desk_rows WHERE seq > $1 AND ($3 OR t <> 'deliveries') ORDER BY seq LIMIT $2`,
+    [n, lim, Number(v) >= 2]);
   return { rows: rows.map(rowOut), seq: rows.length ? Number(rows[rows.length - 1].seq) : n, more: rows.length === lim };
 }

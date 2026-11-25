@@ -10,14 +10,17 @@ export const SPECS: Spec[] = [
     update: 'code, name, category, unit, price, mrp, low_at, updated_at, cost', children: [['stock_moves', 'product_id'], ['standing', 'product_id']] },
   { t: 'retailers', keys: ['id'], cols: ['id', 'code', 'name', 'phone', 'area', 'opening_due', 'created_at', 'credit_limit', 'route', 'route_days', 'route_seq'],
     children: [['standing', 'retailer_id']] },
-  { t: 'orders', keys: ['id'], cols: ['id', 'retailer_id', 'total', 'note', 'created_at'], children: [['order_items', 'order_id'], ['crates', 'order_id']] },
+  { t: 'orders', keys: ['id'], cols: ['id', 'retailer_id', 'total', 'note', 'created_at', 'assigned_to', 'assigned_name'],
+    children: [['order_items', 'order_id'], ['crates', 'order_id'], ['deliveries', 'order_id']] },
   { t: 'order_items', keys: ['id'], cols: ['id', 'order_id', 'product_id', 'name', 'unit', 'qty', 'price', 'cost'] },
   { t: 'payments', keys: ['id'], cols: ['id', 'retailer_id', 'amount', 'mode', 'note', 'created_at'] },
-  { t: 'returns', keys: ['id'], cols: ['id', 'retailer_id', 'product_id', 'name', 'unit', 'qty', 'price', 'reason', 'restock', 'created_at', 'cost'] },
+  { t: 'returns', keys: ['id'], cols: ['id', 'retailer_id', 'product_id', 'name', 'unit', 'qty', 'price', 'reason', 'restock', 'created_at', 'order_id', 'item_id', 'cost'] },
   { t: 'stock_moves', keys: ['id'], cols: ['id', 'product_id', 'kind', 'qty', 'created_at'] },
   { t: 'crates', keys: ['id'], cols: ['id', 'retailer_id', 'order_id', 'given', 'taken', 'created_at'] },
   { t: 'standing', keys: ['retailer_id', 'product_id'], cols: ['retailer_id', 'product_id', 'qty'] },
   { t: 'purchases', keys: ['id'], cols: ['id', 'bill_no', 'supplier', 'bill_date', 'total', 'units', 'created_at'] },
+  // "Order delivered" by a delivery login (what the shop did not keep is a return linked to the order, reason 'Unsold').
+  { t: 'deliveries', keys: ['id'], cols: ['id', 'order_id', 'user_id', 'at', 'lat', 'lng'] },
 ];
 
 export const TABLES_SQL = `
@@ -31,7 +34,7 @@ CREATE TABLE IF NOT EXISTS retailers(
   credit_limit REAL NOT NULL DEFAULT 0, route TEXT NOT NULL DEFAULT '', route_days INTEGER NOT NULL DEFAULT 127, route_seq INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS orders(
   id INTEGER PRIMARY KEY, retailer_id INTEGER NOT NULL REFERENCES retailers(id), total REAL NOT NULL,
-  note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+  note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, assigned_to INTEGER NOT NULL DEFAULT 0, assigned_name TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS order_items(
   id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE, product_id INTEGER, name TEXT NOT NULL,
   unit TEXT NOT NULL DEFAULT '', qty REAL NOT NULL, price REAL NOT NULL, cost REAL NOT NULL DEFAULT 0);
@@ -42,7 +45,7 @@ CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS returns(
   id INTEGER PRIMARY KEY, retailer_id INTEGER REFERENCES retailers(id), product_id INTEGER, name TEXT NOT NULL,
   unit TEXT NOT NULL DEFAULT '', qty REAL NOT NULL, price REAL NOT NULL, reason TEXT NOT NULL DEFAULT '',
-  restock INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, cost REAL NOT NULL DEFAULT 0);
+  restock INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, order_id INTEGER, item_id INTEGER, cost REAL NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS stock_moves(
   id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
   kind TEXT NOT NULL, qty REAL NOT NULL, created_at INTEGER NOT NULL);
@@ -55,6 +58,9 @@ CREATE TABLE IF NOT EXISTS standing(
 CREATE TABLE IF NOT EXISTS purchases(
   id INTEGER PRIMARY KEY, bill_no TEXT NOT NULL, supplier TEXT NOT NULL DEFAULT '', bill_date TEXT NOT NULL DEFAULT '',
   total REAL NOT NULL, units REAL NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS deliveries(
+  id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE, user_id INTEGER NOT NULL, at INTEGER NOT NULL,
+  lat REAL, lng REAL);
 CREATE INDEX IF NOT EXISTS ix_orders_r ON orders(retailer_id);
 CREATE INDEX IF NOT EXISTS ix_orders_at ON orders(created_at);
 CREATE INDEX IF NOT EXISTS ix_pay_r ON payments(retailer_id);
@@ -64,6 +70,8 @@ CREATE INDEX IF NOT EXISTS ix_crates_r ON crates(retailer_id);
 CREATE INDEX IF NOT EXISTS ix_moves_p ON stock_moves(product_id);
 CREATE INDEX IF NOT EXISTS ix_items_p ON order_items(product_id);
 
+CREATE INDEX IF NOT EXISTS ix_deliv_o ON deliveries(order_id);
+
 -- sync bookkeeping (never synced): the dirty list, the "applying a pull" flag, and small state (device number, id counter, cursor)
 CREATE TABLE IF NOT EXISTS outbox(t TEXT NOT NULL, k TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY(t, k));
 CREATE TABLE IF NOT EXISTS syncflag(on_ INTEGER NOT NULL);
@@ -71,15 +79,32 @@ INSERT INTO syncflag SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM syncflag);
 CREATE TABLE IF NOT EXISTS sync_state(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 `;
 
+/** Sent with every pull: the server only sends tables this version knows (2 = deliveries, 1.5.0). */
+export const SCHEMA_VERSION = 2;
+
+/** Columns added after 1.4.x: phones that already have desk2.db get them with ALTER TABLE (CREATE TABLE IF NOT EXISTS skips them). */
+export const ADDED_COLUMNS: [table: string, col: string, def: string][] = [
+  ['orders', 'assigned_to', 'INTEGER NOT NULL DEFAULT 0'], // server user id of the delivery login, 0 = not assigned
+  ['orders', 'assigned_name', "TEXT NOT NULL DEFAULT ''"],
+  ['returns', 'order_id', 'INTEGER'], // the order this came back from (NULL = old style shop return)
+  ['returns', 'item_id', 'INTEGER'], // the order line: caps the qty and fixes the rate
+  ['deliveries', 'lat', 'REAL'], // where "delivered" was marked (1.6.0)
+  ['deliveries', 'lng', 'REAL'],
+  ['products', 'cost', 'REAL NOT NULL DEFAULT 0'], // landing price per packet (1.7.0)
+  ['order_items', 'cost', 'REAL NOT NULL DEFAULT 0'], // landing price at the time of the sale: profit history never changes
+  ['returns', 'cost', 'REAL NOT NULL DEFAULT 0'],
+];
+/** Run after TABLES_SQL: adds missing columns, then the indexes that need them. `cols(t)` = current column names. */
+export function migrate(exec: (sql: string) => void, cols: (t: string) => string[]): number {
+  let added = 0;
+  for (const [t, c, def] of ADDED_COLUMNS) if (!cols(t).includes(c)) { exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`); added++; }
+  exec('CREATE INDEX IF NOT EXISTS ix_ret_o ON returns(order_id); CREATE INDEX IF NOT EXISTS ix_orders_as ON orders(assigned_to);');
+  return added;
+}
+
 const NOW_MS = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
 const key = (row: 'NEW' | 'OLD', keys: string[]) => keys.map((c) => `${row}.${c}`).join(" || ':' || ");
 
-/** Columns added after a table first shipped: ALTERed into existing phone databases at startup (never dropped). */
-export const ADDED_COLS: [table: string, col: string, def: string][] = [
-  ['products', 'cost', 'REAL NOT NULL DEFAULT 0'], // landing price per packet
-  ['order_items', 'cost', 'REAL NOT NULL DEFAULT 0'], // landing price at the time of the sale (profit history never changes)
-  ['returns', 'cost', 'REAL NOT NULL DEFAULT 0'],
-];
 
 /** One trigger per insert / update / delete on every synced table: it only notes WHICH row changed (and when). The row itself is read at push time. */
 export const TRIGGERS_SQL = SPECS.map((s) => {

@@ -210,6 +210,63 @@ offline-first on SQLite (4) migrate the owner's phone data up as the starting da
 - Ideas not done: role-filtered pull (delivery downloads all data), change own password, wipe local data on logout, UPI QR, GST lines on invoice,
   returns linked to an order, retailer orders from bills, delivery taking orders, remove APP_KEY from Render.
 
+## 2026-11-24 (laptop) 1.5.0 / vc10 — returns linked to orders + dispatch to delivery logins
+- **Returns linked to an order line**: `returns.order_id` / `item_id`. Order screen: per line sent / back / kept, Ordered − Returned = Net,
+  "Return from this order" (Leaked / Spoiled / Returned good). Credit = THAT order's rate, qty capped at what is left on the line.
+  Invoice PDF bills kept qty only. A delivered order (or one with returns) can no longer be cancelled.
+  Old-style Retailer → Return / damage (not linked) still works.
+- **Dispatch** (ops/admin, Home): delivery logins from `GET /users/delivery` (admin+ops; cached for offline). Assign one order or all open
+  orders of a route (`orders.assigned_to` / `assigned_name`, ops only; delivered orders keep their rider). Per rider: out / kept / back.
+  "Left in godown" = products.stock (derived: moves − delivered + unsold restocked).
+- **My deliveries** (delivery login, Home): only my orders (assigned_to = my server user id), my load, steppers per line ("kept 9 of 10")
+  -> `db.markDelivered`: shortfall = `Unsold` return linked to the line (restock, order rate) + a `deliveries` row (new synced table).
+- **Server enforces** (sync.mjs `checkLinked`): delivery may write `deliveries` only for orders assigned to it (user_id forced to the login);
+  any linked return: line must belong to the order, total returned <= line qty, price/product/name forced from the order line.
+- **Compat**: pull takes `v` (SCHEMA_VERSION=2 in schema.ts); without it the server never sends `deliveries` rows (a 1.4.x phone's sync would
+  throw on the unknown table). On first start of 1.5.0 `migrate()` ALTERs the 4 new columns and resets the pull cursor to 0 (one full
+  re-pull) so nothing held back is missed. Known: a 1.4.x phone editing an order row would push it without assigned_* (orders are almost
+  never edited; everyone auto-updates).
+- Tests (throwaway PG only): sync-check.mts block 11 (assign, refuse unassigned "delivered", forced rate + user, over-return and wrong-line
+  refused + rolled back, old phone never gets deliveries), db-check.mts (real db.ts: kept 8/10 -> stock +2, due −2×27, no double delivery,
+  no cancel, capped later return; phone B identical incl. returns/deliveries/assignments), upgrade-from-1.4.2 migration (ad hoc, passed),
+  scripts/check.ts loads(). Fixed a flaky pre-existing sync-check case (#4 relied on two edits landing in the same millisecond).
+  `scripts/db-check.sh` now works in Git Bash on Windows (cygpath). Laptop throwaway PG: initdb in scratch, port 55432, user test (trust).
+- NOT device-tested.
+
+## 2026-11-24 (laptop) 1.6.0 / vc11 — live GPS of delivery logins (user chose "Live GPS on duty")
+- 1.5.0/vc10 PUBLISHED first (new key f1a9c014..., `scripts/publish.sh` now works in Git Bash: uses apksigner.bat).
+- **On duty** = a delivery login with undelivered orders (today, or older still assigned). `src/track.ts`: expo-location background updates
+  (Balanced, every ~2 min / 50 m) with Android foreground notification "Sharing location for deliveries"; started/stopped by
+  `startDutyWatch()` (App.tsx) on data change / foreground / login-logout; stops when all shops are done or on log out. Points queue in
+  SQLite `track_queue` (offline) -> `POST /track` (delivery role only). Needs "Allow all the time": My deliveries shows a "Turn on location
+  sharing" card (opens Settings if refused).
+- Server `track.mjs`: `desk_track` (user_id, at, lat, lng, acc), 7 days kept, junk points dropped; `GET /track/latest` (ops/admin) = last point
+  per rider + points today. Kept OUT of the shared sync on purpose.
+- Ops/admin: Dispatch rider rows show "Last seen N min ago · Open map" (Google Maps link, no API key; red if > 15 min with shops pending).
+- **Proof of delivery**: "Delivered" stores lat/lng on the `deliveries` row (new columns, migrated); Order screen "Where delivered ›".
+- app.json: expo-location plugin (background + foreground service, permission text). New native modules -> clean prebuild + re-apply signing.
+- Tests: sync-check (track: only delivery posts, only ops/admin reads, junk dropped), all suites green on throwaway PG; upgrade tests from
+  1.4.2 (4 cols) and 1.5.0 (2 cols) pass (ad hoc). NOT device-tested: background location on real Android (battery savers may stop it).
+
+## RESUME HERE (2026-11-24 night, laptop) — current: 1.6.0 / versionCode 11, LIVE + PUBLISHED
+- origin/main = everything; server on Render deployed from main (1.5.0 dispatch/returns + 1.6.0 tracking are live).
+- 1.5.0 (vc10) and 1.6.0 (vc11) both published to the update store, signed with desk-release.keystore (f1a9c014...). Phones on 1.4.x/1.5.0
+  get 1.6.0 in-app. APK copy: Downloads\distributor-desk-1.6.0.apk.
+- Laptop build recipe that worked: `npx expo prebuild -p android --clean`, then scratchpad s9sign.py equivalent = gradle.properties
+  (jvmargs -Xmx1536m, parallel=false, workers.max=2, kotlin in-process, arm64-v8a, DESK_STORE_FILE/PASSWORD/KEY_ALIAS/KEY_PASSWORD from
+  ~/distributor-desk-keystore-v2) + app/build.gradle signingConfigs.release used by buildTypes.release; JDK 17; `gradlew assembleRelease`
+  (~10 min). Publish: `ANDROID_HOME=$(cygpath -u "$ANDROID_HOME") PUBLISH_KEY=<from HANDOFF-laptop.md> sh scripts/publish.sh`.
+- Tests on the laptop: throwaway Postgres = `initdb -U test -A trust` in a temp dir + `pg_ctl -o "-p 55432"` (PostgreSQL 17 is installed);
+  DATABASE_URL=postgres://test@127.0.0.1:55432/desk_test; tsx installed OUTSIDE the repo. NEVER the real server/.env URL.
+- NOT device-tested: 1.5.0 dispatch/delivered/unsold flow, 1.6.0 background GPS (check on a real rider phone: "Allow all the time",
+  battery saver / OEM killers may stop the service; the notification must show while on duty).
+- Next ideas: role-filtered pull (delivery downloads everything), rider route trail on a map, cash collected per rider in Dispatch,
+  change own password, UPI QR, GST lines on invoice, retailer orders from bills, delivery taking orders, remove APP_KEY from Render.
+- 2026-11-24 late: user asked "where is tracking" -> Dispatch (admin/ops) "Last seen / Open map"; saw "Location: not shared yet".
+  Read-only check of the live DB: only the admin has ever logged in (desk_sessions user 1, desk_devices user 1); delivery login #2 and ops #3
+  have NEVER signed in on any phone; 1 open order assigned to #2; desk_track empty. => expected: next step is installing 1.6.0 on the
+  rider's own phone, logging in as the delivery user, My deliveries -> Turn on location sharing -> "Allow all the time". If still nothing
+  after that with the notification showing, query desk_track again (read-only script pattern: BEGIN READ ONLY on server/.env URL).
 ## 2026-11-25: client call (Telugu, "Call_Mavayyaa") -> requirements; v1.5.0 = landing price + profit
 - Call summary (Whisper large-v3 translation, rough): GCMMF indent at night via GCMMF software, bill next morning differs (pushed packets,
   rate changes) -> reconcile vs GCMMF account; pricing landing price X -> rate to shops Y (our choice) -> shop sells at MRP; 3 routes/vans
@@ -228,3 +285,9 @@ offline-first on SQLite (4) migrate the owner's phone data up as the starting da
   Products: landing price field + "Profit Rs x" per product. Schema: `ADDED_COLS` ALTERs existing desk2.db; triggers are now DROP+CREATE on
   every start so changed column lists apply. Tests: npm test (profit maths), db-check (bill sets cost, profit, cost syncs), migration from
   the 1.4.2 schema checked ad hoc.
+- 2026-11-25 (cloud session) MERGED with the laptop's 1.5.0 (dispatch, order-linked returns) + 1.6.0 (GPS): landing price + profit ship as
+  **1.7.0 / versionCode 12**. Cost columns go through the laptop's `ADDED_COLUMNS`/`migrate` (adding them resets the pull cursor once);
+  TRIGGERS_SQL is now DROP+CREATE each start (products' update-column list gained `cost`). Order-linked returns take `cost` from the order
+  line (phone `insertLinkedReturn` + server `sync.mjs` override). Tests: npm test, tsc, db-check.sh (sync + db incl. profit), check-auth,
+  check-admin, check.mjs, migration 1.6.0 -> 1.7.0 all green. LESSON: two sessions published in parallel; always `git fetch` and check
+  /app/latest before building/publishing.
