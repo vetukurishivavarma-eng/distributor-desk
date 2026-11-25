@@ -2,8 +2,10 @@
 
 export type Row = Record<string, unknown>;
 
-export type ProductIn = { code: string; name: string; category: string; unit: string; price: number; mrp: number; stock: number | null };
-export type RetailerIn = { code: string; name: string; phone: string; area: string; openingDue: number };
+/** cost = landing price per packet, perCrate = packets in one crate (both optional: only some sheets have them). */
+export type ProductIn = { code: string; name: string; category: string; unit: string; price: number; mrp: number; stock: number | null; cost?: number; perCrate?: number };
+/** route/routeSeq/usual come from sheets like the client's "Retailers list" (Route, Retailer, Usual order, Pending). */
+export type RetailerIn = { code: string; name: string; phone: string; area: string; openingDue: number; route?: string; routeSeq?: number; usual?: string };
 
 const norm = (s: unknown) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -12,30 +14,37 @@ const PRODUCT_COLS = {
   code: ['materialcode', 'material', 'itemcode', 'productcode', 'sku', 'code', 'matcode'],
   name: ['materialdescription', 'description', 'productname', 'itemname', 'product', 'item', 'name', 'particulars'],
   category: ['category', 'group', 'productgroup', 'brand', 'segment'],
-  unit: ['pack', 'packsize', 'unit', 'uom', 'size'],
-  price: ['distributorprice', 'dbprice', 'dp', 'rate', 'netrate', 'retailerprice', 'rlp', 'price', 'sellingprice', 'billingrate'],
+  // before unit/price: "Units per crate" and "Cost per unit" must not be read as the pack or the price
+  perCrate: ['unitspercrate', 'unitspercase', 'packspercrate', 'packetspercrate', 'percrate', 'percase'],
+  cost: ['costperunit', 'landingprice', 'landingcost', 'landing', 'costprice', 'cost'],
+  unit: ['pack', 'packsize', '=unit', 'uom', '=size'], // '=' = whole header only ("Margin per unit" is not a pack size)
+  price: ['oursaleprice', 'saleprice', 'sellingprice', 'ratetoshops', 'distributorprice', 'dbprice', 'retailerprice', 'rlp', 'netrate', 'billingrate', 'price', '=rate', '=dp'],
   mrp: ['mrp', 'maxretailprice'],
   stock: ['stock', 'qty', 'quantity', 'openingstock', 'closingstock'],
 } as const;
 
 const RETAILER_COLS = {
   code: ['retailercode', 'customercode', 'partycode', 'code'],
-  name: ['retailername', 'shopname', 'customername', 'partyname', 'shop', 'customer', 'party', 'name'],
+  name: ['retailername', 'retailer', 'shopname', 'customername', 'partyname', 'shop', 'customer', 'party', 'name'],
   phone: ['whatsapp', 'whatsappno', 'mobile', 'mobileno', 'phone', 'phoneno', 'contact', 'contactno'],
-  area: ['area', 'route', 'beat', 'locality', 'address', 'location'],
+  area: ['area', 'locality', 'address', 'location'],
+  route: ['route', 'routename', 'van', 'vehicle', 'beat'],
   openingDue: ['openingdue', 'opening', 'openingbalance', 'balance', 'due', 'outstanding', 'pending'],
+  usual: ['usualorder', 'standingorder', 'dailyorder', 'regularorder'],
 } as const;
 
 /** Map our field -> the sheet's actual header key. Exact alias match beats substring match. */
-export function mapHeaders<K extends string>(headers: string[], cols: Record<K, readonly string[]>): Partial<Record<K, string>> {
+export function mapHeaders<K extends string>(headers: string[], cols: Record<K, readonly string[]>, exactOnly = false): Partial<Record<K, string>> {
   const out: Partial<Record<K, string>> = {};
   const used = new Set<string>();
   const hs = headers.map((h) => ({ h, n: norm(h) }));
-  for (const pass of ['exact', 'contains'] as const) {
+  for (const pass of exactOnly ? ['exact'] as const : ['exact', 'contains'] as const) {
     for (const field of Object.keys(cols) as K[]) {
       if (out[field]) continue;
       for (const alias of cols[field]) {
-        const hit = hs.find(({ h, n }) => !used.has(h) && (pass === 'exact' ? n === alias : n.includes(alias)));
+        const exactAlias = alias.startsWith('='), a = exactAlias ? alias.slice(1) : alias;
+        if (exactAlias && pass !== 'exact') continue;
+        const hit = hs.find(({ h, n }) => !used.has(h) && (pass === 'exact' ? n === a : n.includes(a)));
         if (hit) { out[field] = hit.h; used.add(hit.h); break; }
       }
     }
@@ -53,10 +62,12 @@ const str = (v: unknown) => String(v ?? '').trim();
 
 /** Some price lists have title rows above the real header. Find the first row that looks like a header. */
 export function findHeaderRow(grid: unknown[][], cols: Record<string, readonly string[]>, required: string[]): number {
-  for (let i = 0; i < Math.min(grid.length, 25); i++) {
-    const m = mapHeaders(grid[i].map(str), cols) as Record<string, string | undefined>;
-    if (required.every((f) => m[f])) return i;
-  }
+  // Exact header names first: a data cell like "Nooka Raju Shop" contains "shop" and must not pass for the header row.
+  for (const exactOnly of [true, false])
+    for (let i = 0; i < Math.min(grid.length, 25); i++) {
+      const m = mapHeaders(grid[i].map(str), cols, exactOnly) as Record<string, string | undefined>;
+      if (required.every((f) => m[f])) return i;
+    }
   return -1;
 }
 
@@ -82,11 +93,13 @@ export function parseProducts(grid: unknown[][]): Parsed<ProductIn> {
     items.push({
       code: m.code ? str(r[m.code]) : '',
       name,
-      category: m.category ? str(r[m.category]) : '',
-      unit: m.unit ? str(r[m.unit]) : '',
+      category: m.category ? str(r[m.category]) : categoryOf(name),
+      unit: m.unit ? str(r[m.unit]) : packOf(name), // no pack column: "Masti Dahi pouch 450g" -> "450 g"
       price: round2(price),
       mrp: m.mrp && num(r[m.mrp]) >= 0 ? round2(num(r[m.mrp])) : 0,
       stock: Number.isFinite(stock) ? stock : null,
+      ...(m.cost && num(r[m.cost]) > 0 ? { cost: round2(num(r[m.cost])) } : {}),
+      ...(m.perCrate && num(r[m.perCrate]) > 0 ? { perCrate: Math.round(num(r[m.perCrate])) } : {}),
     });
   }
   return { items, skipped };
@@ -99,23 +112,30 @@ export function parseRetailers(grid: unknown[][]): Parsed<RetailerIn> {
   const m = mapHeaders(grid[hi].map(str), RETAILER_COLS);
   const items: RetailerIn[] = [];
   let skipped = 0;
+  const seq = new Map<string, number>();
   for (const r of rows) {
     const name = str(r[m.name!]);
     if (!name) { if (Object.values(r).some((v) => str(v))) skipped++; continue; }
+    if (/^(grand\s*)?totals?$/i.test(name)) continue; // summary line at the bottom
     const due = m.openingDue ? num(r[m.openingDue]) : NaN;
+    const route = m.route ? str(r[m.route]).replace(/^not\s*sure$/i, '') : '';
+    if (route) seq.set(route, (seq.get(route) ?? 0) + 1); // stop order = order in the sheet, per route
     items.push({
       code: m.code ? str(r[m.code]) : '',
       name,
       phone: m.phone ? normalizePhone(str(r[m.phone])) : '',
       area: m.area ? str(r[m.area]) : '',
       openingDue: Number.isFinite(due) ? round2(due) : 0,
+      route, routeSeq: route ? seq.get(route) : 0,
+      usual: m.usual ? str(r[m.usual]) : '',
     });
   }
   return { items, skipped };
 }
 
-export type Existing = { id: number; code: string; name: string; unit: string; price: number; mrp: number };
-export type PriceChange = { id: number; name: string; code: string; oldPrice: number; newPrice: number; oldMrp: number; newMrp: number; stock: number | null };
+export type Existing = { id: number; code: string; name: string; unit: string; price: number; mrp: number; cost?: number; per_crate?: number };
+export type PriceChange = { id: number; name: string; code: string; oldPrice: number; newPrice: number; oldMrp: number; newMrp: number; stock: number | null;
+  oldCost?: number; newCost?: number; perCrate?: number };
 export type PriceDiff = { changed: PriceChange[]; added: ProductIn[]; unchanged: number };
 
 /**
@@ -145,8 +165,10 @@ export function diffProducts(existing: Existing[], incoming: ProductIn[]): Price
     if (!e || seen.has('id:' + e.id)) { if (!e) added.push(p); continue; }
     seen.add('id:' + e.id);
     const newMrp = p.mrp || e.mrp;
-    if (e.price !== p.price || e.mrp !== newMrp) {
-      changed.push({ id: e.id, name: e.name, code: e.code, oldPrice: e.price, newPrice: p.price, oldMrp: e.mrp, newMrp, stock: p.stock });
+    const newCost = p.cost ?? e.cost ?? 0, perCrate = p.perCrate ?? e.per_crate ?? 0;
+    if (e.price !== p.price || e.mrp !== newMrp || newCost !== (e.cost ?? 0) || perCrate !== (e.per_crate ?? 0)) {
+      changed.push({ id: e.id, name: e.name, code: e.code, oldPrice: e.price, newPrice: p.price, oldMrp: e.mrp, newMrp, stock: p.stock,
+        oldCost: e.cost ?? 0, newCost, perCrate });
     } else unchanged++;
   }
   return { changed, added, unchanged };
@@ -394,6 +416,16 @@ export function matchLine<P extends { id: number; code: string; name: string; un
 }
 
 /** New product from a bill line nobody has yet. Price starts at cost per packet: the owner sets the selling price. */
+/** "Amul Gold 12x1 L Pouch" -> "1 L", "Masti Dahi pouch 450g" -> "450 g". */
+export function packOf(name: string) {
+  const m = name.match(/(\d+(?:\.\d+)?)\s*(ml|ltr|lt|l|kg|gm|g)\b/i);
+  return m ? `${+m[1]} ${({ ml: 'ml', ltr: 'L', lt: 'L', l: 'L', kg: 'kg', gm: 'g', g: 'g' } as Record<string, string>)[m[2].toLowerCase()]}` : '';
+}
+export function categoryOf(name: string, hsn = '') {
+  const h = hsn.slice(0, 4), n = name.toLowerCase();
+  return h === '0401' ? 'Milk' : h === '0403' || /curd|dahi|buttermilk|lassi/.test(n) ? 'Curd & buttermilk'
+    : h === '0406' || /paneer|cheese/.test(n) ? 'Paneer & cheese' : h === '0405' || /butter|ghee/.test(n) ? 'Butter & ghee' : /milk/.test(n) ? 'Milk' : 'Other';
+}
 export function productFromLine(l: BillLine & { hsn?: string }) {
   const m = l.name.match(/(\d+(?:\.\d+)?)\s*(ml|ltr|lt|l|kg|gm|g)\b/i);
   const u = m ? ({ ml: 'ml', ltr: 'L', lt: 'L', l: 'L', kg: 'kg', gm: 'g', g: 'g' } as Record<string, string>)[m[2].toLowerCase()] : '';
@@ -483,4 +515,55 @@ export function sheetFileProblem(b64: string): string | null {
   if (b64.startsWith('AE1TTUFNQVJQQ1JZ'))
     return 'This file is locked by a company (Microsoft Intune) Office account, so no other app can read it. Ask for a normal copy: open it in Excel on a personal account or Google Sheets and save/download it again, or send it from a personal email/WhatsApp.';
   return null;
+}
+
+// ---- "Usual order" text -> standing order lines ----
+export type UsualProduct = { id: number; name: string; unit: string; category: string; per_crate?: number };
+const SIZE_RE = /(\d+(?:\.\d+)?)\s*(ml|ltr|lt|l|kg|gm|g)\b/i;
+const toMl = (s: string) => { const m = s.match(SIZE_RE); if (!m) return 0; const v = +m[1], u = m[2].toLowerCase(); return u === 'ml' || u === 'g' || u === 'gm' ? v : v * 1000; };
+const WORD_SYN: Record<string, string[]> = { curd: ['curd', 'dahi'], dahi: ['curd', 'dahi'], spl: ['spl', 'special'], special: ['spl', 'special'] };
+
+/** "Taaza 60, Gold 1L 12, Taaza 6L (crt) 3" -> [{ label, qty, crates }]. The last number on each part is the quantity. */
+export function parseUsual(text: string) {
+  return text.split(/[,;\n]+/).map((p) => p.trim()).filter(Boolean).flatMap((p) => {
+    const m = p.match(/^(.*?)[\s:x×-]*(\d+(?:\.\d+)?)\s*$/i);
+    if (!m || !m[1].trim()) return [];
+    return [{ label: m[1].trim(), qty: +m[2], crates: /\(\s*crt?s?\s*\)|\bcrates?\b/i.test(m[1]) }];
+  });
+}
+
+/** The product a short order name means, or null. Words must all appear in the product name (curd = dahi); a size must match the pack;
+ *  "small X" = the smallest X; without a size or "bucket", a pouch beats a bucket and the commonest size (500 ml) wins; "old" products lose. */
+export function matchUsual(label: string, products: UsualProduct[]): UsualProduct | null {
+  const l = label.toLowerCase().replace(/\(.*?\)/g, ' ');
+  const size = toMl(l);
+  const small = /\bsmall\b/.test(l), bucket = /\bbucket\b/.test(l);
+  const words = l.replace(SIZE_RE, ' ').split(/[^a-z]+/).filter((w) => w && !['small', 'bucket', 'pouch', 'pkt', 'crt', 'crate', 'crates'].includes(w));
+  if (!words.length) return null;
+  // whole words only: "milk" is not in "buttermilk"
+  let c = products.filter((p) => { const n = p.name.toLowerCase(); return words.every((w) => (WORD_SYN[w] ?? [w]).some((s) => new RegExp(`\\b${s}\\b`).test(n))); });
+  // "Gold" must not pick "Gold Spl" when a plain Gold exists
+  if (!words.some((w) => WORD_SYN[w]?.includes('special'))) { const plain = c.filter((p) => !/\b(spl|special)\b/i.test(p.name)); if (plain.length) c = plain; }
+  if (size) c = c.filter((p) => Math.abs(toMl(p.unit || p.name) - size) < 1e-6);
+  const isBucket = (p: UsualProduct) => /bucket/i.test(p.name);
+  if (bucket) c = c.filter(isBucket); else if (c.some((p) => !isBucket(p))) c = c.filter((p) => !isBucket(p));
+  const fresh = c.filter((p) => !/\bold\b/i.test(p.name)); if (fresh.length) c = fresh;
+  if (!c.length) return null;
+  if (small) return [...c].sort((a, b) => toMl(a.unit || a.name) - toMl(b.unit || b.name))[0];
+  if (c.length > 1 && !size) { const half = c.find((p) => toMl(p.unit || p.name) === 500); if (half) return half; }
+  return c[0];
+}
+
+/** Usual-order text -> standing lines (packets) + labels that matched nothing. "(crt)" quantities are crates x packets per crate. */
+export function usualToStanding(text: string, products: UsualProduct[]) {
+  const lines: { productId: number; qty: number }[] = [], unmatched: string[] = [];
+  for (const u of parseUsual(text)) {
+    const p = matchUsual(u.label, products);
+    if (!p) { unmatched.push(u.label); continue; }
+    const qty = u.crates ? (p.per_crate ? u.qty * p.per_crate : NaN) : u.qty;
+    if (!Number.isFinite(qty)) { unmatched.push(`${u.label} (packets per crate unknown)`); continue; }
+    const same = lines.find((x) => x.productId === p.id);
+    if (same) same.qty += qty; else lines.push({ productId: p.id, qty });
+  }
+  return { lines, unmatched };
 }

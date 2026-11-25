@@ -18,7 +18,7 @@ const p = parseProducts(grid);
 assert.equal(p.error, undefined);
 assert.equal(p.items.length, 2);
 assert.equal(p.skipped, 1);
-assert.deepEqual(p.items[1], { code: '100124', name: 'Amul Butter', category: '', unit: '100 g', price: 56, mrp: 62, stock: null });
+assert.deepEqual(p.items[1], { code: '100124', name: 'Amul Butter', category: 'Butter & ghee', unit: '100 g', price: 56, mrp: 62, stock: null });
 
 // Round-trip through a real xlsx file, as the app does.
 const wb = XLSX.utils.book_new();
@@ -60,7 +60,7 @@ assert.equal(t2.added.length, 1);
 // Retailers
 const r = parseRetailers([['Shop Name', 'Mobile', 'Area', 'Opening Balance'], ['Sri Lakshmi Stores', 9876543210, 'MVP Colony', '1,200'], ['Bad', 'abc', '', ''], ['', '', '', '']]);
 assert.equal(r.items.length, 2);
-assert.deepEqual(r.items[0], { code: '', name: 'Sri Lakshmi Stores', phone: '919876543210', area: 'MVP Colony', openingDue: 1200 });
+assert.deepEqual(r.items[0], { code: '', name: 'Sri Lakshmi Stores', phone: '919876543210', area: 'MVP Colony', openingDue: 1200, route: '', routeSeq: 0, usual: '' });
 assert.equal(r.items[1].phone, '');
 
 assert.equal(normalizePhone('+91 98765-43210'), '919876543210');
@@ -255,4 +255,66 @@ console.log('day-book + sales report checks passed');
   assert.match(sheetFileProblem(Buffer.from('\0MSMAMARPCRYPT\0\0\x10\0\0\x01').toString('base64'))!, /Intune/);
   assert.equal(sheetFileProblem(Buffer.from('PK\x03\x04 normal xlsx').toString('base64')), null);
   console.log('file problem checks passed');
+}
+
+// ---- the client's own sheet layouts (synthetic rows, same headers and quirks) ----
+{
+  const { parseRetailers, parseProducts } = await import('../src/logic.ts');
+  const rg = [
+    ['Uttamam Infra – Retailers list as on 25-11-2026'], ['Usual order = latest route list received ... retailer ... Quantities in packets'], [],
+    ['S.No', 'Route', 'Retailer', 'Usual order', 'Order value (₹, current prices)', 'Order list date', 'Pending (₹) as on 21-11', 'Remarks'],
+    [1, 'Ajay Van', 'Amul Parlour X', 'Taaza 60, Curd 450g 24', 5329.24, '21-11', '', ''],
+    [2, 'Ajay Van', 'Raju Shop', 'Gold 1L 360', 24228, '21-11', 4228, ''],   // "Shop" in a data row must not be taken for the header
+    [3, 'Murthy Auto', 'Tea Town', 'Taaza 6L (crt) 3', 1872, '21-11', 1873, ''],
+    [4, 'Not sure', 'Skykane', '', '', '', 4043, 'Match to confirm'],
+    ['', '', 'TOTAL', '', '127,490.39', '', '41,694.00', ''],
+  ];
+  const r = parseRetailers(rg);
+  assert.equal(r.items.length, 4, 'TOTAL row skipped');
+  assert.deepEqual(r.items.map((x) => [x.name, x.route, x.routeSeq, x.openingDue]),
+    [['Amul Parlour X', 'Ajay Van', 1, 0], ['Raju Shop', 'Ajay Van', 2, 4228], ['Tea Town', 'Murthy Auto', 1, 1873], ['Skykane', '', 0, 4043]]);
+  assert.equal(r.items[0].usual, 'Taaza 60, Curd 450g 24');
+  const pg = [
+    ['Uttamam Infra – Product list'], ['Cost = GCMMF basic rate per crate ÷ units'],
+    ['S.No', 'GCMMF code', 'Product', 'Units per crate', 'GCMMF basic rate per crate (₹)', 'GST %', 'Cost per unit (₹)', 'Our sale price (₹)', 'Margin per unit (₹)', 'Margin %', 'MRP (₹)', 'Remarks'],
+    [1, 'CUDCP118', 'Masti Dahi pouch 120g (small curd)', 90, 683.57, 5, '7.97', 8.5, '0.53', '6.6%', 10, 'New'],
+    [9, 'FPRCP07', 'Fresh paneer 200g (15/carton)', 15, 1266.3, 0, '84.42', 89.2, '4.78', '5.7%', 105, ''],
+  ];
+  const p = parseProducts(pg);
+  assert.deepEqual(p.items[0], { code: 'CUDCP118', name: 'Masti Dahi pouch 120g (small curd)', category: 'Curd & buttermilk', unit: '120 g',
+    price: 8.5, mrp: 10, stock: null, cost: 7.97, perCrate: 90 }); // NOT the per-crate rate, NOT "Units per crate" as the pack
+  assert.equal(p.items[1].category, 'Paneer & cheese');
+  console.log('client sheet layout checks passed');
+}
+
+// ---- usual order -> standing order ----
+{
+  const { parseUsual, matchUsual, usualToStanding } = await import('../src/logic.ts');
+  const P = [
+    { id: 1, name: 'Masti Dahi pouch 120g (small curd)', unit: '120 g', category: 'Curd & buttermilk', per_crate: 90 },
+    { id: 2, name: 'Masti Dahi pouch 140g (small curd, old)', unit: '140 g', category: 'Curd & buttermilk' },
+    { id: 3, name: 'Masti Dahi pouch 450g', unit: '450 g', category: 'Curd & buttermilk' },
+    { id: 4, name: 'Masti Dahi pouch 1kg', unit: '1 kg', category: 'Curd & buttermilk' },
+    { id: 5, name: 'Masti Dahi bucket 1kg', unit: '1 kg', category: 'Curd & buttermilk' },
+    { id: 7, name: 'Masti Dahi bucket 10kg', unit: '10 kg', category: 'Curd & buttermilk' },
+    { id: 9, name: 'Fresh paneer 200g (15/carton)', unit: '200 g', category: 'Paneer & cheese' },
+    { id: 20, name: 'Amul Taaza 500ml', unit: '500 ml', category: 'Milk' }, { id: 21, name: 'Amul Taaza 1L', unit: '1 L', category: 'Milk' },
+    { id: 22, name: 'Amul Taaza 6L', unit: '6 L', category: 'Milk', per_crate: 2 },
+    { id: 23, name: 'Amul Gold 500ml', unit: '500 ml', category: 'Milk' }, { id: 24, name: 'Amul Gold 1L', unit: '1 L', category: 'Milk' },
+    { id: 25, name: 'Amul Gold Special 500ml', unit: '500 ml', category: 'Milk' }, { id: 26, name: 'Amul Taaza 200ml', unit: '200 ml', category: 'Milk' },
+  ];
+  assert.deepEqual(parseUsual('Taaza 60, Gold 1L 12, Taaza 6L (crt) 3'), [
+    { label: 'Taaza', qty: 60, crates: false }, { label: 'Gold 1L', qty: 12, crates: false }, { label: 'Taaza 6L (crt)', qty: 3, crates: true }]);
+  const id = (l: string) => matchUsual(l, P)?.id ?? null;
+  assert.equal(id('Curd 450g'), 3); assert.equal(id('Curd 1kg'), 4, 'pouch beats bucket'); assert.equal(id('Curd 1kg bucket'), 5);
+  assert.equal(id('Curd 10kg bucket'), 7); assert.equal(id('Small curd'), 1, 'smallest current pouch, not the old one');
+  assert.equal(id('Paneer'), 9); assert.equal(id('Taaza'), 20, '500 ml by default'); assert.equal(id('Taaza 1L'), 21);
+  assert.equal(id('Gold'), 23, 'plain Gold, not Gold Special'); assert.equal(id('Gold Spl'), 25); assert.equal(id('Gold Spl 1L'), null);
+  assert.equal(id('Small milk'), null, 'no product is called milk here: not guessed'); assert.equal(id('Shakti'), null);
+  assert.equal(matchUsual('Small milk', [...P, { id: 30, name: 'Spiced buttermilk 200ml', unit: '200 ml', category: 'Curd & buttermilk' }]), null, '"milk" is not "buttermilk"');
+  assert.equal(matchUsual('Small milk', [...P, { id: 31, name: 'Amul Taaza Toned Milk 200ml', unit: '200 ml', category: 'Milk' }])?.id, 31);
+  const s = usualToStanding('Taaza 60, Gold 36, Curd 450g 24, Taaza 6L (crt) 3, Shakti 12, Taaza 10', P);
+  assert.deepEqual(s.lines, [{ productId: 20, qty: 70 }, { productId: 23, qty: 36 }, { productId: 3, qty: 24 }, { productId: 22, qty: 6 }]);
+  assert.deepEqual(s.unmatched, ['Shakti']);
+  console.log('usual order checks passed');
 }

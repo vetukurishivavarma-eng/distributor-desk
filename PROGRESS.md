@@ -291,3 +291,14 @@ offline-first on SQLite (4) migrate the owner's phone data up as the starting da
   line (phone `insertLinkedReturn` + server `sync.mjs` override). Tests: npm test, tsc, db-check.sh (sync + db incl. profit), check-auth,
   check-admin, check.mjs, migration 1.6.0 -> 1.7.0 all green. LESSON: two sessions published in parallel; always `git fetch` and check
   /app/latest before building/publishing.
+- 2026-11-26 **1.8.0 / vc13: importer for the client's own sheets** (Uttamam Infra "Retailers list" + "Product list (curd, buttermilk & paneer)").
+  First client files were Microsoft Intune-encrypted ("\0MSMAMARPCRYPT" header) -> unreadable; app now says so (`sheetFileProblem`).
+  Readable re-sends (WhatsApp DOC-20261126-WA0095/96) parse: 57 retailers on 3 routes (Ajay Van, Murthy Auto, Ganesh Auto), pending Rs 41,694;
+  10 non-milk products. Importer fixes: exact header names tried first (a data cell "Nooka Raju Shop" had been taken for the header row),
+  "Retailer" = name, Route -> retailers.route + route_seq (sheet order), "Pending" -> opening due (new shops only), TOTAL rows skipped,
+  "Not sure" route -> none; products: "Our sale price" = price (NOT "GCMMF basic rate per crate"), "Cost per unit" = cost,
+  "Units per crate" -> new products.per_crate (synced column), pack + category from the name when no column ('=' alias = whole header only).
+  "Usual order" text -> standing order (`usualToStanding`: curd=dahi, whole words, size must match, pouch beats bucket, 500 ml default,
+  "small X" = smallest, "old" loses, "(crt)" x per_crate); unmatched names reported after import (milk list not received yet:
+  Taaza, Gold, Shakti, Gold Spl, Small milk ... stay unmatched until milk products exist; re-import the retailer file then).
+  Open: client to confirm "Not sure" rows (Skykane = Sky Park?, Svs = Venkateswara?, Kanaka = ?) - imported as separate shops with dues as-is.

@@ -1,7 +1,7 @@
 import * as SQLite from 'expo-sqlite';
 import { TABLES_SQL, TRIGGERS_SQL, migrate } from './schema';
 import type { Sql } from './syncengine';
-import { profitReport, type SaleLine, type ReturnLine } from './logic';
+import { profitReport, usualToStanding, type SaleLine, type ReturnLine, type UsualProduct } from './logic';
 import { EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
@@ -42,7 +42,7 @@ export const syncSql: Sql = {
 
 // ---- types ----
 /** price = what shops pay us; cost = landing price (what one packet costs us from GCMMF); mrp = what the shop sells it for. */
-export type Product = { id: number; code: string; name: string; category: string; unit: string; price: number; mrp: number; stock: number; low_at: number; updated_at: number; cost: number };
+export type Product = { id: number; code: string; name: string; category: string; unit: string; price: number; mrp: number; stock: number; low_at: number; updated_at: number; cost: number; per_crate: number };
 export type Retailer = { id: number; code: string; name: string; phone: string; area: string; opening_due: number; credit_limit: number; route: string; route_days: number; route_seq: number; created_at: number };
 export type RetailerRow = Retailer & { ordered: number; paid: number; returned: number; crates: number; due: number; last_order: number | null };
 export type Order = { id: number; retailer_id: number; total: number; note: string; created_at: number; assigned_to: number; assigned_name: string };
@@ -81,14 +81,15 @@ const need = (level: 'ops' | 'admin') => {
 // ---- products ----
 export const products = () => db.getAllSync<Product>('SELECT * FROM products ORDER BY category, name');
 export const productCount = () => db.getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM products')!.n;
-export const existingForDiff = () => db.getAllSync<Existing>('SELECT id, code, name, unit, price, mrp FROM products');
+export const existingForDiff = () => db.getAllSync<Existing>('SELECT id, code, name, unit, price, mrp, cost, per_crate FROM products');
 
 export function applyPriceImport(changes: PriceChange[], added: ProductIn[], updateStock: boolean) {
   need('ops');
   const now = Date.now();
   db.withTransactionSync(() => {
     for (const c of changes) {
-      db.runSync('UPDATE products SET price = ?, mrp = ?, updated_at = ? WHERE id = ?', c.newPrice, c.newMrp, now, c.id);
+      db.runSync('UPDATE products SET price = ?, mrp = ?, cost = COALESCE(?, cost), per_crate = COALESCE(?, per_crate), updated_at = ? WHERE id = ?',
+        c.newPrice, c.newMrp, c.newCost ?? null, c.perCrate ?? null, now, c.id);
       if (updateStock && c.stock != null) {
         const old = db.getFirstSync<{ stock: number }>('SELECT stock FROM products WHERE id = ?', c.id)!.stock;
         if (old !== c.stock) { db.runSync('UPDATE products SET stock = ? WHERE id = ?', c.stock, c.id); move(c.id, 'adj', c.stock - old, now); }
@@ -97,8 +98,8 @@ export function applyPriceImport(changes: PriceChange[], added: ProductIn[], upd
     for (const p of added) {
       const stock = updateStock ? p.stock ?? 0 : 0; // a 'Case Qty' column is not stock unless the user says so
       const id = newId();
-      db.runSync('INSERT INTO products(id, code, name, category, unit, price, mrp, stock, updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
-        id, p.code, p.name, p.category, p.unit, p.price, p.mrp, stock, now);
+      db.runSync('INSERT INTO products(id, code, name, category, unit, price, mrp, stock, updated_at, cost, per_crate) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+        id, p.code, p.name, p.category, p.unit, p.price, p.mrp, stock, now, p.cost ?? 0, p.perCrate ?? 0);
       if (stock) move(id, 'adj', stock, now);
     }
   });
@@ -188,26 +189,42 @@ export function deleteRetailer(id: number) {
 }
 
 /** Upsert by code, else by name (case-insensitive). Opening due only set on new retailers. */
+/** Upsert by code, else by name. A "Usual order" column becomes the shop's standing order (products must be imported first). */
 export function importRetailers(list: RetailerIn[]) {
   need('ops');
-  let added = 0, updated = 0;
+  let added = 0, updated = 0, standing = 0;
+  const unmatched = new Map<string, number>();
+  const prods = db.getAllSync<UsualProduct>('SELECT id, name, unit, category, per_crate FROM products');
   db.withTransactionSync(() => {
     for (const r of list) {
       const hit = (r.code && db.getFirstSync<{ id: number }>('SELECT id FROM retailers WHERE code = ? AND code != ""', r.code))
         || db.getFirstSync<{ id: number }>('SELECT id FROM retailers WHERE lower(name) = lower(?)', r.name);
       if (hit) {
         db.runSync(`UPDATE retailers SET phone = CASE WHEN ? != '' THEN ? ELSE phone END,
-          area = CASE WHEN ? != '' THEN ? ELSE area END, code = CASE WHEN ? != '' THEN ? ELSE code END WHERE id = ?`,
-          r.phone, r.phone, r.area, r.area, r.code, r.code, hit.id);
+          area = CASE WHEN ? != '' THEN ? ELSE area END, code = CASE WHEN ? != '' THEN ? ELSE code END,
+          route = CASE WHEN ? != '' THEN ? ELSE route END, route_seq = CASE WHEN ? != '' THEN ? ELSE route_seq END WHERE id = ?`,
+          r.phone, r.phone, r.area, r.area, r.code, r.code, r.route ?? '', r.route ?? '', r.route ?? '', r.routeSeq ?? 0, hit.id);
         updated++;
+        if (r.usual) applyUsual(hit.id, r.usual);
       } else {
-        db.runSync('INSERT INTO retailers(id, name, phone, area, code, opening_due, created_at) VALUES (?,?,?,?,?,?,?)', newId(), r.name, r.phone, r.area, r.code, r.openingDue, Date.now());
+        db.runSync('INSERT INTO retailers(id, name, phone, area, code, opening_due, created_at, route, route_seq) VALUES (?,?,?,?,?,?,?,?,?)',
+          newId(), r.name, r.phone, r.area, r.code, r.openingDue, Date.now(), r.route ?? '', r.routeSeq ?? 0);
         added++;
+        if (r.usual) applyUsual(db.getFirstSync<{ id: number }>('SELECT id FROM retailers WHERE lower(name) = lower(?)', r.name)!.id, r.usual);
       }
     }
   });
   changed();
-  return { added, updated };
+  return { added, updated, standing, unmatched: [...unmatched].sort((a, b) => b[1] - a[1]) };
+
+  function applyUsual(rid: number, text: string) {
+    const u = usualToStanding(text, prods);
+    u.unmatched.forEach((l) => unmatched.set(l, (unmatched.get(l) ?? 0) + 1));
+    if (!u.lines.length) return;
+    db.runSync('DELETE FROM standing WHERE retailer_id = ?', rid);
+    for (const l of u.lines) db.runSync('INSERT INTO standing(retailer_id, product_id, qty) VALUES (?,?,?)', rid, l.productId, l.qty);
+    standing++;
+  }
 }
 
 // ---- orders ----

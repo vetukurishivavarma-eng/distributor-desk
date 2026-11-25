@@ -50,7 +50,10 @@ export default function Import({ navigation, route }: any) {
         Alert.alert('Price list updated', `${diff.changed.length} price${diff.changed.length === 1 ? '' : 's'} changed${addNew && diff.added.length ? `, ${diff.added.length} new products added` : ''}.`);
       } else if (rets) {
         const res = db.importRetailers(rets);
-        Alert.alert('Retailers imported', `${res.added} added, ${res.updated} updated.`);
+        const um = res.unmatched.slice(0, 8).map(([l, n]) => `${l} (${n} shop${n === 1 ? '' : 's'})`).join(', ');
+        Alert.alert('Retailers imported', `${res.added} added, ${res.updated} updated.` +
+          (res.standing ? `\n${res.standing} standing orders set from "Usual order".` : '') +
+          (um ? `\n\nNot matched to a product (import those products, then import this file again): ${um}${res.unmatched.length > 8 ? ', ...' : ''}` : ''));
       }
       navigation.goBack();
     } catch (e: any) { Alert.alert('Import failed, nothing was changed', e.message); }
@@ -118,13 +121,16 @@ export default function Import({ navigation, route }: any) {
               <Text style={s.label}>{file}</Text>
               <View style={[s.row, { flexWrap: 'wrap' }]}>
                 <Pill tone="blue" text={`${rets.length} retailers`} />
+                {rets.some((r) => r.route) && <Pill tone="green" text={`${new Set(rets.map((r) => r.route).filter(Boolean)).size} routes`} />}
+                {rets.some((r) => r.usual) && <Pill tone="butter" text={`${rets.filter((r) => r.usual).length} usual orders`} />}
+                {rets.some((r) => r.openingDue) && <Pill tone="red" text={`${inr(rets.reduce((a, r) => a + r.openingDue, 0))} pending`} />}
                 <Pill tone="butter" text={`${rets.filter((r) => !r.phone).length} without valid mobile`} />
                 {skipped > 0 && <Pill tone="red" text={`${skipped} rows skipped`} />}
               </View>
             </View>
             {rets.slice(0, MAX_SHOWN).map((r, i) => (
               <View key={i} style={[s.card, s.row, { paddingVertical: 10 }]}>
-                <View style={{ flex: 1 }}><Text style={s.t}>{r.name}</Text><Text style={s.sub}>{[r.area, r.phone ? '+' + r.phone : 'no mobile'].filter(Boolean).join(' · ')}</Text></View>
+                <View style={{ flex: 1 }}><Text style={s.t}>{r.name}</Text><Text style={s.sub}>{[r.route ? `${r.route} #${r.routeSeq}` : '', r.area, r.phone ? '+' + r.phone : 'no mobile'].filter(Boolean).join(' · ')}</Text></View>
                 {r.openingDue ? <Text style={[s.t, { color: C.red }]}>{inr(r.openingDue)}</Text> : null}
               </View>
             ))}

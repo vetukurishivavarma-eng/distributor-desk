@@ -147,6 +147,33 @@ await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
 assert.equal(bsql.all('SELECT cost FROM products WHERE id = ?', p1)[0].cost, 26);
 assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)).getTime(), Date.now() + 1).profit);
 
+// ---- the client's sheets: products (cost, per crate), then retailers (route, pending, usual order -> standing) ----
+{
+  const L = await import('../src/logic.ts');
+  D.setRole('admin');
+  const pg = [['S.No', 'GCMMF code', 'Product', 'Units per crate', 'GCMMF basic rate per crate (₹)', 'GST %', 'Cost per unit (₹)', 'Our sale price (₹)', 'Margin per unit (₹)', 'Margin %', 'MRP (₹)'],
+    [1, 'CUDCP118', 'Masti Dahi pouch 120g (small curd)', 90, 683.57, 5, '7.97', 8.5, '0.53', '6.6%', 10],
+    [3, 'CUDCP99', 'Masti Dahi pouch 450g', 24, 654.4, 5, '28.63', 30.66, '2.03', '7.1%', 35]];
+  const pd = L.diffProducts(D.existingForDiff(), L.parseProducts(pg).items);
+  D.applyPriceImport(pd.changed, pd.added, false);
+  const curd = D.products().find((x) => x.code === 'CUDCP99')!;
+  assert.deepEqual([curd.price, curd.cost, curd.per_crate, curd.unit], [30.66, 28.63, 24, '450 g']);
+  const rg = [['S.No', 'Route', 'Retailer', 'Usual order', 'Order value', 'Order list date', 'Pending (₹) as on 21-11', 'Remarks'],
+    [1, 'Ajay Van', 'Parlour Z', 'Curd 450g 24, Small curd 10, Shakti 60', 1, '21-11', 500, ''], [2, 'Ajay Van', 'Raju Shop', 'Shakti 5', 1, '21-11', '', '']];
+  const res = D.importRetailers(L.parseRetailers(rg).items);
+  assert.equal(res.added, 2); assert.equal(res.standing, 1); assert.deepEqual(res.unmatched, [['Shakti', 2]]);
+  const z = D.retailers().find((x) => x.name === 'Parlour Z')!;
+  assert.deepEqual([z.route, z.route_seq, z.opening_due, z.due], ['Ajay Van', 1, 500, 500]);
+  assert.deepEqual(D.standingOf(z.id).map((x) => x.qty).sort((a, b) => a - b), [10, 24]);
+  // the same file again later (milk products added meanwhile): nothing duplicated, opening due not added twice
+  const again = D.importRetailers(L.parseRetailers(rg).items);
+  assert.equal(again.added, 0); assert.equal(D.retailers().find((x) => x.name === 'Parlour Z')!.due, 500);
+  await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
+  same('SELECT id, name, route, route_seq, opening_due FROM retailers ORDER BY id');
+  same('SELECT * FROM standing ORDER BY retailer_id, product_id');
+  same('SELECT id, price, cost, per_crate FROM products ORDER BY id');
+}
+
 // roles in the data layer
 D.setRole('delivery');
 assert.throws(() => D.placeOrder(r1.id, [{ product: T, qty: 1 }], ''), /cannot do this/);
