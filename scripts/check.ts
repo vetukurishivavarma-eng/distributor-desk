@@ -248,3 +248,11 @@ console.log('day-book + sales report checks passed');
   assert.equal(profitReport([], []).margin, 0);
   console.log('profit checks passed');
 }
+
+// ---- unreadable spreadsheet files: the client's real Intune-encrypted files ----
+{
+  const { sheetFileProblem } = await import('../src/logic.ts');
+  assert.match(sheetFileProblem(Buffer.from('\0MSMAMARPCRYPT\0\0\x10\0\0\x01').toString('base64'))!, /Intune/);
+  assert.equal(sheetFileProblem(Buffer.from('PK\x03\x04 normal xlsx').toString('base64')), null);
+  console.log('file problem checks passed');
+}

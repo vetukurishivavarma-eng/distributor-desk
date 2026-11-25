@@ -475,3 +475,12 @@ export function profitReport(lines: SaleLine[], rets: ReturnLine[]) {
     uncosted: r2(uncosted), uncostedLines, uncostedReturns, products: fix(prod), shops: fix(shop),
   };
 }
+
+// ---- spreadsheet files that cannot be read ----
+/** Why an uploaded "Excel" file cannot be read, or null. Takes the file as base64 (what the picker gives us). */
+export function sheetFileProblem(b64: string): string | null {
+  // "\0MSMAMARPCRY..." = Microsoft Intune app-protection encryption (saved/shared from a work-managed Office app)
+  if (b64.startsWith('AE1TTUFNQVJQQ1JZ'))
+    return 'This file is locked by a company (Microsoft Intune) Office account, so no other app can read it. Ask for a normal copy: open it in Excel on a personal account or Google Sheets and save/download it again, or send it from a personal email/WhatsApp.';
+  return null;
+}

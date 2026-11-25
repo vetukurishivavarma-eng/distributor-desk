@@ -5,7 +5,7 @@ import * as Print from 'expo-print';
 import { Linking } from 'react-native';
 import * as XLSX from 'xlsx';
 import { Biz, Item, Order, Retailer } from './db';
-import { inr, waLink, upiLink } from './logic';
+import { inr, waLink, upiLink, sheetFileProblem } from './logic';
 
 /** Pick an .xlsx/.xls/.csv and return the first sheet as a grid of rows. null = user cancelled. */
 export async function pickSheet(): Promise<{ name: string; grid: unknown[][] } | null> {
@@ -19,7 +19,11 @@ export async function pickSheet(): Promise<{ name: string; grid: unknown[][] } |
   if (res.canceled || !res.assets?.[0]) return null;
   const a = res.assets[0];
   const b64 = await new File(a.uri).base64();
-  const wb = XLSX.read(b64, { type: 'base64' });
+  const problem = sheetFileProblem(b64);
+  if (problem) throw new Error(problem);
+  let wb: XLSX.WorkBook;
+  try { wb = XLSX.read(b64, { type: 'base64' }); }
+  catch (e: any) { throw new Error(/password|encrypt/i.test(String(e?.message)) ? 'This file has a password. Save a copy without the password and pick that.' : `Could not read ${a.name}: ${e?.message ?? e}`); }
   // Use the sheet with the most rows: price lists sometimes have a cover sheet first.
   const sheets = wb.SheetNames.map((n) => XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[n], { header: 1, defval: '', raw: true }));
   const grid = sheets.reduce((best, s) => (s.length > best.length ? s : best), [] as unknown[][]);
