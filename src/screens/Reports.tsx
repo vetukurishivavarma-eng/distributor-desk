@@ -8,7 +8,7 @@ import { DAY, dayStart, inr, AGE_BUCKETS, reminderText, splitModes, dayBookText,
 import { fmtDate, openWhatsApp, shareXlsx } from '../files';
 import { Chip } from './Retailers';
 
-const TABS = ['Day book', 'Sales', 'Dues ageing', 'Stock', 'Crates'] as const;
+const TABS = ['Day book', 'Profit', 'Sales', 'Dues ageing', 'Stock', 'Crates'] as const;
 type Tab = (typeof TABS)[number];
 
 export default function Reports({ route, navigation }: any) {
@@ -21,6 +21,7 @@ export default function Reports({ route, navigation }: any) {
         </ScrollView>
       </View>
       {tab === 'Day book' && <DayBookTab />}
+      {tab === 'Profit' && <Profit nav={navigation} />}
       {tab === 'Sales' && <Sales nav={navigation} />}
       {tab === 'Dues ageing' && <Ageing nav={navigation} />}
       {tab === 'Stock' && <Stock />}
@@ -226,6 +227,68 @@ function Sales({ nav }: { nav: any }) {
         </Pressable>
       ))}
       {(d.products.length > 10 || d.shops.length > 10) && <Btn kind="ghost" title={all ? 'Show top 10' : 'Show all'} onPress={() => setAll(!all)} />}
+    </ScrollView>
+  );
+}
+
+/** Profit = what shops paid us - what the packets cost us (landing price), less returns and godown damage. */
+function Profit({ nav }: { nav: any }) {
+  const [p, setP] = useState<Period>('Today');
+  const [by, setBy] = useState<'Products' | 'Shops'>('Products');
+  const [all, setAll] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [from, to] = periodRange(p, Date.now());
+  const [d] = useData(() => ({ r: db.profit(from, to), noCost: db.productsWithoutCost() }), [from, to]);
+  const r = d.r, list = by === 'Products' ? r.products : r.shops, n = all ? Infinity : 10;
+  const exportX = async () => {
+    setBusy(true);
+    try {
+      const tag = `${fmtDate(from)} - ${fmtDate(to - 1)}`;
+      await shareXlsx(`profit-${new Date(from).toISOString().slice(0, 10)}-${p.replace(/\s/g, '')}.xlsx`, {
+        Summary: [{ Period: tag, 'Sales (Rs)': r.sales, 'Landing cost (Rs)': r.cost, 'Gross profit (Rs)': r.gross, 'Returns loss (Rs)': r.returnsLoss,
+          'Godown damage (Rs)': r.damageLoss, 'Profit (Rs)': r.profit, 'Margin %': r.margin, 'Sales without landing price (Rs)': r.uncosted }],
+        Products: r.products.map((x) => ({ Product: x.name, Pack: x.sub, Qty: x.qty, 'Sales (Rs)': x.sales, 'Profit (Rs)': x.profit })),
+        Retailers: r.shops.map((x) => ({ Retailer: x.name, 'Sales (Rs)': x.sales, 'Profit (Rs)': x.profit })),
+      }, `Profit ${tag}`);
+    } catch (e: any) { Alert.alert('Export failed', e.message); } finally { setBusy(false); }
+  };
+  return (
+    <ScrollView contentContainerStyle={s.pad}>
+      <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>{PERIODS.map((x) => <Chip key={x} on={p === x} text={x} onPress={() => setP(x)} />)}</View>
+      <View style={[s.card, { backgroundColor: C.blue, borderColor: C.blue, gap: 4 }]}>
+        <Text style={[s.label, { color: '#BFD3E6' }]}>Profit · {p}</Text>
+        <Text style={[{ fontSize: 32, fontWeight: '800', color: '#fff' }, s.num]}>{inr(r.profit)}</Text>
+        <Text style={{ color: '#BFD3E6' }}>{r.sales > 0 ? `${r.margin}% of sales` : 'No costed sales in this period'}</Text>
+      </View>
+      <View style={[s.card, { gap: 6 }]}>
+        {([['Sales to shops', r.sales], ['Landing cost', -r.cost], ['Gross profit', r.gross], ['Returns (lost margin / credit)', -r.returnsLoss],
+          ['Damaged in godown', -r.damageLoss]] as [string, number][]).map(([k, v]) => (
+          <View key={k} style={[s.row, { justifyContent: 'space-between' }]}>
+            <Text style={s.t}>{k}</Text><Text style={[s.t, s.num, { fontWeight: k === 'Gross profit' ? '800' : '600', color: v < 0 ? C.red : C.ink }]}>{inr(v)}</Text>
+          </View>
+        ))}
+      </View>
+      {(r.uncostedLines > 0 || r.uncostedReturns > 0) && (
+        <View style={[s.card, { backgroundColor: C.butterSoft, borderColor: '#F0D9A8', gap: 4 }]}>
+          <Text style={[s.t, { fontWeight: '700' }]}>Some sales have no landing price</Text>
+          <Text style={s.sub}>{r.uncostedLines} order line{r.uncostedLines === 1 ? '' : 's'} worth {inr(r.uncosted)}{r.uncostedReturns ? ` and ${r.uncostedReturns} return${r.uncostedReturns === 1 ? '' : 's'}` : ''} are NOT counted in this profit.
+            {' '}Landing prices fill in when you "Add to stock" a GCMMF bill, or set them in Products{d.noCost ? ` (${d.noCost} product${d.noCost === 1 ? '' : 's'} still without one)` : ''}. Sales made before that stay uncounted.</Text>
+        </View>
+      )}
+      <Btn kind="ghost" icon="document-outline" title="Export to Excel" busy={busy} disabled={!r.sales} onPress={exportX} />
+      <View style={[s.row, { gap: 8 }]}>{(['Products', 'Shops'] as const).map((x) => <Chip key={x} on={by === x} text={`By ${x.toLowerCase()}`} onPress={() => setBy(x)} />)}</View>
+      {list.length === 0 && <Text style={s.sub}>Nothing in this period.</Text>}
+      {list.slice(0, n).map((x, i) => (
+        <Pressable key={x.key} disabled={by === 'Products'} onPress={() => nav.navigate('Retailer', { id: x.id })} style={[s.card, s.row, { paddingVertical: 9 }]}>
+          <Text style={[s.sub, { width: 22 }]}>{i + 1}</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={s.t} numberOfLines={1}>{x.name}</Text>
+            <Text style={s.sub}>{[x.sub, by === 'Products' && x.qty ? `qty ${x.qty}` : '', `sales ${inr(x.sales)}`].filter(Boolean).join(' · ')}</Text>
+          </View>
+          <Text style={[s.t, s.num, { fontWeight: '700', color: x.profit < 0 ? C.red : C.green }]}>{inr(x.profit)}</Text>
+        </Pressable>
+      ))}
+      {list.length > 10 && <Btn kind="ghost" title={all ? 'Show top 10' : 'Show all'} onPress={() => setAll(!all)} />}
     </ScrollView>
   );
 }

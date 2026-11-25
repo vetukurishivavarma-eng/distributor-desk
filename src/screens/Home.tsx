@@ -34,11 +34,11 @@ export default function Home({ navigation }: any) {
         </View>
 
         <View style={s.row}>
-          {db.isOps() && <Stat icon="cart-outline" label="Sales today" value={inr(d.t.sales)} />}
+          {db.isOps() && <Stat icon="cart-outline" label={`Sales today · ${d.t.orders}`} value={inr(d.t.sales)} />}
           <Stat icon="wallet-outline" label="Collected" value={inr(d.t.collected)} tone={C.green} />
         </View>
         {db.isOps() && <View style={s.row}>
-          <Stat icon="receipt-outline" label="Orders today" value={String(d.t.orders)} />
+          <Stat icon="trending-up-outline" label="Profit today" value={inr(d.t.profit)} tone={d.t.profit < 0 ? C.red : C.green} />
           <Stat icon="alert-circle-outline" label="Low stock" value={String(d.t.lowStock)} tone={d.t.lowStock ? C.red : C.ink} />
         </View>}
 

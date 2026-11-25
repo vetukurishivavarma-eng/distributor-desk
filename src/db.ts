@@ -1,13 +1,16 @@
 import * as SQLite from 'expo-sqlite';
-import { TABLES_SQL, TRIGGERS_SQL } from './schema';
+import { ADDED_COLS, TABLES_SQL, TRIGGERS_SQL } from './schema';
 import type { Sql } from './syncengine';
+import { profitReport, type SaleLine, type ReturnLine } from './logic';
 import { EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
 export const db = SQLite.openDatabaseSync('desk2.db');
 db.execSync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
 db.execSync(TABLES_SQL);
-db.execSync(TRIGGERS_SQL);
+for (const [t, c, def] of ADDED_COLS) // phones that already have desk2.db from an older version
+  if (!db.getAllSync<{ name: string }>(`PRAGMA table_info(${t})`).some((x) => x.name === c)) db.execSync(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`);
+db.execSync(TRIGGERS_SQL); // re-created every start, so a changed column list takes effect
 
 // ---- ids that are unique across phones: device number * 1e9 + counter (the server hands out device numbers at login) ----
 const state = (k: string) => db.getFirstSync<{ v: string }>('SELECT v FROM sync_state WHERE k = ?', k)?.v;
@@ -36,11 +39,12 @@ export const syncSql: Sql = {
 };
 
 // ---- types ----
-export type Product = { id: number; code: string; name: string; category: string; unit: string; price: number; mrp: number; stock: number; low_at: number; updated_at: number };
+/** price = what shops pay us; cost = landing price (what one packet costs us from GCMMF); mrp = what the shop sells it for. */
+export type Product = { id: number; code: string; name: string; category: string; unit: string; price: number; mrp: number; stock: number; low_at: number; updated_at: number; cost: number };
 export type Retailer = { id: number; code: string; name: string; phone: string; area: string; opening_due: number; credit_limit: number; route: string; route_days: number; route_seq: number; created_at: number };
 export type RetailerRow = Retailer & { ordered: number; paid: number; returned: number; crates: number; due: number; last_order: number | null };
 export type Order = { id: number; retailer_id: number; total: number; note: string; created_at: number };
-export type Item = { order_id: number; product_id: number | null; name: string; unit: string; qty: number; price: number };
+export type Item = { order_id: number; product_id: number | null; name: string; unit: string; qty: number; price: number; cost: number };
 export type Return = { id: number; retailer_id: number | null; product_id: number | null; name: string; unit: string; qty: number; price: number; reason: string; restock: number; created_at: number };
 export type Crate = { id: number; retailer_id: number; order_id: number | null; given: number; taken: number; created_at: number };
 export type Payment = { id: number; retailer_id: number; amount: number; mode: string; note: string; created_at: number };
@@ -104,19 +108,19 @@ const move = (id: number, kind: 'recv' | 'adj', qty: number, at = Date.now()) =>
   db.runSync('INSERT INTO stock_moves(id, product_id, kind, qty, created_at) VALUES (?,?,?,?,?)', newId(), id, kind, qty, at);
 
 /** `stock` = the "stock now" field (changing it on an existing product is a correction: admin only); `received` is added on top. */
-export function saveProduct(p: Pick<Product, 'name' | 'code' | 'unit' | 'category' | 'price' | 'mrp' | 'stock' | 'low_at'> & { id?: number }, received = 0) {
+export function saveProduct(p: Pick<Product, 'name' | 'code' | 'unit' | 'category' | 'price' | 'mrp' | 'stock' | 'low_at'> & { id?: number; cost?: number }, received = 0) {
   need('ops');
   const now = Date.now();
   let id = p.id ?? 0;
   db.withTransactionSync(() => {
     const old = p.id ? db.getFirstSync<{ stock: number }>('SELECT stock FROM products WHERE id = ?', p.id)!.stock : 0;
     if (p.id && p.stock !== old && !isAdmin()) throw new Error('Only admin can correct "Stock now". Use "+ Received" for new stock.');
-    if (p.id) db.runSync('UPDATE products SET name=?, code=?, unit=?, category=?, price=?, mrp=?, stock=?, low_at=?, updated_at=? WHERE id=?',
-      p.name, p.code, p.unit, p.category, p.price, p.mrp, p.stock + received, p.low_at, now, p.id);
+    if (p.id) db.runSync('UPDATE products SET name=?, code=?, unit=?, category=?, price=?, mrp=?, stock=?, low_at=?, updated_at=?, cost=COALESCE(?, cost) WHERE id=?',
+      p.name, p.code, p.unit, p.category, p.price, p.mrp, p.stock + received, p.low_at, now, p.cost ?? null, p.id);
     else {
       id = newId();
-      db.runSync('INSERT INTO products(id, name, code, unit, category, price, mrp, stock, low_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
-        id, p.name, p.code, p.unit, p.category, p.price, p.mrp, p.stock + received, p.low_at, now);
+      db.runSync('INSERT INTO products(id, name, code, unit, category, price, mrp, stock, low_at, updated_at, cost) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+        id, p.name, p.code, p.unit, p.category, p.price, p.mrp, p.stock + received, p.low_at, now, p.cost ?? 0);
     }
     if (p.stock !== old) move(id, 'adj', p.stock - old, now);
     if (received) move(id, 'recv', received, now);
@@ -212,7 +216,7 @@ function insertOrder(retailerId: number, lines: { product: Product; qty: number 
   const id = newId();
   db.runSync('INSERT INTO orders(id, retailer_id, total, note, created_at) VALUES (?,?,?,?,?)', id, retailerId, total, note, at);
   for (const { product: p, qty } of lines) {
-    db.runSync('INSERT INTO order_items(id, order_id, product_id, name, unit, qty, price) VALUES (?,?,?,?,?,?,?)', newId(), id, p.id, p.name, p.unit, qty, p.price);
+    db.runSync('INSERT INTO order_items(id, order_id, product_id, name, unit, qty, price, cost) VALUES (?,?,?,?,?,?,?,?)', newId(), id, p.id, p.name, p.unit, qty, p.price, p.cost ?? 0);
     db.runSync('UPDATE products SET stock = stock - ? WHERE id = ?', qty, p.id);
   }
   if (cr.given || cr.taken) db.runSync('INSERT INTO crates(id, retailer_id, order_id, given, taken, created_at) VALUES (?,?,?,?,?,?)', newId(), retailerId, id, cr.given, cr.taken, at);
@@ -319,8 +323,8 @@ export const lastPaymentOf = (rid: number) => db.getFirstSync<Payment>('SELECT *
 /** retailerId set: shop return, credited to its dues; restock = good packets back into stock. retailerId null: damaged in godown, stock goes down. */
 export function addReturn(x: { retailerId: number | null; product: Product; qty: number; price: number; reason: string; restock: boolean }) {
   db.withTransactionSync(() => {
-    db.runSync('INSERT INTO returns(id, retailer_id, product_id, name, unit, qty, price, reason, restock, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
-      newId(), x.retailerId, x.product.id, x.product.name, x.product.unit, x.qty, round2(x.price), x.reason, x.restock ? 1 : 0, Date.now());
+    db.runSync('INSERT INTO returns(id, retailer_id, product_id, name, unit, qty, price, reason, restock, created_at, cost) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+      newId(), x.retailerId, x.product.id, x.product.name, x.product.unit, x.qty, round2(x.price), x.reason, x.restock ? 1 : 0, Date.now(), x.product.cost ?? 0);
     const d = x.retailerId == null ? -x.qty : x.restock ? x.qty : 0;
     if (d) db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', d, x.product.id);
   });
@@ -368,7 +372,7 @@ export function today() {
   const s = db.getFirstSync<{ n: number; t: number }>('SELECT COUNT(*) n, COALESCE(SUM(total),0) t FROM orders WHERE created_at >= ?', t)!;
   const c = db.getFirstSync<{ t: number }>('SELECT COALESCE(SUM(amount),0) t FROM payments WHERE created_at >= ?', t)!;
   const low = db.getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM products WHERE stock <= low_at')!;
-  return { orders: s.n, sales: s.t, collected: c.t, lowStock: low.n };
+  return { orders: s.n, sales: s.t, collected: c.t, lowStock: low.n, profit: profit(t, t + DAY).profit };
 }
 
 export type Activity = { kind: 'order' | 'payment'; id: number; retailer_id: number; shop: string; amount: number; at: number };
@@ -391,6 +395,17 @@ export function dayBook(from: number) {
     returns: val((x) => x.retailer_id != null), damaged: val((x) => x.retailer_id == null),
   };
 }
+/** Profit for orders/returns made in [from, to). See profitReport in logic.ts for how returns and damage count. */
+export function profit(from: number, to: number) {
+  const lines = db.getAllSync<SaleLine>(`SELECT i.product_id, i.name, i.unit, o.retailer_id, r.name shop, i.qty, i.price, i.cost
+    FROM order_items i JOIN orders o ON o.id = i.order_id JOIN retailers r ON r.id = o.retailer_id WHERE o.created_at >= ? AND o.created_at < ?`, from, to);
+  const rets = db.getAllSync<ReturnLine>(`SELECT x.product_id, x.name, x.unit, x.retailer_id, r.name shop, x.qty, x.price, x.cost, x.restock
+    FROM returns x LEFT JOIN retailers r ON r.id = x.retailer_id WHERE x.created_at >= ? AND x.created_at < ?`, from, to);
+  return profitReport(lines, rets);
+}
+/** Products sold or in stock that have no landing price yet. */
+export const productsWithoutCost = () => db.getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM products WHERE cost <= 0')!.n;
+
 export function sales(from: number, to: number) {
   return {
     products: db.getAllSync<{ name: string; unit: string; qty: number; value: number }>(`SELECT i.name, i.unit, SUM(i.qty) qty, ROUND(SUM(i.qty * i.price), 2) value
@@ -407,7 +422,7 @@ export const receivedBillNos = () => new Set(db.getAllSync<{ bill_no: string }>(
 export type NewProduct = { name: string; code: string; unit: string; category: string; price: number; mrp: number };
 /** Lines with productId = null and a newProduct create that product first (stock starts at the bill's packets). */
 export function receiveBill(bill: { bill_no: string; supplier: string; bill_date: string; total: number },
-  lines: { productId: number | null; newProduct?: NewProduct; units: number }[]) {
+  lines: { productId: number | null; newProduct?: NewProduct; units: number; cost?: number }[]) {
   need('ops');
   if (!bill.bill_no) throw new Error('This bill has no bill number.');
   const now = Date.now();
@@ -421,10 +436,12 @@ export function receiveBill(bill: { bill_no: string; supplier: string; bill_date
         if (!l.newProduct) continue;
         const p = l.newProduct;
         id = newId();
-        db.runSync('INSERT INTO products(id, name, code, unit, category, price, mrp, stock, low_at, updated_at) VALUES (?,?,?,?,?,?,?,0,5,?)',
-          id, p.name, p.code, p.unit, p.category, p.price, p.mrp, now);
+        db.runSync('INSERT INTO products(id, name, code, unit, category, price, mrp, stock, low_at, updated_at, cost) VALUES (?,?,?,?,?,?,?,0,5,?,?)',
+          id, p.name, p.code, p.unit, p.category, p.price, p.mrp, now, l.cost ?? 0);
       }
-      db.runSync('UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?', l.units, now, id);
+      // the bill tells us today's landing price: keep the product's cost up to date with it
+      if (l.cost && l.cost > 0) db.runSync('UPDATE products SET stock = stock + ?, updated_at = ?, cost = ? WHERE id = ?', l.units, now, l.cost, id);
+      else db.runSync('UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?', l.units, now, id);
       move(id, 'recv', l.units, now);
       units += l.units;
     }

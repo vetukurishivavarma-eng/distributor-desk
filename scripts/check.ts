@@ -213,3 +213,28 @@ console.log('day-book + sales report checks passed');
   assert.equal(productFromLine({ hsn: '040390', code: 'X', name: 'Amul Gold 12x1 L Pouch', units_per_case: 12, qty: 1, rate: 794.04, amount: 794.04 }).unit, '1 L');
   console.log('new-product-from-bill checks passed');
 }
+
+// ---- profit: landing price -> rate to shops ----
+{
+  const { landingCost, profitReport } = await import('../src/logic.ts');
+  // real GCMMF curd line: 5 crates x 24, amount 2400 + 5% GST 120 -> 21 per packet
+  assert.equal(landingCost({ code: 'C', name: 'Dahi 400g', units_per_case: 24, qty: 5, rate: 480, amount: 2400, tax: 120 }), 21);
+  assert.equal(landingCost({ code: 'M', name: 'Taaza', units_per_case: 24, qty: 10, rate: 600, amount: 6000 }), 25); // milk: no GST
+  assert.equal(landingCost({ code: 'M', name: 'x', units_per_case: 24, qty: 0, rate: 0, amount: 0 }), 0);
+  const L = (o: Partial<import('../src/logic.ts').SaleLine>) => ({ product_id: 1, name: 'Taaza', unit: '500 ml', retailer_id: 1, shop: 'Ram', qty: 10, price: 27, cost: 25, ...o });
+  const R = (o: Partial<import('../src/logic.ts').ReturnLine>) => ({ product_id: 1, name: 'Taaza', unit: '500 ml', retailer_id: 1, shop: 'Ram', qty: 1, price: 27, cost: 25, restock: 0, ...o });
+  const r = profitReport(
+    [L({}), L({ retailer_id: 2, shop: 'Sita', qty: 20, price: 26 }), L({ name: 'Curd', unit: '400 g', qty: 5, price: 24, cost: 21 }), L({ name: 'Old', qty: 3, price: 30, cost: 0 })],
+    [R({ restock: 1, qty: 2 }), R({ qty: 1 }), R({ retailer_id: null, shop: null, qty: 4 }), R({ cost: 0, restock: 1 })]);
+  // sales costed: 270 + 520 + 120 = 910; cost 250 + 500 + 105 = 855; gross 55
+  assert.equal(r.sales, 910); assert.equal(r.cost, 855); assert.equal(r.gross, 55);
+  // returns: restocked 2 x (27-25)=4, thrown 1 x 27 = 27 -> 31; godown damage 4 x 25 = 100
+  assert.equal(r.returnsLoss, 31); assert.equal(r.damageLoss, 100);
+  assert.equal(r.profit, 55 - 31 - 100);
+  assert.equal(r.uncosted, 90); assert.equal(r.uncostedLines, 1); assert.equal(r.uncostedReturns, 1);
+  assert.equal(r.products.find((x) => x.name === 'Curd')!.profit, 15);
+  assert.equal(r.shops.find((x) => x.name === 'Sita')!.profit, 20);
+  assert.equal(r.shops.find((x) => x.name === 'Ram')!.profit, 20 + 15 - 31);
+  assert.equal(profitReport([], []).margin, 0);
+  console.log('profit checks passed');
+}

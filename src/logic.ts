@@ -403,3 +403,53 @@ export function productFromLine(l: BillLine & { hsn?: string }) {
   return { name: l.name.trim(), code: l.code.trim(), unit: m ? `${+m[1]} ${u}` : '', category,
     price: round2((l.rate || 0) / (l.units_per_case || 1)), mrp: l.mrp || 0 };
 }
+
+// ---- profit (landing price -> selling price) ----
+/** Landing price of one packet from a supplier bill line: what the line really cost (amount + GST) / packets. */
+export const landingCost = (l: BillLine & { tax?: number; line_total?: number }) => {
+  const units = billUnits(l);
+  const total = l.line_total && l.line_total > 0 ? l.line_total : (l.amount || 0) + (l.tax || 0);
+  return units > 0 && total > 0 ? round2(total / units) : 0;
+};
+
+export type SaleLine = { product_id: number | null; name: string; unit: string; retailer_id: number; shop: string; qty: number; price: number; cost: number };
+export type ReturnLine = { product_id: number | null; name: string; unit: string; retailer_id: number | null; shop: string | null; qty: number; price: number; cost: number; restock: number };
+type Agg = { key: string; name: string; sub: string; id?: number; qty: number; sales: number; profit: number };
+
+/** Profit = sales - landing cost, minus what returns and damage took back.
+ *  - shop return put back in stock: we lose our margin on it (price - cost)
+ *  - shop return thrown away: we credited the shop the price and the goods are gone (price)
+ *  - damaged in the godown: the goods cost us (cost)
+ *  Lines whose landing price is unknown (0) are NOT counted in profit (that would inflate it); they are reported as `uncosted`. */
+export function profitReport(lines: SaleLine[], rets: ReturnLine[]) {
+  const prod = new Map<string, Agg>(), shop = new Map<string, Agg>();
+  const add = (m: Map<string, Agg>, key: string, base: Omit<Agg, 'qty' | 'sales' | 'profit'>, qty: number, sales: number, profit: number) => {
+    const a = m.get(key) ?? { ...base, qty: 0, sales: 0, profit: 0 };
+    a.qty += qty; a.sales += sales; a.profit += profit; m.set(key, a);
+  };
+  let sales = 0, cost = 0, uncosted = 0, uncostedLines = 0, returnsLoss = 0, damageLoss = 0, uncostedReturns = 0;
+  for (const l of lines) {
+    const v = l.qty * l.price;
+    if (!(l.cost > 0)) { uncosted += v; uncostedLines++; continue; }
+    const p = l.qty * (l.price - l.cost);
+    sales += v; cost += l.qty * l.cost;
+    add(prod, l.name + '|' + l.unit, { key: l.name + '|' + l.unit, name: l.name, sub: l.unit }, l.qty, v, p);
+    add(shop, String(l.retailer_id), { key: String(l.retailer_id), name: l.shop, sub: '', id: l.retailer_id }, 0, v, p);
+  }
+  for (const x of rets) {
+    const shopReturn = x.retailer_id != null;
+    if (!(x.cost > 0) && !(shopReturn && !x.restock)) { uncostedReturns++; continue; } // the loss needs the landing price
+    const loss = !shopReturn ? x.qty * x.cost : x.restock ? x.qty * (x.price - x.cost) : x.qty * x.price;
+    if (shopReturn) { returnsLoss += loss; add(shop, String(x.retailer_id), { key: String(x.retailer_id), name: x.shop ?? '', sub: '', id: x.retailer_id! }, 0, 0, -loss); }
+    else damageLoss += loss;
+    add(prod, x.name + '|' + x.unit, { key: x.name + '|' + x.unit, name: x.name, sub: x.unit }, 0, 0, -loss);
+  }
+  const r2 = (n: number) => round2(n);
+  const fix = (m: Map<string, Agg>) => [...m.values()].map((a) => ({ ...a, sales: r2(a.sales), profit: r2(a.profit) })).sort((a, b) => b.profit - a.profit);
+  const profit = r2(sales - cost - returnsLoss - damageLoss);
+  return {
+    sales: r2(sales), cost: r2(cost), gross: r2(sales - cost), returnsLoss: r2(returnsLoss), damageLoss: r2(damageLoss), profit,
+    margin: sales > 0 ? Math.round((profit / sales) * 1000) / 10 : 0, // % of costed sales
+    uncosted: r2(uncosted), uncostedLines, uncostedReturns, products: fix(prod), shops: fix(shop),
+  };
+}

@@ -6,14 +6,14 @@ export type Spec = { t: string; keys: string[]; cols: string[]; update?: string;
 /** Every synced table. `update` = the columns whose change counts (products.stock is derived, never synced or flagged). */
 export const SPECS: Spec[] = [
   { t: 'settings', keys: ['k'], cols: ['k', 'v'] },
-  { t: 'products', keys: ['id'], cols: ['id', 'code', 'name', 'category', 'unit', 'price', 'mrp', 'low_at', 'updated_at'],
-    update: 'code, name, category, unit, price, mrp, low_at, updated_at', children: [['stock_moves', 'product_id'], ['standing', 'product_id']] },
+  { t: 'products', keys: ['id'], cols: ['id', 'code', 'name', 'category', 'unit', 'price', 'mrp', 'low_at', 'updated_at', 'cost'],
+    update: 'code, name, category, unit, price, mrp, low_at, updated_at, cost', children: [['stock_moves', 'product_id'], ['standing', 'product_id']] },
   { t: 'retailers', keys: ['id'], cols: ['id', 'code', 'name', 'phone', 'area', 'opening_due', 'created_at', 'credit_limit', 'route', 'route_days', 'route_seq'],
     children: [['standing', 'retailer_id']] },
   { t: 'orders', keys: ['id'], cols: ['id', 'retailer_id', 'total', 'note', 'created_at'], children: [['order_items', 'order_id'], ['crates', 'order_id']] },
-  { t: 'order_items', keys: ['id'], cols: ['id', 'order_id', 'product_id', 'name', 'unit', 'qty', 'price'] },
+  { t: 'order_items', keys: ['id'], cols: ['id', 'order_id', 'product_id', 'name', 'unit', 'qty', 'price', 'cost'] },
   { t: 'payments', keys: ['id'], cols: ['id', 'retailer_id', 'amount', 'mode', 'note', 'created_at'] },
-  { t: 'returns', keys: ['id'], cols: ['id', 'retailer_id', 'product_id', 'name', 'unit', 'qty', 'price', 'reason', 'restock', 'created_at'] },
+  { t: 'returns', keys: ['id'], cols: ['id', 'retailer_id', 'product_id', 'name', 'unit', 'qty', 'price', 'reason', 'restock', 'created_at', 'cost'] },
   { t: 'stock_moves', keys: ['id'], cols: ['id', 'product_id', 'kind', 'qty', 'created_at'] },
   { t: 'crates', keys: ['id'], cols: ['id', 'retailer_id', 'order_id', 'given', 'taken', 'created_at'] },
   { t: 'standing', keys: ['retailer_id', 'product_id'], cols: ['retailer_id', 'product_id', 'qty'] },
@@ -24,7 +24,7 @@ export const TABLES_SQL = `
 CREATE TABLE IF NOT EXISTS products(
   id INTEGER PRIMARY KEY, code TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, category TEXT NOT NULL DEFAULT '',
   unit TEXT NOT NULL DEFAULT '', price REAL NOT NULL, mrp REAL NOT NULL DEFAULT 0, stock REAL NOT NULL DEFAULT 0,
-  low_at REAL NOT NULL DEFAULT 5, updated_at INTEGER NOT NULL);
+  low_at REAL NOT NULL DEFAULT 5, updated_at INTEGER NOT NULL, cost REAL NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS retailers(
   id INTEGER PRIMARY KEY, code TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '',
   area TEXT NOT NULL DEFAULT '', opening_due REAL NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS orders(
   note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS order_items(
   id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE, product_id INTEGER, name TEXT NOT NULL,
-  unit TEXT NOT NULL DEFAULT '', qty REAL NOT NULL, price REAL NOT NULL);
+  unit TEXT NOT NULL DEFAULT '', qty REAL NOT NULL, price REAL NOT NULL, cost REAL NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS payments(
   id INTEGER PRIMARY KEY, retailer_id INTEGER NOT NULL REFERENCES retailers(id), amount REAL NOT NULL,
   mode TEXT NOT NULL DEFAULT 'Cash', note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS returns(
   id INTEGER PRIMARY KEY, retailer_id INTEGER REFERENCES retailers(id), product_id INTEGER, name TEXT NOT NULL,
   unit TEXT NOT NULL DEFAULT '', qty REAL NOT NULL, price REAL NOT NULL, reason TEXT NOT NULL DEFAULT '',
-  restock INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+  restock INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, cost REAL NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS stock_moves(
   id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
   kind TEXT NOT NULL, qty REAL NOT NULL, created_at INTEGER NOT NULL);
@@ -74,10 +74,17 @@ CREATE TABLE IF NOT EXISTS sync_state(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 const NOW_MS = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
 const key = (row: 'NEW' | 'OLD', keys: string[]) => keys.map((c) => `${row}.${c}`).join(" || ':' || ");
 
+/** Columns added after a table first shipped: ALTERed into existing phone databases at startup (never dropped). */
+export const ADDED_COLS: [table: string, col: string, def: string][] = [
+  ['products', 'cost', 'REAL NOT NULL DEFAULT 0'], // landing price per packet
+  ['order_items', 'cost', 'REAL NOT NULL DEFAULT 0'], // landing price at the time of the sale (profit history never changes)
+  ['returns', 'cost', 'REAL NOT NULL DEFAULT 0'],
+];
+
 /** One trigger per insert / update / delete on every synced table: it only notes WHICH row changed (and when). The row itself is read at push time. */
 export const TRIGGERS_SQL = SPECS.map((s) => {
   const mk = (name: string, ev: string, row: 'NEW' | 'OLD') =>
-    `CREATE TRIGGER IF NOT EXISTS sy_${name}_${s.t} AFTER ${ev} ON ${s.t} WHEN (SELECT on_ FROM syncflag) = 0 BEGIN
+    `DROP TRIGGER IF EXISTS sy_${name}_${s.t}; CREATE TRIGGER sy_${name}_${s.t} AFTER ${ev} ON ${s.t} WHEN (SELECT on_ FROM syncflag) = 0 BEGIN
        INSERT OR REPLACE INTO outbox(t, k, ts) VALUES ('${s.t}', ${key(row, s.keys)}, ${NOW_MS}); END;`;
   return [mk('i', 'INSERT', 'NEW'), mk('u', `UPDATE${s.update ? ' OF ' + s.update : ''}`, 'NEW'), mk('d', 'DELETE', 'OLD')].join('\n');
 }).join('\n');

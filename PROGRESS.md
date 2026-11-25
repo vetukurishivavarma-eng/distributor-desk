@@ -209,3 +209,22 @@ offline-first on SQLite (4) migrate the owner's phone data up as the starting da
   `scripts/db-check.sh` (needs tsx). Never point them at the real DATABASE_URL (they TRUNCATE tables).
 - Ideas not done: role-filtered pull (delivery downloads all data), change own password, wipe local data on logout, UPI QR, GST lines on invoice,
   returns linked to an order, retailer orders from bills, delivery taking orders, remove APP_KEY from Render.
+
+## 2026-11-25: client call (Telugu, "Call_Mavayyaa") -> requirements; v1.5.0 = landing price + profit
+- Call summary (Whisper large-v3 translation, rough): GCMMF indent at night via GCMMF software, bill next morning differs (pushed packets,
+  rate changes) -> reconcile vs GCMMF account; pricing landing price X -> rate to shops Y (our choice) -> shop sells at MRP; 3 routes/vans
+  (Ajay, Murthy, Dinesh) load at stock point, deliver, bring back leftovers -> reconcile; collections on delivery or later by Prasad (ops head);
+  walk-in counter sales at the point; evening stock + morning arrival, plus/minus; ~300 crates, Rs 150 deposit each with GCMMF, returned next
+  night and set against the bill; DAILY TALLY: system = cash in hand + current account + GCMMF balance + dues + crates -> daily and monthly profit;
+  collections fund next morning's bill. They have an existing "daily tracker" sheet (asked the user for it).
+- GAPS agreed order: (1) landing price + profit [DONE 1.5.0] (2) van load/return reconciliation per route (3) daily closing tally;
+  then GCMMF indent-vs-bill + GCMMF ledger, full crate accounting (GCMMF side, deposit, packets per crate), walk-in sales, physical stock
+  count with variance, who collected each payment + cash handover. Open questions: daily tracker sheet; do van drivers use the app;
+  same rate for all shops?; is typing the night indent total enough.
+- 1.5.0: products.cost (landing price), order_items.cost + returns.cost (captured at the time: history never changes). Bill "Add to stock"
+  sets cost = (amount + GST) / packets (`landingCost`). Reports -> Profit (Today/7d/month/last month; by product / by shop; Excel):
+  profit = costed sales - landing cost - returns (restocked: lost margin; thrown: price credited) - godown damage (cost). Lines without a
+  landing price are EXCLUDED and flagged (not counted at 0). Home: "Profit today" (ops/admin), order count moved into the Sales label.
+  Products: landing price field + "Profit Rs x" per product. Schema: `ADDED_COLS` ALTERs existing desk2.db; triggers are now DROP+CREATE on
+  every start so changed column lists apply. Tests: npm test (profit maths), db-check (bill sets cost, profit, cost syncs), migration from
+  the 1.4.2 schema checked ad hoc.

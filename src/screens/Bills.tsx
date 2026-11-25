@@ -4,7 +4,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { s, C, Btn, Empty, Pill, Sheet, Search, ask, useData } from '../ui';
-import { inr, matchLine, billUnits, productFromLine } from '../logic';
+import { inr, matchLine, billUnits, productFromLine, landingCost } from '../logic';
 import { Bill, Invoice, bills, deleteBill, retryBill, session, uploadBill } from '../cloud';
 import * as db from '../db';
 
@@ -153,11 +153,12 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
         productId: pick[i] === 'new' ? null : pick[i] as number,
         newProduct: pick[i] === 'new' ? productFromLine(it) : undefined,
         units: billUnits(it),
+        cost: landingCost(it), // the bill sets the product's landing price
       }]));
       onClose();
       Alert.alert('Added to stock', created
-        ? `Bill ${inv.bill_no} is in stock. ${created} new product${created === 1 ? '' : 's'} added at cost price: set the selling price in Products before billing shops.`
-        : `Bill ${inv.bill_no} is in stock. Sell it from New order.`,
+        ? `Bill ${inv.bill_no} is in stock and landing prices are updated from it. ${created} new product${created === 1 ? '' : 's'} added at landing price: set the rate to shops in Products before billing.`
+        : `Bill ${inv.bill_no} is in stock and landing prices are updated from it. Sell it from New order.`,
         created ? [{ text: 'Later' }, { text: 'Open Products', onPress: onDone }] : undefined);
     } catch (e: any) { Alert.alert('Could not add', e.message); }
   };
@@ -202,7 +203,7 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
               </View>
               <Text style={{ fontSize: 13, color: p ? C.green : np ? C.blue : C.red }}>
                 {p ? `→ ${p.name} ${p.unit}` : np ? `→ new: ${np.category}, ${np.unit || 'unit'}, cost ${inr(np.price)}` : '→ skipped'}
-                <Text style={s.sub}>  ({it.qty} × {it.units_per_case || 1})</Text>
+                <Text style={s.sub}>  ({it.qty} × {it.units_per_case || 1}{landingCost(it) ? ` · landing ${inr(landingCost(it))}/pkt` : ''})</Text>
               </Text>
             </Pressable>
           );

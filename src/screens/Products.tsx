@@ -3,7 +3,7 @@ import { FlatList, Text, View, Pressable, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, useData, Btn, Search, Empty, Sheet, Field, Pill } from '../ui';
-import { inr } from '../logic';
+import { inr, round2 } from '../logic';
 
 export default function Products({ navigation }: any) {
   const [ps] = useData(() => db.products());
@@ -17,15 +17,15 @@ export default function Products({ navigation }: any) {
 
   const open = (p: Partial<db.Product>) => {
     setEdit(p);
-    setF({ name: p.name ?? '', code: p.code ?? '', unit: p.unit ?? '', category: p.category ?? '', price: p.price != null ? String(p.price) : '', mrp: p.mrp ? String(p.mrp) : '', stock: String(p.stock ?? 0), add: '', dmg: '', low: String(p.low_at ?? 5) });
+    setF({ name: p.name ?? '', code: p.code ?? '', unit: p.unit ?? '', category: p.category ?? '', price: p.price != null ? String(p.price) : '', mrp: p.mrp ? String(p.mrp) : '', cost: p.cost ? String(p.cost) : '', stock: String(p.stock ?? 0), add: '', dmg: '', low: String(p.low_at ?? 5) });
   };
   const save = () => {
-    const price = Number(f.price), mrp = Number(f.mrp || 0), stock = Number(f.stock || 0), add = Number(f.add || 0), dmg = Number(f.dmg || 0), low_at = Number(f.low || 0);
+    const price = Number(f.price), mrp = Number(f.mrp || 0), cost = Number(f.cost || 0), stock = Number(f.stock || 0), add = Number(f.add || 0), dmg = Number(f.dmg || 0), low_at = Number(f.low || 0);
     if (!f.name.trim()) return Alert.alert('Product name is required');
-    if (!(price >= 0) || ![mrp, stock, add, dmg, low_at].every(Number.isFinite)) return Alert.alert('Price, MRP and stock must be numbers');
+    if (!(price >= 0) || !(cost >= 0) || ![mrp, stock, add, dmg, low_at].every(Number.isFinite)) return Alert.alert('Landing price, rate, MRP and stock must be numbers');
     if (add < 0 || dmg < 0) return Alert.alert('Received and damaged must be 0 or more');
     try {
-      const id = db.saveProduct({ id: edit?.id, name: f.name.trim(), code: f.code.trim(), unit: f.unit.trim(), category: f.category.trim(), price, mrp, stock, low_at }, add);
+      const id = db.saveProduct({ id: edit?.id, name: f.name.trim(), code: f.code.trim(), unit: f.unit.trim(), category: f.category.trim(), price, mrp, stock, low_at, cost }, add);
       if (dmg > 0) db.addReturn({ retailerId: null, product: db.products().find((x) => x.id === id)!, qty: dmg, price, reason: 'Damaged in godown', restock: false });
       setEdit(null);
     } catch (e: any) { Alert.alert('Not saved', e.message); }
@@ -66,6 +66,7 @@ export default function Products({ navigation }: any) {
             </View>
             <View style={{ alignItems: 'flex-end', gap: 4 }}>
               <Text style={[s.t, s.num, { fontWeight: '700' }]}>{inr(p.price)}</Text>
+              <Text style={[s.sub, s.num, { color: p.cost > 0 ? (p.price > p.cost ? C.green : C.red) : '#8A5A0B' }]}>{p.cost > 0 ? `Profit ${inr(round2(p.price - p.cost))}` : 'No landing price'}</Text>
               <Text style={[s.sub, { color: p.stock <= 0 ? C.red : p.stock <= p.low_at ? '#8A5A0B' : C.sub }]}>Stock {p.stock}</Text>
             </View>
           </Pressable>
@@ -77,7 +78,13 @@ export default function Products({ navigation }: any) {
           <View style={{ flex: 1 }}><Field label="Pack" value={f.unit} onChangeText={(t) => setF({ ...f, unit: t })} placeholder="500 ml" /></View>
         </View>
         <View style={s.row}>
-          <View style={{ flex: 1 }}><Field label="Rate ₹" value={f.price} onChangeText={(t) => setF({ ...f, price: t })} keyboardType="decimal-pad" /></View>
+          <View style={{ flex: 1 }}><Field label="Landing price ₹" value={f.cost} onChangeText={(t) => setF({ ...f, cost: t })} keyboardType="decimal-pad" placeholder="from bill" /></View>
+          <View style={{ flex: 1, justifyContent: 'flex-end', paddingBottom: 12 }}>
+            <Text style={[s.sub, s.num]}>{Number(f.cost) > 0 && Number(f.price) > 0 ? `Profit ${inr(round2(Number(f.price) - Number(f.cost)))} per packet` : 'What one packet costs you'}</Text>
+          </View>
+        </View>
+        <View style={s.row}>
+          <View style={{ flex: 1 }}><Field label="Rate to shops ₹" value={f.price} onChangeText={(t) => setF({ ...f, price: t })} keyboardType="decimal-pad" /></View>
           <View style={{ flex: 1 }}><Field label="MRP ₹" value={f.mrp} onChangeText={(t) => setF({ ...f, mrp: t })} keyboardType="decimal-pad" /></View>
         </View>
         <View style={s.row}>

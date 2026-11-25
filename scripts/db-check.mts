@@ -89,6 +89,33 @@ D.deleteProduct(D.products().find((x) => x.name === 'Butter')!.id.valueOf()); //
 await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
 assert.equal(bsql.all("SELECT COUNT(*) n FROM products WHERE name = 'Butter'")[0].n, 0);
 assert.equal(bsql.all('SELECT COUNT(*) n FROM stock_moves m WHERE NOT EXISTS (SELECT 1 FROM products p WHERE p.id = m.product_id)')[0].n, 0, 'no orphan moves');
+// ---- landing price + profit, and that it syncs ----
+D.setRole('admin');
+const t0 = Date.now() - 1;
+const tz = D.products().find((x) => x.id === p1)!;
+D.saveProduct({ ...tz, cost: 24 }); // set by hand
+assert.equal(D.products().find((x) => x.id === p1)!.cost, 24);
+D.saveProduct({ ...D.products().find((x) => x.id === p1)! }); // saving without a cost keeps it
+assert.equal(D.products().find((x) => x.id === p1)!.cost, 24);
+// a GCMMF bill updates the landing price
+D.receiveBill({ bill_no: 'B2', supplier: 'GCMMF', bill_date: '25.11.2026', total: 2520 }, [{ productId: p1, units: 100, cost: 25.2 }]);
+const T2 = D.products().find((x) => x.id === p1)!;
+assert.equal(T2.cost, 25.2);
+D.placeOrder(r1.id, [{ product: T2, qty: 10 }], 'profit test'); // 10 x (27 - 25.2) = 18
+D.addReturn({ retailerId: r1.id, product: T2, qty: 1, price: 27, reason: 'leak', restock: false }); // -27
+const pr = D.profit(t0, Date.now() + 1);
+assert.equal(pr.sales, 270); assert.equal(pr.cost, 252); assert.equal(pr.gross, 18); assert.equal(pr.returnsLoss, 27); assert.equal(pr.profit, -9);
+await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
+same('SELECT id, cost FROM products ORDER BY id');
+same('SELECT id, price, cost FROM order_items ORDER BY id');
+same('SELECT id, price, cost FROM returns ORDER BY id');
+// a cost-only edit is a real change: it must sync too
+D.syncSql.run('UPDATE products SET cost = 26 WHERE id = ?', p1);
+assert.ok(D.syncSql.all("SELECT 1 FROM outbox WHERE t = 'products'").length, 'cost change marked for sync');
+await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
+assert.equal(bsql.all('SELECT cost FROM products WHERE id = ?', p1)[0].cost, 26);
+assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)).getTime(), Date.now() + 1).profit);
+
 // roles in the data layer
 D.setRole('delivery');
 assert.throws(() => D.placeOrder(r1.id, [{ product: T, qty: 1 }], ''), /cannot do this/);
