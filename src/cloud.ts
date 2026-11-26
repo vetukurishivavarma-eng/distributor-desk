@@ -59,6 +59,8 @@ export async function signIn(setup: boolean, username: string, password: string,
 }
 export async function signOut() { try { await call('POST', '/auth/logout'); } catch { /* offline: still log out here */ } setSession(null); }
 export const users = () => call<AppUser[]>('GET', '/users');
+/** Admin: delete all shared business data on every phone (server backs up first; logins + business details stay). */
+export const clearAll = () => call<{ cleared: number; bills: number; undo: number }>('POST', '/admin/clear');
 export const addUser = (u: { username: string; password: string; name: string; role: Role }) => call<AppUser>('POST', '/users', u);
 export const updateUser = (id: number, u: Partial<{ role: Role; active: boolean; password: string; name: string }>) => call<AppUser>('PATCH', `/users/${id}`, u);
 

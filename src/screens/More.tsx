@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ScrollView, Text, View, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
-import { s, Btn, Field } from '../ui';
+import { s, Btn, Field, Sheet, C } from '../ui';
 import { inr, isVpa } from '../logic';
 import { shareFile, writeBackup } from '../files';
 import * as FS from 'expo-file-system';
@@ -14,6 +14,18 @@ export default function More({ navigation }: any) {
   const [b, setB] = useState(db.getBiz);
   const [busy, setBusy] = useState('');
   const [st, setSt] = useState(syncStatus);
+  const [fresh, setFresh] = useState(false); // "Start fresh" sheet
+  const [typed, setTyped] = useState('');
+  const [clearing, setClearing] = useState(false);
+  const clearAll = async () => {
+    setClearing(true);
+    try {
+      const r = await cloud.clearAll();
+      await syncNow().catch(() => {}); // this phone empties itself now; the others within a minute when open
+      setFresh(false); setTyped('');
+      Alert.alert('All data cleared', `${r.cleared} records and ${r.bills} bills deleted on every phone. Logins and business details are kept.\n\nNext: Products → Import (fresh list, then packaged dairy), then More → Retailer list.\n\nMade a mistake? The admin page can restore the "before clear" backup.`);
+    } catch (e: any) { Alert.alert('Not cleared', e.message); } finally { setClearing(false); }
+  };
   useEffect(() => onSyncStatus(() => setSt(syncStatus())), []);
   const me = cloud.session()?.user;
 
@@ -69,6 +81,7 @@ export default function More({ navigation }: any) {
           <Text style={s.t}>Logged in as {me?.name} ({me?.role})</Text>
           {me?.role === 'admin' && <Btn kind="ghost" icon="people-outline" title="Users (admin, ops, delivery)" onPress={() => navigation.navigate('Users')} />}
           {me?.role === 'admin' && <Btn kind="ghost" icon="create-outline" title="Corrections log (who changed what)" onPress={() => navigation.navigate('Corrections')} />}
+          {me?.role === 'admin' && <Btn kind="danger" icon="trash-bin-outline" title="Start fresh: clear all data (admin)" onPress={() => setFresh(true)} />}
           <Btn icon="sync-outline" title="Sync now" busy={st.busy} onPress={() => run('sync', () => syncNow())} />
           {db.isOps() && <Btn kind="ghost" icon="document-text-outline" title="Bills: upload PDF, AI summary" onPress={() => navigation.navigate('Bills')} />}
           <Btn kind="ghost" icon="log-out-outline" title="Log out" onPress={() => cloud.signOut()} />
@@ -83,6 +96,13 @@ export default function More({ navigation }: any) {
           {db.isAdmin() && <Btn icon="cloud-download-outline" title="Save a file copy" busy={busy === 'backup'} onPress={backup} />}
         </View>
       </ScrollView>
+      <Sheet visible={fresh} onClose={() => { setFresh(false); setTyped(''); }} title="Start fresh">
+        <Text style={s.t}>This deletes ALL shops, products, orders, payments, returns, crates, stock and uploaded bills, on every phone.</Text>
+        <Text style={s.sub}>Logins and business details stay. A backup is made first, so it can be undone from the admin page (Restore → "before clear").</Text>
+        <Field label="Type CLEAR to confirm" value={typed} onChangeText={setTyped} autoCapitalize="characters" autoCorrect={false} />
+        <Btn kind="danger" icon="trash-bin-outline" title="Clear all data" disabled={typed.trim().toUpperCase() !== 'CLEAR'} busy={clearing} onPress={clearAll} />
+        <Text style={[s.sub, { color: C.sub }]}>Needs internet.</Text>
+      </Sheet>
     </SafeAreaView>
   );
 }

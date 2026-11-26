@@ -359,3 +359,4 @@ Two sessions (laptop + cloud) shipped in parallel on 24-25 Nov; the cloud sessio
   (start fresh + stale), check-auth/admin/check.mjs, migration 1.8.0 -> 1.9.0. Test transports now send v=SCHEMA_VERSION.
 - TO DO BY THE USER after installing 1.9.0: /admin -> "Clear all data" (CLEAR), then import Fresh list (26-11), Packaged dairy list
   (27.6.26 .xls), Retailer list (DOC-...-WA0095) in that order.
+- 1.9.1 / vc15: "Start fresh" also IN THE APP: More -> "Start fresh: clear all data (admin)" (type CLEAR) -> POST /admin/clear, then syncs.
