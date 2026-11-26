@@ -1,2 +1,4 @@
 node_modules/
 .env
+# the built website keeps its icon fonts/images under web/assets/node_modules: those must be committed (Render serves them)
+!web/assets/node_modules/
