@@ -377,3 +377,4 @@ Two sessions (laptop + cloud) shipped in parallel on 24-25 Nov; the cloud sessio
 - Verified in Chromium against a local server: setup/login, Excel import through the browser file picker (19 fresh products), sync
   push/pull, reload keeps login + data, a shop + order pushed by a "phone" appears on the website with the right due.
 - Two browser tabs = two local copies (both sync; fine). Repo grows ~2-6 MB per web rebuild (hashed bundles): acceptable for now.
+- server/.gitignore re-includes web/assets/node_modules (icon fonts of the website); first live deploy had no icons.
