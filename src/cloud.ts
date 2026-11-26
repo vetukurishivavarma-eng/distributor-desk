@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 // Server connection: login session, users, supplier-bill reading. (Shared data sync itself is in sync.ts.)
 // The login lives in its own table, outside the backup, so restoring never logs you out.
 import { db, deviceNo, setDevice, setEditor, setRole } from './db';
@@ -6,7 +7,8 @@ db.execSync('CREATE TABLE IF NOT EXISTS cloud(k TEXT PRIMARY KEY, v TEXT NOT NUL
 const get = (k: string) => db.getFirstSync<{ v: string }>('SELECT v FROM cloud WHERE k = ?', k)?.v ?? '';
 const put = (k: string, v: string) => db.runSync('INSERT OR REPLACE INTO cloud(k, v) VALUES (?, ?)', k, v);
 
-export const SERVER_URL = 'https://distributor-desk-cloud.onrender.com';
+// The website is served by the server itself (/web): talk to whichever server the page came from.
+export const SERVER_URL = Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : 'https://distributor-desk-cloud.onrender.com';
 export type Role = 'admin' | 'ops' | 'delivery';
 export type User = { id: number; username: string; name: string; role: Role };
 export type AppUser = User & { active: boolean };

@@ -360,3 +360,20 @@ Two sessions (laptop + cloud) shipped in parallel on 24-25 Nov; the cloud sessio
 - TO DO BY THE USER after installing 1.9.0: /admin -> "Clear all data" (CLEAR), then import Fresh list (26-11), Packaged dairy list
   (27.6.26 .xls), Retailer list (DOC-...-WA0095) in that order.
 - 1.9.1 / vc15: "Start fresh" also IN THE APP: More -> "Start fresh: clear all data (admin)" (type CLEAR) -> POST /admin/clear, then syncs.
+
+## 2026-11-26 (cloud) 1.10.0 / vc16 — WEBSITE: the same app in the browser, in sync with the APK
+- URL: https://distributor-desk-cloud.onrender.com/web (same logins, same shared data, same sync; works on laptop + phone browser).
+- How: Expo web build of THIS codebase (react-native-web), so every app change is also a website change. `scripts/build-web.sh`
+  -> `server/web` (committed: Render serves it; rebuild + commit it on every release that changes the app). Server serves /web/*
+  with COOP/COEP/CORP headers (cross-origin isolated), SPA fallback to index.html, path traversal blocked (checked).
+- Database on the web: expo-sqlite's web build answers SYNC calls from a worker with a ~ms timeout ("Sync operation timeout" at
+  start-up and on big queries) -> NOT used. `src/sqlite.web.ts` = sql.js (SQLite WebAssembly, /web/sql-wasm.wasm) in the page with
+  the same sync API (execSync/runSync/getAllSync/getFirstSync/withTransactionSync); whole DB saved to IndexedDB 0.8 s after a change
+  and on tab hide. `src/sqlite.ts` = expo-sqlite on the phone (Metro picks .web.ts for the website). index.ts: website waits for the
+  engine (`ready`) before requiring App; phone registers at once.
+- Web shims: `src/webshim.ts` maps Alert.alert to window.alert/confirm (RN-web Alert is a no-op); files.ts: readBase64 (fetch blob),
+  saveFile + shareFile = download, invoice = browser print dialog (Save as PDF); track.ts GPS phone-only; update check hidden on web;
+  app shown as a centred 640 px column on big screens. SERVER_URL on web = the page's own origin.
+- Verified in Chromium against a local server: setup/login, Excel import through the browser file picker (19 fresh products), sync
+  push/pull, reload keeps login + data, a shop + order pushed by a "phone" appears on the website with the right due.
+- Two browser tabs = two local copies (both sync; fine). Repo grows ~2-6 MB per web rebuild (hashed bundles): acceptable for now.

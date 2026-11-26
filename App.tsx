@@ -3,7 +3,7 @@ import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { KeyboardAvoidingView, Text } from 'react-native';
+import { KeyboardAvoidingView, Platform, Text, ViewStyle } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { C } from './src/ui';
@@ -28,6 +28,9 @@ import { isOps } from './src/db';
 import { session, onSession } from './src/cloud'; // also starts auto cloud backup
 import { startAutoUpdate } from './src/update';
 import { startSync } from './src/sync';
+
+// Website on a big screen: keep the app a readable column in the middle instead of stretching across.
+const WEB_FRAME: ViewStyle = Platform.OS === 'web' ? { flex: 1, width: '100%', maxWidth: 640, alignSelf: 'center', borderLeftWidth: 1, borderRightWidth: 1, borderColor: '#E6DFD0' } : { flex: 1 };
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
@@ -67,7 +70,7 @@ export default function App() {
   return (
     <SafeAreaProvider>
       {/* edge-to-edge: the window never resizes for the keyboard, so pad the whole app once here */}
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+      <KeyboardAvoidingView behavior="padding" style={WEB_FRAME}>
       <StatusBar style="dark" />
       {updating ? <Text style={{ backgroundColor: C.blue, color: '#fff', textAlign: 'center', paddingTop: 36, paddingBottom: 8, fontWeight: '700' }}>{updating}</Text> : null}
       {!who ? <Login /> : <NavigationContainer theme={theme}>

@@ -1,11 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { ScrollView, Text, View, Alert } from 'react-native';
+import { ScrollView, Text, View, Alert, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { s, Btn, Field, Sheet, C } from '../ui';
 import { inr, isVpa } from '../logic';
-import { shareFile, writeBackup } from '../files';
-import * as FS from 'expo-file-system';
+import { saveFile, shareFile, writeBackup } from '../files';
 import * as cloud from '../cloud';
 import { appVersion, checkForUpdate } from '../update';
 import { onSyncStatus, syncNow, syncStatus } from '../sync';
@@ -42,10 +41,7 @@ export default function More({ navigation }: any) {
     const rs = db.retailers().filter((r) => r.due > 0).sort((a, c) => c.due - a.due);
     const q = (v: string) => `"${v.replace(/"/g, '""')}"`;
     const csv = ['Shop,Area,Mobile,Due', ...rs.map((r) => [q(r.name), q(r.area), r.phone, r.due].join(','))].join('\n');
-    const f = new FS.File(FS.Paths.cache, `dues-${new Date().toISOString().slice(0, 10)}.csv`);
-    if (f.exists) f.delete();
-    f.create(); f.write(csv);
-    await shareFile(f.uri, 'text/csv', `Dues list (${rs.length} shops, ${inr(rs.reduce((a, r) => a + r.due, 0))})`);
+    await shareFile(saveFile(`dues-${new Date().toISOString().slice(0, 10)}.csv`, csv, 'text/csv'), 'text/csv', `Dues list (${rs.length} shops, ${inr(rs.reduce((a, r) => a + r.due, 0))})`);
   });
 
   return (
@@ -85,7 +81,7 @@ export default function More({ navigation }: any) {
           <Btn icon="sync-outline" title="Sync now" busy={st.busy} onPress={() => run('sync', () => syncNow())} />
           {db.isOps() && <Btn kind="ghost" icon="document-text-outline" title="Bills: upload PDF, AI summary" onPress={() => navigation.navigate('Bills')} />}
           <Btn kind="ghost" icon="log-out-outline" title="Log out" onPress={() => cloud.signOut()} />
-          <Btn kind="ghost" icon="arrow-up-circle-outline" title={`Check for updates (this is ${appVersion()})`} busy={busy === 'update'} onPress={updateNow} />
+          {Platform.OS !== 'web' && <Btn kind="ghost" icon="arrow-up-circle-outline" title={`Check for updates (this is ${appVersion()})`} busy={busy === 'update'} onPress={updateNow} />} {/* the website always loads the newest version */}
         </View>
 
         <View style={[s.card, { gap: 10 }]}>

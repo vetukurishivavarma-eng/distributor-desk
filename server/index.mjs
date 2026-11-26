@@ -10,7 +10,8 @@ import * as auth from './auth.mjs';
 import * as sync from './sync.mjs';
 import * as track from './track.mjs';
 import * as admin from './admin.mjs';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync, statSync } from 'node:fs';
+import { extname, join, normalize } from 'node:path';
 import { pdfText, ocrPdf, pagesForAi } from './pages.mjs';
 import { parseBills, parseRows, summarize } from './parse.mjs';
 
@@ -218,6 +219,26 @@ const routes = {
   'GET /bills': async () => (await pool.query('SELECT id, at, file_name, summary, status, error FROM desk_bills ORDER BY id DESC LIMIT 200')).rows,
 };
 
+// ---- the website: the same app built for the browser (scripts/build-web.sh -> server/web), served at /web ----
+// SQLite runs in the browser (WebAssembly + SharedArrayBuffer), which needs a cross-origin isolated page: COOP + COEP headers.
+const WEB_DIR = new URL('./web/', import.meta.url).pathname;
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.wasm': 'application/wasm', '.json': 'application/json',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.ttf': 'font/ttf', '.woff': 'font/woff', '.woff2': 'font/woff2', '.css': 'text/css' };
+function serveWeb(path, res) {
+  const rel = normalize(decodeURIComponent(path.slice('/web'.length) || '/')).replace(/^([/\\])+/, '');
+  let file = join(WEB_DIR, rel);
+  if (!file.startsWith(WEB_DIR)) return res.writeHead(404).end();
+  const asset = rel !== '' && existsSync(file) && statSync(file).isFile();
+  if (!asset) file = join(WEB_DIR, 'index.html'); // app routes all load the app
+  if (!existsSync(file)) return res.writeHead(404, { 'content-type': 'text/plain' }).end('Website not built yet');
+  res.writeHead(200, {
+    'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
+    'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp', 'cross-origin-resource-policy': 'same-origin',
+    'cache-control': asset && /\/_expo\/static\/|\/assets\//.test('/' + rel) ? 'public, max-age=31536000, immutable' : 'no-cache',
+    'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
+  }).end(readFileSync(file));
+}
+
 const server = http.createServer(async (req, res) => {
   const path = new URL(req.url, 'http://x').pathname.replace(/\/+$/, '');
   const del = req.method === 'DELETE' && path.match(/^\/bills\/(\d+)$/);
@@ -227,6 +248,7 @@ const server = http.createServer(async (req, res) => {
   const json = (r, st, o) => r.writeHead(st, { 'content-type': 'application/json' }).end(JSON.stringify(o));
   try {
     admin.maybeDailyBackup(pool);
+    if ((req.method === 'GET' || req.method === 'HEAD') && (path === '/web' || path.startsWith('/web/'))) return serveWeb(path, res);
     if (req.method === 'GET' && PAGE[path]) {
       return res.writeHead(200, { 'content-type': PAGE[path][0], 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer',
         'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'" }).end(PAGE[path][1]);

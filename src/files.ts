@@ -2,10 +2,35 @@ import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import * as Print from 'expo-print';
-import { Linking } from 'react-native';
+import { Linking, Platform } from 'react-native';
 import * as XLSX from 'xlsx';
 import { Biz, Item, Order, Retailer } from './db';
 import { inr, waLink, upiLink, sheetFileProblem } from './logic';
+
+const WEB = Platform.OS === 'web';
+
+/** A picked file as base64 (phone: from the app's cache; website: the browser's blob URL). */
+export async function readBase64(uri: string): Promise<string> {
+  if (!WEB) return new File(uri).base64();
+  const bytes = new Uint8Array(await (await fetch(uri)).arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/** Write a file for sharing. Phone: a file in the cache (shared with the share sheet). Website: a download link. */
+const webNames = new Map<string, string>();
+export function saveFile(name: string, data: string | Uint8Array, mime: string): string {
+  if (WEB) {
+    const url = URL.createObjectURL(new Blob([data as BlobPart], { type: mime }));
+    webNames.set(url, name);
+    return url;
+  }
+  const f = new File(Paths.cache, name);
+  if (f.exists) f.delete();
+  f.create(); f.write(data);
+  return f.uri;
+}
 
 /** Pick an .xlsx/.xls/.csv and return the first sheet as a grid of rows. null = user cancelled. */
 export async function pickSheet(): Promise<{ name: string; grid: unknown[][] } | null> {
@@ -18,7 +43,7 @@ export async function pickSheet(): Promise<{ name: string; grid: unknown[][] } |
   });
   if (res.canceled || !res.assets?.[0]) return null;
   const a = res.assets[0];
-  const b64 = await new File(a.uri).base64();
+  const b64 = await readBase64(a.uri);
   const problem = sheetFileProblem(b64);
   if (problem) throw new Error(problem);
   let wb: XLSX.WorkBook;
@@ -36,6 +61,12 @@ export async function openWhatsApp(phone: string, text: string) {
 }
 
 export async function shareFile(uri: string, mimeType: string, dialogTitle: string) {
+  if (!uri) return; // website invoice: already in the print dialog
+  if (WEB) { // website: download it
+    const a = document.createElement('a');
+    a.href = uri; a.download = webNames.get(uri) ?? 'download'; document.body.appendChild(a); a.click(); a.remove();
+    return;
+  }
   if (!(await Sharing.isAvailableAsync())) throw new Error('Sharing is not available on this device.');
   await Sharing.shareAsync(uri, { mimeType, dialogTitle, UTI: mimeType === 'application/pdf' ? 'com.adobe.pdf' : undefined });
 }
@@ -70,6 +101,7 @@ export async function invoicePdf(biz: Biz, r: Retailer, o: Order, items: (Item &
   ${biz.upi ? `<div class=to style="margin-top:22px"><b>Pay by UPI:</b> ${esc(biz.upi)} <span class=muted>(GPay / PhonePe / Paytm)</span>
     <br><small class=muted style="word-break:break-all">${esc(upiLink(biz.upi, biz.name, balance, `Invoice ${o.id}`))}</small></div>` : ''}
   <footer>Thank you for your business.</footer></body></html>`;
+  if (WEB) { await Print.printAsync({ html }); return ''; } // website: the browser's print dialog ("Save as PDF")
   const { uri } = await Print.printToFileAsync({ html, base64: false });
   // Give it a readable name so it shows up nicely in WhatsApp.
   const dest = new File(Paths.cache, `Invoice-${o.id}-${r.name.replace(/[^\w]+/g, '_').slice(0, 30)}.pdf`);
@@ -82,25 +114,18 @@ export async function invoicePdf(biz: Biz, r: Retailer, o: Order, items: (Item &
 export async function shareXlsx(fileName: string, sheets: Record<string, Record<string, unknown>[]>, title: string) {
   const wb = XLSX.utils.book_new();
   for (const [n, rows] of Object.entries(sheets)) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), n.slice(0, 31));
-  const f = new File(Paths.cache, fileName);
-  if (f.exists) f.delete();
-  f.create();
-  f.write(new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' })));
-  await shareFile(f.uri, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', title);
+  const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  await shareFile(saveFile(fileName, new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' })), mime), mime, title);
 }
 
 export async function writeBackup(json: string) {
-  const f = new File(Paths.cache, `desk-backup-${new Date().toISOString().slice(0, 10)}.json`);
-  if (f.exists) f.delete();
-  f.create();
-  f.write(json);
-  return f.uri;
+  return saveFile(`desk-backup-${new Date().toISOString().slice(0, 10)}.json`, json, 'application/json');
 }
 
 export async function pickBackup(): Promise<string | null> {
   const res = await DocumentPicker.getDocumentAsync({ type: ['application/json', 'application/octet-stream', '*/*'], copyToCacheDirectory: true });
   if (res.canceled || !res.assets?.[0]) return null;
-  return new File(res.assets[0].uri).text();
+  return WEB ? (await fetch(res.assets[0].uri)).text() : new File(res.assets[0].uri).text();
 }
 
 export { fmtDate };

@@ -3,7 +3,8 @@
 // Points queue in SQLite (no signal on the road is normal) and go to the server's /track, not into the shared sync.
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
+const WEB = Platform.OS === 'web'; // the website does not track location (phones only)
 import { call, onSession, session } from './cloud';
 import * as db from './db';
 import { dayStart } from './logic';
@@ -18,7 +19,7 @@ function queue(locs: Loc[]) {
 }
 
 // Must be defined when the JS starts (this file is imported by App.tsx), so Android can wake it in the background.
-TaskManager.defineTask(TASK, async ({ data, error }) => {
+if (!WEB) TaskManager.defineTask(TASK, async ({ data, error }) => {
   if (error) return;
   queue(((data as any)?.locations ?? []) as Loc[]);
   await flush().catch(() => { /* offline: stays queued */ });
@@ -48,6 +49,7 @@ export function onDuty() {
 
 export type TrackState = 'on' | 'off-duty' | 'needs-permission';
 export async function trackState(): Promise<TrackState> {
+  if (WEB) return 'off-duty';
   const bg = await Location.getBackgroundPermissionsAsync();
   if (!bg.granted) return 'needs-permission';
   return (await TaskManager.isTaskRegisteredAsync(TASK)) ? 'on' : 'off-duty';
@@ -55,6 +57,7 @@ export async function trackState(): Promise<TrackState> {
 
 /** Ask for location "all the time" (Android sends the rider to Settings for that step). True when granted. */
 export async function askPermission() {
+  if (WEB) return false;
   const fg = await Location.requestForegroundPermissionsAsync();
   if (!fg.granted) return false;
   const bg = await Location.requestBackgroundPermissionsAsync();
@@ -64,6 +67,7 @@ export async function askPermission() {
 
 /** Start or stop to match duty. Safe to call often. */
 export async function syncTracking() {
+  if (WEB) return;
   try {
     const running = await TaskManager.isTaskRegisteredAsync(TASK);
     const want = onDuty() && (await Location.getBackgroundPermissionsAsync()).granted;
@@ -82,6 +86,7 @@ export async function syncTracking() {
 
 /** Where "delivered" is marked (proof of delivery). Null if no permission or no fix within a few seconds. */
 export async function stampPosition(): Promise<{ lat: number; lng: number } | null> {
+  if (WEB) return null;
   try {
     if (!(await Location.getForegroundPermissionsAsync()).granted) return null;
     const last = await Location.getLastKnownPositionAsync({ maxAge: 120_000, requiredAccuracy: 200 });

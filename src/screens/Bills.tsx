@@ -2,11 +2,11 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
-import { File } from 'expo-file-system';
 import { s, C, Btn, Empty, Pill, Sheet, Search, ask, useData } from '../ui';
 import { inr, matchLine, billUnits, productFromLine, landingCost } from '../logic';
 import { Bill, Invoice, bills, deleteBill, retryBill, session, uploadBill } from '../cloud';
 import * as db from '../db';
+import { readBase64 } from '../files';
 
 export default function Bills({ navigation }: any) {
   const [list, setList] = useState<Bill[]>([]);
@@ -39,7 +39,7 @@ export default function Bills({ navigation }: any) {
     if ((a.size ?? 0) > 12e6) return Alert.alert('File too big', 'Pick a PDF under 12 MB.');
     setBusy('up');
     try {
-      const b = await uploadBill(a.name, await new File(a.uri).base64());
+      const b = await uploadBill(a.name, await readBase64(a.uri));
       setList((l) => [b, ...l]); setOpen(b.id);
     } catch (e: any) { Alert.alert('Could not upload the bill', e.message); } finally { setBusy(''); }
   };

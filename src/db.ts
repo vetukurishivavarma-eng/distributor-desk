@@ -1,11 +1,11 @@
-import * as SQLite from 'expo-sqlite';
+import { openDatabaseSync } from './sqlite'; // phone: expo-sqlite; website: sql.js (sqlite.web.ts)
 import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION } from './schema';
 import type { Sql } from './syncengine';
 import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct } from './logic';
 import { EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
-export const db = SQLite.openDatabaseSync('desk2.db');
+export const db = openDatabaseSync('desk2.db');
 db.execSync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
 db.execSync(TABLES_SQL);
 // Upgrading from 1.4.x: the server held back rows this phone did not understand (deliveries), and old pulls dropped the new
