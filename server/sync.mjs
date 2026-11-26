@@ -3,9 +3,12 @@
 // Writes are serialized with an advisory lock so seq order == commit order and a puller can never skip a row.
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
 
-export const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_items', 'payments', 'returns', 'stock_moves', 'crates', 'standing', 'purchases', 'deliveries'];
+export const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_items', 'payments', 'returns', 'stock_moves', 'crates', 'standing', 'purchases', 'deliveries', 'edits'];
+/** Schema version a phone needs before it can take a table (older phones would stop syncing on an unknown table). */
+const MIN_V = { deliveries: 2, edits: 3 };
 // Who may write which table, and which tables they may delete from (a delete is a tombstone row).
-const WRITE = { admin: TABLES, ops: TABLES.filter((t) => t !== 'settings'), delivery: ['payments', 'returns', 'crates', 'deliveries'] };
+const WRITE = { admin: TABLES, ops: TABLES.filter((t) => t !== 'settings' && t !== 'edits'), // corrections log: admin only
+   delivery: ['payments', 'returns', 'crates', 'deliveries'] };
 const DELETE = { admin: TABLES, ops: ['orders', 'order_items', 'crates', 'payments', 'standing'], delivery: [] };
 const MAX_CHANGES = 500;
 
@@ -29,7 +32,7 @@ export async function push(pool, me, body) {
   const changes = body?.changes;
   if (!Array.isArray(changes) || changes.length > MAX_CHANGES) throw httpErr(400, `Send at most ${MAX_CHANGES} changes at a time.`);
   const canWrite = WRITE[me.role] ?? [], canDelete = DELETE[me.role] ?? [];
-  const rejected = [];
+  const rejected = [], stale = [];
   const c = await pool.connect();
   try {
     await c.query('BEGIN');
@@ -42,7 +45,8 @@ export async function push(pool, me, body) {
       const cur = (await c.query('SELECT t, k, d, ts, deleted, seq FROM desk_rows WHERE t = $1 AND k = $2', [ch.t, ch.k])).rows[0];
       if (!(del ? canDelete : canWrite).includes(ch.t)) { rejected.push({ ...ch, cur: cur ? rowOut(cur) : null }); continue; }
       const ts = Math.min(ch.ts, now + 60_000); // a phone with a wrong clock cannot win forever
-      if (cur && Number(cur.ts) > ts) continue; // older than what the server has: ignore, the puller brings the newer one
+      // older than what the server has: ignored, and the phone gets the server's version back (its pull may already be past it)
+      if (cur && Number(cur.ts) > ts) { stale.push(rowOut(cur)); continue; }
       let d = ch.d;
       if (!del) {
         const why = await checkLinked(c, me, ch.t, ch.k, d);
@@ -56,7 +60,7 @@ export async function push(pool, me, body) {
         [ch.t, ch.k, del ? null : JSON.stringify(d), ts, del, me.id]);
     }
     await c.query('COMMIT');
-    return { ok: true, rejected };
+    return { ok: true, rejected, stale };
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
 }
 
@@ -88,7 +92,8 @@ async function checkLinked(c, me, t, k, d) {
 /** `v` = the phone's schema version. Phones before 1.5.0 (no v) do not know the deliveries table: their sync would stop on it. */
 export async function pull(pool, since, limit = 500, v = 0) {
   const n = Math.max(0, Number(since) || 0), lim = Math.min(1000, Math.max(1, Number(limit) || 500));
-  const { rows } = await pool.query(`SELECT t, k, d, ts, deleted, seq FROM desk_rows WHERE seq > $1 AND ($3 OR t <> 'deliveries') ORDER BY seq LIMIT $2`,
-    [n, lim, Number(v) >= 2]);
+  const hidden = Object.entries(MIN_V).filter(([, min]) => !(Number(v) >= min)).map(([t]) => t);
+  const { rows } = await pool.query(`SELECT t, k, d, ts, deleted, seq FROM desk_rows WHERE seq > $1 AND NOT (t = ANY($3::text[])) ORDER BY seq LIMIT $2`,
+    [n, lim, hidden]);
   return { rows: rows.map(rowOut), seq: rows.length ? Number(rows[rows.length - 1].seq) : n, more: rows.length === lim };
 }

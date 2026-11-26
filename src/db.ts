@@ -1,7 +1,7 @@
 import * as SQLite from 'expo-sqlite';
-import { TABLES_SQL, TRIGGERS_SQL, migrate } from './schema';
+import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION } from './schema';
 import type { Sql } from './syncengine';
-import { profitReport, usualToStanding, type SaleLine, type ReturnLine, type UsualProduct } from './logic';
+import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct } from './logic';
 import { EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
@@ -10,8 +10,11 @@ db.execSync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
 db.execSync(TABLES_SQL);
 // Upgrading from 1.4.x: the server held back rows this phone did not understand (deliveries), and old pulls dropped the new
 // columns. Pull everything once more (safe: applying is idempotent and unsent local edits are never overwritten).
-if (migrate((s) => db.execSync(s), (t) => db.getAllSync<{ name: string }>(`PRAGMA table_info(${t})`).map((c) => c.name)) > 0)
+// A newer schema also means tables the server held back from this phone (edits, 1.9.0): pull everything again once.
+const schemaWas = Number(db.getFirstSync<{ v: string }>("SELECT v FROM sync_state WHERE k = 'schema'")?.v ?? 0);
+if (migrate((s) => db.execSync(s), (t) => db.getAllSync<{ name: string }>(`PRAGMA table_info(${t})`).map((c) => c.name)) > 0 || schemaWas < SCHEMA_VERSION)
   db.runSync("INSERT OR REPLACE INTO sync_state(k, v) VALUES ('cursor', '0')");
+db.runSync("INSERT OR REPLACE INTO sync_state(k, v) VALUES ('schema', ?)", String(SCHEMA_VERSION));
 db.execSync(TRIGGERS_SQL); // DROP + CREATE every start, so a changed column list (e.g. products.cost) takes effect
 
 // ---- ids that are unique across phones: device number * 1e9 + counter (the server hands out device numbers at login) ----
@@ -483,6 +486,24 @@ export function dayBook(from: number) {
     returns: val((x) => x.retailer_id != null), damaged: val((x) => x.retailer_id == null),
   };
 }
+/** The 4 stock points for one day: main stock point (godown) + each van. See stockPoints in logic.ts. */
+export function stockPointsDay(day: number) {
+  const to = day + DAY;
+  const orders = dispatchOrders(day).filter((o) => o.created_at < to);
+  const shops = retailers().map((r) => ({ route: r.route, due: r.due }));
+  const pays = db.getAllSync<{ route: string; amount: number }>(`SELECT r.route, p.amount FROM payments p JOIN retailers r ON r.id = p.retailer_id
+    WHERE p.created_at >= ? AND p.created_at < ?`, day, to);
+  const sp = stockPointsCalc(orders, shops, pays);
+  // the godown itself: opening + bill received + came back - went out - damaged = closing (packets), and what that stock cost
+  const st = stockReport(day);
+  const sum = (f: (r: (typeof st)[number]) => number) => Math.round(st.reduce((a, r) => a + f(r), 0) * 1000) / 1000;
+  const godown = { opening: sum((r) => r.opening), received: sum((r) => r.recv + r.adj), back: sum((r) => r.ret), out: sum((r) => r.out),
+    damaged: sum((r) => r.dmg), closing: sum((r) => r.closing),
+    value: round2(st.reduce((a, r) => a + Math.max(r.closing, 0) * (r.p.cost || 0), 0)),
+    items: st.filter((r) => r.closing > 0).map((r) => ({ name: r.p.name, unit: r.p.unit, qty: r.closing })) };
+  return { ...sp, godown };
+}
+
 /** Profit for orders/returns made in [from, to). See profitReport in logic.ts for how returns and damage count. */
 export function profit(from: number, to: number) {
   const lines = db.getAllSync<SaleLine>(`SELECT i.product_id, i.name, i.unit, o.retailer_id, r.name shop, i.qty, i.price, i.cost
@@ -544,3 +565,108 @@ const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_items', 'p
 export function exportAll() {
   return JSON.stringify({ app: 'distributor-desk', v: 1, at: Date.now(), data: Object.fromEntries(TABLES.map((t) => [t, db.getAllSync(`SELECT * FROM ${t}`)])) });
 }
+
+
+// ---- admin corrections of old entries (any date). Every change is logged in `edits` (synced): who, when, before -> after. ----
+export type Edit = { id: number; at: number; by_name: string; what: string; ref: number; before: string; after: string };
+let editor = '';
+/** Name shown in the corrections log (set from the login). */
+export const setEditor = (name: string) => { editor = name; };
+function logEdit(what: string, ref: number, before: unknown, after: unknown) {
+  db.runSync('INSERT INTO edits(id, at, by_name, what, ref, before, after) VALUES (?,?,?,?,?,?,?)',
+    newId(), Date.now(), editor, what, ref, JSON.stringify(before), JSON.stringify(after));
+}
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+export const editsOf = (ref: number) => db.getAllSync<Edit>('SELECT * FROM edits WHERE ref = ? ORDER BY at DESC', ref);
+export const allEdits = (limit = 200) => db.getAllSync<Edit>('SELECT * FROM edits ORDER BY at DESC LIMIT ?', limit);
+
+/** Payment: amount, mode, note, date. Dues follow automatically. */
+export function editPayment(id: number, x: { amount: number; mode: string; note: string; at: number }) {
+  need('admin');
+  const p = db.getFirstSync<Payment>('SELECT * FROM payments WHERE id = ?', id);
+  if (!p) throw new Error('Payment not found.');
+  if (!(x.amount > 0)) throw new Error('Amount must be more than 0.');
+  const before = { amount: p.amount, mode: p.mode, note: p.note, at: p.created_at };
+  const after = { amount: round2(x.amount), mode: x.mode, note: x.note.trim(), at: x.at };
+  if (same(before, after)) return;
+  db.withTransactionSync(() => {
+    db.runSync('UPDATE payments SET amount = ?, mode = ?, note = ?, created_at = ? WHERE id = ?', after.amount, after.mode, after.note, after.at, id);
+    logEdit('payment', id, before, after);
+  });
+  changed();
+}
+
+/** Order: quantity and rate of each line (0 = remove the line), and the date. Total, dues and stock follow.
+ *  A line cannot go below what already came back from it. */
+export function editOrder(id: number, x: { at: number; lines: { itemId: number; qty: number; price: number }[] }) {
+  need('admin');
+  const o = order(id);
+  if (!o) throw new Error('Order not found.');
+  const cur = orderLines(id);
+  const before = { at: o.created_at, lines: cur.map((l) => ({ itemId: l.id, name: l.name, qty: l.qty, price: l.price })) };
+  for (const n of x.lines) {
+    const l = cur.find((c) => c.id === n.itemId);
+    if (!l) throw new Error('Order line not found.');
+    if (!(n.qty >= 0) || !(n.price >= 0)) throw new Error(`${l.name}: quantity and rate must be 0 or more.`);
+    if (n.qty < l.returned) throw new Error(`${l.name}: ${l.returned} already came back from this order, so it cannot be less than that.`);
+  }
+  const lines = cur.map((l) => { const n = x.lines.find((y) => y.itemId === l.id); return { itemId: l.id, name: l.name, qty: n ? round2(n.qty) : l.qty, price: n ? round2(n.price) : l.price }; });
+  if (!lines.some((l) => l.qty > 0)) throw new Error('An order needs at least one line. To remove the whole order, cancel it instead.');
+  const after = { at: x.at, lines };
+  if (same(before, after)) return;
+  db.withTransactionSync(() => {
+    for (const l of lines) {
+      const old = cur.find((c) => c.id === l.itemId)!;
+      if (l.qty === 0) db.runSync('DELETE FROM order_items WHERE id = ?', l.itemId);
+      else if (l.qty !== old.qty || l.price !== old.price) db.runSync('UPDATE order_items SET qty = ?, price = ? WHERE id = ?', l.qty, l.price, l.itemId);
+    }
+    const total = round2(lines.reduce((a, l) => a + l.qty * l.price, 0));
+    db.runSync('UPDATE orders SET total = ?, created_at = ? WHERE id = ?', total, x.at, id);
+    logEdit('order', id, before, after);
+    db.runSync('UPDATE syncflag SET on_ = 1'); // the stock figure is derived: recompute it, but this is not a change to sync
+    try { db.execSync(RECOMPUTE_STOCK_SQL); } finally { db.runSync('UPDATE syncflag SET on_ = 0'); }
+  });
+  changed();
+}
+
+/** Return / damage entry: quantity, rate (shop returns not tied to an order line), date. */
+export function editReturn(id: number, x: { qty: number; price: number; at: number }) {
+  need('admin');
+  const r = db.getFirstSync<Return>('SELECT * FROM returns WHERE id = ?', id);
+  if (!r) throw new Error('Return not found.');
+  if (!(x.qty > 0)) throw new Error('Quantity must be more than 0. To remove it, delete the entry.');
+  if (r.item_id) {
+    const it = db.getFirstSync<{ qty: number; name: string }>('SELECT qty, name FROM order_items WHERE id = ?', r.item_id);
+    const others = db.getFirstSync<{ q: number }>('SELECT COALESCE(SUM(qty), 0) q FROM returns WHERE item_id = ? AND id <> ?', r.item_id, id)!.q;
+    if (it && others + x.qty > it.qty + 1e-9) throw new Error(`Only ${round2(it.qty - others)} of ${it.name} can come back from that order.`);
+  }
+  const before = { qty: r.qty, price: r.price, at: r.created_at };
+  const after = { qty: round2(x.qty), price: r.item_id ? r.price : round2(x.price), at: x.at }; // a return from an order keeps that order's rate
+  if (same(before, after)) return;
+  db.withTransactionSync(() => {
+    db.runSync('UPDATE returns SET qty = ?, price = ?, created_at = ? WHERE id = ?', after.qty, after.price, after.at, id);
+    logEdit('return', id, before, after);
+    db.runSync('UPDATE syncflag SET on_ = 1');
+    try { db.execSync(RECOMPUTE_STOCK_SQL); } finally { db.runSync('UPDATE syncflag SET on_ = 0'); }
+  });
+  changed();
+}
+
+/** Crate entry: given / taken back, date. */
+export function editCrates(id: number, x: { given: number; taken: number; at: number }) {
+  need('admin');
+  const c = db.getFirstSync<Crate>('SELECT * FROM crates WHERE id = ?', id);
+  if (!c) throw new Error('Crate entry not found.');
+  if (!(x.given >= 0) || !(x.taken >= 0) || !(x.given + x.taken > 0)) throw new Error('Enter crates given and/or taken back.');
+  const before = { given: c.given, taken: c.taken, at: c.created_at };
+  const after = { given: Math.round(x.given), taken: Math.round(x.taken), at: x.at };
+  if (same(before, after)) return;
+  db.withTransactionSync(() => {
+    db.runSync('UPDATE crates SET given = ?, taken = ?, created_at = ? WHERE id = ?', after.given, after.taken, after.at, id);
+    logEdit('crates', id, before, after);
+  });
+  changed();
+}
+export const paymentById = (id: number) => db.getFirstSync<Payment>('SELECT * FROM payments WHERE id = ?', id) ?? null;
+export const returnById = (id: number) => db.getFirstSync<Return>('SELECT * FROM returns WHERE id = ?', id) ?? null;
+export const crateById = (id: number) => db.getFirstSync<Crate>('SELECT * FROM crates WHERE id = ?', id) ?? null;

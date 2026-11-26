@@ -1,6 +1,6 @@
 // Server connection: login session, users, supplier-bill reading. (Shared data sync itself is in sync.ts.)
 // The login lives in its own table, outside the backup, so restoring never logs you out.
-import { db, deviceNo, setDevice, setRole } from './db';
+import { db, deviceNo, setDevice, setEditor, setRole } from './db';
 
 db.execSync('CREATE TABLE IF NOT EXISTS cloud(k TEXT PRIMARY KEY, v TEXT NOT NULL)');
 const get = (k: string) => db.getFirstSync<{ v: string }>('SELECT v FROM cloud WHERE k = ?', k)?.v ?? '';
@@ -19,10 +19,10 @@ export const session = (): { token: string; user: User } | null => {
 const listeners = new Set<() => void>();
 export const onSession = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 const setSession = (s: { token: string; user: User } | null) => {
-  put('token', s?.token ?? ''); put('user', s ? JSON.stringify(s.user) : ''); setRole(s?.user.role ?? null);
+  put('token', s?.token ?? ''); put('user', s ? JSON.stringify(s.user) : ''); setRole(s?.user.role ?? null); setEditor(s?.user.name ?? '');
   listeners.forEach((f) => f());
 };
-setRole(session()?.user.role ?? null);
+setRole(session()?.user.role ?? null); setEditor(session()?.user.name ?? '');
 // Old versions kept a server address and access key here; they are not used any more.
 db.runSync("DELETE FROM cloud WHERE k IN ('url', 'key')");
 

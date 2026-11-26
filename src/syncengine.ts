@@ -12,7 +12,7 @@ export interface Sql {
 export type Change = { t: string; k: string; ts: number; d: Record<string, any> | null };
 export type ServerRow = { t: string; k: string; d: Record<string, any> | null; ts: number; seq: number };
 export interface Transport {
-  push(changes: Change[]): Promise<{ rejected: (Change & { cur: ServerRow | null })[] }>;
+  push(changes: Change[]): Promise<{ rejected: (Change & { cur: ServerRow | null })[]; stale?: ServerRow[] }>;
   pull(since: number): Promise<{ rows: ServerRow[]; seq: number; more: boolean }>;
 }
 
@@ -77,6 +77,8 @@ export async function pushAll(d: Sql, tr: Transport): Promise<{ pushed: number; 
     pushed += changes.length - res.rejected.length; rejected += res.rejected.length;
     // The server refused (role): put its version back so this phone does not drift.
     applyRows(d, res.rejected.map((r) => r.cur ?? { t: r.t, k: r.k, d: null, ts: 0, seq: 0 }), true);
+    // Our edit was older than the server's row (e.g. a correction or 'start fresh' happened meanwhile): take the server's version.
+    applyRows(d, (res.stale ?? []).filter((r) => !d.first('SELECT 1 FROM outbox WHERE t = ? AND k = ?', r.t, r.k)), true);
     if (dirty.length < BATCH) break;
   }
   return { pushed, rejected };

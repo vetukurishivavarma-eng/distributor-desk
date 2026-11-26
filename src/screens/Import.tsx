@@ -4,13 +4,15 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, Btn, Pill } from '../ui';
-import { diffProducts, inr, parseProducts, parseRetailers, PriceDiff, RetailerIn } from '../logic';
+import { diffProducts, inr, parseProducts, parseRetailers, PriceDiff, ProductGroup, RetailerIn } from '../logic';
+import { Chip } from './Retailers';
 import { pickSheet } from '../files';
 
 const MAX_SHOWN = 150; // preview list cap; the save applies everything
 
 export default function Import({ navigation, route }: any) {
   const kind: 'products' | 'retailers' = route.params.kind;
+  const [group, setGroup] = useState<ProductGroup>(route.params.group ?? 'fresh');
   const [busy, setBusy] = useState(false);
   const [file, setFile] = useState('');
   const [skipped, setSkipped] = useState(0);
@@ -26,7 +28,7 @@ export default function Import({ navigation, route }: any) {
       const sheet = await pickSheet();
       if (!sheet) return;
       if (kind === 'products') {
-        const p = parseProducts(sheet.grid);
+        const p = parseProducts(sheet.grid, group);
         if (p.error || !p.items.length) return Alert.alert('Could not read this file', p.error ?? 'No product rows found.');
         setDiff(diffProducts(db.existingForDiff(), p.items));
         setHasStock(p.items.some((i) => i.stock != null));
@@ -67,10 +69,19 @@ export default function Import({ navigation, route }: any) {
         {!file && (
           <View style={[s.card, { gap: 10 }]}>
             <Ionicons name={kind === 'products' ? 'pricetags-outline' : 'people-outline'} size={30} color={C.blue} />
-            <Text style={s.h2}>{kind === 'products' ? 'Import the GCMMF price list' : 'Import your retailer list'}</Text>
+            <Text style={s.h2}>{kind === 'products' ? 'Import a product list' : 'Import your retailer list'}</Text>
+            {kind === 'products' && <>
+              <Text style={s.label}>Which list is it?</Text>
+              <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>
+                <Chip on={group === 'fresh'} text="Fresh milk & curd (daily list)" onPress={() => setGroup('fresh')} />
+                <Chip on={group === 'dairy'} text="Packaged dairy (GCMMF price list)" onPress={() => setGroup('dairy')} />
+              </View>
+              <Text style={s.sub}>{group === 'fresh'
+                ? 'Your own list: Product, Units per crate, Cost per unit, Our sale price, MRP. Section rows like MILK / CURD / PANEER become the categories.'
+                : 'The GCMMF list: Material, Description, Quantity per CRT/CAR, MRP, Retailer Price (= your rate to shops), Price to WD (= your landing price). Items are grouped as Ice cream, Cheese, Ghee, ...'}</Text>
+            </>}
             <Text style={s.sub}>
-              {kind === 'products'
-                ? 'Pick an .xlsx, .xls or .csv. Columns are detected by name: Material Code / Description / Pack / DB Price or Rate / MRP / Stock. A file with only the changed products is fine: only those get updated, and you see every change before it is saved.'
+              {kind === 'products' ? 'Pick an .xlsx, .xls or .csv. Only the products in the file are added or updated; nothing else is touched.'
                 : 'Pick an .xlsx, .xls or .csv with columns like Shop Name, Mobile, Area/Route and Opening Balance. Existing shops (same code or name) get their phone/area updated; their dues are never touched.'}
             </Text>
             <Btn icon="folder-open-outline" title="Choose Excel file" busy={busy} onPress={pick} />

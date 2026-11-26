@@ -77,6 +77,12 @@ $('now').onclick = async () => {
   try { const b = await api('POST', '/admin/backups'); msg($('bMsg'), `Backed up ${b.rows} rows.`, true); await loadBackups(); }
   catch (e) { msg($('bMsg'), e.message); } finally { $('now').disabled = false; }
 };
+$('clear').onclick = async () => {
+  if (prompt('Delete ALL business data on every phone?\nLogins and business details stay; a backup is made first.\n\nType CLEAR to confirm.') !== 'CLEAR') return;
+  $('clear').disabled = true;
+  try { const r = await api('POST', '/admin/clear'); msg($('cMsg'), `Cleared ${r.cleared} records and ${r.bills} bills. Phones empty themselves within a minute when open. To undo, restore the "before clear" backup.`, true); await loadBackups(); }
+  catch (e) { msg($('cMsg'), e.message); } finally { $('clear').disabled = false; }
+};
 $('up').onclick = () => {
   const f = $('file').files[0];
   if (!f) return msg($('uMsg'), 'Choose the APK file first.');

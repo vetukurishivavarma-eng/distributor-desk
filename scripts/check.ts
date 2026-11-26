@@ -318,3 +318,57 @@ console.log('day-book + sales report checks passed');
   assert.deepEqual(s.unmatched, ['Shakti']);
   console.log('usual order checks passed');
 }
+
+// ---- typed dates + stock points ----
+{
+  const { parseDay, dayText, stockPoints, pointOf, MAIN_POINT } = await import('../src/logic.ts');
+  const keep = new Date(2026, 10, 26, 7, 30).getTime();
+  assert.equal(new Date(parseDay('16-11-2026', keep)!).getDate(), 16);
+  assert.equal(new Date(parseDay('16/11/26', keep)!).getHours(), 7, 'keeps the time of day');
+  assert.equal(parseDay('31-02-2026', keep), null); assert.equal(parseDay('yesterday', keep), null);
+  assert.equal(dayText(parseDay('5-1-2027', keep)!), '05-01-2027');
+  assert.equal(pointOf(''), MAIN_POINT); assert.equal(pointOf('Stock point'), MAIN_POINT); assert.equal(pointOf(' Ajay Van '), 'Ajay Van');
+  const L = (qty: number, returned = 0) => ({ product_id: 1, name: 'Taaza', unit: '500 ml', qty, returned });
+  const sp = stockPoints(
+    [{ route: 'Ajay Van', total: 280, delivered_at: 1, lines: [L(10, 2)] }, { route: 'Ajay Van', total: 140, delivered_at: null, lines: [L(5)] },
+     { route: 'Murthy Auto', total: 56, delivered_at: 1, lines: [L(2)] }, { route: '', total: 28, delivered_at: null, lines: [L(1)] }],
+    [{ route: 'Ajay Van', due: 100 }, { route: 'Ajay Van', due: -5 }, { route: 'Murthy Auto', due: 0 }, { route: '', due: 40 }],
+    [{ route: 'Ajay Van', amount: 200 }, { route: '', amount: 28 }]);
+  assert.deepEqual(sp.points.map((p) => p.name), [MAIN_POINT, 'Ajay Van', 'Murthy Auto'], 'stock point first');
+  const ajay = sp.points[1];
+  assert.deepEqual([ajay.loaded, ajay.kept, ajay.back, ajay.onVan, ajay.sales, ajay.collected, ajay.dues, ajay.delivered], [15, 8, 2, 5, 420, 200, 100, 1]);
+  const main = sp.points[0];
+  assert.deepEqual([main.loaded, main.kept, main.onVan, main.dues], [1, 1, 0, 40], 'counter sales are kept at once');
+  assert.deepEqual([sp.total.loaded, sp.total.kept, sp.total.back, sp.total.onVan, sp.total.sales, sp.total.collected], [18, 11, 2, 5, 504, 228]);
+  console.log('stock point + date checks passed');
+}
+
+// ---- fresh list with section rows + GCMMF packaged dairy list ----
+{
+  const { parseProducts, groupOf, matchUsual } = await import('../src/logic.ts');
+  const fresh = [['Uttamam Infra – Amul price list as on 26-11-2026'], ['GCMMF rates ...'],
+    ['S.No', 'GCMMF code', 'Product', 'Units per crate', 'GCMMF rate per crate (₹)', 'GST %', 'Cost per unit (₹)', 'Our sale price per unit (₹)', 'Our sale price per crate (₹)', 'Margin per unit (₹)', 'Margin per crate (₹)', 'Margin %', 'MRP (₹)', 'Remarks'],
+    ['MILK'], [1, 'TONCP02', 'Taaza 500ml', 24, 652.2, 0, 27.175, 28.25, 678, 1.075, 25.8, 0.04, 30, ''],
+    [3, 'TONIP14', 'Taaza 6L (per litre)', 12, 616.8, 0, 51.4, 52, 624, 0.6, 7.2, 0.01, '321 per 6L', '₹624 per crate'],
+    ['CURD & BUTTERMILK'], [12, 'CUDCP99', 'Curd 450g', 24, 654.4, 5, 28.63, 30.66, 735.84, 2.03, 48.72, 0.07, 35, ''],
+    ['PANEER'], [18, 'FPRCP07', 'Paneer 200g (15 per carton)', 15, 1266.3, 0, 84.42, 89.2, 1338, 4.78, 71.7, 0.05, 105, '']];
+  const f = parseProducts(fresh, 'fresh');
+  assert.equal(f.skipped, 0);
+  assert.deepEqual(f.items.map((p) => [p.code, p.category, p.unit, p.price, p.cost, p.perCrate]), [
+    ['TONCP02', 'Milk', '500 ml', 28.25, 27.18, 24], ['TONIP14', 'Milk', '1 L', 52, 51.4, 12],
+    ['CUDCP99', 'Curd & buttermilk', '450 g', 30.66, 28.63, 24], ['FPRCP07', 'Paneer', '200 g', 89.2, 84.42, 15]]);
+  assert.ok(f.items.every((p) => groupOf(p.category) === 'fresh'));
+  const dairy = [['Material', 'Description', 'Quantity per CRT/CAR', 'MRP', 'Ret Margin Rs', 'Retailer Price', 'Ret Margin%', 'Tax on Ret Margin Rs', 'WD Margin Rs', 'WD Margin %', 'Tax on WD Margin %', 'Base Pr Before Tax/LDP', 'Price to WD', 'GST Rs', 'GST %'],
+    ['ABCCP01', 'Amul Butter Cake Classic 24x150 Gm      ', 24, 80, 16, 64, 20, 0.8, 4, 5, 0.2, 56.95, 59.8, 2.85, 5],
+    ['ICCCP01', 'Amul Vanilla Cone 24x110ml', 24, 40, 8, 32, 20, 0, 2, 5, 0, 28, 30, 1.5, 5],
+    ['GHECP01', 'Amul Ghee 20x1 Ltr Pouch', 20, 650, 30, 620, 5, 0, 10, 2, 0, 580, 600, 20, 5]];
+  const dd = parseProducts(dairy, 'dairy');
+  assert.deepEqual(dd.items.map((p) => [p.code, p.category, p.price, p.cost, p.perCrate, p.mrp, p.stock]), [
+    ['ABCCP01', 'Dairy · Bakery & snacks', 64, 59.8, 24, 80, null], ['ICCCP01', 'Dairy · Ice cream', 32, 30, 24, 40, null], ['GHECP01', 'Dairy · Ghee', 620, 600, 20, 650, null]]);
+  assert.ok(dd.items.every((p) => groupOf(p.category) === 'dairy'));
+  // Taaza 6L is sold per litre but the usual order says "Taaza 6L (crt)": still the same product
+  const P = f.items.map((p, i) => ({ id: i + 1, name: p.name, unit: p.unit, category: p.category, per_crate: p.perCrate }));
+  assert.equal(matchUsual('Taaza 6L (crt)', P)?.name, 'Taaza 6L (per litre)');
+  assert.equal(matchUsual('Taaza', P)?.name, 'Taaza 500ml');
+  console.log('fresh + packaged dairy list checks passed');
+}

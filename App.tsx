@@ -18,6 +18,8 @@ import More from './src/screens/More';
 import Reports from './src/screens/Reports';
 import Route, { RouteOrders } from './src/screens/Route';
 import Bills from './src/screens/Bills';
+import StockPoints from './src/screens/StockPoints';
+import CorrectionsLog from './src/screens/Corrections';
 import Users from './src/screens/Users';
 import Dispatch, { MyDeliveries } from './src/screens/Dispatch';
 import { startDutyWatch } from './src/track'; // also defines the background location task at startup
@@ -79,6 +81,8 @@ export default function App() {
           <Stack.Screen name="Reports" component={Reports} options={{ title: 'Reports' }} />
           <Stack.Screen name="Users" component={Users} options={{ title: 'Users' }} />
           <Stack.Screen name="Bills" component={Bills} options={{ title: 'Bills (AI summary)' }} />
+          <Stack.Screen name="Corrections" component={CorrectionsLog} options={{ title: 'Corrections log' }} />
+          <Stack.Screen name="StockPoints" component={StockPoints} options={{ title: 'Stock points' }} />
           <Stack.Screen name="Dispatch" component={Dispatch} options={{ title: 'Dispatch' }} />
           <Stack.Screen name="MyDeliveries" component={MyDeliveries} options={{ title: 'My deliveries' }} />
           <Stack.Screen name="Import" component={Import} options={({ route }: any) => ({ title: route.params?.kind === 'products' ? 'Import price list' : 'Import retailers' })} />

@@ -8,9 +8,9 @@ import { inr, round2, creditOver, routeToday, linesFrom, dayStart, WEEKDAYS } fr
 import { Chip } from './Retailers';
 
 /** Today's beat: shops on the chosen route due today, in visit order, with what they owe and usually take. */
-export default function Route({ navigation }: any) {
+export default function Route({ navigation, route: nav }: any) {
   const [d] = useData(() => ({ rs: db.retailers(), routes: db.routes(), usual: db.usualAll(), done: db.orderedSince(dayStart(Date.now())) }));
-  const [pick, setPick] = useState('');
+  const [pick, setPick] = useState<string>(nav?.params?.route ?? ''); // opened from a van on Stock points
   const route = d.routes.includes(pick) ? pick : d.routes[0] ?? '';
   const now = Date.now();
   const shops = routeToday(d.rs, route, now);

@@ -332,3 +332,30 @@ Two sessions (laptop + cloud) shipped in parallel on 24-25 Nov; the cloud sessio
 3. GCMMF night indent vs morning bill + GCMMF account ledger.
 4. Full crate accounting (products.per_crate exists now): crates with GCMMF / stock point / vans / shops, Rs 150 deposit, 300 owned.
 5. Walk-in counter sales; physical stock count with variance; who collected each payment + cash handover.
+
+## 2026-11-26 (cloud) 1.9.0 / vc14 — client call 2: stock points, fresh vs packaged dairy, admin corrections, start fresh
+- Call 2 (Whisper, rough): 4 STOCK POINTS = main Stock point (godown) + vans Ajay Van, Ganesh Auto, Murthy Auto; all four visible with a
+  TOTAL; returns from any van go back to the stock point; stock point opening = GCMMF bill; flow bill -> orders -> delivery -> payment;
+  UI more user friendly; data to be cleared ("make it zero"). User: products split fresh vs packaged; admin must be able to correct a
+  wrong entry from e.g. 10 days ago.
+- Product files: fresh = "Uttamam_Price_List_26-11-2026.xlsx" (sections MILK / CURD & BUTTERMILK / PANEER, 19 items; Taaza 6L priced PER
+  LITRE, 12 L per crate); packaged dairy = GCMMF "pricelist_27.6.26.xls" (1,418 items: Material, Description, Quantity per CRT/CAR, MRP,
+  Retailer Price = our rate, Price to WD = landing). (The user first labelled them the other way round; contents checked.)
+- Products: `groupOf(category)`: packaged dairy = category "Dairy · <kind>" (`dairyCategory`: Ice cream, Chocolate, Beverages, Cheese,
+  Bakery & snacks, Milk powder, Ghee, Butter, Sweets, ... from code/description); fresh = section name or categoryOf. Import screen asks
+  which list; Products + New order have a Fresh / Packaged dairy switch (+ category chips on Products).
+- Stock points screen (`stockPoints` in logic.ts, `stockPointsDay` in db.ts): main stock point = godown opening + received + back - out -
+  damaged = closing (+ value at landing price, + direct/counter shops = no route or route "Stock point"); each van = out / kept / back /
+  still on van, sales, collected, dues, by product; total of all. Home rebuilt as the day's flow: 1 Stock in (bill) 2 Orders 3 Dispatch
+  4 Deliveries & returns 5 Collections, then stock points summary, profit, dues, recent.
+- Admin corrections (any date): editOrder (qty/rate per line, 0 removes, not below returned; date), editPayment (amount/mode/note/date),
+  editReturn (qty, rate unless from an order, date), editCrates. Each writes `edits` (synced table, SCHEMA_VERSION 3; server hides it from
+  phones < v3; phone resets its pull cursor when its schema version rises). Order screen "Correct this order (admin)", shop ledger: tap an
+  entry (admin) to correct; "Corrected by X on ..." notes; More -> Corrections log.
+- Server: /admin/clear ("Start fresh" card on /admin): backup "before clear", tombstones every row except settings, deletes uploaded bills.
+  Push now answers `stale` (server rows newer than the pushed edit) and the phone applies them: a phone with an unsent older edit no
+  longer keeps a row that was cleared/corrected elsewhere.
+- Tests: npm test (16 groups incl. both list layouts, stock points, dates), db-check.sh (corrections + sync + stock equal), sync-check
+  (start fresh + stale), check-auth/admin/check.mjs, migration 1.8.0 -> 1.9.0. Test transports now send v=SCHEMA_VERSION.
+- TO DO BY THE USER after installing 1.9.0: /admin -> "Clear all data" (CLEAR), then import Fresh list (26-11), Packaged dairy list
+  (27.6.26 .xls), Retailer list (DOC-...-WA0095) in that order.

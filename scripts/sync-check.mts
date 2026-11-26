@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 process.env.PORT = '0'; process.env.NO_RESUME = '1';
 const { server, pool } = await import('../server/index.mjs');
-const { TABLES_SQL, TRIGGERS_SQL } = await import('../src/schema.ts');
+const { TABLES_SQL, TRIGGERS_SQL, SCHEMA_VERSION } = await import('../src/schema.ts');
 const E = await import('../src/syncengine.ts');
 await new Promise<void>((r) => (server.listening ? r() : server.once('listening', r)));
 const base = `http://127.0.0.1:${(server.address() as any).port}`;
@@ -31,7 +31,7 @@ async function phone(role: keyof typeof tokens) {
   const dev = (await api('POST', '/sync/device', {}, tokens[role])).n; let c = 0;
   const tr = {
     push: (changes: any) => api('POST', '/sync/push', { changes }, tokens[role]),
-    pull: (since: number) => api('GET', `/sync/pull?since=${since}&limit=500&v=2`, undefined, tokens[role]),
+    pull: (since: number) => api('GET', `/sync/pull?since=${since}&limit=500&v=${SCHEMA_VERSION}`, undefined, tokens[role]),
   };
   return { d, id: () => dev * 1e9 + ++c, sync: () => E.syncOnce(d, tr), q: (s: string, ...p: any[]) => d.all(s, ...p) };
 }
@@ -190,6 +190,20 @@ assert.equal(new Set([A.id(), B.id(), D.id(), N.id()]).size, 4);
   const last = (await api('GET', '/track/latest', undefined, tokens.ops)).find((x: any) => x.user_id === rider.id);
   assert.equal(last.lat, 17.71); assert.equal(last.at, t0); assert.equal(last.today, 2);
   await A.sync();
+}
+// 11. admin "Start fresh": every phone empties; a phone with an unsent OLDER edit takes the server's version (stale) instead of keeping it
+{
+  const X = await phone('admin'), Y = await phone('ops');
+  await X.sync(); await Y.sync();
+  const pid = Y.q('SELECT id FROM products LIMIT 1')[0].id;
+  Y.d.run('UPDATE products SET name = ?, updated_at = ? WHERE id = ?', 'edited before the clear', Date.now(), pid); // not pushed yet
+  await new Promise((r) => setTimeout(r, 20));
+  const cl = await api('POST', '/admin/clear', {}, tokens.admin);
+  assert.ok(cl.cleared > 0);
+  await X.sync(); await Y.sync(); await Y.sync();
+  for (const P of [X, Y]) for (const t of ['products', 'retailers', 'orders', 'order_items', 'payments', 'standing'])
+    assert.equal(P.q(`SELECT COUNT(*) n FROM ${t}`)[0].n, 0, `${t} cleared`);
+  await assert.rejects(api('POST', '/admin/clear', {}, tokens.ops), /403/);
 }
 console.log('sync ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users, desk_track RESTART IDENTITY CASCADE');

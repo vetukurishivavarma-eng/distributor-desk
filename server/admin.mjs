@@ -84,3 +84,19 @@ export async function uploadApk(pool, req) {
     ON CONFLICT (id) DO UPDATE SET version_code = $1, version = $2, apk = $3, at = now()`, [code, version, apk]);
   return { version, version_code: code, bytes: apk.length };
 }
+
+/** Start fresh: every shared business row is deleted (as tombstones, so every phone empties itself at its next sync) and uploaded
+ *  bills are removed. Logins, business details (settings), app versions and backups stay. A "before clear" backup is taken first. */
+export async function clearAll(pool) {
+  const before = await backupNow(pool, 'before clear');
+  const c = await pool.connect();
+  try {
+    await c.query('BEGIN');
+    await c.query('SELECT pg_advisory_xact_lock(7001)');
+    const r = await c.query(`UPDATE desk_rows SET d = NULL, deleted = true, ts = $1, seq = nextval('desk_row_seq'), by_user = NULL
+      WHERE NOT deleted AND t <> 'settings'`, [Date.now()]);
+    const b = await c.query('DELETE FROM desk_bills');
+    await c.query('COMMIT');
+    return { cleared: r.rowCount, bills: b.rowCount, undo: before.id };
+  } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
+}

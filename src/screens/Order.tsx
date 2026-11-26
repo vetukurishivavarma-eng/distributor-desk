@@ -9,6 +9,7 @@ import { fmtDate, invoicePdf, openWhatsApp, shareFile } from '../files';
 import { Chip } from './Retailers';
 import { Linking } from 'react-native';
 import { mapsUrl } from '../track';
+import { CorrectOrderSheet, CorrectedNote } from './Corrections';
 
 const REASONS = ['Leaked', 'Spoiled / expired', 'Returned good'];
 
@@ -20,6 +21,7 @@ export default function Order({ navigation, route }: any) {
   }, [id]);
   const [busy, setBusy] = useState<'' | 'wa' | 'pdf'>('');
   const [returning, setReturning] = useState(false);
+  const [correcting, setCorrecting] = useState(false);
 
   if (!d) return <View style={s.screen} />;
   const { o, lines, r, biz, cr, dl } = d;
@@ -97,12 +99,15 @@ export default function Order({ navigation, route }: any) {
         <Btn kind="wa" icon="logo-whatsapp" title="Send order on WhatsApp" busy={busy === 'wa'} onPress={sendText} />
         <Btn kind="primary" icon="document-text-outline" title="Share invoice PDF" busy={busy === 'pdf'} onPress={sendPdf} />
         <Text style={[s.sub, { textAlign: 'center' }]}>PDF opens the share sheet: pick WhatsApp, then the retailer.</Text>
+        <CorrectedNote refId={o.id} />
         {canReturn && <Btn kind="ghost" icon="return-down-back-outline" title="Return from this order" onPress={() => setReturning(true)} />}
+        {db.isAdmin() && <Btn kind="ghost" icon="create-outline" title="Correct this order (admin)" onPress={() => setCorrecting(true)} />}
         {route.params.fresh
           ? <Btn kind="ghost" icon="add" title="Another order" onPress={() => navigation.replace('NewOrder', {})} />
           : db.isOps() && !locked ? <Btn kind="danger" icon="trash-outline" title="Cancel order" onPress={cancel} /> : null}
       </ScrollView>
       {returning && <ReturnSheet orderId={o.id} lines={lines} onClose={() => setReturning(false)} />}
+      {correcting && <CorrectOrderSheet order={o} lines={lines} onClose={() => setCorrecting(false)} />}
     </SafeAreaView>
   );
 }

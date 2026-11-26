@@ -15,10 +15,10 @@ const PRODUCT_COLS = {
   name: ['materialdescription', 'description', 'productname', 'itemname', 'product', 'item', 'name', 'particulars'],
   category: ['category', 'group', 'productgroup', 'brand', 'segment'],
   // before unit/price: "Units per crate" and "Cost per unit" must not be read as the pack or the price
-  perCrate: ['unitspercrate', 'unitspercase', 'packspercrate', 'packetspercrate', 'percrate', 'percase'],
-  cost: ['costperunit', 'landingprice', 'landingcost', 'landing', 'costprice', 'cost'],
+  perCrate: ['unitspercrate', 'unitspercase', 'packspercrate', 'packetspercrate', 'quantitypercrtcar', 'quantitypercrt', 'qtypercrt', 'quantitypercar', 'percrate', 'percase'],
+  cost: ['costperunit', 'pricetowd', 'landingprice', 'landingcost', 'landing', 'costprice', 'cost'], // GCMMF list: "Price to WD" = what we pay
   unit: ['pack', 'packsize', '=unit', 'uom', '=size'], // '=' = whole header only ("Margin per unit" is not a pack size)
-  price: ['oursaleprice', 'saleprice', 'sellingprice', 'ratetoshops', 'distributorprice', 'dbprice', 'retailerprice', 'rlp', 'netrate', 'billingrate', 'price', '=rate', '=dp'],
+  price: ['oursalepriceperunit', 'oursaleprice', 'saleprice', 'sellingprice', 'ratetoshops', 'distributorprice', 'dbprice', 'retailerprice', 'rlp', 'netrate', 'billingrate', 'price', '=rate', '=dp'],
   mrp: ['mrp', 'maxretailprice'],
   stock: ['stock', 'qty', 'quantity', 'openingstock', 'closingstock'],
 } as const;
@@ -78,23 +78,29 @@ export function gridToRows(grid: unknown[][], headerIdx: number): Row[] {
 
 export type Parsed<T> = { items: T[]; skipped: number; error?: string };
 
-export function parseProducts(grid: unknown[][]): Parsed<ProductIn> {
+/** group 'dairy' = GCMMF packaged dairy price list: every item gets a "Dairy · <kind>" category. Fresh sheets may have section rows
+ *  ("MILK", "CURD & BUTTERMILK", "PANEER") that become the category of the rows below them. */
+export function parseProducts(grid: unknown[][], group: ProductGroup = 'fresh'): Parsed<ProductIn> {
   const hi = findHeaderRow(grid, PRODUCT_COLS, ['name', 'price']);
   if (hi < 0) return { items: [], skipped: 0, error: 'Could not find a header row with a product name and a price/rate column.' };
   const rows = gridToRows(grid, hi);
   const m = mapHeaders(grid[hi].map(str), PRODUCT_COLS);
   const items: ProductIn[] = [];
-  let skipped = 0;
+  let skipped = 0, section = '';
   for (const r of rows) {
     const name = str(r[m.name!]);
     const price = num(r[m.price!]);
+    const filled = Object.values(r).map(str).filter(Boolean);
+    if (!name && filled.length === 1 && !Number.isFinite(num(filled[0]))) { section = sectionName(filled[0]); continue; } // "MILK" row
     if (!name || !(price >= 0)) { if (name || str(r[m.price!])) skipped++; continue; }
+    const perLitre = /\bper\s*lit(re|er)\b/i.test(name); // "Taaza 6L (per litre)": priced and counted in litres
     const stock = m.stock ? num(r[m.stock]) : NaN;
     items.push({
       code: m.code ? str(r[m.code]) : '',
       name,
-      category: m.category ? str(r[m.category]) : categoryOf(name),
-      unit: m.unit ? str(r[m.unit]) : packOf(name), // no pack column: "Masti Dahi pouch 450g" -> "450 g"
+      category: m.category && str(r[m.category]) ? str(r[m.category]) : group === 'dairy' ? dairyCategory(name, m.code ? str(r[m.code]) : '')
+        : section || categoryOf(name),
+      unit: m.unit ? str(r[m.unit]) : perLitre ? '1 L' : packOf(name), // no pack column: "Masti Dahi pouch 450g" -> "450 g"
       price: round2(price),
       mrp: m.mrp && num(r[m.mrp]) >= 0 ? round2(num(r[m.mrp])) : 0,
       stock: Number.isFinite(stock) ? stock : null,
@@ -416,6 +422,29 @@ export function matchLine<P extends { id: number; code: string; name: string; un
 }
 
 /** New product from a bill line nobody has yet. Price starts at cost per packet: the owner sets the selling price. */
+// ---- product groups: fresh (milk, curd, buttermilk, paneer from the daily list) vs packaged dairy (GCMMF price list) ----
+export type ProductGroup = 'fresh' | 'dairy';
+export const DAIRY = 'Dairy · ';
+export const groupOf = (category: string): ProductGroup => (category.startsWith(DAIRY) ? 'dairy' : 'fresh');
+const sectionName = (s: string) => { const t = s.trim().toLowerCase(); return t.charAt(0).toUpperCase() + t.slice(1); };
+/** Kind of a packaged dairy item, from its GCMMF code and description. */
+export function dairyCategory(name: string, code = '') {
+  const n = name.toLowerCase(), c = code.toUpperCase();
+  const kind = c.startsWith('IC') || /ice ?cream|kulfi|frostik|cassata|sundae/.test(n) ? 'Ice cream'
+    : /cookie|cake|toast|rusk|nankhatai|biscuit|bread|wafer/.test(n) ? 'Bakery & snacks'
+    : /chocolate|choco|\bdark\b|fruit ?n ?nut|bindaaz|compound|almondo|rejoice|truffle|eclair|tspecial|cocoa|cacao|mocha/.test(n) ? 'Chocolate'
+    : /cheese|pizza/.test(n) ? 'Cheese'
+    : /\bghee\b/.test(n) ? 'Ghee'
+    : /butter(?!milk)|margarine|delicious/.test(n) ? 'Butter'
+    : /paneer|tofu/.test(n) ? 'Paneer'
+    : /powder|amulya|whitener|spray/.test(n) ? 'Milk powder'
+    : /lassi|kool|shake|coffee|\btea\b|buttermilk|drink|smoothie|cafe|juice|water|nutramul|protein|whey|doodh|\bms\b|colada/.test(n) ? 'Beverages'
+    : /dahi|curd|yogh?urt|shrikhand|amrakhand|raita|mishti/.test(n) ? 'Curd & yogurt'
+    : /gulab|rasgull|basundi|peda|halwa|sweet|kaju|laddu|barfi|kalakand/.test(n) ? 'Sweets'
+    : /milk|cream/.test(n) ? 'Milk & cream' : 'Other';
+  return DAIRY + kind;
+}
+
 /** "Amul Gold 12x1 L Pouch" -> "1 L", "Masti Dahi pouch 450g" -> "450 g". */
 export function packOf(name: string) {
   const m = name.match(/(\d+(?:\.\d+)?)\s*(ml|ltr|lt|l|kg|gm|g)\b/i);
@@ -544,7 +573,7 @@ export function matchUsual(label: string, products: UsualProduct[]): UsualProduc
   let c = products.filter((p) => { const n = p.name.toLowerCase(); return words.every((w) => (WORD_SYN[w] ?? [w]).some((s) => new RegExp(`\\b${s}\\b`).test(n))); });
   // "Gold" must not pick "Gold Spl" when a plain Gold exists
   if (!words.some((w) => WORD_SYN[w]?.includes('special'))) { const plain = c.filter((p) => !/\b(spl|special)\b/i.test(p.name)); if (plain.length) c = plain; }
-  if (size) c = c.filter((p) => Math.abs(toMl(p.unit || p.name) - size) < 1e-6);
+  if (size) c = c.filter((p) => [toMl(p.unit), toMl(p.name)].some((v) => Math.abs(v - size) < 1e-6));
   const isBucket = (p: UsualProduct) => /bucket/i.test(p.name);
   if (bucket) c = c.filter(isBucket); else if (c.some((p) => !isBucket(p))) c = c.filter((p) => !isBucket(p));
   const fresh = c.filter((p) => !/\bold\b/i.test(p.name)); if (fresh.length) c = fresh;
@@ -567,3 +596,57 @@ export function usualToStanding(text: string, products: UsualProduct[]) {
   }
   return { lines, unmatched };
 }
+
+// ---- stock points: the main stock point (godown) + one per van/route ----
+export const MAIN_POINT = 'Stock point';
+/** Shops without a route (or on the route "Stock point") are served straight from the main stock point. */
+export const pointOf = (route: string) => (route && !/^stock\s*point$/i.test(route.trim()) ? route.trim() : MAIN_POINT);
+export type PointOrder = { route: string; total: number; delivered_at: number | null; lines: { product_id: number | null; name: string; unit: string; qty: number; returned: number }[] };
+export type Point = { name: string; shops: number; orders: number; delivered: number; sales: number; collected: number; dues: number;
+  loaded: number; kept: number; back: number; onVan: number; rows: LoadRow[] };
+/** Per stock point: what went out, what shops kept, what came back to the stock point, what is still on the van; money in and owed.
+ *  Main stock point first (its own direct/counter sales count as kept), then the vans by name, then `total` = all of them. */
+export function stockPoints(orders: PointOrder[], shops: { route: string; due: number }[], pays: { route: string; amount: number }[]) {
+  const m = new Map<string, Point & { _rows: Map<string, LoadRow> }>();
+  const get = (route: string) => {
+    const name = pointOf(route);
+    if (!m.has(name)) m.set(name, { name, shops: 0, orders: 0, delivered: 0, sales: 0, collected: 0, dues: 0, loaded: 0, kept: 0, back: 0, onVan: 0, rows: [], _rows: new Map() });
+    return m.get(name)!;
+  };
+  get(MAIN_POINT);
+  for (const s of shops) { const p = get(s.route); p.shops++; if (s.due > 0) p.dues += s.due; }
+  for (const x of pays) get(x.route).collected += x.amount;
+  for (const o of orders) {
+    const p = get(o.route), main = p.name === MAIN_POINT, done = main || !!o.delivered_at;
+    p.orders++; p.sales += o.total; if (done) p.delivered++;
+    for (const l of o.lines) {
+      const key = l.product_id != null ? `p${l.product_id}` : `n${l.name}|${l.unit}`;
+      const r = p._rows.get(key) ?? { key, name: l.name, unit: l.unit, loaded: 0, kept: 0, back: 0 };
+      r.loaded = round2(r.loaded + l.qty);
+      if (done) { r.kept = round2(r.kept + l.qty - l.returned); r.back = round2(r.back + l.returned); }
+      p._rows.set(key, r);
+    }
+  }
+  const out = [...m.values()].map(({ _rows, ...p }) => {
+    const rows = [..._rows.values()].sort((a, b) => a.name.localeCompare(b.name));
+    const sum = (k: 'loaded' | 'kept' | 'back') => round2(rows.reduce((a, r) => a + r[k], 0));
+    const loaded = sum('loaded'), kept = sum('kept'), back = sum('back');
+    return { ...p, rows, loaded, kept, back, onVan: round2(loaded - kept - back), sales: round2(p.sales), collected: round2(p.collected), dues: round2(p.dues) };
+  }).sort((a, b) => (a.name === MAIN_POINT ? -1 : b.name === MAIN_POINT ? 1 : a.name.localeCompare(b.name)));
+  const t = (k: keyof Point) => round2(out.reduce((a, p) => a + (p[k] as number), 0));
+  const total = { name: 'All stock points', shops: t('shops'), orders: t('orders'), delivered: t('delivered'), sales: t('sales'), collected: t('collected'),
+    dues: t('dues'), loaded: t('loaded'), kept: t('kept'), back: t('back'), onVan: t('onVan'), rows: [] as LoadRow[] };
+  return { points: out, total };
+}
+
+// ---- dates typed by hand (admin corrections) ----
+/** "16-11-2026" (or 16/11/2026, 16.11.26) -> that day, keeping the time of day of `keep` (so the order of entries stays sensible). null if not a date. */
+export function parseDay(text: string, keep: number): number | null {
+  const m = text.trim().match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})$/);
+  if (!m) return null;
+  const d = +m[1], mo = +m[2], y = m[3].length === 2 ? 2000 + +m[3] : +m[3];
+  const t = new Date(keep);
+  const out = new Date(y, mo - 1, d, t.getHours(), t.getMinutes(), t.getSeconds(), t.getMilliseconds());
+  return out.getFullYear() === y && out.getMonth() === mo - 1 && out.getDate() === d ? out.getTime() : null;
+}
+export const dayText = (ms: number) => { const t = new Date(ms); return `${String(t.getDate()).padStart(2, '0')}-${String(t.getMonth() + 1).padStart(2, '0')}-${t.getFullYear()}`; };

@@ -3,6 +3,7 @@ import { ScrollView, Text, View, Pressable, Alert, Linking } from 'react-native'
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
+import { CorrectEntrySheet, LedgerEntry } from './Corrections';
 import { C, s, useData, Btn, Sheet, Field, Pill, Search } from '../ui';
 import { inr, reminderText, round2, daysText, linesFrom } from '../logic';
 import { fmtDate, openWhatsApp } from '../files';
@@ -17,6 +18,7 @@ export default function Retailer({ navigation, route }: any) {
     return r ? { r, orders: db.ordersOf(id), pays: db.paymentsOf(id), rets: db.returnsOf(id), crs: db.cratesOf(id), standing: linesFrom(db.standingOf(id), db.products()), age: db.ageOf(r), biz: db.getBiz(), admin: db.isAdmin() } : null;
   }, [id]);
   const [pay, setPay] = useState(false);
+  const [fix, setFix] = useState<LedgerEntry | null>(null); // admin correction of a ledger entry
   const [amt, setAmt] = useState('');
   const [mode, setMode] = useState('Cash');
   const [note, setNote] = useState('');
@@ -118,14 +120,14 @@ export default function Retailer({ navigation, route }: any) {
         {ledger.length === 0 && <Text style={s.sub}>No orders or payments yet.</Text>}
         {ledger.map((e) => (
           <Pressable key={e.k} style={[s.card, s.row, { paddingVertical: 11 }]}
-            onPress={() => e.kind === 'order' ? navigation.navigate('Order', { id: e.id }) : null}
+            onPress={() => e.kind === 'order' ? navigation.navigate('Order', { id: e.id }) : admin ? setFix({ kind: e.kind as LedgerEntry['kind'], id: e.id }) : null}
             onLongPress={() => e.kind === 'pay' ? removePay(e.id, e.amount) : e.kind === 'ret' ? removeRet(e.id, e.amount) : e.kind === 'crate' ? removeCrate(e.id) : null}>
             <Ionicons name={ICON[e.kind][0]} size={20} color={ICON[e.kind][1]} />
             <View style={{ flex: 1 }}><Text style={s.t}>{e.sub}</Text><Text style={s.sub}>{fmtDate(e.at)}</Text></View>
             {e.kind !== 'crate' && <Text style={[s.t, s.num, { fontWeight: '700', color: e.kind === 'order' ? C.ink : C.green }]}>{e.kind === 'order' ? '' : '− '}{inr(e.amount)}</Text>}
           </Pressable>
         ))}
-        {pays.length + rets.length > 0 && <Text style={[s.sub, { textAlign: 'center' }]}>Long-press a payment (or, as admin, a return) to delete it.</Text>}
+        {pays.length + rets.length > 0 && <Text style={[s.sub, { textAlign: 'center' }]}>{admin ? 'Tap an entry to correct it (any date). Long-press to delete it.' : 'Long-press a payment to delete it.'}</Text>}
       </ScrollView>
 
       <Sheet visible={pay} onClose={() => setPay(false)} title={`Payment from ${r.name}`}>
@@ -137,6 +139,7 @@ export default function Retailer({ navigation, route }: any) {
       <CrateSheet visible={crt} r={r} onClose={() => setCrt(false)} />
       <ReturnSheet visible={ret} r={r} onClose={() => setRet(false)} />
       <RetailerForm value={edit} onClose={() => setEdit(null)} onDeleted={() => navigation.goBack()} />
+      {fix && <CorrectEntrySheet entry={fix} onClose={() => setFix(null)} />}
     </SafeAreaView>
   );
 }

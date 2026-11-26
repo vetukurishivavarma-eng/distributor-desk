@@ -86,6 +86,7 @@ assert.equal((await pub(fake, '1.4.2', '9', 'x'.repeat(PK.length))).s, 401);
 assert.equal((await pub(fake, '1.4.2', '9', PK)).s, 200);
 assert.equal((await call('GET', '/admin/backups', undefined, undefined, { 'x-publish-key': PK })).s, 401, 'publish key opens nothing else');
 assert.equal((await call('GET', '/sync/pull?since=0', undefined, undefined, { 'x-publish-key': PK })).s, 401);
+assert.equal((await call('POST', '/admin/clear', undefined, O)).s, 403, 'only admin clears');
 console.log('admin ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users, desk_backups RESTART IDENTITY CASCADE; DELETE FROM desk_app;');
 process.exit(0);

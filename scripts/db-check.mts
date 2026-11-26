@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+const round = (n: number) => Math.round(n * 100) / 100;
 
 const stub = process.env.STUB_FILE!;
 writeFileSync(stub, `import { DatabaseSync } from 'node:sqlite';
@@ -17,7 +18,7 @@ process.env.PORT = '0'; process.env.NO_RESUME = '1';
 const { server, pool } = await import('../server/index.mjs');
 const D = await import('../src/db.ts');
 const E = await import('../src/syncengine.ts');
-const { TABLES_SQL, TRIGGERS_SQL } = await import('../src/schema.ts');
+const { TABLES_SQL, TRIGGERS_SQL, SCHEMA_VERSION } = await import('../src/schema.ts');
 await new Promise<void>((r) => (server.listening ? r() : server.once('listening', r)));
 const base = `http://127.0.0.1:${(server.address() as any).port}`;
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
@@ -26,7 +27,7 @@ const api = async (m: string, p: string, body?: any, tok?: string) => {
   const j: any = await r.json(); if (!r.ok) throw new Error(`${r.status} ${j.error}`); return j;
 };
 const tok = (await api('POST', '/auth/setup', { username: 'boss', password: 'secret1' })).token;
-const tr = { push: (changes: any) => api('POST', '/sync/push', { changes }, tok), pull: (since: number) => api('GET', `/sync/pull?since=${since}&limit=500&v=2`, undefined, tok) };
+const tr = { push: (changes: any) => api('POST', '/sync/push', { changes }, tok), pull: (since: number) => api('GET', `/sync/pull?since=${since}&limit=500&v=${SCHEMA_VERSION}`, undefined, tok) };
 
 // --- phone A = the real db.ts ---
 assert.throws(() => D.saveProduct({ name: 'x', code: '', unit: '', category: '', price: 1, mrp: 0, stock: 0, low_at: 5 }), /Your login cannot do this|not registered/);
@@ -172,6 +173,52 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   same('SELECT id, name, route, route_seq, opening_due FROM retailers ORDER BY id');
   same('SELECT * FROM standing ORDER BY retailer_id, product_id');
   same('SELECT id, price, cost, per_crate FROM products ORDER BY id');
+}
+
+// ---- admin corrections of old entries ----
+{
+  D.setRole('admin'); D.setEditor('Owner');
+  const sh = D.retailers().find((x) => x.name === 'Ram Stores')!;
+  const T = D.products().find((x) => x.id === p1)!;
+  const old = Date.now() - 10 * 86400e3; // "a wrong entry 10 days ago"
+  const oid = D.placeOrder(sh.id, [{ product: T, qty: 20 }], 'wrong one');
+  D.syncSql.run('UPDATE orders SET created_at = ? WHERE id = ?', old, oid);
+  const stock0 = D.products().find((x) => x.id === p1)!.stock, due0 = D.retailer(sh.id)!.due;
+  const [line] = D.orderLines(oid);
+  D.editOrder(oid, { at: old, lines: [{ itemId: line.id, qty: 12, price: 26 }] });
+  assert.equal(D.order(oid)!.total, 312);
+  assert.equal(D.products().find((x) => x.id === p1)!.stock, stock0 + 8, 'stock back for the 8 removed');
+  assert.equal(D.retailer(sh.id)!.due, round(due0 - 20 * T.price + 312));
+  assert.throws(() => D.editOrder(oid, { at: old, lines: [{ itemId: line.id, qty: 0, price: 26 }] }), /at least one line/);
+  D.addOrderReturn(oid, { [line.id]: 2 }, 'Leaked', false);
+  assert.throws(() => D.editOrder(oid, { at: old, lines: [{ itemId: line.id, qty: 1, price: 26 }] }), /already came back/);
+  D.addPayment(sh.id, 500, 'Cash', '');
+  const pay = D.paymentsOf(sh.id)[0];
+  D.editPayment(pay.id, { amount: 450, mode: 'UPI', note: 'typo', at: old });
+  assert.deepEqual([D.paymentById(pay.id)!.amount, D.paymentById(pay.id)!.mode, D.paymentById(pay.id)!.created_at], [450, 'UPI', old]);
+  const ret = D.returnsOf(sh.id).find((x) => x.item_id === line.id)!;
+  assert.throws(() => D.editReturn(ret.id, { qty: 13, price: 0, at: old }), /can come back/);
+  D.editReturn(ret.id, { qty: 3, price: 999, at: old });
+  assert.equal(D.returnById(ret.id)!.price, 26, 'a return from an order keeps the order rate');
+  D.addCrates(sh.id, { given: 4, taken: 0 });
+  const cr = D.cratesOf(sh.id)[0];
+  D.editCrates(cr.id, { given: 3, taken: 1, at: old });
+  assert.equal(D.retailer(sh.id)!.crates, D.cratesOf(sh.id).reduce((a, c) => a + c.given - c.taken, 0));
+  const log = D.allEdits();
+  assert.deepEqual(log.map((e) => e.what).sort(), ['crates', 'order', 'payment', 'return']);
+  assert.ok(log.every((e) => e.by_name === 'Owner'));
+  D.editPayment(pay.id, { amount: 450, mode: 'UPI', note: 'typo', at: old }); // no change: no log line
+  assert.equal(D.allEdits().length, 4);
+  D.setRole('ops');
+  assert.throws(() => D.editPayment(pay.id, { amount: 1, mode: 'Cash', note: '', at: old }), /Admin only/);
+  D.setRole('admin');
+  await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
+  same('SELECT id, total, created_at FROM orders ORDER BY id');
+  same('SELECT id, qty, price FROM order_items ORDER BY id');
+  same('SELECT id, amount, mode, created_at FROM payments ORDER BY id');
+  same('SELECT id, given, taken FROM crates ORDER BY id');
+  same('SELECT id, what, ref, by_name FROM edits ORDER BY id');
+  assert.equal(stockOf(D.syncSql), stockOf(bsql), 'stock still identical on both phones after corrections');
 }
 
 // roles in the data layer

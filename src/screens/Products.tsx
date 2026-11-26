@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { FlatList, Text, View, Pressable, Alert } from 'react-native';
+import { FlatList, Text, View, Pressable, Alert, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, useData, Btn, Search, Empty, Sheet, Field, Pill } from '../ui';
-import { inr, round2 } from '../logic';
+import { inr, round2, groupOf, DAIRY, ProductGroup } from '../logic';
+import { Chip } from './Retailers';
 
 export default function Products({ navigation }: any) {
   const [ps] = useData(() => db.products());
@@ -12,8 +13,14 @@ export default function Products({ navigation }: any) {
   const [low, setLow] = useState(false);
   const [edit, setEdit] = useState<Partial<db.Product> | null>(null);
   const [f, setF] = useState<Record<string, string>>({});
+  const [grp, setGrp] = useState<ProductGroup>('fresh');
+  const [cat, setCat] = useState('');
   const ql = q.trim().toLowerCase();
-  const list = useMemo(() => ps.filter((p) => (!low || p.stock <= p.low_at) && (!ql || p.name.toLowerCase().includes(ql) || p.code.toLowerCase().includes(ql) || p.category.toLowerCase().includes(ql))), [ps, ql, low]);
+  const inGroup = useMemo(() => ps.filter((p) => groupOf(p.category) === grp), [ps, grp]);
+  const cats = useMemo(() => [...new Set(inGroup.map((p) => p.category))].sort(), [inGroup]);
+  const list = useMemo(() => inGroup.filter((p) => (!cat || p.category === cat) && (!low || p.stock <= p.low_at)
+    && (!ql || p.name.toLowerCase().includes(ql) || p.code.toLowerCase().includes(ql) || p.category.toLowerCase().includes(ql))), [inGroup, cat, ql, low]);
+  const count = (g: ProductGroup) => ps.filter((p) => groupOf(p.category) === g).length;
 
   const open = (p: Partial<db.Product>) => {
     setEdit(p);
@@ -45,18 +52,36 @@ export default function Products({ navigation }: any) {
           <Text style={s.h1}>Products</Text>
           <View style={s.row}>
             <Btn small kind="ghost" icon="add" title="Add" onPress={() => open({})} />
-            <Btn small icon="cloud-upload-outline" title="Price list" onPress={() => navigation.navigate('Import', { kind: 'products' })} />
+            <Btn small icon="cloud-upload-outline" title="Import" onPress={() => navigation.navigate('Import', { kind: 'products', group: grp })} />
           </View>
         </View>
-        <Search value={q} onChangeText={setQ} placeholder="Search name, code, category" />
+        {/* Fresh = the daily milk / curd / paneer list; Packaged dairy = the GCMMF price list (ice cream, cheese, ghee, ...) */}
+        <View style={[s.row, { gap: 8 }]}>
+          {(['fresh', 'dairy'] as const).map((g) => (
+            <Pressable key={g} onPress={() => { setGrp(g); setCat(''); }} accessibilityRole="tab" accessibilityState={{ selected: grp === g }}
+              style={{ flex: 1, paddingVertical: 10, borderRadius: 12, alignItems: 'center', backgroundColor: grp === g ? C.blue : C.card, borderWidth: 1, borderColor: grp === g ? C.blue : C.line }}>
+              <Text style={{ fontWeight: '800', color: grp === g ? '#fff' : C.ink }}>{g === 'fresh' ? 'Fresh milk & curd' : 'Packaged dairy'}</Text>
+              <Text style={{ fontSize: 12, color: grp === g ? '#BFD3E6' : C.sub }}>{count(g)} items</Text>
+            </Pressable>
+          ))}
+        </View>
+        <Search value={q} onChangeText={setQ} placeholder={grp === 'fresh' ? 'Search milk, curd, paneer' : 'Search ice cream, cheese, ghee, code'} />
+        {cats.length > 1 && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            <Chip on={!cat} text="All" onPress={() => setCat('')} />
+            {cats.map((c) => <Chip key={c} on={cat === c} text={c.replace(DAIRY, '')} onPress={() => setCat(cat === c ? '' : c)} />)}
+          </ScrollView>
+        )}
         <View style={[s.row, { justifyContent: 'space-between' }]}>
           <Text style={s.sub}>{list.length} products</Text>
           <Pressable onPress={() => setLow(!low)}><Pill tone={low ? 'red' : 'blue'} text={low ? 'Showing low stock' : 'Low stock only'} /></Pressable>
         </View>
       </View>
       <FlatList data={list} keyExtractor={(p) => String(p.id)} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24, gap: 8 }}
-        ListEmptyComponent={<Empty icon="pricetags-outline" title={ps.length ? 'No match' : 'No price list yet'} hint={ps.length ? 'Try another search.' : 'Import the GCMMF price list (.xlsx or .xls).'}>
-          {!ps.length && <Btn icon="document-outline" title="Import price list" onPress={() => navigation.navigate('Import', { kind: 'products' })} />}
+        initialNumToRender={20} windowSize={7}
+        ListEmptyComponent={<Empty icon="pricetags-outline" title={inGroup.length ? 'No match' : grp === 'fresh' ? 'No fresh products yet' : 'No packaged dairy yet'}
+          hint={inGroup.length ? 'Try another search.' : grp === 'fresh' ? 'Import your daily milk & curd list.' : 'Import the GCMMF price list (.xls / .xlsx).'}>
+          {!inGroup.length && <Btn icon="document-outline" title="Import list" onPress={() => navigation.navigate('Import', { kind: 'products', group: grp })} />}
         </Empty>}
         renderItem={({ item: p }) => (
           <Pressable onPress={() => open(p)} style={[s.card, s.row, { paddingVertical: 11 }]}>

@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, useData, Btn, Search, Empty, Pill, ask } from '../ui';
-import { inr, round2, creditOver, linesFrom } from '../logic';
+import { inr, round2, creditOver, linesFrom, groupOf, ProductGroup } from '../logic';
 
 export default function NewOrder({ navigation, route }: any) {
   const [rid, setRid] = useState<number | undefined>(route.params?.retailerId);
@@ -14,6 +14,7 @@ export default function NewOrder({ navigation, route }: any) {
   const [onlyCart, setOnlyCart] = useState(false);
   const [busy, setBusy] = useState(false);
   const [cr, setCr] = useState({ given: '', taken: '' });
+  const [grp, setGrp] = useState<ProductGroup>('fresh'); // fresh milk & curd first: that is most orders
   const [data] = useData(() => ({ rs: db.retailers(), ps: db.products() }));
   const shop = data.rs.find((r) => r.id === rid);
   const standingMode = !!route.params?.standing; // editing the shop's standing (daily) order, not placing one
@@ -30,8 +31,9 @@ export default function NewOrder({ navigation, route }: any) {
 
   const list = useMemo(() => {
     if (!shop) return data.rs.filter((r) => !ql || r.name.toLowerCase().includes(ql) || r.area.toLowerCase().includes(ql) || r.phone.includes(ql));
-    return data.ps.filter((p) => (!onlyCart || qty[p.id] > 0) && (!ql || p.name.toLowerCase().includes(ql) || p.code.toLowerCase().includes(ql) || p.category.toLowerCase().includes(ql)));
-  }, [shop, data, ql, onlyCart, qty]);
+    return data.ps.filter((p) => onlyCart ? qty[p.id] > 0 : groupOf(p.category) === grp
+      && (!ql || p.name.toLowerCase().includes(ql) || p.code.toLowerCase().includes(ql) || p.category.toLowerCase().includes(ql)));
+  }, [shop, data, ql, onlyCart, qty, grp]);
 
   const set = (id: number, n: number) => setQty((m) => ({ ...m, [id]: Math.max(0, Math.round(n * 1000) / 1000) }));
 
@@ -87,14 +89,22 @@ export default function NewOrder({ navigation, route }: any) {
             {saved.last.length > 0 && <Btn small style={{ flex: 1 }} kind="ghost" icon="copy-outline" title="Repeat last order" onPress={() => fill(saved.last)} />}
           </View>
         )}
+        {!onlyCart && <View style={[s.row, { gap: 8 }]}>
+          {(['fresh', 'dairy'] as const).map((g) => (
+            <Pressable key={g} onPress={() => setGrp(g)} accessibilityRole="tab" accessibilityState={{ selected: grp === g }}
+              style={{ flex: 1, paddingVertical: 8, borderRadius: 10, alignItems: 'center', backgroundColor: grp === g ? C.blue : C.card, borderWidth: 1, borderColor: grp === g ? C.blue : C.line }}>
+              <Text style={{ fontWeight: '700', color: grp === g ? '#fff' : C.ink }}>{g === 'fresh' ? 'Milk & curd' : 'Packaged dairy'}</Text>
+            </Pressable>
+          ))}
+        </View>}
         <View style={s.row}>
-          <View style={{ flex: 1 }}><Search value={q} onChangeText={setQ} placeholder="Search product or code" /></View>
+          <View style={{ flex: 1 }}><Search value={q} onChangeText={setQ} placeholder={grp === 'fresh' ? 'Search milk, curd, paneer' : 'Search ice cream, cheese, ghee...'} /></View>
           <Pressable onPress={() => setOnlyCart(!onlyCart)} style={{ padding: 10, borderRadius: 12, backgroundColor: onlyCart ? C.blue : C.blueSoft }} accessibilityLabel="Show only items in this order">
             <Ionicons name="list" size={20} color={onlyCart ? '#fff' : C.blue} />
           </Pressable>
         </View>
       </View>
-      <FlatList data={list as db.Product[]} keyExtractor={(p) => String(p.id)} keyboardShouldPersistTaps="handled"
+      <FlatList data={list as db.Product[]} keyExtractor={(p) => String(p.id)} keyboardShouldPersistTaps="handled" initialNumToRender={20} windowSize={7}
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16, gap: 8 }}
         ListEmptyComponent={<Empty icon="pricetags-outline" title={onlyCart ? 'Nothing added yet' : 'No products'} hint={onlyCart ? 'Tap + on a product to add it.' : 'Import the price list from the Products tab.'} />}
         renderItem={({ item: p }) => {

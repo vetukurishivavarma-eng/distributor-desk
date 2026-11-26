@@ -264,6 +264,7 @@ const server = http.createServer(async (req, res) => {
     const rst = req.method === 'POST' && path.match(/^\/admin\/backups\/(\d+)\/restore$/);
     if (rst) return json(res, 200, await admin.restore(pool, +rst[1]));
     if (path === '/admin/app' && req.method === 'POST') return json(res, 200, await admin.uploadApk(pool, req));
+    if (path === '/admin/clear' && req.method === 'POST') return json(res, 200, await admin.clearAll(pool));
     if (!fn && !del && !retry && path !== '/app/apk') throw httpErr(404, 'Not found');
     if (path === '/app/apk') {
       // ponytail: whole APK (~30 MB) loaded in memory per download; fine for a handful of phones.
