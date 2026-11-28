@@ -65,6 +65,8 @@ export const users = () => call<AppUser[]>('GET', '/users');
 export const clearAll = () => call<{ cleared: number; bills: number; undo: number }>('POST', '/admin/clear');
 export const addUser = (u: { username: string; password: string; name: string; role: Role }) => call<AppUser>('POST', '/users', u);
 export const updateUser = (id: number, u: Partial<{ role: Role; active: boolean; password: string; name: string }>) => call<AppUser>('PATCH', `/users/${id}`, u);
+/** Admin: remove a login for good. Everything that person entered stays, with their name. */
+export const deleteUser = (id: number) => call<{ ok: true }>('DELETE', `/users/${id}`);
 
 // ---- bills ----
 export type BillItem = { code: string; name: string; hsn?: string; batch?: string; mrp?: number; units_per_case: number; qty: number;

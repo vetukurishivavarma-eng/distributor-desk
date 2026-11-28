@@ -2,7 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Btn, Field, Pill, Sheet, C, s } from '../ui';
-import { AppUser, Role, addUser, session, updateUser, users } from '../cloud';
+import { AppUser, Role, addUser, deleteUser, session, updateUser, users } from '../cloud';
 
 const ROLE_HELP: Record<Role, string> = {
   admin: 'Everything, including users and deleting',
@@ -31,6 +31,11 @@ export default function Users() {
       setSheet(null); load();
     } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
+  const remove = (u: AppUser) => Alert.alert(`Delete ${u.name}?`,
+    `${u.name} (${u.username}) can never log in again and is removed from this list. Nothing they entered is touched: their bills, payments, deliveries, returns and corrections all stay, with their name. To stop someone only for a while, use "Switch this user off" instead.`, [
+      { text: 'Keep', style: 'cancel' },
+      { text: 'Delete login', style: 'destructive', onPress: async () => { try { await deleteUser(u.id); setSheet(null); load(); } catch (e: any) { Alert.alert('Not deleted', e.message); } } },
+    ]);
   const toggle = async (u: AppUser) => { try { await updateUser(u.id, { active: !u.active }); setSheet(null); load(); } catch (e: any) { Alert.alert('Not changed', e.message); } };
 
   return (
@@ -56,7 +61,8 @@ export default function Users() {
         </View>
         <Text style={s.sub}>{ROLE_HELP[f.role]}</Text>
         <Btn icon="checkmark" title="Save" onPress={save} />
-        {sheet && sheet !== 'new' && sheet.id !== me?.id ? <Btn kind="danger" title={sheet.active ? 'Switch this user off' : 'Switch this user on'} onPress={() => toggle(sheet)} /> : null}
+        {sheet && sheet !== 'new' && sheet.id !== me?.id ? <Btn kind="ghost" title={sheet.active ? 'Switch this user off (for a while)' : 'Switch this user on'} onPress={() => toggle(sheet)} /> : null}
+        {sheet && sheet !== 'new' && sheet.id !== me?.id && me?.role === 'admin' ? <Btn kind="danger" icon="person-remove-outline" title="Delete this user" onPress={() => remove(sheet)} /> : null}
       </Sheet>
     </ScrollView>
   );

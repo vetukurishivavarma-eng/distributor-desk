@@ -34,6 +34,8 @@ export async function initAuth(pool) {
       at TIMESTAMPTZ NOT NULL DEFAULT now());
     CREATE TABLE IF NOT EXISTS desk_sessions(token TEXT PRIMARY KEY, user_id INT NOT NULL REFERENCES desk_users(id) ON DELETE CASCADE,
       at TIMESTAMPTZ NOT NULL DEFAULT now(), expires TIMESTAMPTZ NOT NULL);`);
+  // a deleted login keeps its row (so its name stays on everything it entered); it can never log in again
+  await pool.query('ALTER TABLE desk_users ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ');
 }
 
 // Slow down password guessing: 8 wrong tries per username+address per 15 minutes.
@@ -99,7 +101,7 @@ export const logout = (pool, header) => {
 };
 
 // ---- user management (admin) ----
-export const listUsers = async (pool) => (await pool.query('SELECT id, username, name, role, active, at FROM desk_users ORDER BY id')).rows;
+export const listUsers = async (pool) => (await pool.query('SELECT id, username, name, role, active, at FROM desk_users WHERE deleted_at IS NULL ORDER BY id')).rows;
 
 export async function addUser(pool, b) {
   const v = validate(b);
@@ -112,7 +114,7 @@ export async function addUser(pool, b) {
 
 /** Change role / name / active / password. Never leaves the business without an active admin. */
 export async function updateUser(pool, id, b, me) {
-  const { rows } = await pool.query('SELECT id, role, active FROM desk_users WHERE id = $1', [id]);
+  const { rows } = await pool.query('SELECT id, role, active FROM desk_users WHERE id = $1 AND deleted_at IS NULL', [id]);
   if (!rows[0]) throw httpErr(404, 'No such user');
   const role = b.role ?? rows[0].role, active = b.active ?? rows[0].active;
   if (!ROLES.includes(role)) throw httpErr(400, 'Role must be admin, ops or delivery.');
@@ -126,4 +128,20 @@ export async function updateUser(pool, id, b, me) {
   // A password reset or a deactivation ends that person's sessions (except the admin's own current one).
   if (b.password || !active) await pool.query('DELETE FROM desk_sessions WHERE user_id = $1 AND ($2::int IS NULL OR user_id <> $2)', [id, me?.id ?? null]);
   return (await pool.query('SELECT id, username, name, role, active, at FROM desk_users WHERE id = $1', [id])).rows[0];
+}
+
+/** Delete a login for good (admin). Nothing they entered is touched: bills, payments, deliveries, returns, corrections and GPS points
+ *  stay exactly as they are, with their name. The row is kept (marked deleted, username freed for reuse) so old entries still show who.
+ *  Not yourself, and never the last active admin. */
+export async function deleteUser(pool, id, me) {
+  if (me && me.id === id) throw httpErr(400, 'You cannot delete your own login.');
+  const { rows } = await pool.query('SELECT id, role, active, username FROM desk_users WHERE id = $1 AND deleted_at IS NULL', [id]);
+  if (!rows[0]) throw httpErr(404, 'No such user');
+  if (rows[0].role === 'admin' && rows[0].active) {
+    const n = (await pool.query("SELECT count(*)::int n FROM desk_users WHERE role = 'admin' AND active AND deleted_at IS NULL AND id <> $1", [id])).rows[0].n;
+    if (!n) throw httpErr(400, 'There must be at least one active admin.');
+  }
+  await pool.query("UPDATE desk_users SET deleted_at = now(), active = false, username = '~deleted-' || id || '-' || username WHERE id = $1", [id]);
+  await pool.query('DELETE FROM desk_sessions WHERE user_id = $1', [id]); // logged out everywhere at once
+  return { ok: true };
 }

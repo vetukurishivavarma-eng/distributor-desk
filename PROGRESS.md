@@ -398,3 +398,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Rs 4,464.64 = exactly the "Order value" column of their retailer sheet.
 - Tests: db-check (working date stamping, day-only dispatch, close/lock/reopen, duesAsOf, days sync); the laptop's dispatch test now
   asks for a day (dispatchOrders(0) used to mean "all").
+- 1.11.1 / vc18: **delete a user (admin only)**: More -> Users -> Edit -> "Delete this user". Server `DELETE /users/:id` (auth.deleteUser):
+  row kept with `deleted_at` (name stays on everything they entered), active=false, username renamed `~deleted-<id>-<name>` (free to
+  reuse), all sessions removed; hidden from /users and the driver list; nothing in desk_rows / desk_track is touched. Not yourself,
+  never the last active admin; ops/delivery get 403. "Switch this user off" stays for a temporary stop. Tested in check-auth.mjs.

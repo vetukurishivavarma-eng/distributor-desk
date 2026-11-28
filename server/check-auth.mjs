@@ -62,6 +62,31 @@ assert.equal((await call('PATCH', '/users/1', { active: false }, A)).s, 400);
 // password reset kills old sessions
 assert.equal((await call('PATCH', `/users/${dl.id}`, { password: 'newpass1' }, A)).s, 200);
 assert.equal((await call('GET', '/auth/me', null, D)).s, 401);
+// delete a user: admin only; their data stays exactly as it is; they can never log in again; username reusable
+{
+  const v = (await call('POST', '/users', { username: 'temp1', password: 'temppass', role: 'delivery', name: 'Temp Rider' }, A)).j;
+  const V = (await call('POST', '/auth/login', { username: 'temp1', password: 'temppass' })).j.token;
+  const pushed = await call('POST', '/sync/push', { changes: [{ t: 'payments', k: '777', ts: Date.now(), d: { id: 777, retailer_id: 1, amount: 99, mode: 'Cash', note: '', created_at: Date.now() } }] }, V);
+  assert.equal(pushed.s, 200);
+  const before = (await pool.query("SELECT d, by_user FROM desk_rows WHERE t = 'payments' AND k = '777'")).rows[0];
+  assert.equal(before.by_user, v.id);
+  await call('POST', '/users', { username: 'opsdel', password: 'opspass2', role: 'ops' }, A);
+  const OD = (await call('POST', '/auth/login', { username: 'opsdel', password: 'opspass2' })).j.token;
+  assert.equal((await call('DELETE', `/users/${v.id}`, null, OD)).s, 403, 'ops cannot delete users');
+  assert.equal((await call('DELETE', `/users/${v.id}`, null, V)).s, 403, 'delivery cannot delete users');
+  assert.equal((await call('DELETE', '/users/1', null, A)).s, 400, 'not yourself');
+  assert.equal((await call('DELETE', `/users/${v.id}`, null, A)).s, 200);
+  assert.equal((await call('DELETE', `/users/${v.id}`, null, A)).s, 404, 'already gone');
+  assert.equal((await call('GET', '/auth/me', null, V)).s, 401, 'logged out everywhere');
+  assert.equal((await call('POST', '/auth/login', { username: 'temp1', password: 'temppass' })).s, 401, 'cannot log in again');
+  assert.ok(!(await call('GET', '/users', null, A)).j.some((u) => u.id === v.id), 'not in the list');
+  const after = (await pool.query("SELECT d, by_user, deleted FROM desk_rows WHERE t = 'payments' AND k = '777'")).rows[0];
+  assert.deepEqual(after, { ...before, deleted: false }, 'their entry untouched');
+  assert.equal((await pool.query('SELECT name FROM desk_users WHERE id = $1', [v.id])).rows[0].name, 'Temp Rider', 'name kept for old entries');
+  assert.equal((await call('POST', '/users', { username: 'temp1', password: 'another1', role: 'ops' }, A)).s, 200, 'username free again');
+  assert.equal((await call('PATCH', `/users/${v.id}`, { name: 'x' }, A)).s, 404, 'a deleted user cannot be edited');
+}
+
 // logout
 assert.equal((await call('POST', '/auth/logout', null, A)).s, 200);
 assert.equal((await call('GET', '/auth/me', null, A)).s, 401);

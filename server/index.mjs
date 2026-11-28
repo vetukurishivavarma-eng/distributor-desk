@@ -278,6 +278,7 @@ const server = http.createServer(async (req, res) => {
     if (path === '/users' && req.method === 'POST') return json(res, 200, await auth.addUser(pool, await authBody()));
     const upd = path.match(/^\/users\/(\d+)$/);
     if (upd && req.method === 'PATCH') return json(res, 200, await auth.updateUser(pool, +upd[1], await authBody(), me));
+    if (upd && req.method === 'DELETE') return json(res, 200, await auth.deleteUser(pool, +upd[1], me));
     if (path === '/sync/device' && req.method === 'POST') return json(res, 200, await sync.newDevice(pool, me));
     if (path === '/sync/push' && req.method === 'POST') return json(res, 200, await sync.push(pool, me, await body(req, 10e6)));
     if (path === '/sync/pull' && req.method === 'GET') { const q = new URL(req.url, 'http://x').searchParams; return json(res, 200, await sync.pull(pool, q.get('since'), q.get('limit'), q.get('v'))); }
