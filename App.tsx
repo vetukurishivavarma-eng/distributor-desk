@@ -20,6 +20,7 @@ import Route, { RouteOrders } from './src/screens/Route';
 import Bills from './src/screens/Bills';
 import StockPoints from './src/screens/StockPoints';
 import CorrectionsLog from './src/screens/Corrections';
+import DayClose from './src/screens/DayClose';
 import Users from './src/screens/Users';
 import Dispatch, { MyDeliveries } from './src/screens/Dispatch';
 import { startDutyWatch } from './src/track'; // also defines the background location task at startup
@@ -46,9 +47,9 @@ function Tabs() {
     <Tab.Navigator screenOptions={({ route }) => ({
       headerShown: false,
       tabBarActiveTintColor: C.blue, tabBarInactiveTintColor: C.sub,
-      tabBarStyle: { backgroundColor: C.card, borderTopColor: C.line, height: 62 + bottom, paddingBottom: 8 + bottom, paddingTop: 6 },
-      tabBarLabelStyle: { fontWeight: '700', fontSize: 11 },
-      tabBarIcon: ({ focused, color }) => <Ionicons name={ICONS[route.name][focused ? 0 : 1]} size={23} color={color} />,
+      tabBarStyle: { backgroundColor: C.card, borderTopColor: C.line, height: 68 + bottom, paddingBottom: 8 + bottom, paddingTop: 6 },
+      tabBarLabelStyle: { fontWeight: '700', fontSize: 13 },
+      tabBarIcon: ({ focused, color }) => <Ionicons name={ICONS[route.name][focused ? 0 : 1]} size={25} color={color} />,
     })}>
       <Tab.Screen name="Home" component={Home} />
       <Tab.Screen name="Retailers" component={Retailers} />
@@ -76,17 +77,18 @@ export default function App() {
       {!who ? <Login /> : <NavigationContainer theme={theme}>
         <Stack.Navigator screenOptions={{ headerStyle: { backgroundColor: C.bg }, headerShadowVisible: false, headerTitleStyle: { fontWeight: '800', color: C.ink }, headerTintColor: C.blue }}>
           <Stack.Screen name="Tabs" component={Tabs} options={{ headerShown: false }} />
-          <Stack.Screen name="NewOrder" component={NewOrder} options={{ title: 'New order' }} />
+          <Stack.Screen name="NewOrder" component={NewOrder} options={{ title: 'New bill' }} />
           <Stack.Screen name="Order" component={Order} options={{ title: 'Order' }} />
           <Stack.Screen name="Retailer" component={Retailer} options={{ title: '' }} />
           <Stack.Screen name="Route" component={Route} options={{ title: "Today's route" }} />
           <Stack.Screen name="RouteOrders" component={RouteOrders} options={{ title: 'Standing orders' }} />
           <Stack.Screen name="Reports" component={Reports} options={{ title: 'Reports' }} />
           <Stack.Screen name="Users" component={Users} options={{ title: 'Users' }} />
-          <Stack.Screen name="Bills" component={Bills} options={{ title: 'Bills (AI summary)' }} />
+          <Stack.Screen name="Bills" component={Bills} options={{ title: 'GCMMF bills (purchase)' }} />
+          <Stack.Screen name="DayClose" component={DayClose} options={{ title: 'Close the day' }} />
           <Stack.Screen name="Corrections" component={CorrectionsLog} options={{ title: 'Corrections log' }} />
           <Stack.Screen name="StockPoints" component={StockPoints} options={{ title: 'Stock points' }} />
-          <Stack.Screen name="Dispatch" component={Dispatch} options={{ title: 'Dispatch' }} />
+          <Stack.Screen name="Dispatch" component={Dispatch} options={{ title: 'Load the vans' }} />
           <Stack.Screen name="MyDeliveries" component={MyDeliveries} options={{ title: 'My deliveries' }} />
           <Stack.Screen name="Import" component={Import} options={({ route }: any) => ({ title: route.params?.kind === 'products' ? 'Import price list' : 'Import retailers' })} />
         </Stack.Navigator>

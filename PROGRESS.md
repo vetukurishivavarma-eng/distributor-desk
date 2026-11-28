@@ -378,3 +378,23 @@ Two sessions (laptop + cloud) shipped in parallel on 24-25 Nov; the cloud sessio
   push/pull, reload keeps login + data, a shop + order pushed by a "phone" appears on the website with the right due.
 - Two browser tabs = two local copies (both sync; fine). Repo grows ~2-6 MB per web rebuild (hashed bundles): acceptable for now.
 - server/.gitignore re-includes web/assets/node_modules (icon fonts of the website); first live deploy had no icons.
+
+## 2026-11-28 (cloud) 1.11.0 / vc17 — "like Tally" + easier to use (client: not user friendly)
+User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find, slow order entry, too many screens/buttons.
+- Working date (db.workDay/setWorkDay, ops/admin; in memory, back to today on restart): `stamp()` dates every new entry (orders, payments,
+  returns, order returns, deliveries, crates, bill receipts, stock moves) on it, keeping the time of day. DateBar (src/screens/DateBar.tsx)
+  on Home, Day closing, Load the vans, Route, and New bill when not today (blue = today, butter = other date, red = closed).
+- No carry-over: dispatchOrders(day) = THAT day only (was: + older undelivered); Route "ordered" = orderedOn(day).
+- Day closing (src/screens/DayClose.tsx): stock opening + GCMMF bill + came back - sold - damaged = closing (+ value), money (sales,
+  collections Cash/UPI/Cheque, cash to hand over, all dues at end of day = duesAsOf, profit), vans; "Close this day" (ops/admin) writes
+  `days` (synced table, key 'YYYY-MM-DD', SCHEMA_VERSION 4, server MIN_V days:4; ops may write, only admin may delete = reopen).
+  Closed day: assertOpen() blocks ops/delivery entries on it; admin can still enter/correct; "changed after closing" warning.
+- Home rebuilt: date bar, 3 big totals (Sales / Collected / To collect), 6 big steps: GCMMF bill -> Sales to shops (+ big "New bill for
+  a shop") -> Load the vans -> Deliveries & returns -> Collections -> Close the day. Stock points summary, profit, dues, recent moved out.
+- Bigger text/buttons (ui.tsx: t 16, sub 14, h1 28, h2 18, buttons min 50 px, fields 17, tab bar 13 px labels / 25 px icons).
+- New bill: a quantity box on every product row (type the number, Tally-style), shop's usual products (standing + last bill) first with
+  a star, pre-filled from the standing order (banner + Clear), button "Save bill". Names: "New bill", "GCMMF bills (purchase)", "Load the vans".
+- Checked on the web build with the client's real files: Nooka Raju Shop pre-fills 4 items = Rs 1,494.90 and Satish Mithilapuri
+  Rs 4,464.64 = exactly the "Order value" column of their retailer sheet.
+- Tests: db-check (working date stamping, day-only dispatch, close/lock/reopen, duesAsOf, days sync); the laptop's dispatch test now
+  asks for a day (dispatchOrders(0) used to mean "all").

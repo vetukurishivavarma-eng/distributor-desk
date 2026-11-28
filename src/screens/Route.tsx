@@ -3,16 +3,17 @@ import { ScrollView, Text, View, Pressable, TextInput, Switch, Alert } from 'rea
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
+import DateBar from './DateBar';
 import { C, s, useData, Btn, Pill, Empty, ask } from '../ui';
 import { inr, round2, creditOver, routeToday, linesFrom, dayStart, WEEKDAYS } from '../logic';
 import { Chip } from './Retailers';
 
 /** Today's beat: shops on the chosen route due today, in visit order, with what they owe and usually take. */
 export default function Route({ navigation, route: nav }: any) {
-  const [d] = useData(() => ({ rs: db.retailers(), routes: db.routes(), usual: db.usualAll(), done: db.orderedSince(dayStart(Date.now())) }));
+  const [d] = useData(() => ({ rs: db.retailers(), routes: db.routes(), usual: db.usualAll(), done: db.orderedOn(db.workDay()) }));
   const [pick, setPick] = useState<string>(nav?.params?.route ?? ''); // opened from a van on Stock points
   const route = d.routes.includes(pick) ? pick : d.routes[0] ?? '';
-  const now = Date.now();
+  const now = db.workDay() + 12 * 3600e3; // the working date (Tally style), noon
   const shops = routeToday(d.rs, route, now);
   const due = shops.reduce((a, r) => a + Math.max(0, r.due), 0);
   const pending = shops.filter((r) => !d.done.has(r.id) && d.usual.get(r.id)?.standing.length).length;
@@ -26,6 +27,7 @@ export default function Route({ navigation, route: nav }: any) {
   return (
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <ScrollView contentContainerStyle={s.pad}>
+        <DateBar />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
           {d.routes.map((r) => <Chip key={r} on={route === r} text={r} onPress={() => setPick(r)} />)}
         </ScrollView>
@@ -66,7 +68,7 @@ export default function Route({ navigation, route: nav }: any) {
 /** One screen to review and edit every shop's standing order for today, then save them all as real orders. */
 export function RouteOrders({ navigation, route: nav }: any) {
   const [d] = useData(() => {
-    const done = db.orderedSince(dayStart(Date.now())), ps = db.products();
+    const done = db.orderedOn(db.workDay()), ps = db.products();
     const shops = routeToday(db.retailers(), nav.params.route, Date.now()).filter((r) => !done.has(r.id));
     return { ps, shops: shops.map((r) => ({ r, lines: linesFrom(db.standingOf(r.id), ps) })).filter((x) => x.lines.length) };
   });

@@ -44,7 +44,7 @@ export function DayPicker({ day, setDay }: { day: number; setDay: (d: number) =>
 }
 
 function Stock() {
-  const [day, setDay] = useState(dayStart(Date.now()));
+  const [day, setDay] = useState(db.workDay());
   const [low, setLow] = useState(false);
   const [rows] = useData(() => db.stockReport(day), [day]);
   const list = rows.filter((r) => !low || r.closing <= r.p.low_at);
@@ -144,7 +144,7 @@ function Ageing({ nav }: { nav: any }) {
 const time = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
 
 function DayBookTab() {
-  const [day, setDay] = useState(dayStart(Date.now()));
+  const [day, setDay] = useState(db.workDay());
   const [d] = useData(() => db.dayBook(day), [day]);
   const m = splitModes(d.modes);
   const share = () => Share.share({ message: dayBookText(db.getBiz().name, fmtDate(day), d) }).catch(() => {});

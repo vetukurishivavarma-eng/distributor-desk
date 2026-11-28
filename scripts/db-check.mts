@@ -76,9 +76,9 @@ assert.ok(D.syncSql.all('SELECT * FROM outbox').length > 20, 'triggers recorded 
   assert.throws(() => D.deleteOrder(o2), /cannot be cancelled/);
   D.assignOrders([o2], 0, ''); // a delivered order stays with its rider
   assert.equal(D.order(o2)!.assigned_to, 77);
-  const d = D.dispatchOrders(0).find((o) => o.id === o2)!;
+  const d = D.dispatchOrders(D.workDay()).find((o) => o.id === o2)!;
   assert.ok(d.delivered_at && d.lines[0].returned === 2);
-  assert.equal(D.dispatchOrders(0, 77).length, 1, 'rider sees only own orders');
+  assert.equal(D.dispatchOrders(D.workDay(), 77).length, 1, 'rider sees only own orders');
   // a later shop return against order 1: capped at what was delivered, priced at that order
   const lT = D.orderLines(o1).find((l) => l.product_id === p1)!;
   assert.throws(() => D.addOrderReturn(o1, { [lT.id]: 41 }, 'Leaked', false), /only 40 can come back/);
@@ -219,6 +219,46 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   same('SELECT id, given, taken FROM crates ORDER BY id');
   same('SELECT id, what, ref, by_name FROM edits ORDER BY id');
   assert.equal(stockOf(D.syncSql), stockOf(bsql), 'stock still identical on both phones after corrections');
+}
+
+// ---- Tally style: working date, day-only lists, closing a day ----
+{
+  const L = await import('../src/logic.ts');
+  D.setRole('admin'); D.setEditor('Owner');
+  const today = L.dayStart(Date.now()), yday = L.dayStart(today - 43200e3);
+  const sh = D.retailers().find((x) => x.name === 'Sita Dairy')!;
+  const T = D.products().find((x) => x.id === p1)!;
+  assert.throws(() => D.setWorkDay(today + 2 * 86400e3), /future/);
+  D.setWorkDay(yday);
+  assert.equal(D.workDay(), yday); assert.equal(D.isWorkToday(), false);
+  const oy = D.placeOrder(sh.id, [{ product: T, qty: 3 }], 'entered for yesterday');
+  assert.equal(L.dayStart(D.order(oy)!.created_at), yday, 'dated on the working date');
+  D.addPayment(sh.id, 50, 'Cash', '');
+  assert.equal(L.dayStart(D.paymentsOf(sh.id)[0].created_at), yday);
+  // each day's list stays on that day (no carry-over of yesterday's undelivered bills into today)
+  assert.ok(D.dispatchOrders(yday).some((o) => o.id === oy));
+  assert.ok(!D.dispatchOrders(today).some((o) => o.id === oy), 'yesterday\'s bill not in today\'s dispatch');
+  assert.ok(D.orderedOn(yday).has(sh.id));
+  // close yesterday: ops can no longer enter on it, admin still can (corrections), reopen = admin
+  D.closeDay(yday, { sales: 1 });
+  assert.ok(D.dayClosed(yday));
+  D.setRole('ops');
+  assert.throws(() => D.addPayment(sh.id, 10, 'Cash', ''), /is closed/);
+  assert.throws(() => D.placeOrder(sh.id, [{ product: T, qty: 1 }], ''), /is closed/);
+  assert.throws(() => D.reopenDay(yday), /Admin only/);
+  D.setWorkDay(today);
+  D.addPayment(sh.id, 10, 'Cash', ''); // today is open
+  D.setRole('admin'); D.setWorkDay(yday);
+  D.addPayment(sh.id, 5, 'UPI', ''); // admin may still enter on a closed day
+  D.reopenDay(yday); assert.equal(D.dayClosed(yday), null);
+  D.closeDay(yday, { sales: 2 });
+  D.setWorkDay(today);
+  // dues "as of now" = every shop's due added up; at the end of yesterday = start of yesterday + yesterday's bill - its payments
+  assert.equal(D.duesAsOf(Date.now() + 1000), L.round2(D.retailers().reduce((x, r) => x + r.due, 0)));
+  assert.equal(D.duesAsOf(today), L.round2(D.duesAsOf(yday) + 3 * T.price - 50 - 5));
+  await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
+  same('SELECT k, by_name FROM days ORDER BY k');
+  same('SELECT id, created_at FROM orders ORDER BY id');
 }
 
 // roles in the data layer

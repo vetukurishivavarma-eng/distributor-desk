@@ -3,154 +3,100 @@ import { ScrollView, Text, View, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
-import { C, s, useData, Stat, Btn, Pill } from '../ui';
-import { dayStart, inr, MAIN_POINT } from '../logic';
-import { fmtDate } from '../files';
+import { C, s, useData, Btn } from '../ui';
+import { inr, MAIN_POINT } from '../logic';
+import DateBar from './DateBar';
 
+/**
+ * The day, in the order it happens (like a day in Tally): GCMMF bill -> orders -> vans -> deliveries -> money -> close the day.
+ * Everything is for the WORKING date shown at the top. Big buttons, few words.
+ */
 export default function Home({ navigation }: any) {
   const [d] = useData(() => {
-    const rs = db.retailers();
+    const day = db.workDay(), book = db.dayBook(day), rs = db.retailers();
+    const ops = db.isOps(), sp = ops ? db.stockPointsDay(day) : null;
     return {
-      biz: db.getBiz(), t: db.today(), recent: db.recent(8), products: db.productCount(), shops: rs.length,
-      sp: db.isOps() ? db.stockPointsDay(dayStart(Date.now())) : null,
-      assigned: db.isOps() ? db.dispatchOrders(dayStart(Date.now())).filter((o) => o.assigned_to > 0).length : 0,
+      biz: db.getBiz(), day, book, ops, sp, closed: !!db.dayClosed(day),
+      collected: book.modes.reduce((a, m) => a + m.t, 0),
       outstanding: rs.reduce((a, r) => a + Math.max(r.due, 0), 0),
-      top: rs.filter((r) => r.due > 0).sort((a, b) => b.due - a.due).slice(0, 5),
+      assigned: ops ? db.dispatchOrders(day).filter((o) => o.assigned_to > 0).length : 0,
+      products: db.productCount(), shops: rs.length,
     };
   });
-  const hr = new Date().getHours();
-  const hello = hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
+  const go = (screen: string, params?: object) => navigation.navigate(screen, params);
+  const T = d.sp?.total, G = d.sp?.godown;
+  const direct = d.sp?.points.find((p) => p.name === MAIN_POINT)?.orders ?? 0;
 
   return (
     <SafeAreaView style={s.screen} edges={['top']}>
       <ScrollView contentContainerStyle={s.pad}>
-        <View style={{ marginTop: 4, marginBottom: 4 }}>
-          <Text style={s.sub}>{hello}</Text>
-          <Text style={s.h1} numberOfLines={1}>{d.biz.name}</Text>
+        <Text style={[s.h1, { fontSize: 24 }]} numberOfLines={1}>{d.biz.name}</Text>
+        <DateBar />
+
+        <View style={s.row}>
+          {d.ops && <Big label="Sales" value={inr(d.book.sales)} />}
+          <Big label="Collected" value={inr(d.collected)} tone={C.green} />
+          <Big label="To collect" value={inr(d.outstanding)} tone={d.outstanding > 0 ? C.red : C.ink} onPress={() => go('Tabs', { screen: 'Retailers' })} />
         </View>
 
-        <View style={[s.card, { backgroundColor: C.blue, borderColor: C.blue, gap: 4 }]}>
-          <Text style={[s.label, { color: '#BFD3E6' }]}>Total to collect</Text>
-          <Text style={[{ fontSize: 34, fontWeight: '800', color: '#fff' }, s.num]}>{inr(d.outstanding)}</Text>
-          <Text style={{ color: '#BFD3E6' }}>{d.top.length ? `across ${d.shops} retailers` : 'Nothing pending. Nice.'}</Text>
-        </View>
-
-        {/* ops / admin: the day in the order it happens (bill -> orders -> vans -> deliveries -> money) */}
-        {db.isOps() && d.sp && (() => {
-          const T = d.sp.total, G = d.sp.godown;
-          return (
-            <View style={[s.card, { gap: 0, paddingVertical: 4 }]}>
-              <Step n={1} icon="document-text-outline" title="Stock in: GCMMF bill" sub={G.received ? `${G.received} packets received today` : 'Add today\'s bill to stock'}
-                done={G.received > 0} onPress={() => navigation.navigate('Bills')} />
-              <Step n={2} icon="cart-outline" title="Orders" sub={d.t.orders ? `${d.t.orders} orders · ${inr(d.t.sales)}` : 'Standing orders by route, or a new order'}
-                done={d.t.orders > 0} onPress={() => navigation.navigate('Route')} action={{ label: 'New', onPress: () => navigation.navigate('NewOrder', {}) }} />
-              <Step n={3} icon="bus-outline" title="Dispatch to vans" sub={T.orders ? `${d.assigned} of ${T.orders} orders on a van` : 'After orders'}
-                done={T.orders > 0 && d.assigned >= T.orders - (d.sp.points.find((p) => p.name === MAIN_POINT)?.orders ?? 0)} onPress={() => navigation.navigate('Dispatch')} />
-              <Step n={4} icon="checkmark-done-outline" title="Deliveries & returns" sub={T.orders ? `${T.delivered}/${T.orders} delivered · ${T.back} packets back to stock point` : 'After dispatch'}
-                done={T.orders > 0 && T.delivered === T.orders} onPress={() => navigation.navigate('StockPoints')} />
-              <Step n={5} icon="wallet-outline" title="Collections" sub={`${inr(d.t.collected)} collected today · ${inr(d.outstanding)} to collect`}
-                done={false} last onPress={() => navigation.navigate('Reports', { tab: 'Day book' })} />
-            </View>
-          );
-        })()}
-
-        {db.isOps() && d.sp && (
-          <Pressable onPress={() => navigation.navigate('StockPoints')} style={[s.card, { gap: 6 }]} accessibilityRole="button">
-            <View style={[s.row, { justifyContent: 'space-between' }]}>
-              <Text style={s.h2}>Stock points</Text>
-              <Text style={{ color: C.blue, fontWeight: '700' }}>Open ›</Text>
-            </View>
-            {d.sp.points.map((p) => (
-              <View key={p.name} style={[s.row, { justifyContent: 'space-between', paddingVertical: 4, borderTopWidth: 1, borderTopColor: C.line }]}>
-                <Text style={[s.t, { flex: 1 }]} numberOfLines={1}>{p.name}</Text>
-                <Text style={[s.sub, s.num]}>{p.name === MAIN_POINT ? `${d.sp!.godown.closing} in stock` : `out ${p.loaded} · back ${p.back}`} · {inr(p.sales)}</Text>
-              </View>
-            ))}
-            <View style={[s.row, { justifyContent: 'space-between', paddingTop: 4, borderTopWidth: 1, borderTopColor: C.line }]}>
-              <Text style={[s.t, { fontWeight: '800' }]}>Total</Text>
-              <Text style={[s.t, s.num, { fontWeight: '800' }]}>{inr(d.sp.total.sales)}</Text>
-            </View>
-          </Pressable>
-        )}
-
-        {db.isOps() && <View style={s.row}>
-          <Stat icon="trending-up-outline" label="Profit today" value={inr(d.t.profit)} tone={d.t.profit < 0 ? C.red : C.green} />
-          <Stat icon="alert-circle-outline" label="Low stock" value={String(d.t.lowStock)} tone={d.t.lowStock ? C.red : C.ink} />
-        </View>}
-
-        {db.isOps() && (d.products === 0 || d.shops === 0) && (
+        {d.ops && (d.products === 0 || d.shops === 0) && (
           <View style={[s.card, { backgroundColor: C.butterSoft, borderColor: '#F0D9A8', gap: 10 }]}>
-            <Text style={s.h2}>Set up</Text>
-            <Text style={s.sub}>Import your product lists and your retailer list from Excel. They are shared with everyone who logs in.</Text>
-            {d.products === 0 && <Btn icon="pricetags-outline" title="1. Fresh milk & curd list" onPress={() => navigation.navigate('Import', { kind: 'products', group: 'fresh' })} />}
-            {d.products === 0 && <Btn icon="pricetags-outline" kind="ghost" title="2. Packaged dairy price list" onPress={() => navigation.navigate('Import', { kind: 'products', group: 'dairy' })} />}
-            {d.shops === 0 && <Btn icon="people-outline" kind={d.products ? 'primary' : 'ghost'} title="3. Retailer list" onPress={() => navigation.navigate('Import', { kind: 'retailers' })} />}
+            <Text style={s.h2}>First: load your lists</Text>
+            {d.products === 0 && <Btn icon="pricetags-outline" title="1. Fresh milk & curd list" onPress={() => go('Import', { kind: 'products', group: 'fresh' })} />}
+            {d.products === 0 && <Btn icon="pricetags-outline" kind="ghost" title="2. Packaged dairy price list" onPress={() => go('Import', { kind: 'products', group: 'dairy' })} />}
+            {d.shops === 0 && <Btn icon="people-outline" kind={d.products ? 'primary' : 'ghost'} title="3. Retailer list" onPress={() => go('Import', { kind: 'retailers' })} />}
           </View>
         )}
 
-        {/* delivery login */}
-        {!db.isOps() && <>
-          <View style={s.row}><Stat icon="wallet-outline" label="Collected today" value={inr(d.t.collected)} tone={C.green} /></View>
-          <Btn icon="bicycle-outline" kind="butter" title="My deliveries" onPress={() => navigation.navigate('MyDeliveries')} />
-          <Btn icon="map-outline" title="Today's route" onPress={() => navigation.navigate('Route')} />
+        {d.ops && T && G ? (
+          <>
+            <Step n={1} icon="document-text-outline" title="GCMMF bill (purchase)" done={G.received > 0}
+              sub={G.received ? `${G.received} packets received` : 'Upload the bill PDF, add it to stock'} onPress={() => go('Bills')} />
+            <Step n={2} icon="cart-outline" title="Sales to shops" done={d.book.orders > 0}
+              sub={d.book.orders ? `${d.book.orders} bills · ${inr(d.book.sales)}` : 'Standing orders by route, or a new bill'} onPress={() => go('Route')} />
+            <Btn icon="add-circle" kind="butter" title="New bill for a shop" onPress={() => go('NewOrder', {})} style={{ paddingVertical: 16 }} />
+            <Step n={3} icon="bus-outline" title="Load the vans" done={T.orders > 0 && d.assigned >= T.orders - direct}
+              sub={T.orders ? `${d.assigned} of ${T.orders - direct} van bills given to a driver` : 'After the bills'} onPress={() => go('Dispatch')} />
+            <Step n={4} icon="checkmark-done-outline" title="Deliveries & returns" done={T.orders > 0 && T.delivered === T.orders}
+              sub={T.orders ? `${T.delivered}/${T.orders} delivered · ${T.back} packets back` : 'After loading'} onPress={() => go('StockPoints')} />
+            <Step n={5} icon="wallet-outline" title="Collections" done={false}
+              sub={`${inr(d.collected)} collected · ${inr(d.outstanding)} still to collect`} onPress={() => go('Reports', { tab: 'Day book' })} />
+            <Step n={6} icon={d.closed ? 'lock-closed' : 'lock-closed-outline'} title="Close the day" done={d.closed}
+              sub={d.closed ? 'Closed. Tap to see the day.' : 'Check stock and cash, then close'} onPress={() => go('DayClose')} />
+          </>
+        ) : null}
+
+        {!d.ops && <>
+          <Btn icon="bicycle-outline" kind="butter" title="My deliveries" onPress={() => go('MyDeliveries')} style={{ paddingVertical: 18 }} />
+          <Btn icon="map-outline" title="Today's route" onPress={() => go('Route')} style={{ paddingVertical: 18 }} />
         </>}
-
-        {d.top.length > 0 && (
-          <View style={[s.card, { gap: 2 }]}>
-            <View style={[s.row, { justifyContent: 'space-between', marginBottom: 6 }]}>
-              <Text style={s.h2}>Highest dues</Text>
-              <Pressable onPress={() => navigation.navigate('Tabs', { screen: 'Retailers' })}><Text style={{ color: C.blue, fontWeight: '700' }}>See all</Text></Pressable>
-            </View>
-            {d.top.map((r) => (
-              <Pressable key={r.id} onPress={() => navigation.navigate('Retailer', { id: r.id })}
-                style={[s.row, { paddingVertical: 9, borderTopWidth: 1, borderTopColor: C.line }]}>
-                <View style={{ flex: 1 }}>
-                  <Text style={s.t} numberOfLines={1}>{r.name}</Text>
-                  {r.area ? <Text style={s.sub}>{r.area}</Text> : null}
-                </View>
-                <Text style={[s.t, s.num, { color: C.red, fontWeight: '700' }]}>{inr(r.due)}</Text>
-                <Ionicons name="chevron-forward" size={16} color={C.sub} />
-              </Pressable>
-            ))}
-          </View>
-        )}
-
-        {d.recent.length > 0 && (
-          <View style={[s.card, { gap: 2 }]}>
-            <Text style={[s.h2, { marginBottom: 6 }]}>Recent activity</Text>
-            {d.recent.map((a) => (
-              <Pressable key={a.kind + a.id} onPress={() => navigation.navigate(a.kind === 'order' ? 'Order' : 'Retailer', { id: a.kind === 'order' ? a.id : a.retailer_id })}
-                style={[s.row, { paddingVertical: 9, borderTopWidth: 1, borderTopColor: C.line }]}>
-                <Ionicons name={a.kind === 'order' ? 'cube-outline' : 'cash-outline'} size={20} color={a.kind === 'order' ? C.blue : C.green} />
-                <View style={{ flex: 1 }}>
-                  <Text style={s.t} numberOfLines={1}>{a.shop}</Text>
-                  <Text style={s.sub}>{a.kind === 'order' ? `Order #${a.id}` : 'Payment'} · {fmtDate(a.at)}</Text>
-                </View>
-                <Pill text={(a.kind === 'order' ? '' : '+ ') + inr(a.amount)} tone={a.kind === 'order' ? 'blue' : 'green'} />
-              </Pressable>
-            ))}
-          </View>
-        )}
       </ScrollView>
     </SafeAreaView>
   );
 }
 
-/** One step of the day: number (or a tick when done), what it is, today's status, tap to open. */
-function Step({ n, icon, title, sub, done, onPress, action, last }: { n: number; icon: keyof typeof Ionicons.glyphMap; title: string; sub: string; done: boolean;
-  onPress: () => void; action?: { label: string; onPress: () => void }; last?: boolean }) {
+function Big({ label, value, tone = C.ink, onPress }: { label: string; value: string; tone?: string; onPress?: () => void }) {
+  return (
+    <Pressable onPress={onPress} disabled={!onPress} style={[s.card, { flex: 1, paddingVertical: 12, gap: 2 }]}>
+      <Text style={[s.label, { fontSize: 12 }]}>{label}</Text>
+      <Text style={[{ fontSize: 19, fontWeight: '800', color: tone }, s.num]} numberOfLines={1} adjustsFontSizeToFit>{value}</Text>
+    </Pressable>
+  );
+}
+
+/** One step of the day: a big tappable card with its number (a tick when done), what it is, and where it stands. */
+function Step({ n, icon, title, sub, done, onPress }: { n: number; icon: keyof typeof Ionicons.glyphMap; title: string; sub: string; done: boolean; onPress: () => void }) {
   return (
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`Step ${n}: ${title}. ${sub}`}
-      style={({ pressed }) => [s.row, { paddingVertical: 11, borderBottomWidth: last ? 0 : 1, borderBottomColor: C.line, opacity: pressed ? 0.7 : 1 }]}>
-      <View style={{ width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: done ? C.greenSoft : C.blueSoft }}>
-        {done ? <Ionicons name="checkmark" size={18} color={C.green} /> : <Text style={{ color: C.blue, fontWeight: '800' }}>{n}</Text>}
+      style={({ pressed }) => [s.card, s.row, { paddingVertical: 16, gap: 14, opacity: pressed ? 0.75 : 1, borderColor: done ? '#BFE0CB' : C.line }]}>
+      <View style={{ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: done ? C.greenSoft : C.blueSoft }}>
+        {done ? <Ionicons name="checkmark" size={24} color={C.green} /> : <Text style={{ color: C.blue, fontWeight: '800', fontSize: 18 }}>{n}</Text>}
       </View>
-      <View style={{ flex: 1 }}>
-        <View style={s.row}><Ionicons name={icon} size={16} color={C.sub} /><Text style={[s.t, { fontWeight: '700' }]}>{title}</Text></View>
-        <Text style={s.sub} numberOfLines={2}>{sub}</Text>
+      <View style={{ flex: 1, gap: 2 }}>
+        <View style={s.row}><Ionicons name={icon} size={20} color={C.ink} /><Text style={{ fontSize: 18, fontWeight: '800', color: C.ink }}>{title}</Text></View>
+        <Text style={[s.sub, { fontSize: 15 }]} numberOfLines={2}>{sub}</Text>
       </View>
-      {action && <Btn small kind="butter" icon="add" title={action.label} onPress={action.onPress} />}
-      <Ionicons name="chevron-forward" size={18} color={C.sub} />
+      <Ionicons name="chevron-forward" size={22} color={C.sub} />
     </Pressable>
   );
 }

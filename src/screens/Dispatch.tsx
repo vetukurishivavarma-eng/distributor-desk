@@ -3,6 +3,7 @@ import { Alert, Linking, Pressable, ScrollView, Text, View } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
+import DateBar from './DateBar';
 import * as cloud from '../cloud';
 import { C, s, useData, Btn, Pill, Sheet, Empty } from '../ui';
 import { dayStart, loads, sumOf, LoadRow } from '../logic';
@@ -20,7 +21,7 @@ const pkts = (rows: LoadRow[], k: 'loaded' | 'kept' | 'back') => `${sumOf(rows, 
  * so "Left in godown" is the live leftover: yesterday's closing + today's bill - what went out + what came back.
  */
 export default function Dispatch({ navigation }: any) {
-  const [d] = useData(() => ({ orders: db.dispatchOrders(dayStart(Date.now())), products: db.products() }));
+  const [d] = useData(() => ({ orders: db.dispatchOrders(db.workDay()), products: db.products() }));
   const [rs, setRs] = useState<cloud.Rider[]>(cloud.cachedRiders);
   const [route, setRoute] = useState('');
   const [pick, setPick] = useState<number[] | null>(null);
@@ -48,6 +49,7 @@ export default function Dispatch({ navigation }: any) {
   return (
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <ScrollView contentContainerStyle={s.pad}>
+        <DateBar />
         <View style={[s.card, { gap: 8 }]}>
           <Text style={s.h2}>Delivery</Text>
           {!rs.length && <Text style={s.sub}>No delivery logins yet (or no internet to load them). Admin adds them in More → Users with the role "delivery".</Text>}
@@ -129,7 +131,7 @@ export default function Dispatch({ navigation }: any) {
 /** Delivery login: my orders, in route order. Mark each shop delivered; less than loaded = unsold, back into stock. */
 export function MyDeliveries({ navigation }: any) {
   const me = cloud.session()?.user;
-  const [d] = useData(() => ({ orders: me ? db.dispatchOrders(dayStart(Date.now()), me.id) : [] }), [me?.id]);
+  const [d] = useData(() => ({ orders: me ? db.dispatchOrders(db.workDay(), me.id) : [] }), [me?.id]);
   const [open, setOpen] = useState<db.DispatchOrder | null>(null);
   const [loc, setLoc] = useState<track.TrackState | null>(null);
   const pending = d.orders.some((o) => !o.delivered_at);

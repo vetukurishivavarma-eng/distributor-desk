@@ -23,6 +23,8 @@ export const SPECS: Spec[] = [
   { t: 'deliveries', keys: ['id'], cols: ['id', 'order_id', 'user_id', 'at', 'lat', 'lng'] },
   // admin corrections of old entries: who changed what, when, and the values before/after (1.9.0)
   { t: 'edits', keys: ['id'], cols: ['id', 'at', 'by_name', 'what', 'ref', 'before', 'after'] },
+  // Tally-style day closing: one row per closed date ("2026-11-27"), with that day's totals as they were when it was closed (1.11.0)
+  { t: 'days', keys: ['k'], cols: ['k', 'closed_at', 'by_name', 'summary'] },
 ];
 
 export const TABLES_SQL = `
@@ -77,6 +79,7 @@ CREATE TABLE IF NOT EXISTS edits(
   id INTEGER PRIMARY KEY, at INTEGER NOT NULL, by_name TEXT NOT NULL DEFAULT '', what TEXT NOT NULL, ref INTEGER NOT NULL,
   before TEXT NOT NULL DEFAULT '', after TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS ix_edits_ref ON edits(ref);
+CREATE TABLE IF NOT EXISTS days(k TEXT PRIMARY KEY, closed_at INTEGER NOT NULL, by_name TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '');
 
 -- sync bookkeeping (never synced): the dirty list, the "applying a pull" flag, and small state (device number, id counter, cursor)
 CREATE TABLE IF NOT EXISTS outbox(t TEXT NOT NULL, k TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY(t, k));
@@ -86,7 +89,7 @@ CREATE TABLE IF NOT EXISTS sync_state(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 `;
 
 /** Sent with every pull: the server only sends tables this version knows (2 = deliveries, 1.5.0). */
-export const SCHEMA_VERSION = 3; // 3 = edits (1.9.0)
+export const SCHEMA_VERSION = 4; // 3 = edits (1.9.0), 4 = days (1.11.0)
 
 /** Columns added after 1.4.x: phones that already have desk2.db get them with ALTER TABLE (CREATE TABLE IF NOT EXISTS skips them). */
 export const ADDED_COLUMNS: [table: string, col: string, def: string][] = [

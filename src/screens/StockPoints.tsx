@@ -14,7 +14,7 @@ const n = (x: number) => `${x}`;
  * Goods leave the stock point on the vans; whatever a shop does not keep comes back to the stock point.
  */
 export default function StockPoints({ navigation }: any) {
-  const [day, setDay] = useState(dayStart(Date.now()));
+  const [day, setDay] = useState(db.workDay());
   const [open, setOpen] = useState<string | null>(null);
   const [d] = useData(() => db.stockPointsDay(day), [day]);
   const vans = d.points.filter((p) => p.name !== MAIN_POINT);

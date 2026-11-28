@@ -2,7 +2,7 @@ import { openDatabaseSync } from './sqlite'; // phone: expo-sqlite; website: sql
 import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION } from './schema';
 import type { Sql } from './syncengine';
 import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct } from './logic';
-import { EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets } from './logic';
+import { EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
 export const db = openDatabaseSync('desk2.db');
@@ -81,6 +81,47 @@ const need = (level: 'ops' | 'admin') => {
   if (level === 'admin' ? !isAdmin() : !isOps()) throw new Error(level === 'admin' ? 'Admin only.' : 'Your login cannot do this. Ask an admin or ops user.');
 };
 
+let editor = '';
+/** Name shown in the corrections log and on closed days (set from the login). */
+export const setEditor = (name: string) => { editor = name; };
+
+// ---- working date + day closing (like Tally) ----
+// Every entry is dated to the WORKING date (default today; ops/admin can pick an earlier date, like Tally's F2). Each day's orders,
+// deliveries and returns stay on that day. A closed day is locked for ops/delivery; an admin can still correct it or reopen it.
+let work = 0; // 0 = today
+const today0 = () => dayStart(Date.now());
+export const workDay = () => (work && work !== today0() ? work : today0());
+export const isWorkToday = () => workDay() === today0();
+export function setWorkDay(d: number) {
+  if (!isOps()) throw new Error('Only ops or admin can change the working date.');
+  const day = dayStart(d);
+  if (day > today0()) throw new Error('The working date cannot be in the future.');
+  work = day === today0() ? 0 : day;
+  changed();
+}
+/** Time stamp for a new entry: now, or the same time of day on the working date. */
+export const stamp = () => (isWorkToday() ? Date.now() : workDay() + (Date.now() - today0()));
+export const dayKey = (ms: number) => { const t = new Date(ms); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; };
+export type DayClose = { k: string; closed_at: number; by_name: string; summary: string };
+export const dayClosed = (ms: number) => db.getFirstSync<DayClose>('SELECT * FROM days WHERE k = ?', dayKey(ms)) ?? null;
+/** Entries on a closed day: admin only (corrections). */
+function assertOpen(at: number) {
+  if (isAdmin()) return;
+  const c = dayClosed(at);
+  if (c) throw new Error(`${dayKey(at).split('-').reverse().join('-')} is closed (by ${c.by_name || 'admin'}). Ask an admin to reopen the day.`);
+}
+export function closeDay(day: number, summary: unknown) {
+  need('ops');
+  if (dayStart(day) > today0()) throw new Error('Cannot close a future day.');
+  db.runSync('INSERT OR REPLACE INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', dayKey(day), Date.now(), editor, JSON.stringify(summary));
+  changed();
+}
+export function reopenDay(day: number) {
+  need('admin');
+  db.runSync('DELETE FROM days WHERE k = ?', dayKey(day));
+  changed();
+}
+
 // ---- products ----
 export const products = () => db.getAllSync<Product>('SELECT * FROM products ORDER BY category, name');
 export const productCount = () => db.getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM products')!.n;
@@ -88,7 +129,7 @@ export const existingForDiff = () => db.getAllSync<Existing>('SELECT id, code, n
 
 export function applyPriceImport(changes: PriceChange[], added: ProductIn[], updateStock: boolean) {
   need('ops');
-  const now = Date.now();
+  const now = stamp();
   db.withTransactionSync(() => {
     for (const c of changes) {
       db.runSync('UPDATE products SET price = ?, mrp = ?, cost = COALESCE(?, cost), per_crate = COALESCE(?, per_crate), updated_at = ? WHERE id = ?',
@@ -110,13 +151,14 @@ export function applyPriceImport(changes: PriceChange[], added: ProductIn[], upd
 }
 
 /** Every stock change that isn't an order or a return is logged here, so the day-wise stock report adds up. */
-const move = (id: number, kind: 'recv' | 'adj', qty: number, at = Date.now()) =>
+const move = (id: number, kind: 'recv' | 'adj', qty: number, at = stamp()) =>
   db.runSync('INSERT INTO stock_moves(id, product_id, kind, qty, created_at) VALUES (?,?,?,?,?)', newId(), id, kind, qty, at);
 
 /** `stock` = the "stock now" field (changing it on an existing product is a correction: admin only); `received` is added on top. */
 export function saveProduct(p: Pick<Product, 'name' | 'code' | 'unit' | 'category' | 'price' | 'mrp' | 'stock' | 'low_at'> & { id?: number; cost?: number }, received = 0) {
   need('ops');
-  const now = Date.now();
+  const now = stamp();
+  if (received) assertOpen(now);
   let id = p.id ?? 0;
   db.withTransactionSync(() => {
     const old = p.id ? db.getFirstSync<{ stock: number }>('SELECT stock FROM products WHERE id = ?', p.id)!.stock : 0;
@@ -247,14 +289,17 @@ function insertOrder(retailerId: number, lines: { product: Product; qty: number 
 /** Several orders in one go (route's standing orders). All or nothing. */
 export function placeOrders(batch: { retailerId: number; lines: { product: Product; qty: number }[] }[], note: string) {
   need('ops');
-  const now = Date.now();
+  const now = stamp();
+  assertOpen(now);
   db.withTransactionSync(() => { for (const b of batch) insertOrder(b.retailerId, b.lines, note, noCrates, now); });
   changed();
 }
 export function placeOrder(retailerId: number, lines: { product: Product; qty: number }[], note: string, cr: Crates = noCrates) {
   need('ops');
   let id = 0;
-  db.withTransactionSync(() => { id = insertOrder(retailerId, lines, note, cr, Date.now()); });
+  const now = stamp();
+  assertOpen(now);
+  db.withTransactionSync(() => { id = insertOrder(retailerId, lines, note, cr, now); });
   changed();
   return id;
 }
@@ -307,7 +352,9 @@ export const orderedSince = (t: number) => new Set(db.getAllSync<{ id: number }>
 
 // ---- crates (trays) ----
 export function addCrates(retailerId: number, cr: Crates) {
-  db.runSync('INSERT INTO crates(id, retailer_id, given, taken, created_at) VALUES (?,?,?,?,?)', newId(), retailerId, cr.given, cr.taken, Date.now());
+  const now = stamp();
+  assertOpen(now);
+  db.runSync('INSERT INTO crates(id, retailer_id, given, taken, created_at) VALUES (?,?,?,?,?)', newId(), retailerId, cr.given, cr.taken, now);
   changed();
 }
 export function deleteCrates(id: number) {
@@ -321,7 +368,9 @@ export const cratesBetween = (from: number, to: number) => db.getFirstSync<Crate
 
 // ---- payments ----
 export function addPayment(retailerId: number, amount: number, mode: string, note: string) {
-  db.runSync('INSERT INTO payments(id, retailer_id, amount, mode, note, created_at) VALUES (?,?,?,?,?,?)', newId(), retailerId, round2(amount), mode, note, Date.now());
+  const now = stamp();
+  assertOpen(now);
+  db.runSync('INSERT INTO payments(id, retailer_id, amount, mode, note, created_at) VALUES (?,?,?,?,?,?)', newId(), retailerId, round2(amount), mode, note, now);
   changed();
 }
 export function deletePayment(id: number) { need('ops'); db.runSync('DELETE FROM payments WHERE id = ?', id); changed(); }
@@ -347,9 +396,11 @@ export const lastPaymentOf = (rid: number) => db.getFirstSync<Payment>('SELECT *
 // ---- returns & damages ----
 /** retailerId set: shop return, credited to its dues; restock = good packets back into stock. retailerId null: damaged in godown, stock goes down. */
 export function addReturn(x: { retailerId: number | null; product: Product; qty: number; price: number; reason: string; restock: boolean }) {
+  const at = stamp();
+  assertOpen(at);
   db.withTransactionSync(() => {
     db.runSync('INSERT INTO returns(id, retailer_id, product_id, name, unit, qty, price, reason, restock, created_at, cost) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-      newId(), x.retailerId, x.product.id, x.product.name, x.product.unit, x.qty, round2(x.price), x.reason, x.restock ? 1 : 0, Date.now(), x.product.cost ?? 0);
+      newId(), x.retailerId, x.product.id, x.product.name, x.product.unit, x.qty, round2(x.price), x.reason, x.restock ? 1 : 0, at, x.product.cost ?? 0);
     const d = x.retailerId == null ? -x.qty : x.restock ? x.qty : 0;
     if (d) db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', d, x.product.id);
   });
@@ -374,7 +425,8 @@ function insertLinkedReturn(orderId: number, line: OrderLine, retailerId: number
 export function addOrderReturn(orderId: number, qtys: Record<number, number>, reason: string, restock: boolean) {
   const o = order(orderId);
   if (!o) throw new Error('Order not found.');
-  const lines = orderLines(orderId), now = Date.now();
+  const lines = orderLines(orderId), now = stamp();
+  assertOpen(now);
   db.withTransactionSync(() => { for (const l of lines) insertLinkedReturn(orderId, l, o.retailer_id, qtys[l.id] ?? 0, reason, restock, now); });
   changed();
 }
@@ -392,14 +444,14 @@ export function assignOrders(orderIds: number[], userId: number, userName: strin
 }
 export type DispatchLine = OrderLine;
 export type DispatchOrder = Order & { shop: string; phone: string; area: string; route: string; route_seq: number; delivered_at: number | null; lines: DispatchLine[] };
-/** Orders made since `from`, plus older ones still out for delivery. `onlyUser` = a delivery login's own list. */
+/** Orders of the day starting at `from` (only that day). `onlyUser` = a delivery login's own list. */
 export function dispatchOrders(from: number, onlyUser?: number): DispatchOrder[] {
   const os = db.getAllSync<Omit<DispatchOrder, 'lines'>>(`SELECT o.*, r.name shop, r.phone, r.area, r.route, r.route_seq,
       (SELECT MIN(d.at) FROM deliveries d WHERE d.order_id = o.id) delivered_at
     FROM orders o JOIN retailers r ON r.id = o.retailer_id
-    WHERE (o.created_at >= ? OR (o.assigned_to > 0 AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.order_id = o.id)))
+    WHERE o.created_at >= ? AND o.created_at < ? + 86400000 -- that day only: a day's orders never carry into the next (Tally style)
       AND (? = 0 OR o.assigned_to = ?)
-    ORDER BY r.route, r.route_seq, r.name`, from, onlyUser ?? 0, onlyUser ?? 0);
+    ORDER BY r.route, r.route_seq, r.name`, from, from, onlyUser ?? 0, onlyUser ?? 0);
   return os.map((o) => ({ ...o, lines: orderLines(o.id) }));
 }
 /**
@@ -410,7 +462,8 @@ export function markDelivered(orderId: number, kept: Record<number, number>, use
   const o = order(orderId);
   if (!o) throw new Error('Order not found.');
   if (db.getFirstSync('SELECT 1 FROM deliveries WHERE order_id = ?', orderId)) throw new Error('Already marked delivered.');
-  const lines = orderLines(orderId), now = Date.now();
+  const lines = orderLines(orderId), now = stamp();
+  assertOpen(now);
   db.withTransactionSync(() => {
     for (const l of lines) {
       const k = kept[l.id] ?? l.left;
@@ -534,7 +587,8 @@ export function receiveBill(bill: { bill_no: string; supplier: string; bill_date
   lines: { productId: number | null; newProduct?: NewProduct; units: number; cost?: number }[]) {
   need('ops');
   if (!bill.bill_no) throw new Error('This bill has no bill number.');
-  const now = Date.now();
+  const now = stamp();
+  assertOpen(now);
   db.withTransactionSync(() => {
     if (db.getFirstSync('SELECT 1 FROM purchases WHERE bill_no = ?', bill.bill_no)) throw new Error(`Bill ${bill.bill_no} is already in stock.`);
     let units = 0;
@@ -569,9 +623,6 @@ export function exportAll() {
 
 // ---- admin corrections of old entries (any date). Every change is logged in `edits` (synced): who, when, before -> after. ----
 export type Edit = { id: number; at: number; by_name: string; what: string; ref: number; before: string; after: string };
-let editor = '';
-/** Name shown in the corrections log (set from the login). */
-export const setEditor = (name: string) => { editor = name; };
 function logEdit(what: string, ref: number, before: unknown, after: unknown) {
   db.runSync('INSERT INTO edits(id, at, by_name, what, ref, before, after) VALUES (?,?,?,?,?,?,?)',
     newId(), Date.now(), editor, what, ref, JSON.stringify(before), JSON.stringify(after));
@@ -670,3 +721,11 @@ export function editCrates(id: number, x: { given: number; taken: number; at: nu
 export const paymentById = (id: number) => db.getFirstSync<Payment>('SELECT * FROM payments WHERE id = ?', id) ?? null;
 export const returnById = (id: number) => db.getFirstSync<Return>('SELECT * FROM returns WHERE id = ?', id) ?? null;
 export const crateById = (id: number) => db.getFirstSync<Crate>('SELECT * FROM crates WHERE id = ?', id) ?? null;
+/** Shops that got an order on the day starting at `day` (that day only). */
+export const orderedOn = (day: number) => new Set(db.getAllSync<{ id: number }>('SELECT DISTINCT retailer_id id FROM orders WHERE created_at >= ? AND created_at < ?', day, day + DAY).map((r) => r.id));
+/** All shops' dues as they stood at `at` (opening dues + orders - payments - returns up to then). */
+export const duesAsOf = (at: number) => round2(db.getFirstSync<{ d: number }>(`SELECT
+    COALESCE((SELECT SUM(opening_due) FROM retailers), 0)
+  + COALESCE((SELECT SUM(total) FROM orders WHERE created_at < ?), 0)
+  - COALESCE((SELECT SUM(amount) FROM payments WHERE created_at < ?), 0)
+  - COALESCE((SELECT SUM(qty * price) FROM returns WHERE retailer_id IS NOT NULL AND created_at < ?), 0) d`, at, at, at)!.d);

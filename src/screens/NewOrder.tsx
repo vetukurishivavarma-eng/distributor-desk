@@ -3,6 +3,7 @@ import { FlatList, Text, View, Pressable, TextInput, Alert } from 'react-native'
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
+import DateBar from './DateBar';
 import { C, s, useData, Btn, Search, Empty, Pill, ask } from '../ui';
 import { inr, round2, creditOver, linesFrom, groupOf, ProductGroup } from '../logic';
 
@@ -12,6 +13,7 @@ export default function NewOrder({ navigation, route }: any) {
   const [qty, setQty] = useState<Record<number, number>>({});
   const [note, setNote] = useState('');
   const [onlyCart, setOnlyCart] = useState(false);
+  const [prefilled, setPrefilled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [cr, setCr] = useState({ given: '', taken: '' });
   const [grp, setGrp] = useState<ProductGroup>('fresh'); // fresh milk & curd first: that is most orders
@@ -22,8 +24,10 @@ export default function NewOrder({ navigation, route }: any) {
   const fill = (from: db.Saved[]) => setQty(Object.fromEntries(linesFrom(from, data.ps).map((l) => [l.product.id, l.qty])));
   useEffect(() => {
     if (standingMode) navigation.setOptions({ title: 'Standing order' });
-    if (saved && (standingMode || route.params?.fill === 'standing')) fill(saved.standing);
+    // a shop with a standing order: start from it (the usual case); quantities can be typed over, or Clear
+    if (saved && (standingMode || route.params?.fill === 'standing' || saved.standing.length)) { fill(saved.standing); setPrefilled(saved.standing.length > 0 && !standingMode); }
   }, [saved]); // eslint-disable-line react-hooks/exhaustive-deps
+  const usual = useMemo(() => new Set([...(saved?.standing ?? []), ...(saved?.last ?? [])].map((l) => l.product_id)), [saved]);
 
   const lines = data.ps.filter((p) => qty[p.id] > 0).map((p) => ({ product: p, qty: qty[p.id] }));
   const total = round2(lines.reduce((a, l) => a + l.qty * l.product.price, 0));
@@ -31,9 +35,11 @@ export default function NewOrder({ navigation, route }: any) {
 
   const list = useMemo(() => {
     if (!shop) return data.rs.filter((r) => !ql || r.name.toLowerCase().includes(ql) || r.area.toLowerCase().includes(ql) || r.phone.includes(ql));
-    return data.ps.filter((p) => onlyCart ? qty[p.id] > 0 : groupOf(p.category) === grp
+    const ps = data.ps.filter((p) => onlyCart ? qty[p.id] > 0 : (groupOf(p.category) === grp || (!ql && usual.has(p.id)))
       && (!ql || p.name.toLowerCase().includes(ql) || p.code.toLowerCase().includes(ql) || p.category.toLowerCase().includes(ql)));
-  }, [shop, data, ql, onlyCart, qty, grp]);
+    // this shop's usual products (standing + last bill) on top, like the item rows of a Tally voucher
+    return ql ? ps : [...ps.filter((p) => usual.has(p.id)), ...ps.filter((p) => !usual.has(p.id))];
+  }, [shop, data, ql, onlyCart, qty, grp, usual]);
 
   const set = (id: number, n: number) => setQty((m) => ({ ...m, [id]: Math.max(0, Math.round(n * 1000) / 1000) }));
 
@@ -82,11 +88,18 @@ export default function NewOrder({ navigation, route }: any) {
           <View style={{ flex: 1 }}><Text style={s.h2} numberOfLines={1}>{shop.name}</Text><Text style={s.sub}>Balance due {inr(shop.due)}{shop.credit_limit ? ` · limit ${inr(shop.credit_limit)}` : ''}{shop.crates ? ` · ${shop.crates} crates out` : ''}</Text></View>
           {!route.params?.retailerId && <Text style={{ color: C.blue, fontWeight: '700' }}>Change</Text>}
         </Pressable>
+        {!standingMode && !db.isWorkToday() && <DateBar />}
         {standingMode ? <Text style={s.sub}>Quantities this shop takes on a normal day. Used by "Today's route" to make orders in one tap.</Text>
           : !lines.length && saved && (saved.standing.length > 0 || saved.last.length > 0) && (
           <View style={s.row}>
             {saved.standing.length > 0 && <Btn small style={{ flex: 1 }} kind="ghost" icon="repeat-outline" title="Standing order" onPress={() => fill(saved.standing)} />}
             {saved.last.length > 0 && <Btn small style={{ flex: 1 }} kind="ghost" icon="copy-outline" title="Repeat last order" onPress={() => fill(saved.last)} />}
+          </View>
+        )}
+        {!standingMode && prefilled && lines.length > 0 && (
+          <View style={[s.row, { backgroundColor: C.butterSoft, borderRadius: 10, padding: 8 }]}>
+            <Text style={[s.sub, { flex: 1, color: '#8A5A0B' }]}>Filled from this shop's standing order. Type over any quantity.</Text>
+            <Btn small kind="ghost" title="Clear" onPress={() => { setQty({}); setPrefilled(false); }} />
           </View>
         )}
         {!onlyCart && <View style={[s.row, { gap: 8 }]}>
@@ -112,12 +125,15 @@ export default function NewOrder({ navigation, route }: any) {
           return (
             <View style={[s.card, s.row, { paddingVertical: 10, borderColor: n ? C.blue : C.line }]}>
               <View style={{ flex: 1 }}>
-                <Text style={s.t} numberOfLines={2}>{p.name}</Text>
+                <Text style={s.t} numberOfLines={2}>{usual.has(p.id) ? '★ ' : ''}{p.name}</Text>
                 <Text style={s.sub}>{[p.unit, inr(p.price)].filter(Boolean).join(' · ')}  <Text style={{ color: p.stock <= 0 ? C.red : p.stock <= p.low_at ? '#8A5A0B' : C.sub }}>Stock {p.stock}</Text></Text>
               </View>
-              {n > 0 && <Pressable onPress={() => set(p.id, n - 1)} hitSlop={6} style={stepBtn}><Ionicons name="remove" size={20} color={C.blue} /></Pressable>}
-              {n > 0 && <TextInput value={String(n)} keyboardType="decimal-pad" selectTextOnFocus onChangeText={(t) => set(p.id, Number(t.replace(/[^0-9.]/g, '')) || 0)}
-                style={{ minWidth: 44, textAlign: 'center', fontSize: 17, fontWeight: '700', color: C.ink, paddingVertical: 4, borderBottomWidth: 2, borderColor: C.butter }} />}
+              {n > 0 && <Pressable onPress={() => set(p.id, n - 1)} hitSlop={6} style={stepBtn} accessibilityLabel={'One less ' + p.name}><Ionicons name="remove" size={20} color={C.blue} /></Pressable>}
+              {/* type the quantity straight in (number pad), like Tally's item rows */}
+              <TextInput value={n ? String(n) : ''} placeholder="0" placeholderTextColor="#B8BEC1" keyboardType="decimal-pad" selectTextOnFocus
+                accessibilityLabel={'Quantity of ' + p.name} onChangeText={(t) => set(p.id, Number(t.replace(/[^0-9.]/g, '')) || 0)}
+                style={{ width: 64, textAlign: 'center', fontSize: 19, fontWeight: '800', color: C.ink, paddingVertical: 6, borderWidth: 1.5,
+                  borderRadius: 10, borderColor: n ? C.butter : C.line, backgroundColor: n ? C.butterSoft : '#fff' }} />
               <Pressable onPress={() => set(p.id, n + 1)} hitSlop={6} style={[stepBtn, { backgroundColor: C.blue }]} accessibilityLabel={'Add ' + p.name}><Ionicons name="add" size={20} color="#fff" /></Pressable>
             </View>
           );
@@ -138,12 +154,12 @@ export default function NewOrder({ navigation, route }: any) {
           </View>
           {standingMode
             ? <Btn icon="checkmark-circle" title="Save standing order" onPress={() => { db.setStanding(shop.id, lines); navigation.goBack(); }} />
-            : <Btn icon="checkmark-circle" title="Place order" disabled={!lines.length} busy={busy} onPress={place} />}
+            : <Btn icon="checkmark-circle" title="Save bill" disabled={!lines.length} busy={busy} onPress={place} />}
         </View>
       </View>
     </SafeAreaView>
   );
 }
 
-const crateIn = { flex: 1, fontSize: 15, color: C.ink, paddingVertical: 6, paddingHorizontal: 10, borderWidth: 1, borderColor: C.line, borderRadius: 10, backgroundColor: '#fff' } as const;
+const crateIn = { flex: 1, minWidth: 0, fontSize: 15, color: C.ink, paddingVertical: 6, paddingHorizontal: 10, borderWidth: 1, borderColor: C.line, borderRadius: 10, backgroundColor: '#fff' } as const;
 const stepBtn = { width: 36, height: 36, borderRadius: 10, backgroundColor: C.blueSoft, alignItems: 'center', justifyContent: 'center' } as const;

@@ -3,9 +3,9 @@
 // Writes are serialized with an advisory lock so seq order == commit order and a puller can never skip a row.
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
 
-export const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_items', 'payments', 'returns', 'stock_moves', 'crates', 'standing', 'purchases', 'deliveries', 'edits'];
+export const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_items', 'payments', 'returns', 'stock_moves', 'crates', 'standing', 'purchases', 'deliveries', 'edits', 'days'];
 /** Schema version a phone needs before it can take a table (older phones would stop syncing on an unknown table). */
-const MIN_V = { deliveries: 2, edits: 3 };
+const MIN_V = { deliveries: 2, edits: 3, days: 4 };
 // Who may write which table, and which tables they may delete from (a delete is a tombstone row).
 const WRITE = { admin: TABLES, ops: TABLES.filter((t) => t !== 'settings' && t !== 'edits'), // corrections log: admin only
    delivery: ['payments', 'returns', 'crates', 'deliveries'] };
