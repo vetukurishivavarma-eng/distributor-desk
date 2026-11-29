@@ -402,3 +402,15 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   row kept with `deleted_at` (name stays on everything they entered), active=false, username renamed `~deleted-<id>-<name>` (free to
   reuse), all sessions removed; hidden from /users and the driver list; nothing in desk_rows / desk_track is touched. Not yourself,
   never the last active admin; ops/delivery get 403. "Switch this user off" stays for a temporary stop. Tested in check-auth.mjs.
+
+## 2026-11-29 (cloud) 1.12.0 / vc19 — scan bills with the camera
+- Bills ("GCMMF bills (purchase)") -> **"Scan bill with camera"** (main button; "Choose PDF bill" stays). Phone: Google ML Kit
+  document scanner (`react-native-document-scanner-plugin` 2.0.4, NEW NATIVE MODULE -> needs a fresh APK build, an OTA/JS-only update
+  is not enough): finds page edges, crops, straightens, filters, retake, up to 10 pages per scan, can also import from the gallery.
+  Needs Google Play services (downloads the scanner module on first use); no CAMERA permission in our app (ML Kit's own UI).
+- Pages -> one PDF ON THE PHONE (`jpegsToPdf` in logic.ts: JPEGs embedded as-is, DCTDecode, A4-width pages, no library), then the
+  same `POST /bills` upload as a picked PDF -> server pipeline unchanged. Name "Scan DD-MM-YYYY HHMM.pdf". 12 MB cap like PDFs.
+- Website (`src/scan.web.ts`): same button opens the camera / photo picker (`capture=environment`), photos shrunk to 2400 px JPEG in
+  a canvas, same PDF builder. Native module never enters the web bundle (Metro picks scan.web.ts).
+- Checked: npm test (jpegSize, PDF structure + xref offsets, base64 with Android line breaks), tsc, expo export android + web;
+  a generated 2-page scan PDF renders correctly through the server's own `pagesForAi` (unpdf). NOT device-tested, APK NOT built.

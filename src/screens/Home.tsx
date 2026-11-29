@@ -51,7 +51,7 @@ export default function Home({ navigation }: any) {
         {d.ops && T && G ? (
           <>
             <Step n={1} icon="document-text-outline" title="GCMMF bill (purchase)" done={G.received > 0}
-              sub={G.received ? `${G.received} packets received` : 'Upload the bill PDF, add it to stock'} onPress={() => go('Bills')} />
+              sub={G.received ? `${G.received} packets received` : 'Scan or upload the bill, add it to stock'} onPress={() => go('Bills')} />
             <Step n={2} icon="cart-outline" title="Sales to shops" done={d.book.orders > 0}
               sub={d.book.orders ? `${d.book.orders} bills · ${inr(d.book.sales)}` : 'Standing orders by route, or a new bill'} onPress={() => go('Route')} />
             <Btn icon="add-circle" kind="butter" title="New bill for a shop" onPress={() => go('NewOrder', {})} style={{ paddingVertical: 16 }} />

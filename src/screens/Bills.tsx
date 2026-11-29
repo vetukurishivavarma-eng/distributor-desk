@@ -7,6 +7,7 @@ import { inr, matchLine, billUnits, productFromLine, landingCost } from '../logi
 import { Bill, Invoice, bills, deleteBill, retryBill, session, uploadBill } from '../cloud';
 import * as db from '../db';
 import { readBase64 } from '../files';
+import { scanBill } from '../scan';
 
 export default function Bills({ navigation }: any) {
   const [list, setList] = useState<Bill[]>([]);
@@ -38,10 +39,26 @@ export default function Bills({ navigation }: any) {
     if (res.canceled || !a) return;
     if ((a.size ?? 0) > 12e6) return Alert.alert('File too big', 'Pick a PDF under 12 MB.');
     setBusy('up');
+    try { await send(a.name, await readBase64(a.uri)); } catch (e: any) { Alert.alert('Could not read the file', e.message); setBusy(''); }
+  };
+
+  const send = async (name: string, pdf: string) => {
+    setBusy('up');
     try {
-      const b = await uploadBill(a.name, await readBase64(a.uri));
+      const b = await uploadBill(name, pdf);
       setList((l) => [b, ...l]); setOpen(b.id);
     } catch (e: any) { Alert.alert('Could not upload the bill', e.message); } finally { setBusy(''); }
+  };
+
+  /** Camera scan: the scanner crops + straightens each page; pages become one PDF and go up like a picked PDF. */
+  const scan = async () => {
+    setBusy('scan');
+    try {
+      const r = await scanBill();
+      if (!r) return setBusy('');
+      if (r.bytes > 12e6) { setBusy(''); return Alert.alert('Scan too big', `${r.pages} pages came to ${(r.bytes / 1e6).toFixed(1)} MB. Scan fewer pages at a time (under 12 MB).`); }
+      await send(r.name, r.pdf);
+    } catch (e: any) { Alert.alert('Could not scan', e.message); setBusy(''); }
   };
 
   const retry = async (b: Bill) => {
@@ -66,8 +83,9 @@ export default function Bills({ navigation }: any) {
       ) : <>
         <View style={[s.card, { gap: 10 }]}>
           <Text style={s.h2}>Upload a GCMMF bill</Text>
-          <Text style={s.sub}>Pick the PDF (scanned or sideways is fine; one PDF can hold several bills). It is read in about 30 seconds (up to a minute if the server was asleep); you can leave this screen meanwhile. Then "Add to stock" puts the packets into stock, ready to sell from New order.</Text>
-          <Btn icon="document-attach-outline" kind="butter" title="Choose PDF bill" busy={busy === 'up'} onPress={upload} />
+          <Text style={s.sub}>Scan the paper bill with the camera (all its pages in one go; the edges are found and straightened for you), or pick a PDF (scanned or sideways is fine; one PDF can hold several bills). It is read in about 30 seconds (up to a minute if the server was asleep); you can leave this screen meanwhile. Then "Add to stock" puts the packets into stock, ready to sell from New order.</Text>
+          <Btn icon="scan-outline" kind="butter" title="Scan bill with camera" busy={busy === 'scan' || busy === 'up'} onPress={scan} />
+          <Btn icon="document-attach-outline" kind="ghost" title="Choose PDF bill" disabled={busy === 'scan' || busy === 'up'} onPress={upload} />
           {thisMonth.length > 0 && <Text style={s.sub}>This month: {thisMonth.length} uploads, {inr(thisMonth.reduce((a, b) => a + (b.summary!.total || 0), 0))}</Text>}
         </View>
         {err ? <Text style={{ color: C.red }}>{err}</Text> : null}

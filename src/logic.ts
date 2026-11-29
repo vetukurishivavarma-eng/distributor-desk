@@ -650,3 +650,66 @@ export function parseDay(text: string, keep: number): number | null {
   return out.getFullYear() === y && out.getMonth() === mo - 1 && out.getDate() === d ? out.getTime() : null;
 }
 export const dayText = (ms: number) => { const t = new Date(ms); return `${String(t.getDate()).padStart(2, '0')}-${String(t.getMonth() + 1).padStart(2, '0')}-${t.getFullYear()}`; };
+
+// ---- scanned bill pages -> one PDF (no library: each JPEG goes in as-is, DCTDecode) ----
+/** Width, height and colour channels from a JPEG's SOF marker; null if it is not a JPEG. */
+export function jpegSize(b: Uint8Array): { w: number; h: number; ch: number } | null {
+  if (b[0] !== 0xff || b[1] !== 0xd8) return null;
+  let i = 2;
+  while (i + 9 < b.length) {
+    if (b[i] !== 0xff) { i++; continue; }
+    const m = b[i + 1];
+    if (m === 0xff) { i++; continue; }
+    if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue; }
+    const len = (b[i + 2] << 8) | b[i + 3];
+    if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc)
+      return { h: (b[i + 5] << 8) | b[i + 6], w: (b[i + 7] << 8) | b[i + 8], ch: b[i + 9] };
+    i += 2 + len;
+  }
+  return null;
+}
+
+/** One page per JPEG, page = A4 width (595 pt), height from the photo's shape. */
+export function jpegsToPdf(pages: Uint8Array[]): Uint8Array {
+  if (!pages.length) throw new Error('No pages scanned.');
+  const enc = new TextEncoder();
+  const parts: Uint8Array[] = [];
+  const offsets: number[] = [];
+  let size = 0;
+  const add = (x: string | Uint8Array) => { const u = typeof x === 'string' ? enc.encode(x) : x; parts.push(u); size += u.length; };
+  const obj = (n: number, body: () => void) => { offsets[n] = size; add(`${n} 0 obj\n`); body(); add('\nendobj\n'); };
+  add('%PDF-1.4\n');
+  const n = pages.length; // objects: 1 catalog, 2 pages, then per page: page, image, content
+  obj(1, () => add('<< /Type /Catalog /Pages 2 0 R >>'));
+  obj(2, () => add(`<< /Type /Pages /Count ${n} /Kids [${pages.map((_, k) => `${3 + k * 3} 0 R`).join(' ')}] >>`));
+  pages.forEach((jpg, k) => {
+    const d = jpegSize(jpg);
+    if (!d || !d.w || !d.h) throw new Error(`Page ${k + 1} is not a JPEG photo.`);
+    const W = 595, H = Math.round((595 * d.h) / d.w);
+    const p = 3 + k * 3, im = p + 1, ct = p + 2;
+    const cs = d.ch === 1 ? '/DeviceGray' : d.ch === 4 ? '/DeviceCMYK /Decode [1 0 1 0 1 0 1 0]' : '/DeviceRGB';
+    const draw = `q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q`;
+    obj(p, () => add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /XObject << /Im0 ${im} 0 R >> >> /Contents ${ct} 0 R >>`));
+    obj(im, () => { add(`<< /Type /XObject /Subtype /Image /Width ${d.w} /Height ${d.h} /ColorSpace ${cs} /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.length} >>\nstream\n`); add(jpg); add('\nendstream'); });
+    obj(ct, () => add(`<< /Length ${draw.length} >>\nstream\n${draw}\nendstream`));
+  });
+  const total = 3 + n * 3, xref = size;
+  add(`xref\n0 ${total}\n0000000000 65535 f \n${offsets.slice(1).map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`);
+  add(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const u of parts) { out.set(u, at); at += u.length; }
+  return out;
+}
+
+export function b64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64.replace(/[^A-Za-z0-9+/=]/g, ''));
+  const u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return u;
+}
+export function bytesToB64(u: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode(...u.subarray(i, i + 0x8000));
+  return btoa(bin);
+}

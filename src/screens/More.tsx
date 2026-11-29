@@ -79,7 +79,7 @@ export default function More({ navigation }: any) {
           {me?.role === 'admin' && <Btn kind="ghost" icon="create-outline" title="Corrections log (who changed what)" onPress={() => navigation.navigate('Corrections')} />}
           {me?.role === 'admin' && <Btn kind="danger" icon="trash-bin-outline" title="Start fresh: clear all data (admin)" onPress={() => setFresh(true)} />}
           <Btn icon="sync-outline" title="Sync now" busy={st.busy} onPress={() => run('sync', () => syncNow())} />
-          {db.isOps() && <Btn kind="ghost" icon="document-text-outline" title="Bills: upload PDF, AI summary" onPress={() => navigation.navigate('Bills')} />}
+          {db.isOps() && <Btn kind="ghost" icon="document-text-outline" title="Bills: scan or upload, AI summary" onPress={() => navigation.navigate('Bills')} />}
           <Btn kind="ghost" icon="log-out-outline" title="Log out" onPress={() => cloud.signOut()} />
           {Platform.OS !== 'web' && <Btn kind="ghost" icon="arrow-up-circle-outline" title={`Check for updates (this is ${appVersion()})`} busy={busy === 'update'} onPress={updateNow} />} {/* the website always loads the newest version */}
         </View>

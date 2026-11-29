@@ -372,3 +372,27 @@ console.log('day-book + sales report checks passed');
   assert.equal(matchUsual('Taaza', P)?.name, 'Taaza 500ml');
   console.log('fresh + packaged dairy list checks passed');
 }
+
+// Scanned pages -> PDF: JPEG size from the SOF marker, one page per photo, xref offsets point at each object.
+{
+  const { jpegSize, jpegsToPdf, b64ToBytes, bytesToB64 } = await import('../src/logic.ts');
+  // SOI, APP0 (len 16), SOF0: 8-bit, h 1700, w 1200, 3 channels
+  const jpg = (h: number, w: number) => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, ...new Array(14).fill(0), 0xff, 0xc0, 0, 17, 8, h >> 8, h & 255, w >> 8, w & 255, 3, ...new Array(9).fill(0), 0xff, 0xd9]);
+  assert.deepEqual(jpegSize(jpg(1700, 1200)), { w: 1200, h: 1700, ch: 3 });
+  assert.equal(jpegSize(new Uint8Array([0x89, 0x50, 0x4e, 0x47])), null);
+  const pdf = jpegsToPdf([jpg(1700, 1200), jpg(1200, 1700)]);
+  const txt = new TextDecoder('latin1').decode(pdf);
+  assert.ok(txt.startsWith('%PDF-1.4') && txt.trimEnd().endsWith('%%EOF'));
+  assert.match(txt, /\/Count 2 /);
+  assert.match(txt, /\/MediaBox \[0 0 595 843\]/);
+  assert.match(txt, /\/MediaBox \[0 0 595 420\]/);
+  const xref = Number(txt.match(/startxref\n(\d+)/)![1]);
+  assert.ok(txt.slice(xref).startsWith('xref'));
+  const offs = [...txt.slice(xref).matchAll(/^(\d{10}) 00000 n $/gm)].map((m) => Number(m[1]));
+  assert.equal(offs.length, 8);
+  offs.forEach((o, i) => assert.ok(txt.slice(o).startsWith(`${i + 1} 0 obj`)));
+  assert.throws(() => jpegsToPdf([]), /No pages/);
+  assert.deepEqual([...b64ToBytes(bytesToB64(jpg(5, 6)))], [...jpg(5, 6)]);
+  assert.deepEqual([...b64ToBytes(bytesToB64(jpg(5, 6)).replace(/(.{8})/g, '$1\n'))], [...jpg(5, 6)]); // Android base64 has line breaks
+  console.log('scan -> PDF checks passed');
+}
