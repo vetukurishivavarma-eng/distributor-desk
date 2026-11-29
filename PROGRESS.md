@@ -431,3 +431,4 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   The working date stays on that day after saving (several missed bills in a row); the butter bar on Home shows it is not today.
 - Checked: npm test, tsc, db-check (throwaway PG16), web build driven in Chromium at 390 px (previous due 1494.90 saved, list +
   total; bill saved 2 days back shows "27 NOV" and the new balance).
+- 2026-11-29 RELEASED 1.13.0 / vc20: APK (signed f1a9c014...) PUBLISHED via scripts/publish.sh; main updated, Render deployed, /web live.
