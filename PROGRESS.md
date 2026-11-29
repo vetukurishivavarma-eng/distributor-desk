@@ -417,3 +417,17 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - 2026-11-29 RELEASED: APK 1.12.0 / vc19 built in the cloud session (android/ kept, versionCode/Name bumped in app/build.gradle,
   no prebuild; scanner autolinked), signed desk-release.keystore (f1a9c014...d7ec), 33.2 MB, PUBLISHED via scripts/publish.sh.
   main fast-forwarded to 1b05dec; Render deployed, /web serves the new bundle. Still NOT device-tested.
+
+## 2026-11-29 (cloud) 1.13.0 / vc20 — previous dues + previous day bills
+- **Previous dues** (screen `PrevDues`, Home -> "Previous dues", More -> Import card -> "Previous dues of shops"; ops/admin):
+  dropdown (`RetailerPicker`: tap -> searchable sheet by name/area/route/phone) -> "Previous due ₹" prefilled with the shop's
+  current one -> Save = sets `retailers.opening_due` (db.setOpeningDue; SET, not add, so saving twice never doubles it). Shows the
+  new balance before saving; list of shops with a previous due + total; tap one to edit. Admin changes logged as 'prevdue' in the
+  corrections log (server lets only admin write `edits`). Ageing treats it as 30+ days, as before.
+- **Previous day bill**: New bill has a "BILL DATE" row (ops/admin): ‹ › step days, "Today"; Home -> "Previous day bill" opens
+  New bill on yesterday. It is the working date (db.setWorkDay), so the bill, its stock move, crates etc. are dated that day.
+  Closing stock is worked BACK from today's stock (stockDay), so the missed day's closing, the next day's opening and today's stock
+  all come out right with no recalculation (db-check: a bill missed 2 days ago, entered by ops). Closed day: ops blocked, admin allowed.
+  The working date stays on that day after saving (several missed bills in a row); the butter bar on Home shows it is not today.
+- Checked: npm test, tsc, db-check (throwaway PG16), web build driven in Chromium at 390 px (previous due 1494.90 saved, list +
+  total; bill saved 2 days back shows "27 NOV" and the new balance).

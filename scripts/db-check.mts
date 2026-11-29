@@ -256,7 +256,31 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   // dues "as of now" = every shop's due added up; at the end of yesterday = start of yesterday + yesterday's bill - its payments
   assert.equal(D.duesAsOf(Date.now() + 1000), L.round2(D.retailers().reduce((x, r) => x + r.due, 0)));
   assert.equal(D.duesAsOf(today), L.round2(D.duesAsOf(yday) + 3 * T.price - 50 - 5));
+  // a bill MISSED two days ago, entered now: that day's closing, the next day's opening/closing and today's stock all drop by it
+  const d2 = L.dayStart(yday - 43200e3);
+  const at = (day: number) => D.stockReport(day).find((x) => x.p.id === p1)!;
+  const b2 = at(d2), b1 = at(yday), stockBefore = D.products().find((x) => x.id === p1)!.stock;
+  D.setRole('ops'); D.setWorkDay(d2);
+  D.placeOrder(sh.id, [{ product: T, qty: 4 }], 'missed bill');
+  D.setWorkDay(today); D.setRole('admin');
+  const a2 = at(d2), a1 = at(yday);
+  assert.equal(a2.out, b2.out + 4); assert.equal(a2.opening, b2.opening, 'opening of the missed day unchanged');
+  assert.equal(a2.closing, b2.closing - 4, 'closing of the missed day');
+  assert.equal(a1.opening, b1.opening - 4, 'next day opening = missed day closing');
+  assert.equal(a1.closing, b1.closing - 4);
+  assert.equal(a1.opening, a2.closing);
+  assert.equal(D.products().find((x) => x.id === p1)!.stock, stockBefore - 4, 'stock now');
+  // previous dues: ops sets a shop's opening due (dues follow), delivery cannot, admin changes are logged
+  const due0 = D.retailers().find((x) => x.id === sh.id)!;
+  D.setRole('delivery'); assert.throws(() => D.setOpeningDue(sh.id, 100), /cannot do this/);
+  D.setRole('ops'); assert.throws(() => D.setOpeningDue(sh.id, -1), /0 or more/);
+  D.setOpeningDue(sh.id, due0.opening_due + 1200.5);
+  assert.equal(D.retailers().find((x) => x.id === sh.id)!.due, L.round2(due0.due + 1200.5));
+  D.setRole('admin'); D.setOpeningDue(sh.id, due0.opening_due);
+  assert.equal(D.retailers().find((x) => x.id === sh.id)!.due, due0.due);
+  assert.equal(D.allEdits(1)[0].what, 'prevdue');
   await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
+  same('SELECT id, opening_due FROM retailers ORDER BY id');
   same('SELECT k, by_name FROM days ORDER BY k');
   same('SELECT id, created_at FROM orders ORDER BY id');
 }

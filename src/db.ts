@@ -219,6 +219,21 @@ export function saveRetailer(r: RetailerSave) {
   changed();
 }
 
+/** Previous due (balance from before the app / old books) for one shop: sets the shop's opening due. Dues follow. */
+export function setOpeningDue(id: number, amount: number) {
+  need('ops');
+  const r = db.getFirstSync<{ name: string; opening_due: number }>('SELECT name, opening_due FROM retailers WHERE id = ?', id);
+  if (!r) throw new Error('Shop not found.');
+  if (!Number.isFinite(amount) || amount < 0) throw new Error('Enter the previous due as 0 or more.');
+  const v = round2(amount);
+  if (v === r.opening_due) return;
+  db.withTransactionSync(() => {
+    db.runSync('UPDATE retailers SET opening_due = ? WHERE id = ?', v, id);
+    if (isAdmin()) logEdit('prevdue', id, { amount: r.opening_due, note: r.name }, { amount: v, note: r.name }); // corrections log syncs for admin only
+  });
+  changed();
+}
+
 export function retailerDeleteBlock(id: number) {
   const n = (sql: string) => db.getFirstSync<{ n: number }>(sql, id)!.n;
   return deleteBlock('retailer', { orders: n('SELECT COUNT(*) n FROM orders WHERE retailer_id = ?'), payments: n('SELECT COUNT(*) n FROM payments WHERE retailer_id = ?'),

@@ -55,6 +55,10 @@ export default function Home({ navigation }: any) {
             <Step n={2} icon="cart-outline" title="Sales to shops" done={d.book.orders > 0}
               sub={d.book.orders ? `${d.book.orders} bills · ${inr(d.book.sales)}` : 'Standing orders by route, or a new bill'} onPress={() => go('Route')} />
             <Btn icon="add-circle" kind="butter" title="New bill for a shop" onPress={() => go('NewOrder', {})} style={{ paddingVertical: 16 }} />
+            <View style={s.row}>
+              <Btn small kind="ghost" icon="time-outline" title="Previous day bill" onPress={() => go('NewOrder', { prevDay: true })} style={{ flex: 1 }} />
+              <Btn small kind="ghost" icon="wallet-outline" title="Previous dues" onPress={() => go('PrevDues')} style={{ flex: 1 }} />
+            </View>
             <Step n={3} icon="bus-outline" title="Load the vans" done={T.orders > 0 && d.assigned >= T.orders - direct}
               sub={T.orders ? `${d.assigned} of ${T.orders - direct} van bills given to a driver` : 'After the bills'} onPress={() => go('Dispatch')} />
             <Step n={4} icon="checkmark-done-outline" title="Deliveries & returns" done={T.orders > 0 && T.delivered === T.orders}

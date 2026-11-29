@@ -67,6 +67,7 @@ export default function More({ navigation }: any) {
           <Text style={s.h2}>Import from Excel</Text>
           <Btn kind="ghost" icon="pricetags-outline" title="Price list (full or changed items)" onPress={() => navigation.navigate('Import', { kind: 'products' })} />
           <Btn kind="ghost" icon="people-outline" title="Retailer list" onPress={() => navigation.navigate('Import', { kind: 'retailers' })} />
+          <Btn kind="ghost" icon="wallet-outline" title="Previous dues of shops" onPress={() => navigation.navigate('PrevDues')} />
         </View>}
 
         <View style={[s.card, { gap: 10 }]}>

@@ -17,6 +17,7 @@ import Import from './src/screens/Import';
 import More from './src/screens/More';
 import Reports from './src/screens/Reports';
 import Route, { RouteOrders } from './src/screens/Route';
+import PrevDues from './src/screens/PrevDues';
 import Bills from './src/screens/Bills';
 import StockPoints from './src/screens/StockPoints';
 import CorrectionsLog from './src/screens/Corrections';
@@ -84,6 +85,7 @@ export default function App() {
           <Stack.Screen name="RouteOrders" component={RouteOrders} options={{ title: 'Standing orders' }} />
           <Stack.Screen name="Reports" component={Reports} options={{ title: 'Reports' }} />
           <Stack.Screen name="Users" component={Users} options={{ title: 'Users' }} />
+          <Stack.Screen name="PrevDues" component={PrevDues} options={{ title: 'Previous dues' }} />
           <Stack.Screen name="Bills" component={Bills} options={{ title: 'GCMMF bills (purchase)' }} />
           <Stack.Screen name="DayClose" component={DayClose} options={{ title: 'Close the day' }} />
           <Stack.Screen name="Corrections" component={CorrectionsLog} options={{ title: 'Corrections log' }} />

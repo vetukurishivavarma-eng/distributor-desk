@@ -7,7 +7,7 @@ import { dayText, inr, parseDay, round2 } from '../logic';
 import { fmtDate } from '../files';
 import { Chip } from './Retailers';
 
-const WHAT: Record<string, string> = { order: 'Order', payment: 'Payment', return: 'Return', crates: 'Crates' };
+const WHAT: Record<string, string> = { order: 'Order', payment: 'Payment', return: 'Return', crates: 'Crates', prevdue: 'Previous due' };
 const MODES = ['Cash', 'UPI', 'Cheque/Bank'];
 const when = (ms: number) => `${fmtDate(ms)} ${new Date(ms).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`;
 
@@ -132,7 +132,7 @@ export default function CorrectionsLog({ navigation }: any) {
       {es.map((e) => (
         <View key={e.id} style={[s.card, { gap: 3 }]}>
           <View style={[s.row, { justifyContent: 'space-between' }]}>
-            <Text style={[s.t, { fontWeight: '700' }]}>{WHAT[e.what] ?? e.what}{e.what === 'order' ? ` #${e.ref}` : ''}</Text>
+            <Text style={[s.t, { fontWeight: '700' }]}>{WHAT[e.what] ?? e.what}{e.what === 'order' ? ` #${e.ref}` : e.what === 'prevdue' ? ` · ${safe(e.after).note ?? ''}` : ''}</Text>
             <Text style={s.sub}>{when(e.at)}</Text>
           </View>
           <Text style={s.sub}>by {e.by_name || 'admin'}</Text>
