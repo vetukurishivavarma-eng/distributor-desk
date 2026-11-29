@@ -414,3 +414,6 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   a canvas, same PDF builder. Native module never enters the web bundle (Metro picks scan.web.ts).
 - Checked: npm test (jpegSize, PDF structure + xref offsets, base64 with Android line breaks), tsc, expo export android + web;
   a generated 2-page scan PDF renders correctly through the server's own `pagesForAi` (unpdf). NOT device-tested, APK NOT built.
+- 2026-11-29 RELEASED: APK 1.12.0 / vc19 built in the cloud session (android/ kept, versionCode/Name bumped in app/build.gradle,
+  no prebuild; scanner autolinked), signed desk-release.keystore (f1a9c014...d7ec), 33.2 MB, PUBLISHED via scripts/publish.sh.
+  main fast-forwarded to 1b05dec; Render deployed, /web serves the new bundle. Still NOT device-tested.
