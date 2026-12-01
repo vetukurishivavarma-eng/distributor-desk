@@ -540,3 +540,14 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Data already saved the old way (e.g. stock 31): doing the morning check again (count 19) corrects it to 19 (-12).
 - db-check: the client's case (7 + 12, counted 19 -> matches, stock 19; counted 18 -> 1 short).
 - 2026-12-01 RELEASED 1.16.3 / vc27: main b1e4e57 (user: "Push"), APK PUBLISHED (signer f1a9c014...).
+
+## 2026-12-01 (cloud) 1.17.0 / vc28 — who sold what to whom, per product
+- `orders.by_name` (synced, ADDED_COLUMNS): the login that made the bill (editor = login name, else username). Server initSync fills it
+  ONCE for older bills from desk_rows.by_user (the login that pushed the row; under the push advisory lock, seq bumped so phones pull
+  it; bills that have by_name are never touched). Caveat: for an old bill later corrected by admin, by_user is the admin.
+- Reports -> Sales: tap a product -> every line: shop (to whom), date/time, bill no, sold from (Stock point / van route), billed by,
+  delivered by (driver; "collected at stock point" for counter/no-route shops; "(not yet)" until delivered), kept qty x rate, returns;
+  totals per stock point/van on top; tap a line -> the bill. db.soldLines(from, to).
+- Export to Excel: new sheet "Sold items" (one row per bill line: Date, Time, Bill no, Product, Pack, Qty, Returned, Kept, Rate,
+  Amount, Sold to, Area, Sold from, Billed by, Delivered by, Delivered at).
+- Tests: db-check (soldLines fields, by_name syncs), sync-check 12 (backfill once, seq bumped, existing names kept).

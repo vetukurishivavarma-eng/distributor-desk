@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, useData, Btn, Stat } from '../ui';
-import { DAY, dayStart, inr, AGE_BUCKETS, reminderText, splitModes, dayBookText, PERIODS, Period, periodRange, round2 } from '../logic';
+import { DAY, dayStart, inr, AGE_BUCKETS, reminderText, splitModes, dayBookText, PERIODS, Period, periodRange, round2, pointOf, MAIN_POINT } from '../logic';
 import { fmtDate, openWhatsApp, shareXlsx } from '../files';
 import { Chip } from './Retailers';
 
@@ -187,8 +187,10 @@ function Sales({ nav }: { nav: any }) {
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const [from, to] = periodRange(p, Date.now());
-  const [d] = useData(() => db.sales(from, to), [from, to]);
+  const [d] = useData(() => ({ ...db.sales(from, to), lines: db.soldLines(from, to) }), [from, to]);
   const total = round2(d.shops.reduce((a, x) => a + x.value, 0));
+  const [open, setOpen] = useState<string | null>(null); // product (name|pack) whose every sale is shown
+  const linesOf = (k: string) => d.lines.filter((l) => `${l.name}|${l.unit}` === k);
   const n = all ? Infinity : 10;
   const exportX = async () => {
     setBusy(true);
@@ -196,6 +198,12 @@ function Sales({ nav }: { nav: any }) {
       const tag = `${fmtDate(from)} - ${fmtDate(to - 1)}`;
       await shareXlsx(`sales-${new Date(from).toISOString().slice(0, 10)}-${p.replace(/\s/g, '')}.xlsx`, {
         Products: d.products.map((x) => ({ Product: x.name, Pack: x.unit, Qty: x.qty, 'Value (Rs)': x.value })),
+        // every product line: when, to whom, from where, by whom
+        'Sold items': d.lines.map((l) => ({ Date: fmtDate(l.at), Time: clock(l.at), 'Bill no': l.order_id, Product: l.name, Pack: l.unit,
+          Qty: l.qty, Returned: l.returned, Kept: round2(l.qty - l.returned), 'Rate (Rs)': l.price, 'Amount (Rs)': round2((l.qty - l.returned) * l.price),
+          'Sold to (shop)': l.shop, Area: l.area, 'Sold from': l.counter ? MAIN_POINT : pointOf(l.route), 'Billed by': l.by_name || '—',
+          'Delivered by': l.counter || pointOf(l.route) === MAIN_POINT ? 'At stock point' : l.assigned_name || 'Not assigned',
+          'Delivered at': l.delivered_at ? `${fmtDate(l.delivered_at)} ${clock(l.delivered_at)}` : l.counter ? '' : 'Not yet' })),
         Retailers: d.shops.map((x) => ({ Retailer: x.name, Area: x.area, Orders: x.orders, 'Value (Rs)': x.value })),
         Summary: [{ Period: tag, 'Sales (Rs)': total, 'Returns (Rs)': d.returns, 'Net (Rs)': round2(total - d.returns) }],
       }, `Sales ${tag}`);
@@ -211,13 +219,22 @@ function Sales({ nav }: { nav: any }) {
       <Btn kind="ghost" icon="document-outline" title="Export to Excel" busy={busy} disabled={!d.shops.length} onPress={exportX} />
       <Text style={s.label}>Products{d.products.length > n ? ` · top ${n}` : ''}</Text>
       {d.products.length === 0 && <Text style={s.sub}>No sales in this period.</Text>}
-      {d.products.slice(0, n).map((x, i) => (
-        <View key={x.name + x.unit} style={[s.card, s.row, { paddingVertical: 9 }]}>
-          <Text style={[s.sub, { width: 22 }]}>{i + 1}</Text>
-          <View style={{ flex: 1 }}><Text style={s.t} numberOfLines={1}>{x.name}</Text><Text style={s.sub}>{[x.unit, `qty ${x.qty}`].filter(Boolean).join(' · ')}</Text></View>
-          <Text style={[s.t, s.num, { fontWeight: '700' }]}>{inr(x.value)}</Text>
-        </View>
-      ))}
+      {d.products.length > 0 && <Text style={s.sub}>Tap a product to see every sale: to which shop, from where, billed and delivered by whom.</Text>}
+      {d.products.slice(0, n).map((x, i) => {
+        const k = `${x.name}|${x.unit}`, isOpen = open === k;
+        return (
+          <Pressable key={k} onPress={() => setOpen(isOpen ? null : k)} style={[s.card, { paddingVertical: 9, gap: 6, borderColor: isOpen ? C.blue : C.line }]}
+            accessibilityRole="button" accessibilityState={{ expanded: isOpen }}>
+            <View style={s.row}>
+              <Text style={[s.sub, { width: 22 }]}>{i + 1}</Text>
+              <View style={{ flex: 1 }}><Text style={s.t} numberOfLines={1}>{x.name}</Text><Text style={s.sub}>{[x.unit, `qty ${x.qty}`].filter(Boolean).join(' · ')}</Text></View>
+              <Text style={[s.t, s.num, { fontWeight: '700' }]}>{inr(x.value)}</Text>
+              <Ionicons name={isOpen ? 'chevron-up' : 'chevron-down'} size={18} color={C.sub} />
+            </View>
+            {isOpen && <SoldRows lines={linesOf(k)} nav={nav} />}
+          </Pressable>
+        );
+      })}
       <Text style={s.label}>Retailers{d.shops.length > n ? ` · top ${n}` : ''}</Text>
       {d.shops.slice(0, n).map((x, i) => (
         <Pressable key={x.id} onPress={() => nav.navigate('Retailer', { id: x.id })} style={[s.card, s.row, { paddingVertical: 9 }]}>
@@ -290,5 +307,33 @@ function Profit({ nav }: { nav: any }) {
       ))}
       {list.length > 10 && <Btn kind="ghost" title={all ? 'Show top 10' : 'Show all'} onPress={() => setAll(!all)} />}
     </ScrollView>
+  );
+}
+
+const clock = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+
+/** Every sale of one product: when, to which shop, sold from the stock point or a van, who billed it, who delivered it, qty and amount. */
+function SoldRows({ lines, nav }: { lines: db.SoldLine[]; nav: any }) {
+  // by where it was sold from, so "how much went on Ajay Van" is easy to see
+  const by = new Map<string, number>();
+  for (const l of lines) { const w = l.counter ? MAIN_POINT : pointOf(l.route); by.set(w, round2((by.get(w) ?? 0) + l.qty - l.returned)); }
+  return (
+    <View style={{ gap: 6, borderTopWidth: 1, borderColor: C.line, paddingTop: 6 }}>
+      <Text style={s.sub}>{[...by].map(([w, q]) => `${w}: ${q}`).join(' · ')}</Text>
+      {lines.map((l) => {
+        const where = l.counter ? MAIN_POINT : pointOf(l.route), kept = round2(l.qty - l.returned);
+        const by2 = where === MAIN_POINT ? 'collected at stock point' : l.assigned_name ? `delivered by ${l.assigned_name}${l.delivered_at ? '' : ' (not yet)'}` : 'not given to a driver';
+        return (
+          <Pressable key={l.item_id} onPress={() => nav.navigate('Order', { id: l.order_id })} style={{ paddingVertical: 5, borderTopWidth: 1, borderColor: C.line, gap: 1 }}>
+            <View style={s.row}>
+              <Text style={[s.t, { flex: 1, fontWeight: '700', fontSize: 15 }]} numberOfLines={1}>{l.shop}</Text>
+              <Text style={[s.t, s.num, { fontWeight: '700', fontSize: 15 }]}>{kept} × {inr(l.price)}</Text>
+            </View>
+            <Text style={s.sub}>{fmtDate(l.at)} {clock(l.at)} · bill #{l.order_id} · from {where}{l.returned ? ` · ${l.returned} came back` : ''}</Text>
+            <Text style={s.sub}>Billed by {l.by_name || '—'} · {by2}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
   );
 }

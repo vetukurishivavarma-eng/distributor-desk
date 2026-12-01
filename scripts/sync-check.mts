@@ -216,6 +216,20 @@ assert.equal(new Set([A.id(), B.id(), D.id(), N.id()]).size, 4);
     assert.equal(P.q(`SELECT COUNT(*) n FROM ${t}`)[0].n, 0, `${t} cleared`);
   await assert.rejects(api('POST', '/admin/clear', {}, tokens.ops), /403/);
 }
+// 12. bills from before 1.17.0 (no by_name) get the name of the login that sent them; bills that have one keep it
+{
+  const { initSync } = await import('../server/sync.mjs');
+  const opsId = (await pool.query("SELECT id FROM desk_users WHERE username = 'opsy'")).rows[0].id;
+  await pool.query(`INSERT INTO desk_rows(t, k, d, ts, deleted, seq, by_user) VALUES
+    ('orders', 'old1', '{"id": 1, "retailer_id": 1, "total": 10}', 1, false, nextval('desk_row_seq'), $1),
+    ('orders', 'new1', '{"id": 2, "retailer_id": 1, "total": 10, "by_name": "Ravi"}', 1, false, nextval('desk_row_seq'), $1)`, [opsId]);
+  const seq0 = Number((await pool.query("SELECT seq FROM desk_rows WHERE k = 'old1'")).rows[0].seq);
+  await initSync(pool); await initSync(pool); // runs on every start: second run changes nothing
+  const rows = Object.fromEntries((await pool.query("SELECT k, d->>'by_name' b, seq FROM desk_rows WHERE k IN ('old1', 'new1')")).rows.map((r: any) => [r.k, r]));
+  assert.equal(rows.old1.b, (await pool.query('SELECT name FROM desk_users WHERE id = $1', [opsId])).rows[0].name);
+  assert.ok(Number(rows.old1.seq) > seq0, 'phones pull the name');
+  assert.equal(rows.new1.b, 'Ravi');
+}
 console.log('sync ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users, desk_track RESTART IDENTITY CASCADE');
 process.exit(0);

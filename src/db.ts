@@ -49,7 +49,7 @@ export type Product = { id: number; code: string; name: string; category: string
 export type Retailer = { id: number; code: string; name: string; phone: string; area: string; opening_due: number; credit_limit: number; route: string; route_days: number; route_seq: number; created_at: number;
   lat: number | null; lng: number | null; loc_acc: number | null; loc_at: number | null; loc_by: string };
 export type RetailerRow = Retailer & { ordered: number; paid: number; returned: number; crates: number; due: number; last_order: number | null };
-export type Order = { id: number; retailer_id: number; total: number; note: string; created_at: number; assigned_to: number; assigned_name: string; counter: number };
+export type Order = { id: number; retailer_id: number; total: number; note: string; created_at: number; assigned_to: number; assigned_name: string; counter: number; by_name: string };
 export type Item = { id: number; order_id: number; product_id: number | null; name: string; unit: string; qty: number; price: number; cost: number };
 export type Return = { id: number; retailer_id: number | null; product_id: number | null; name: string; unit: string; qty: number; price: number; reason: string; restock: number; created_at: number; order_id: number | null; item_id: number | null };
 export type Crate = { id: number; retailer_id: number; order_id: number | null; given: number; taken: number; created_at: number };
@@ -361,7 +361,7 @@ function insertOrder(retailerId: number, lines0: BillLine[], note: string, cr: C
   if (lines.some((l) => !(l.rate >= 0))) throw new Error('A rate must be 0 or more.');
   const total = round2(lines.reduce((s, l) => s + l.qty * l.rate, 0));
   const id = newId();
-  db.runSync('INSERT INTO orders(id, retailer_id, total, note, created_at, counter) VALUES (?,?,?,?,?,?)', id, retailerId, total, note, at, counter ? 1 : 0);
+  db.runSync('INSERT INTO orders(id, retailer_id, total, note, created_at, counter, by_name) VALUES (?,?,?,?,?,?,?)', id, retailerId, total, note, at, counter ? 1 : 0, editor);
   for (const { product: p, qty, rate } of lines) {
     db.runSync('INSERT INTO order_items(id, order_id, product_id, name, unit, qty, price, cost) VALUES (?,?,?,?,?,?,?,?)', newId(), id, p.id, p.name, p.unit, qty, rate, p.cost ?? 0);
     db.runSync('UPDATE products SET stock = stock - ? WHERE id = ?', qty, p.id);
@@ -654,6 +654,18 @@ export function profit(from: number, to: number) {
 }
 /** Products sold or in stock that have no landing price yet. */
 export const productsWithoutCost = () => db.getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM products WHERE cost <= 0')!.n;
+
+/**
+ * Every product line sold in [from, to): when, which bill, to which shop, where from (stock point or which van), who made the bill,
+ * who delivered it, qty, how many came back, rate and amount kept. For the "who sold what to whom" report and its Excel sheet.
+ */
+export type SoldLine = { item_id: number; order_id: number; at: number; product_id: number | null; name: string; unit: string; qty: number; price: number;
+  returned: number; shop: string; area: string; route: string; counter: number; by_name: string; assigned_name: string; delivered_at: number | null };
+export const soldLines = (from: number, to: number) => db.getAllSync<SoldLine>(`SELECT i.id item_id, o.id order_id, o.created_at at, i.product_id, i.name, i.unit,
+    i.qty, i.price, COALESCE((SELECT SUM(x.qty) FROM returns x WHERE x.item_id = i.id), 0) returned, r.name shop, r.area, r.route, o.counter, o.by_name,
+    o.assigned_name, (SELECT MIN(d.at) FROM deliveries d WHERE d.order_id = o.id) delivered_at
+  FROM order_items i JOIN orders o ON o.id = i.order_id JOIN retailers r ON r.id = o.retailer_id
+  WHERE o.created_at >= ? AND o.created_at < ? ORDER BY i.name, i.unit, o.created_at`, from, to);
 
 export function sales(from: number, to: number) {
   return {

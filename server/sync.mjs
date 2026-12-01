@@ -19,6 +19,15 @@ export async function initSync(pool) {
       seq BIGINT NOT NULL, by_user INT, PRIMARY KEY(t, k));
     CREATE INDEX IF NOT EXISTS ix_desk_rows_seq ON desk_rows(seq);
     CREATE TABLE IF NOT EXISTS desk_devices(n SERIAL PRIMARY KEY, user_id INT, at TIMESTAMPTZ NOT NULL DEFAULT now());`);
+  // 1.17.0: bills made before the app recorded who made them get the name of the login that sent them to the server (by_user).
+  // Only bills with no by_name at all; seq moves on so phones pull the name. Safe to run on every start.
+  const c = await pool.connect();
+  try {
+    await c.query('BEGIN'); await c.query('SELECT pg_advisory_xact_lock(7001)'); // same lock as push: seq order stays commit order
+    await c.query(`UPDATE desk_rows r SET d = r.d || jsonb_build_object('by_name', u.name), seq = nextval('desk_row_seq')
+      FROM desk_users u WHERE r.t = 'orders' AND NOT r.deleted AND r.d IS NOT NULL AND NOT (r.d ? 'by_name') AND u.id = r.by_user`);
+    await c.query('COMMIT');
+  } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
 }
 
 /** A new phone install gets its own number: row ids it creates are n * 1e9 + counter, so ids never collide between phones. */

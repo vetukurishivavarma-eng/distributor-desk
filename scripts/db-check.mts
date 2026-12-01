@@ -407,6 +407,13 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   assert.equal(D.stockPointsDay(today).godown.morning, -1);
   assert.equal(D.shelfCountsOn(today, true).find((c) => c.product_id === fresh)!.diff, -1);
   const md = -1;
+  // who sold what to whom: every line with shop, where from, billed by, delivered by
+  const sl = D.soldLines(today, today + 864e5);
+  const shopRate = sl.find((l) => l.order_id === oa && l.product_id === T.id)!;
+  assert.deepEqual([shopRate.shop, shopRate.qty, shopRate.price, shopRate.by_name, shopRate.counter, shopRate.route], ['Ram Stores', 2, 25.5, 'Ops', 0, 'North']);
+  assert.ok(sl.every((l) => l.at >= today), 'only the period');
+  assert.ok(sl.some((l) => l.counter === 1), 'stock point sale is there too');
+  assert.ok(sl.some((l) => l.returned > 0), 'returns linked to the line');
   // GCMMF bill: 2 crates of Taaza billed, but 40 Curd came instead + 5 Taaza not on the bill
   const sT = D.products().find((x) => x.id === T.id)!.stock, sC = D.products().find((x) => x.id === Cu.id)!.stock, costT = D.products().find((x) => x.id === T.id)!.cost;
   D.receiveBill({ bill_no: 'SWAP1', supplier: 'GCMMF', bill_date: '01.12.2026', total: 900 },
@@ -416,6 +423,7 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   assert.equal(D.products().find((x) => x.id === T.id)!.cost, costT, 'no landing price from the bill for a swapped item');
   await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
   same('SELECT * FROM rates ORDER BY retailer_id, product_id');
+  same('SELECT id, by_name FROM orders ORDER BY id');
   same("SELECT id, kind, qty, created_at FROM stock_moves WHERE kind = 'mcount'"); void md;
   assert.equal(stockOf(D.syncSql), stockOf(bsql));
   D.setRole('admin');
