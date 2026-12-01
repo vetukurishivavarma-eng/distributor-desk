@@ -523,3 +523,4 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Home (ops/admin): red card "N products below zero stock" (db.belowZero(stamp()) = app stock on the working date < 0, most negative
   first; 4 shown, "Show all"), with the likely causes and buttons "GCMMF bills" and "Count the shelf" (morning check if no morning
   check and no bills yet that day, else final shelf count). App-only change (no server change). db-check covers belowZero.
+- 2026-12-01 RELEASED 1.16.1 / vc25: main 3c6d76f (user: "Push"), APK PUBLISHED (signer f1a9c014...).
