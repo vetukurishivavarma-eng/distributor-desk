@@ -558,3 +558,6 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   morning check. Expected = yesterday's closing + bill (+ earlier checks/adjustments) = db.morningExpected(at) = app stock + the day's
   bills so far (out - ret); diff against that; the bills still come off stock (stock = count - sold). Row text: "= yesterday 7 + bill 12".
   db-check: van bill of 5 before the check, counted 19 -> matches, stock 14.
+- Same 1.17.1 (before release): Home "Sale at stock point" and "Van bills" merged into one step 3 "Sales: vans + stock point"
+  (sub: "Vans n bills · ₹ | Stock point n · ₹"; tap = Today's route; "New bill for a shop" below, the bill's own switch picks
+  stock point or van). Home is 8 steps: GCMMF bill, Morning check, Sales, Load the vans, Deliveries, Collections, Final stock, Close.
