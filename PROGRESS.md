@@ -496,3 +496,4 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - ShelfStock: "In app" (or "In app that day") = stock on the working date; red when below zero with "Is a GCMMF bill not added to
   stock?"; the count line now reads "app was N short of the shelf, corrected" instead of "counted today (+N)".
 - db-check: past-date count keeps later sales; oversold to -5 then counted 7 gives +12.
+- 2026-12-01 RELEASED 1.15.1 / vc23: main 6a0d167 (user: "Push it and publish"), APK PUBLISHED (signer f1a9c014...).
