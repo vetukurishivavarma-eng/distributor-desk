@@ -68,7 +68,7 @@ export default function Home({ navigation }: any) {
             </Pressable>}
             <View style={s.row}>
               <Btn small icon="document-text-outline" title="GCMMF bills" onPress={() => go('Bills')} style={{ flex: 1 }} />
-              <Btn small kind="ghost" icon="file-tray-full-outline" title="Count the shelf" onPress={() => go('ShelfStock', { morning: d.mcounts.length === 0 && d.book.orders === 0 })} style={{ flex: 1 }} />
+              <Btn small kind="ghost" icon="file-tray-full-outline" title="Count the shelf" onPress={() => go('ShelfStock', { morning: d.mcounts.length === 0 && d.book.orders === 0 && (G?.received ?? 0) > 0 })} style={{ flex: 1 }} />
             </View>
           </View>
         )}
@@ -84,11 +84,11 @@ export default function Home({ navigation }: any) {
 
         {d.ops && T && G ? (
           <>
-            <Step n={1} icon="sunny-outline" title="Morning stock check" done={d.mcounts.length > 0}
-              sub={d.mcounts.length ? (() => { const off = d.mcounts.filter((c) => c.diff).length; return off ? `${off} product${off === 1 ? '' : 's'} differed from opening · corrected to the shelf` : `${d.mcounts.length} counted · all match opening`; })()
-                : 'Count the shelf before selling: it should match opening stock'} onPress={() => go('ShelfStock', { morning: true })} />
-            <Step n={2} icon="document-text-outline" title="GCMMF bill (purchase)" done={G.received > 0}
+            <Step n={1} icon="document-text-outline" title="GCMMF bill (purchase)" done={G.received > 0}
               sub={G.received ? `${G.received} packets received` : 'Scan or upload the bill, add it to stock'} onPress={() => go('Bills')} />
+            <Step n={2} icon="sunny-outline" title="Morning stock check" done={d.mcounts.length > 0}
+              sub={d.mcounts.length ? (() => { const off = d.mcounts.filter((c) => c.diff).length; return off ? `${off} product${off === 1 ? '' : 's'} differed · corrected to the shelf` : `${d.mcounts.length} counted · all match`; })()
+                : 'After the bill: shelf should be yesterday\'s closing + bill'} onPress={() => go('ShelfStock', { morning: true })} />
             <Step n={3} icon="business-outline" title="Sale at stock point" done={direct > 0}
               sub={direct ? `${direct} bill${direct === 1 ? '' : 's'} · ${inr(main!.sales)} · shops that collect here` : 'Shops that come to the stock point to buy'}
               onPress={() => go('NewOrder', { counter: true })} />

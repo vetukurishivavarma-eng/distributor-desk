@@ -16,14 +16,17 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
  * Saving makes the app's stock = the count; the differences (short / extra) show here and in Close the day.
  */
 export default function ShelfStock({ route }: any) {
-  // morning = the morning stock check: physical count vs OPENING stock (yesterday's closing); the count becomes the opening
+  // morning = the morning stock check after the GCMMF bill: physical count vs yesterday's closing + the bill (- already sold)
   const morning = !!route?.params?.morning;
   const [d] = useData(() => {
     const day = db.workDay();
     const vanOpen = db.dispatchOrders(day).filter((o) => !o.counter && pointOf(o.route) !== MAIN_POINT && !o.delivered_at).length;
     // "In app" = the app's stock on the working date (a past date shows that day's stock, not today's)
-    const at = db.appStockAt(morning ? day : db.stamp());
-    return { day, today: db.isWorkToday(), ps: db.products().map((p) => ({ ...p, stock: at.get(p.id) ?? p.stock })),
+    const at = db.appStockAt(db.stamp());
+    // morning: how "expected" is made up, per product: yesterday's closing, + GCMMF bill, - sold so far, ± earlier checks
+    const parts = morning ? new Map(db.stockReport(day).map((r) => [r.p.id, r])) : null;
+    const billIn = morning ? db.stockPointsDay(day).godown.received : 0;
+    return { day, today: db.isWorkToday(), parts, billIn, ps: db.products().map((p) => ({ ...p, stock: at.get(p.id) ?? p.stock })),
       counted: new Map(db.shelfCountsOn(day, morning).map((c) => [c.product_id, c])), vanOpen: morning ? 0 : vanOpen };
   }, [morning]);
   const countWord = morning ? 'Morning check' : 'Shelf count';
@@ -72,12 +75,12 @@ export default function ShelfStock({ route }: any) {
     const msg = `${entered.length} product${entered.length === 1 ? '' : 's'} counted.` +
       (short ? `\nShort: ${-short} packets${shortValue ? ` (${inr(-shortValue)} at landing price)` : ''}.` : '') +
       (extra ? `\nExtra: ${extra} packets.` : '') + (!short && !extra ? '\nEverything matches the app.' : '') +
-      (morning ? '\n\nThe shelf is right: the opening stock will be set to these numbers.' : '\n\nThe app\'s stock will be set to these numbers.');
+      '\n\nThe shelf is right: the app\'s stock will be set to these numbers.';
     if (!(await ask(morning ? 'Save morning stock?' : 'Save shelf stock?', msg, 'Save'))) return;
     try {
       db.saveShelfCount(entered.map((x) => ({ id: x.p.id, qty: x.qty })), morning);
       setTyped({}); setFrom(null);
-      Alert.alert(morning ? 'Morning stock saved' : 'Shelf stock saved', morning ? 'Opening stock now matches the shelf. Next: GCMMF bill.' : 'Stock now matches the shelf. Next: Close the day.');
+      Alert.alert(morning ? 'Morning stock saved' : 'Shelf stock saved', morning ? 'Stock now matches the shelf. Next: sales.' : 'Stock now matches the shelf. Next: Close the day.');
     } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
 
@@ -96,8 +99,14 @@ export default function ShelfStock({ route }: any) {
               </Text>
             </View>
           )}
+          {morning && d.billIn === 0 && (
+            <View style={[s.row, { backgroundColor: C.butterSoft, borderRadius: 12, padding: 10, alignItems: 'flex-start' }]}>
+              <Ionicons name="document-text-outline" size={20} color="#8A5A0B" />
+              <Text style={[s.t, { flex: 1, color: '#8A5A0B', fontSize: 14 }]}>No GCMMF bill added to stock on this day yet. Add the morning bill first (GCMMF bills → Add to stock), then count, or the bill will look like extra on the shelf.</Text>
+            </View>
+          )}
           <Text style={s.sub}>{morning
-            ? 'Before any sale or GCMMF bill: count the shelf and type it in. It should match the opening stock (yesterday\'s closing). Differences are highlighted; the shelf count is taken as correct. Leave a product empty if you did not count it. Or use Excel:'
+            ? 'After the GCMMF bill is added to stock: count the shelf and type it in. It should be yesterday\'s closing + the bill (− anything already sold). Differences are highlighted; the shelf count is taken as correct. Leave a product empty if you did not count it. Or use Excel:'
             : 'Count what is on the shelf now and type it in. Leave a product empty if you did not count it. Or use Excel:'}</Text>
           <View style={s.row}>
             <Btn small kind="ghost" icon="download-outline" title="Get Excel template" onPress={template} style={{ flex: 1 }} />
@@ -131,7 +140,13 @@ export default function ShelfStock({ route }: any) {
               backgroundColor: has && diff ? C.redSoft : C.card }]}>
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={s.t} numberOfLines={2}>{p.name} <Text style={s.sub}>{p.unit}</Text></Text>
-                <Text style={s.sub}>{morning ? 'Opening in app' : `In app${d.today ? '' : ' that day'}`}: <Text style={{ fontWeight: '700', color: p.stock < 0 ? C.red : C.ink }}>{p.stock}</Text></Text>
+                <Text style={s.sub}>{morning ? 'Should be on shelf' : `In app${d.today ? '' : ' that day'}`}: <Text style={{ fontWeight: '700', color: p.stock < 0 ? C.red : C.ink }}>{p.stock}</Text></Text>
+                {morning && (() => {
+                  const r = d.parts?.get(p.id);
+                  if (!r) return null;
+                  const sold = r3(r.out - r.ret), before = r3(r.mcnt + r.adj + r.cnt - r.dmg);
+                  return <Text style={s.sub}>= yesterday {r.opening}{r.recv ? ` + bill ${r.recv}` : ''}{sold ? ` − sold ${sold}` : ''}{before ? ` ${before > 0 ? '+' : '−'} ${Math.abs(before)} earlier check/adjust` : ''}</Text>;
+                })()}
                 {c ? <Text style={s.sub}>{c.diff ? `${countWord} ${d.today ? 'today' : 'that day'}: app was ${c.diff > 0 ? `${c.diff} short of` : `${-c.diff} over`} the shelf, corrected` : `${countWord} ${d.today ? 'today' : 'that day'}: matched ✓`}</Text> : null}
                 {p.stock < 0 && !has && <Text style={[s.sub, { color: C.red }]}>Below zero: more was billed than the app knows came in. Is a GCMMF bill not added to stock?</Text>}
                 {has && <Pill tone={diff < 0 ? 'red' : diff > 0 ? 'butter' : 'green'} text={diff < 0 ? `${-diff} short` : diff > 0 ? `${diff} extra` : 'Matches'} />}

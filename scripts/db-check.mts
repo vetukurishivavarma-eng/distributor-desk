@@ -389,20 +389,24 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   const other = D.retailers().find((x) => x.name === 'Sita Dairy')!;
   assert.equal(D.order(D.placeOrder(other.id, [{ product: T, qty: 1 }], 'normal'))!.total, T.price);
   assert.equal(D.rateList(sh.id)[0].normal, T.price);
-  // morning check: compared with the OPENING stock (start of the day), saved at 00:00, so opening on shelf = the count
-  const open0 = D.appStockAt(today).get(T.id)!;
-  const md = L.round2(300 - open0); // count 300 on the shelf in the morning
-  const r1 = D.saveShelfCount([{ id: T.id, qty: 300 }], true);
-  assert.deepEqual(r1, { counted: 1, short: md < 0 ? -md : 0, extra: md > 0 ? md : 0 });
-  const mv = D.syncSql.all("SELECT created_at, qty FROM stock_moves WHERE kind = 'mcount'");
-  assert.equal(mv.length, 1); assert.equal(mv[0].created_at, today); assert.equal(mv[0].qty, md);
-  const rep = D.stockReport(today).find((x) => x.p.id === T.id)!;
-  assert.equal(rep.mcnt, md);
-  assert.equal(L.round2(rep.opening + rep.mcnt), 300, 'opening on shelf = the morning count');
-  assert.equal(L.round2(rep.opening + rep.mcnt + rep.recv + rep.adj + rep.ret - rep.out - rep.dmg + rep.cnt), rep.closing);
-  assert.deepEqual(D.saveShelfCount([{ id: T.id, qty: 300 }], true), { counted: 1, short: 0, extra: 0 }, 'a second morning count does not double it');
-  assert.equal(D.stockPointsDay(today).godown.morning, md);
-  assert.equal(D.shelfCountsOn(today, true)[0].diff, md);
+  // morning check AFTER the GCMMF bill (client: yesterday 7 on the shelf, bill brought 12 -> 19 on the shelf): compared with
+  // yesterday's closing + the bill, so counting 19 is "matches" and the bill is never counted twice
+  const fresh = D.saveProduct({ name: 'Curd 1kg packet', code: 'CK1', unit: '1 kg', category: 'Curd', price: 70, mrp: 75, stock: 0, low_at: 0 });
+  D.setRole('admin'); D.setWorkDay(L.dayStart(today - 43200e3)); // yesterday: 7 left on the shelf at closing
+  D.saveShelfCount([{ id: fresh, qty: 7 }]);
+  D.setWorkDay(today); D.setRole('ops');
+  assert.equal(D.appStockAt(today).get(fresh), 7, 'opening = yesterday closing');
+  D.receiveBill({ bill_no: 'MORN1', supplier: 'GCMMF', bill_date: '01.12.2026', total: 840 }, [{ productId: fresh, units: 12 }]);
+  assert.deepEqual(D.saveShelfCount([{ id: fresh, qty: 19 }], true), { counted: 1, short: 0, extra: 0 }, '7 + 12 = 19 matches');
+  assert.equal(D.products().find((x) => x.id === fresh)!.stock, 19, 'not 31');
+  // one packet missing from the delivery: counted 18 -> 1 short, stock 18
+  assert.deepEqual(D.saveShelfCount([{ id: fresh, qty: 18 }], true), { counted: 1, short: 1, extra: 0 });
+  assert.equal(D.products().find((x) => x.id === fresh)!.stock, 18);
+  const rep = D.stockReport(today).find((x) => x.p.id === fresh)!;
+  assert.deepEqual([rep.opening, rep.recv, rep.mcnt, rep.closing], [7, 12, -1, 18]);
+  assert.equal(D.stockPointsDay(today).godown.morning, -1);
+  assert.equal(D.shelfCountsOn(today, true).find((c) => c.product_id === fresh)!.diff, -1);
+  const md = -1;
   // GCMMF bill: 2 crates of Taaza billed, but 40 Curd came instead + 5 Taaza not on the bill
   const sT = D.products().find((x) => x.id === T.id)!.stock, sC = D.products().find((x) => x.id === Cu.id)!.stock, costT = D.products().find((x) => x.id === T.id)!.cost;
   D.receiveBill({ bill_no: 'SWAP1', supplier: 'GCMMF', bill_date: '01.12.2026', total: 900 },
@@ -412,7 +416,7 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   assert.equal(D.products().find((x) => x.id === T.id)!.cost, costT, 'no landing price from the bill for a swapped item');
   await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
   same('SELECT * FROM rates ORDER BY retailer_id, product_id');
-  same("SELECT id, kind, qty, created_at FROM stock_moves WHERE kind = 'mcount'");
+  same("SELECT id, kind, qty, created_at FROM stock_moves WHERE kind = 'mcount'"); void md;
   assert.equal(stockOf(D.syncSql), stockOf(bsql));
   D.setRole('admin');
 }

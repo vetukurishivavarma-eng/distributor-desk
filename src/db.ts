@@ -706,10 +706,15 @@ export function receiveBill(bill: { bill_no: string; supplier: string; bill_date
 // the difference from the app's stock is saved as a 'count' stock move, so the app's stock becomes exactly what was counted and
 // that day's closing = the count. A product counted with no difference still gets a 0 move: it shows as counted.
 export type ShelfLine = { id: number; qty: number };
-/** `morning` = the morning stock check: counted at the start of the working date, against the opening stock (yesterday's closing). */
+/**
+ * `morning` = the morning stock check, done AFTER the GCMMF bill is in: the shelf should hold yesterday's closing + the bill
+ * (- anything already sold). Like the evening count it is compared with the app's stock at the moment of counting, so a bill is
+ * never counted twice. (Before 1.16.3 it was compared with yesterday's closing only and saved at 00:00: 7 + a bill of 12 counted
+ * as 19 gave +12 AND the bill's 12 = 31. Doing the morning check again now corrects that.)
+ */
 export function saveShelfCount(lines: ShelfLine[], morning = false) {
   need('ops');
-  const now = morning ? workDay() : stamp(); // morning: 00:00 of the day, before every entry of that day
+  const now = stamp();
   assertOpen(now);
   let short = 0, extra = 0, n = 0;
   // compare with the app's stock ON THE WORKING DATE (up to this time of that day), not today's: a count for a past day must not

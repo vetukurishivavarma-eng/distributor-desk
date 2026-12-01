@@ -530,3 +530,12 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   logic.splitDues): payments/credits of the day clear the OLDEST dues first; prev = start-of-day due still unpaid, today = rest of what
   it owes at the end of the working date. prev + today = all positive dues (db-check). Advances (negative) count as 0. App-only change.
 - 2026-12-01 RELEASED 1.16.2 / vc26: main 529d6e8 (user: "Push"), APK PUBLISHED (signer f1a9c014...).
+
+## 2026-12-01 (cloud) 1.16.3 / vc27 — morning stock check AFTER the GCMMF bill (client: 7 left + bill 12 = 19 on shelf)
+- Before: the morning check compared the count with yesterday's closing only and was saved at 00:00, so a count taken after the bill
+  (19) gave +12 AND the bill added 12 again -> 31. Now the morning check is compared with the app's stock at the moment of counting
+  (= yesterday's closing + bill - sold so far), saved at that time, like the evening count. Each row shows
+  "Should be on shelf: 19 = yesterday 7 + bill 12 (- sold n)"; butter warning when no GCMMF bill is in stock yet that day.
+- Home order: 1 GCMMF bill, 2 Morning stock check, then sales... Close the day / Stock points: Opening, + GCMMF bill, ± Morning check.
+- Data already saved the old way (e.g. stock 31): doing the morning check again (count 19) corrects it to 19 (-12).
+- db-check: the client's case (7 + 12, counted 19 -> matches, stock 19; counted 18 -> 1 short).
