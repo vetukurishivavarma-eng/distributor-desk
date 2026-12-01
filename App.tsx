@@ -97,7 +97,7 @@ export default function App() {
           <Stack.Screen name="Dispatch" component={Dispatch} options={{ title: 'Load the vans' }} />
           <Stack.Screen name="PickLocation" component={PickLocation} options={{ title: 'Save shop location' }} />
           <Stack.Screen name="RoutePlan" component={RoutePlan} options={({ route }: any) => ({ title: route.params?.route ? `Route map: ${route.params.route}` : 'Route & navigation' })} />
-          <Stack.Screen name="ShelfStock" component={ShelfStock} options={{ title: 'Final stock on shelf' }} />
+          <Stack.Screen name="ShelfStock" component={ShelfStock} options={({ route }: any) => ({ title: route.params?.morning ? 'Morning stock check' : 'Final stock on shelf' })} />
           <Stack.Screen name="LiveMap" component={LiveMap} options={({ route }: any) => ({ title: route.params?.spot ? 'Where delivered' : 'Live map' })} />
           <Stack.Screen name="MyDeliveries" component={MyDeliveries} options={{ title: 'My deliveries' }} />
           <Stack.Screen name="Import" component={Import} options={({ route }: any) => ({ title: route.params?.kind === 'products' ? 'Import price list' : 'Import retailers' })} />

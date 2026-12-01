@@ -15,14 +15,18 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
  * Type what is really on the shelf for each product, or download the Excel template, fill the last column and upload it.
  * Saving makes the app's stock = the count; the differences (short / extra) show here and in Close the day.
  */
-export default function ShelfStock() {
+export default function ShelfStock({ route }: any) {
+  // morning = the morning stock check: physical count vs OPENING stock (yesterday's closing); the count becomes the opening
+  const morning = !!route?.params?.morning;
   const [d] = useData(() => {
     const day = db.workDay();
     const vanOpen = db.dispatchOrders(day).filter((o) => !o.counter && pointOf(o.route) !== MAIN_POINT && !o.delivered_at).length;
     // "In app" = the app's stock on the working date (a past date shows that day's stock, not today's)
-    const at = db.appStockAt(db.stamp());
-    return { day, today: db.isWorkToday(), ps: db.products().map((p) => ({ ...p, stock: at.get(p.id) ?? p.stock })), counted: new Map(db.shelfCountsOn(day).map((c) => [c.product_id, c])), vanOpen };
-  });
+    const at = db.appStockAt(morning ? day : db.stamp());
+    return { day, today: db.isWorkToday(), ps: db.products().map((p) => ({ ...p, stock: at.get(p.id) ?? p.stock })),
+      counted: new Map(db.shelfCountsOn(day, morning).map((c) => [c.product_id, c])), vanOpen: morning ? 0 : vanOpen };
+  }, [morning]);
+  const countWord = morning ? 'Morning check' : 'Shelf count';
   const [grp, setGrp] = useState<ProductGroup>('fresh');
   const [q, setQ] = useState('');
   const [typed, setTyped] = useState<Record<number, string>>({});
@@ -49,7 +53,7 @@ export default function ShelfStock() {
   const template = async () => {
     try {
       const rows = shelfTemplate(d.ps.filter((p) => groupOf(p.category) === 'fresh' || p.stock !== 0));
-      await shareXlsx(`Shelf-stock-${db.dayKey(d.day)}.xlsx`, { 'Shelf stock': rows }, 'Shelf stock template');
+      await shareXlsx(`${morning ? 'Morning' : 'Shelf'}-stock-${db.dayKey(d.day)}.xlsx`, { 'Shelf stock': rows }, 'Shelf stock template');
     } catch (e: any) { Alert.alert('Could not make the template', e.message ?? String(e)); }
   };
   const upload = async () => {
@@ -68,12 +72,12 @@ export default function ShelfStock() {
     const msg = `${entered.length} product${entered.length === 1 ? '' : 's'} counted.` +
       (short ? `\nShort: ${-short} packets${shortValue ? ` (${inr(-shortValue)} at landing price)` : ''}.` : '') +
       (extra ? `\nExtra: ${extra} packets.` : '') + (!short && !extra ? '\nEverything matches the app.' : '') +
-      '\n\nThe app\'s stock will be set to these numbers.';
-    if (!(await ask('Save shelf stock?', msg, 'Save'))) return;
+      (morning ? '\n\nThe shelf is right: the opening stock will be set to these numbers.' : '\n\nThe app\'s stock will be set to these numbers.');
+    if (!(await ask(morning ? 'Save morning stock?' : 'Save shelf stock?', msg, 'Save'))) return;
     try {
-      db.saveShelfCount(entered.map((x) => ({ id: x.p.id, qty: x.qty })));
+      db.saveShelfCount(entered.map((x) => ({ id: x.p.id, qty: x.qty })), morning);
       setTyped({}); setFrom(null);
-      Alert.alert('Shelf stock saved', 'Stock now matches the shelf. Next: Close the day.');
+      Alert.alert(morning ? 'Morning stock saved' : 'Shelf stock saved', morning ? 'Opening stock now matches the shelf. Next: GCMMF bill.' : 'Stock now matches the shelf. Next: Close the day.');
     } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
 
@@ -92,7 +96,9 @@ export default function ShelfStock() {
               </Text>
             </View>
           )}
-          <Text style={s.sub}>Count what is on the shelf now and type it in. Leave a product empty if you did not count it. Or use Excel:</Text>
+          <Text style={s.sub}>{morning
+            ? 'Before any sale or GCMMF bill: count the shelf and type it in. It should match the opening stock (yesterday\'s closing). Differences are highlighted; the shelf count is taken as correct. Leave a product empty if you did not count it. Or use Excel:'
+            : 'Count what is on the shelf now and type it in. Leave a product empty if you did not count it. Or use Excel:'}</Text>
           <View style={s.row}>
             <Btn small kind="ghost" icon="download-outline" title="Get Excel template" onPress={template} style={{ flex: 1 }} />
             <Btn small kind="ghost" icon="cloud-upload-outline" title="Upload filled Excel" busy={busy} onPress={upload} style={{ flex: 1 }} />
@@ -121,11 +127,12 @@ export default function ShelfStock() {
           const diff = has ? r3(Number(t) - p.stock) : 0;
           const c = d.counted.get(p.id);
           return (
-            <View style={[s.card, s.row, { paddingVertical: 10, borderColor: has ? C.blue : C.line }]}>
+            <View style={[s.card, s.row, { paddingVertical: 10, borderColor: has ? (diff ? C.red : C.green) : C.line, borderWidth: has && diff ? 2 : 1,
+              backgroundColor: has && diff ? C.redSoft : C.card }]}>
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={s.t} numberOfLines={2}>{p.name} <Text style={s.sub}>{p.unit}</Text></Text>
-                <Text style={s.sub}>In app{d.today ? '' : ' that day'}: <Text style={{ fontWeight: '700', color: p.stock < 0 ? C.red : C.ink }}>{p.stock}</Text></Text>
-                {c ? <Text style={s.sub}>{c.diff ? `Shelf count ${d.today ? 'today' : 'that day'}: app was ${c.diff > 0 ? `${c.diff} short of` : `${-c.diff} over`} the shelf, corrected` : `Shelf count ${d.today ? 'today' : 'that day'}: matched ✓`}</Text> : null}
+                <Text style={s.sub}>{morning ? 'Opening in app' : `In app${d.today ? '' : ' that day'}`}: <Text style={{ fontWeight: '700', color: p.stock < 0 ? C.red : C.ink }}>{p.stock}</Text></Text>
+                {c ? <Text style={s.sub}>{c.diff ? `${countWord} ${d.today ? 'today' : 'that day'}: app was ${c.diff > 0 ? `${c.diff} short of` : `${-c.diff} over`} the shelf, corrected` : `${countWord} ${d.today ? 'today' : 'that day'}: matched ✓`}</Text> : null}
                 {p.stock < 0 && !has && <Text style={[s.sub, { color: C.red }]}>Below zero: more was billed than the app knows came in. Is a GCMMF bill not added to stock?</Text>}
                 {has && <Pill tone={diff < 0 ? 'red' : diff > 0 ? 'butter' : 'green'} text={diff < 0 ? `${-diff} short` : diff > 0 ? `${diff} extra` : 'Matches'} />}
               </View>
@@ -142,7 +149,7 @@ export default function ShelfStock() {
             <Text style={s.sub}>{entered.length} counted{short ? ` · ${-short} short` : ''}{extra ? ` · ${extra} extra` : ''}</Text>
             {shortValue < 0 && <Text style={[s.t, { color: C.red, fontWeight: '700' }]}>Short {inr(-shortValue)}</Text>}
           </View>
-          <Btn icon="checkmark-circle" title="Save shelf stock" disabled={!entered.length} onPress={save} />
+          <Btn icon="checkmark-circle" title={morning ? 'Save morning stock' : 'Save shelf stock'} disabled={!entered.length} onPress={save} />
         </View>
       </View>
     </SafeAreaView>

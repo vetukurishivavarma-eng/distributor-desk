@@ -152,7 +152,7 @@ export function applyPriceImport(changes: PriceChange[], added: ProductIn[], upd
 }
 
 /** Every stock change that isn't an order or a return is logged here, so the day-wise stock report adds up. */
-const move = (id: number, kind: 'recv' | 'adj' | 'count', qty: number, at = stamp()) =>
+const move = (id: number, kind: 'recv' | 'adj' | 'count' | 'mcount', qty: number, at = stamp()) =>
   db.runSync('INSERT INTO stock_moves(id, product_id, kind, qty, created_at) VALUES (?,?,?,?,?)', newId(), id, kind, qty, at);
 
 /** `stock` = the "stock now" field (changing it on an existing product is a correction: admin only); `received` is added on top. */
@@ -187,7 +187,7 @@ export function deleteProduct(id: number) {
   const why = !isAdmin() ? 'Admin only.' : productDeleteBlock(id);
   if (why) throw new Error(why);
   db.withTransactionSync(() => { // children first, so every delete is recorded for sync
-    db.runSync('DELETE FROM stock_moves WHERE product_id = ?', id); db.runSync('DELETE FROM standing WHERE product_id = ?', id);
+    db.runSync('DELETE FROM stock_moves WHERE product_id = ?', id); db.runSync('DELETE FROM standing WHERE product_id = ?', id); db.runSync('DELETE FROM rates WHERE product_id = ?', id);
     db.runSync('DELETE FROM products WHERE id = ?', id);
   });
   changed();
@@ -217,6 +217,22 @@ export function saveRetailer(r: RetailerSave) {
   const v = [r.name, r.phone, r.area, r.code, r.opening_due, r.credit_limit, r.route, r.route_days, r.route_seq];
   if (r.id) db.runSync('UPDATE retailers SET name=?, phone=?, area=?, code=?, opening_due=?, credit_limit=?, route=?, route_days=?, route_seq=? WHERE id=?', [...v, r.id]);
   else db.runSync('INSERT INTO retailers(id, name, phone, area, code, opening_due, credit_limit, route, route_days, route_seq, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)', [newId(), ...v, Date.now()]);
+  changed();
+}
+
+// ---- a shop's own rates ----
+/** product id -> this shop's rate (only products with a special rate). */
+export const ratesOf = (rid: number) => new Map(db.getAllSync<{ product_id: number; price: number }>('SELECT product_id, price FROM rates WHERE retailer_id = ?', rid).map((r) => [r.product_id, r.price]));
+export const rateList = (rid: number) => db.getAllSync<{ product_id: number; price: number; updated_at: number; by_name: string; name: string; unit: string; normal: number }>(
+  `SELECT x.product_id, x.price, x.updated_at, x.by_name, p.name, p.unit, p.price normal FROM rates x JOIN products p ON p.id = x.product_id WHERE x.retailer_id = ? ORDER BY p.name`, rid);
+/** Set (price) or remove (null) a shop's own rate for a product. Ops/admin. */
+export function setRate(rid: number, productId: number, price: number | null) {
+  need('ops');
+  if (price == null) db.runSync('DELETE FROM rates WHERE retailer_id = ? AND product_id = ?', rid, productId);
+  else {
+    if (!(price >= 0) || !Number.isFinite(price)) throw new Error('Rate must be 0 or more.');
+    db.runSync('INSERT OR REPLACE INTO rates(retailer_id, product_id, price, updated_at, by_name) VALUES (?,?,?,?,?)', rid, productId, round2(price), Date.now(), editor);
+  }
   changed();
 }
 
@@ -291,7 +307,7 @@ export function retailerDeleteBlock(id: number) {
 export function deleteRetailer(id: number) {
   const why = !isAdmin() ? 'Admin only.' : retailerDeleteBlock(id);
   if (why) throw new Error(why);
-  db.withTransactionSync(() => { db.runSync('DELETE FROM standing WHERE retailer_id = ?', id); db.runSync('DELETE FROM retailers WHERE id = ?', id); });
+  db.withTransactionSync(() => { db.runSync('DELETE FROM standing WHERE retailer_id = ?', id); db.runSync('DELETE FROM rates WHERE retailer_id = ?', id); db.runSync('DELETE FROM retailers WHERE id = ?', id); });
   changed();
 }
 
@@ -337,19 +353,24 @@ export function importRetailers(list: RetailerIn[]) {
 // ---- orders ----
 export type Crates = { given: number; taken: number };
 const noCrates: Crates = { given: 0, taken: 0 };
-function insertOrder(retailerId: number, lines: { product: Product; qty: number }[], note: string, cr: Crates, at: number, counter = false) {
-  const total = round2(lines.reduce((s, l) => s + l.qty * l.product.price, 0));
+export type BillLine = { product: Product; qty: number; price?: number };
+function insertOrder(retailerId: number, lines0: BillLine[], note: string, cr: Crates, at: number, counter = false) {
+  // the rate: typed on the bill, else this shop's own rate, else the product's rate
+  const own = ratesOf(retailerId);
+  const lines = lines0.map((l) => ({ ...l, rate: l.price ?? own.get(l.product.id) ?? l.product.price }));
+  if (lines.some((l) => !(l.rate >= 0))) throw new Error('A rate must be 0 or more.');
+  const total = round2(lines.reduce((s, l) => s + l.qty * l.rate, 0));
   const id = newId();
   db.runSync('INSERT INTO orders(id, retailer_id, total, note, created_at, counter) VALUES (?,?,?,?,?,?)', id, retailerId, total, note, at, counter ? 1 : 0);
-  for (const { product: p, qty } of lines) {
-    db.runSync('INSERT INTO order_items(id, order_id, product_id, name, unit, qty, price, cost) VALUES (?,?,?,?,?,?,?,?)', newId(), id, p.id, p.name, p.unit, qty, p.price, p.cost ?? 0);
+  for (const { product: p, qty, rate } of lines) {
+    db.runSync('INSERT INTO order_items(id, order_id, product_id, name, unit, qty, price, cost) VALUES (?,?,?,?,?,?,?,?)', newId(), id, p.id, p.name, p.unit, qty, rate, p.cost ?? 0);
     db.runSync('UPDATE products SET stock = stock - ? WHERE id = ?', qty, p.id);
   }
   if (cr.given || cr.taken) db.runSync('INSERT INTO crates(id, retailer_id, order_id, given, taken, created_at) VALUES (?,?,?,?,?,?)', newId(), retailerId, id, cr.given, cr.taken, at);
   return id;
 }
 /** Several orders in one go (route's standing orders). All or nothing. */
-export function placeOrders(batch: { retailerId: number; lines: { product: Product; qty: number }[] }[], note: string) {
+export function placeOrders(batch: { retailerId: number; lines: BillLine[] }[], note: string) {
   need('ops');
   const now = stamp();
   assertOpen(now);
@@ -357,7 +378,7 @@ export function placeOrders(batch: { retailerId: number; lines: { product: Produ
   changed();
 }
 /** `counter` = sold at the stock point: the shop collected it there, so it never goes on a van (no loading, no delivery step). */
-export function placeOrder(retailerId: number, lines: { product: Product; qty: number }[], note: string, cr: Crates = noCrates, counter = false) {
+export function placeOrder(retailerId: number, lines: BillLine[], note: string, cr: Crates = noCrates, counter = false) {
   need('ops');
   let id = 0;
   const now = stamp();
@@ -562,7 +583,7 @@ function movesBetween(from: number, to: number) {
   const add = (id: number | null, k: keyof StockMoves, q: number) => { if (id == null) return; const v = m.get(id) ?? noMoves(); v[k] += q; m.set(id, v); };
   for (const r of db.getAllSync<{ id: number; q: number }>('SELECT i.product_id id, SUM(i.qty) q FROM order_items i JOIN orders o ON o.id = i.order_id WHERE o.created_at >= ? AND o.created_at < ? GROUP BY i.product_id', from, to)) add(r.id, 'out', r.q);
   for (const r of db.getAllSync<{ id: number; k: string; q: number }>('SELECT product_id id, kind k, SUM(qty) q FROM stock_moves WHERE created_at >= ? AND created_at < ? GROUP BY product_id, kind', from, to))
-    add(r.id, r.k === 'count' ? 'cnt' : r.k === 'recv' ? 'recv' : 'adj', r.q);
+    add(r.id, r.k === 'count' ? 'cnt' : r.k === 'mcount' ? 'mcnt' : r.k === 'recv' ? 'recv' : 'adj', r.q);
   for (const r of db.getAllSync<{ id: number; dmg: number; q: number }>(`SELECT product_id id, retailer_id IS NULL dmg, SUM(qty) q FROM returns
       WHERE created_at >= ? AND created_at < ? AND (retailer_id IS NULL OR restock = 1) GROUP BY product_id, retailer_id IS NULL`, from, to)) add(r.id, r.dmg ? 'dmg' : 'ret', r.q);
   return m;
@@ -615,7 +636,8 @@ export function stockPointsDay(day: number) {
   const st = stockReport(day);
   const sum = (f: (r: (typeof st)[number]) => number) => Math.round(st.reduce((a, r) => a + f(r), 0) * 1000) / 1000;
   const godown = { opening: sum((r) => r.opening), received: sum((r) => r.recv + r.adj), back: sum((r) => r.ret), out: sum((r) => r.out),
-    damaged: sum((r) => r.dmg), counted: sum((r) => r.cnt), closing: sum((r) => r.closing),
+    damaged: sum((r) => r.dmg), counted: sum((r) => r.cnt), morning: sum((r) => r.mcnt), closing: sum((r) => r.closing),
+    morningValue: round2(st.reduce((a, r) => a + r.mcnt * (r.p.cost || 0), 0)),
     countValue: round2(st.reduce((a, r) => a + r.cnt * (r.p.cost || 0), 0)),
     value: round2(st.reduce((a, r) => a + Math.max(r.closing, 0) * (r.p.cost || 0), 0)),
     items: st.filter((r) => r.closing > 0).map((r) => ({ name: r.p.name, unit: r.p.unit, qty: r.closing })) };
@@ -684,9 +706,10 @@ export function receiveBill(bill: { bill_no: string; supplier: string; bill_date
 // the difference from the app's stock is saved as a 'count' stock move, so the app's stock becomes exactly what was counted and
 // that day's closing = the count. A product counted with no difference still gets a 0 move: it shows as counted.
 export type ShelfLine = { id: number; qty: number };
-export function saveShelfCount(lines: ShelfLine[]) {
+/** `morning` = the morning stock check: counted at the start of the working date, against the opening stock (yesterday's closing). */
+export function saveShelfCount(lines: ShelfLine[], morning = false) {
   need('ops');
-  const now = stamp();
+  const now = morning ? workDay() : stamp(); // morning: 00:00 of the day, before every entry of that day
   assertOpen(now);
   let short = 0, extra = 0, n = 0;
   // compare with the app's stock ON THE WORKING DATE (up to this time of that day), not today's: a count for a past day must not
@@ -698,7 +721,7 @@ export function saveShelfCount(lines: ShelfLine[]) {
       if (!app.has(l.id)) continue;
       const diff = Math.round((l.qty - app.get(l.id)!) * 1000) / 1000;
       if (diff) db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', diff, l.id);
-      move(l.id, 'count', diff, now);
+      move(l.id, morning ? 'mcount' : 'count', diff, now);
       if (diff < 0) short -= diff; else extra += diff;
       n++;
     }
@@ -712,8 +735,9 @@ export function appStockAt(at: number) {
   return new Map(products().map((p) => [p.id, stockDay(p.stock, noMoves(), after.get(p.id) ?? noMoves()).closing]));
 }
 /** Products counted on the day starting at `day`: the latest count's difference per product (+ when). */
-export const shelfCountsOn = (day: number) => db.getAllSync<{ product_id: number; diff: number; at: number }>(
-  `SELECT product_id, SUM(qty) diff, MAX(created_at) at FROM stock_moves WHERE kind = 'count' AND created_at >= ? AND created_at < ? GROUP BY product_id`, day, day + DAY);
+export const shelfCountsOn = (day: number, morning = false) => db.getAllSync<{ product_id: number; diff: number; at: number }>(
+  `SELECT product_id, SUM(qty) diff, MAX(created_at) at FROM stock_moves WHERE kind = ? AND created_at >= ? AND created_at < ? GROUP BY product_id`,
+  morning ? 'mcount' : 'count', day, day + DAY);
 
 // ---- file copy (share sheet). Restoring a file is gone: the server holds the shared data, a restore would fork it. ----
 const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_items', 'payments', 'returns', 'stock_moves', 'crates', 'standing', 'purchases'] as const;

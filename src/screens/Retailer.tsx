@@ -117,6 +117,7 @@ export default function Retailer({ navigation, route }: any) {
           <Ionicons name="chevron-forward" size={16} color={C.sub} />
         </Pressable>}
 
+        <ShopRates rid={r.id} />
         <ShopLocation r={r} navigation={navigation} />
 
         <Text style={[s.label, { marginTop: 6 }]}>Ledger</Text>
@@ -241,6 +242,32 @@ function ShopLocation({ r, navigation }: { r: db.RetailerRow; navigation: any })
         <Btn small style={{ flex: 1 }} kind="ghost" icon="map-outline" title="On map" onPress={() => navigation.navigate('LiveMap', { spot: { lat: r.lat, lng: r.lng, label: r.name } })} />
         {db.isAdmin() && <Btn small style={{ flex: 1 }} kind="ghost" icon="create-outline" title="Correct" onPress={() => navigation.navigate('PickLocation', { retailerId: r.id })} />}
       </View>
+    </View>
+  );
+}
+
+/** This shop's own rates (set on New bill by tapping a price). Ops/admin can put a product back to the normal rate. */
+function ShopRates({ rid }: { rid: number }) {
+  const [list] = useData(() => db.rateList(rid), [rid]);
+  if (!list.length) return db.isOps() ? <Text style={[s.sub, { paddingHorizontal: 4 }]}>Special rate for this shop? On New bill, tap a product's price.</Text> : null;
+  return (
+    <View style={[s.card, { gap: 6 }]}>
+      <View style={s.row}><Ionicons name="pricetag-outline" size={20} color={C.blue} /><Text style={[s.t, { flex: 1, fontWeight: '700' }]}>Special rates ({list.length})</Text></View>
+      {list.map((x) => (
+        <View key={x.product_id} style={[s.row, { paddingVertical: 4, borderTopWidth: 1, borderColor: C.line }]}>
+          <View style={{ flex: 1 }}>
+            <Text style={s.t} numberOfLines={1}>{x.name} <Text style={s.sub}>{x.unit}</Text></Text>
+            <Text style={s.sub}>normal {inr(x.normal)}{x.by_name ? ` · set by ${x.by_name}` : ''} · {fmtDate(x.updated_at)}</Text>
+          </View>
+          <Text style={[s.t, s.num, { fontWeight: '800', color: x.price < x.normal ? C.red : C.green }]}>{inr(x.price)}</Text>
+          {db.isOps() && <Pressable hitSlop={8} accessibilityLabel={`Back to normal rate for ${x.name}`}
+            onPress={() => Alert.alert('Back to normal rate?', `${x.name}: ${inr(x.normal)} on this shop's next bills.`, [{ text: 'Keep', style: 'cancel' },
+              { text: 'Normal rate', onPress: () => { try { db.setRate(rid, x.product_id, null); } catch (e: any) { Alert.alert('Not changed', e.message); } } }])}>
+            <Ionicons name="close-circle-outline" size={22} color={C.sub} />
+          </Pressable>}
+        </View>
+      ))}
+      <Text style={s.sub}>Used on every new bill for this shop. Change one on New bill by tapping its price.</Text>
     </View>
   );
 }

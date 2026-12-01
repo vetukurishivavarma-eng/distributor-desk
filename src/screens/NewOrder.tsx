@@ -3,7 +3,7 @@ import { FlatList, Text, View, Pressable, TextInput, Alert } from 'react-native'
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
-import { C, s, useData, Btn, Search, Empty, Pill, ask } from '../ui';
+import { C, s, useData, Btn, Search, Empty, Pill, ask, Sheet, Field } from '../ui';
 import { inr, round2, creditOver, linesFrom, groupOf, ProductGroup, pointOf, MAIN_POINT } from '../logic';
 
 export default function NewOrder({ navigation, route }: any) {
@@ -16,7 +16,10 @@ export default function NewOrder({ navigation, route }: any) {
   const [busy, setBusy] = useState(false);
   const [cr, setCr] = useState({ given: '', taken: '' });
   const [grp, setGrp] = useState<ProductGroup>('fresh'); // fresh milk & curd first: that is most orders
-  const [data] = useData(() => ({ rs: db.retailers(), ps: db.products() }));
+  const [data] = useData(() => ({ rs: db.retailers(), ps: db.products(), own: rid ? db.ratesOf(rid) : new Map<number, number>() }), [rid]);
+  const [billRate, setBillRate] = useState<Record<number, number>>({}); // rate changed for this bill only
+  const [rateFor, setRateFor] = useState<db.Product | null>(null);
+  const rateOf = (p: db.Product) => billRate[p.id] ?? data.own.get(p.id) ?? p.price;
   const shop = data.rs.find((r) => r.id === rid);
   const standingMode = !!route.params?.standing; // editing the shop's standing (daily) order, not placing one
   // Sold at the stock point (the shop collects it there) or sent on the shop's van. Home's "Sale at stock point" starts on the stock point.
@@ -31,8 +34,8 @@ export default function NewOrder({ navigation, route }: any) {
   }, [saved]); // eslint-disable-line react-hooks/exhaustive-deps
   const usual = useMemo(() => new Set([...(saved?.standing ?? []), ...(saved?.last ?? [])].map((l) => l.product_id)), [saved]);
 
-  const lines = data.ps.filter((p) => qty[p.id] > 0).map((p) => ({ product: p, qty: qty[p.id] }));
-  const total = round2(lines.reduce((a, l) => a + l.qty * l.product.price, 0));
+  const lines = data.ps.filter((p) => qty[p.id] > 0).map((p) => ({ product: p, qty: qty[p.id], price: rateOf(p) }));
+  const total = round2(lines.reduce((a, l) => a + l.qty * l.price, 0));
   const ql = q.trim().toLowerCase();
 
   const list = useMemo(() => {
@@ -141,7 +144,16 @@ export default function NewOrder({ navigation, route }: any) {
             <View style={[s.card, s.row, { paddingVertical: 10, borderColor: n ? C.blue : C.line }]}>
               <View style={{ flex: 1 }}>
                 <Text style={s.t} numberOfLines={2}>{usual.has(p.id) ? '★ ' : ''}{p.name}</Text>
-                <Text style={s.sub}>{[p.unit, inr(p.price)].filter(Boolean).join(' · ')}  <Text style={{ color: p.stock <= 0 ? C.red : p.stock <= p.low_at ? '#8A5A0B' : C.sub }}>Stock {p.stock}</Text></Text>
+                <Text style={s.sub}>{p.unit ? `${p.unit} · ` : ''}
+                  {(() => {
+                    const r = rateOf(p), kind = billRate[p.id] != null ? 'bill' : data.own.has(p.id) ? 'shop' : '';
+                    const txt = `${inr(r)}${kind === 'shop' ? ' shop rate' : kind === 'bill' ? ' this bill' : ''}`;
+                    return db.isOps() && !standingMode
+                      ? <Text onPress={() => setRateFor(p)} accessibilityRole="button" accessibilityLabel={`Change rate of ${p.name}`}
+                          style={{ color: kind ? (kind === 'shop' ? C.green : '#8A5A0B') : C.blue, fontWeight: '700', textDecorationLine: 'underline' }}>{txt} ✎</Text>
+                      : <Text>{txt}</Text>;
+                  })()}
+                  {'  '}<Text style={{ color: p.stock <= 0 ? C.red : p.stock <= p.low_at ? '#8A5A0B' : C.sub }}>Stock {p.stock}</Text></Text>
               </View>
               {n > 0 && <Pressable onPress={() => set(p.id, n - 1)} hitSlop={6} style={stepBtn} accessibilityLabel={'One less ' + p.name}><Ionicons name="remove" size={20} color={C.blue} /></Pressable>}
               {/* type the quantity straight in (number pad), like Tally's item rows */}
@@ -153,6 +165,8 @@ export default function NewOrder({ navigation, route }: any) {
             </View>
           );
         }} />
+      {rateFor && <RateSheet p={rateFor} shop={shop} current={rateOf(rateFor)} own={data.own.get(rateFor.id)} onClose={() => setRateFor(null)}
+        onBill={(price) => setBillRate((m) => { const x = { ...m }; if (price == null) delete x[rateFor.id]; else x[rateFor.id] = price; return x; })} />}
       <View style={{ backgroundColor: C.card, borderTopWidth: 1, borderColor: C.line, padding: 14, gap: 10 }}>
         {lines.length > 0 && !standingMode && <TextInput value={note} onChangeText={setNote} placeholder="Note (optional)" placeholderTextColor="#9AA2A5" style={{ fontSize: 15, color: C.ink, paddingVertical: 4 }} />}
         {lines.length > 0 && !standingMode && (
@@ -173,6 +187,34 @@ export default function NewOrder({ navigation, route }: any) {
         </View>
       </View>
     </SafeAreaView>
+  );
+}
+
+/** Change a product's rate for this shop: just this bill, or saved as the shop's own rate for every bill after (ops/admin). */
+function RateSheet({ p, shop, current, own, onBill, onClose }: { p: db.Product; shop: db.RetailerRow; current: number; own: number | undefined;
+  onBill: (price: number | null) => void; onClose: () => void }) {
+  const [v, setV] = useState(String(current));
+  const [keep, setKeep] = useState(true);
+  const n = Number(v);
+  const ok = v.trim() !== '' && Number.isFinite(n) && n >= 0;
+  const save = () => {
+    if (!ok) return;
+    try {
+      if (keep) { db.setRate(shop.id, p.id, n === p.price ? null : n); onBill(null); } else onBill(n);
+      onClose();
+    } catch (e: any) { Alert.alert('Not saved', e.message); }
+  };
+  return (
+    <Sheet visible onClose={onClose} title={`Rate: ${p.name} ${p.unit}`}>
+      <Text style={s.sub}>Normal rate {inr(p.price)}{own != null ? ` · ${shop.name}'s rate ${inr(own)}` : ''}</Text>
+      <Field label={`Rate for ${shop.name} (₹ per ${p.unit || 'unit'})`} value={v} onChangeText={(t) => setV(t.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" selectTextOnFocus autoFocus />
+      <Pressable onPress={() => setKeep(!keep)} style={[s.row, { paddingVertical: 6 }]} accessibilityRole="checkbox" accessibilityState={{ checked: keep }}>
+        <Ionicons name={keep ? 'checkbox' : 'square-outline'} size={24} color={C.blue} />
+        <Text style={[s.t, { flex: 1 }]}>Use this rate for {shop.name} on every bill from now</Text>
+      </Pressable>
+      <Btn icon="checkmark-circle" title={keep ? 'Save shop rate' : 'Use on this bill only'} disabled={!ok} onPress={save} />
+      {own != null && <Btn kind="ghost" icon="refresh" title={`Back to normal rate ${inr(p.price)}`} onPress={() => { try { db.setRate(shop.id, p.id, null); onBill(null); onClose(); } catch (e: any) { Alert.alert('Not saved', e.message); } }} />}
+    </Sheet>
   );
 }
 

@@ -22,7 +22,7 @@ export default function Home({ navigation }: any) {
       outstanding: rs.reduce((a, r) => a + Math.max(r.due, 0), 0),
       assigned: ops ? db.dispatchOrders(day).filter((o) => o.assigned_to > 0).length : 0,
       products: db.productCount(), shops: rs.length,
-      counts: ops ? db.shelfCountsOn(day) : [],
+      counts: ops ? db.shelfCountsOn(day) : [], mcounts: ops ? db.shelfCountsOn(day, true) : [],
     };
   });
   const go = (screen: string, params?: object) => navigation.navigate(screen, params);
@@ -54,27 +54,30 @@ export default function Home({ navigation }: any) {
 
         {d.ops && T && G ? (
           <>
-            <Step n={1} icon="document-text-outline" title="GCMMF bill (purchase)" done={G.received > 0}
+            <Step n={1} icon="sunny-outline" title="Morning stock check" done={d.mcounts.length > 0}
+              sub={d.mcounts.length ? (() => { const off = d.mcounts.filter((c) => c.diff).length; return off ? `${off} product${off === 1 ? '' : 's'} differed from opening · corrected to the shelf` : `${d.mcounts.length} counted · all match opening`; })()
+                : 'Count the shelf before selling: it should match opening stock'} onPress={() => go('ShelfStock', { morning: true })} />
+            <Step n={2} icon="document-text-outline" title="GCMMF bill (purchase)" done={G.received > 0}
               sub={G.received ? `${G.received} packets received` : 'Scan or upload the bill, add it to stock'} onPress={() => go('Bills')} />
-            <Step n={2} icon="business-outline" title="Sale at stock point" done={direct > 0}
+            <Step n={3} icon="business-outline" title="Sale at stock point" done={direct > 0}
               sub={direct ? `${direct} bill${direct === 1 ? '' : 's'} · ${inr(main!.sales)} · shops that collect here` : 'Shops that come to the stock point to buy'}
               onPress={() => go('NewOrder', { counter: true })} />
-            <Step n={3} icon="cart-outline" title="Van bills (by route)" done={vanBills > 0}
+            <Step n={4} icon="cart-outline" title="Van bills (by route)" done={vanBills > 0}
               sub={vanBills ? `${vanBills} bill${vanBills === 1 ? '' : 's'} · ${inr(T.sales - (main?.sales ?? 0))}` : 'Standing orders by route, or one shop below'} onPress={() => go('Route')} />
             <View style={s.row}>
               <Btn small kind="butter" icon="add-circle" title="New bill for a shop" onPress={() => go('NewOrder', {})} style={{ flex: 1.3, paddingVertical: 14 }} />
               <Btn small kind="ghost" icon="wallet-outline" title="Previous dues" onPress={() => go('PrevDues')} style={{ flex: 1 }} />
             </View>
-            <Step n={4} icon="bus-outline" title="Load the vans" done={vanBills > 0 && d.assigned >= vanBills}
+            <Step n={5} icon="bus-outline" title="Load the vans" done={vanBills > 0 && d.assigned >= vanBills}
               sub={vanBills ? `${d.assigned} of ${vanBills} van bills given to a driver` : 'After the van bills'} onPress={() => go('Dispatch')} />
-            <Step n={5} icon="checkmark-done-outline" title="Deliveries & returns" done={T.orders > 0 && T.delivered === T.orders}
+            <Step n={6} icon="checkmark-done-outline" title="Deliveries & returns" done={T.orders > 0 && T.delivered === T.orders}
               sub={T.orders ? `${T.delivered}/${T.orders} delivered · ${T.back} packets back` : 'After loading'} onPress={() => go('StockPoints')} />
-            <Step n={6} icon="wallet-outline" title="Collections" done={false}
+            <Step n={7} icon="wallet-outline" title="Collections" done={false}
               sub={`${inr(d.collected)} collected · ${inr(d.outstanding)} still to collect`} onPress={() => go('Reports', { tab: 'Day book' })} />
-            <Step n={7} icon="file-tray-full-outline" title="Final stock on shelf" done={d.counts.length > 0}
+            <Step n={8} icon="file-tray-full-outline" title="Final stock on shelf" done={d.counts.length > 0}
               sub={d.counts.length ? `${d.counts.length} products counted${short ? ` · ${-short} short` : ''}${extra ? ` · ${extra} extra` : ''}` : 'Count the shelf after the vans are back'}
               onPress={() => go('ShelfStock')} />
-            <Step n={8} icon={d.closed ? 'lock-closed' : 'lock-closed-outline'} title="Close the day" done={d.closed}
+            <Step n={9} icon={d.closed ? 'lock-closed' : 'lock-closed-outline'} title="Close the day" done={d.closed}
               sub={d.closed ? 'Closed. Tap to see the day.' : 'Check stock and cash, then close'} onPress={() => go('DayClose')} />
           </>
         ) : null}

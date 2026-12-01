@@ -361,6 +361,56 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   assert.equal(D.retailer(sh.id)!.lat, null);
 }
 
+// ---- 1.16.0: shop rates, morning stock check, a GCMMF bill received differently ----
+{
+  const L = await import('../src/logic.ts');
+  D.setRole('ops'); D.setEditor('Ops');
+  const today = L.dayStart(Date.now());
+  const sh = D.retailers().find((x) => x.name === 'Ram Stores')!;
+  const T = D.products().find((x) => x.id === p1)!, Cu = D.products().find((x) => x.id === p2)!;
+  // shop rate: used on bills (single and route batch); a typed rate beats it; other shops keep the normal rate
+  D.setRole('delivery'); assert.throws(() => D.setRate(sh.id, T.id, 25), /cannot do this/); D.setRole('ops');
+  assert.throws(() => D.setRate(sh.id, T.id, -1), /0 or more/);
+  D.setRate(sh.id, T.id, 25.5);
+  assert.equal(D.ratesOf(sh.id).get(T.id), 25.5);
+  const oa = D.placeOrder(sh.id, [{ product: T, qty: 2 }, { product: Cu, qty: 1 }], 'shop rate');
+  assert.equal(D.order(oa)!.total, L.round2(2 * 25.5 + Cu.price));
+  assert.equal(D.orderItems(oa).find((i) => i.product_id === T.id)!.price, 25.5);
+  const ob = D.placeOrder(sh.id, [{ product: T, qty: 1, price: 24 }], 'typed rate');
+  assert.equal(D.order(ob)!.total, 24);
+  D.placeOrders([{ retailerId: sh.id, lines: [{ product: T, qty: 4 }] }], 'route');
+  assert.equal(D.ordersOf(sh.id).find((o) => o.note === 'route')!.total, 102);
+  const other = D.retailers().find((x) => x.name === 'Sita Dairy')!;
+  assert.equal(D.order(D.placeOrder(other.id, [{ product: T, qty: 1 }], 'normal'))!.total, T.price);
+  assert.equal(D.rateList(sh.id)[0].normal, T.price);
+  // morning check: compared with the OPENING stock (start of the day), saved at 00:00, so opening on shelf = the count
+  const open0 = D.appStockAt(today).get(T.id)!;
+  const md = L.round2(300 - open0); // count 300 on the shelf in the morning
+  const r1 = D.saveShelfCount([{ id: T.id, qty: 300 }], true);
+  assert.deepEqual(r1, { counted: 1, short: md < 0 ? -md : 0, extra: md > 0 ? md : 0 });
+  const mv = D.syncSql.all("SELECT created_at, qty FROM stock_moves WHERE kind = 'mcount'");
+  assert.equal(mv.length, 1); assert.equal(mv[0].created_at, today); assert.equal(mv[0].qty, md);
+  const rep = D.stockReport(today).find((x) => x.p.id === T.id)!;
+  assert.equal(rep.mcnt, md);
+  assert.equal(L.round2(rep.opening + rep.mcnt), 300, 'opening on shelf = the morning count');
+  assert.equal(L.round2(rep.opening + rep.mcnt + rep.recv + rep.adj + rep.ret - rep.out - rep.dmg + rep.cnt), rep.closing);
+  assert.deepEqual(D.saveShelfCount([{ id: T.id, qty: 300 }], true), { counted: 1, short: 0, extra: 0 }, 'a second morning count does not double it');
+  assert.equal(D.stockPointsDay(today).godown.morning, md);
+  assert.equal(D.shelfCountsOn(today, true)[0].diff, md);
+  // GCMMF bill: 2 crates of Taaza billed, but 40 Curd came instead + 5 Taaza not on the bill
+  const sT = D.products().find((x) => x.id === T.id)!.stock, sC = D.products().find((x) => x.id === Cu.id)!.stock, costT = D.products().find((x) => x.id === T.id)!.cost;
+  D.receiveBill({ bill_no: 'SWAP1', supplier: 'GCMMF', bill_date: '01.12.2026', total: 900 },
+    [{ productId: Cu.id, units: 40 }, { productId: T.id, units: 5 }]);
+  assert.equal(D.products().find((x) => x.id === Cu.id)!.stock, sC + 40);
+  assert.equal(D.products().find((x) => x.id === T.id)!.stock, sT + 5);
+  assert.equal(D.products().find((x) => x.id === T.id)!.cost, costT, 'no landing price from the bill for a swapped item');
+  await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
+  same('SELECT * FROM rates ORDER BY retailer_id, product_id');
+  same("SELECT id, kind, qty, created_at FROM stock_moves WHERE kind = 'mcount'");
+  assert.equal(stockOf(D.syncSql), stockOf(bsql));
+  D.setRole('admin');
+}
+
 // roles in the data layer
 D.setRole('delivery');
 assert.throws(() => D.placeOrder(r1.id, [{ product: T, qty: 1 }], ''), /cannot do this/);

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
+import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import { s, C, Btn, Empty, Pill, Sheet, Search, ask, useData } from '../ui';
 import { inr, matchLine, billUnits, productFromLine, landingCost } from '../logic';
@@ -156,77 +157,128 @@ export default function Bills({ navigation }: any) {
 
 type Pick = number | 'new' | null; // product id, create a new product, or skip
 
-/** Review: each bill line -> existing product (matched by code / name + pack size) or a new product. Packets = cases x units per case. */
+/**
+ * Review before stock goes in: each bill line -> existing product (matched by code / name + pack size) or a new product, packets =
+ * cases x units per case. Each line has a "Received as billed" tick: untick it when the item or quantity that came is not what the
+ * bill says, then set what really came (another product and/or another quantity, 0 = not received). Items that came but are not on
+ * the bill can be added too. Only what really came goes into stock.
+ */
 function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; onDone: () => void }) {
   const products = useMemo(db.products, []);
-  const [pick, setPick] = useState<Pick[]>(() => inv.items.map((it) => matchLine(it, products)?.id ?? 'new'));
-  const [choosing, setChoosing] = useState<number | null>(null);
+  const matched = useMemo<Pick[]>(() => inv.items.map((it) => matchLine(it, products)?.id ?? 'new'), [inv, products]);
+  const [pick, setPick] = useState<Pick[]>(matched);
+  const [same, setSame] = useState<boolean[]>(() => inv.items.map(() => true));
+  const [got, setGot] = useState<string[]>(() => inv.items.map((it) => String(billUnits(it))));
+  const [extra, setExtra] = useState<{ id: number; qty: string }[]>([]);
+  const [choosing, setChoosing] = useState<number | 'extra' | null>(null);
   const [q, setQ] = useState('');
-  const setAt = (i: number, v: Pick) => { setPick((x) => x.map((p, j) => j === i ? v : p)); setChoosing(null); setQ(''); };
-  const created = pick.filter((p) => p === 'new').length;
+  const setAt = (i: number | 'extra', v: Pick) => {
+    if (i === 'extra') { if (typeof v === 'number') setExtra((x) => [...x.filter((e) => e.id !== v), { id: v, qty: '' }]); }
+    else setPick((x) => x.map((p, j) => j === i ? v : p));
+    setChoosing(null); setQ('');
+  };
+  const unitsAt = (i: number) => (same[i] ? billUnits(inv.items[i]) : Math.max(0, Number(got[i]) || 0));
+  const created = pick.filter((p, i) => p === 'new' && unitsAt(i) > 0).length;
+  const changed = same.filter((x) => !x).length + extra.filter((e) => Number(e.qty) > 0).length;
+  const nameOf = (id: number) => { const p = products.find((x) => x.id === id); return p ? `${p.name} ${p.unit}` : '?'; };
 
   const save = () => {
     try {
-      db.receiveBill(inv, inv.items.flatMap((it, i) => pick[i] == null ? [] : [{
-        productId: pick[i] === 'new' ? null : pick[i] as number,
-        newProduct: pick[i] === 'new' ? productFromLine(it) : undefined,
-        units: billUnits(it),
-        cost: landingCost(it), // the bill sets the product's landing price
-      }]));
+      const lines = inv.items.flatMap((it, i) => {
+        if (pick[i] == null || !(unitsAt(i) > 0)) return [];
+        const swapped = pick[i] !== matched[i]; // another product came: the bill's landing price is not for it
+        return [{
+          productId: pick[i] === 'new' ? null : pick[i] as number,
+          newProduct: pick[i] === 'new' ? productFromLine(it) : undefined,
+          units: unitsAt(i),
+          cost: swapped && pick[i] !== 'new' ? undefined : landingCost(it), // the bill sets the product's landing price
+        }];
+      });
+      for (const e of extra) if (Number(e.qty) > 0) lines.push({ productId: e.id, newProduct: undefined, units: Number(e.qty), cost: undefined });
+      db.receiveBill(inv, lines);
       onClose();
-      Alert.alert('Added to stock', created
+      const diffs = changed ? `\n${changed} line${changed === 1 ? '' : 's'} received differently from the bill: stock follows what really came. Take it up with GCMMF.` : '';
+      Alert.alert('Added to stock', (created
         ? `Bill ${inv.bill_no} is in stock and landing prices are updated from it. ${created} new product${created === 1 ? '' : 's'} added at landing price: set the rate to shops in Products before billing.`
-        : `Bill ${inv.bill_no} is in stock and landing prices are updated from it. Sell it from New order.`,
+        : `Bill ${inv.bill_no} is in stock and landing prices are updated from it. Sell it from New bill.`) + diffs,
         created ? [{ text: 'Later' }, { text: 'Open Products', onPress: onDone }] : undefined);
     } catch (e: any) { Alert.alert('Could not add', e.message); }
   };
 
   if (choosing != null) {
-    const it = inv.items[choosing];
+    const it = choosing === 'extra' ? null : inv.items[choosing];
     const t = q.trim().toLowerCase();
     const shown = products.filter((p) => !t || `${p.name} ${p.unit} ${p.code}`.toLowerCase().includes(t)).slice(0, 40);
     return (
-      <Sheet visible onClose={() => setChoosing(null)} title="Which product is this?">
-        <Text style={s.sub}>{it.code} · {it.name}</Text>
+      <Sheet visible onClose={() => setChoosing(null)} title={it ? 'Which product came?' : 'Item received (not on the bill)'}>
+        {it && <Text style={s.sub}>Bill says: {it.code} · {it.name}</Text>}
         <Search value={q} onChangeText={setQ} placeholder="Search your products" />
         <ScrollView style={{ maxHeight: 340 }} keyboardShouldPersistTaps="handled">
-          <Pressable onPress={() => setAt(choosing, 'new')} style={{ paddingVertical: 12, borderBottomWidth: 1, borderColor: C.line }}>
+          {it && <Pressable onPress={() => setAt(choosing, 'new')} style={{ paddingVertical: 12, borderBottomWidth: 1, borderColor: C.line }}>
             <Text style={{ color: C.blue, fontWeight: '700' }}>+ New product from the bill</Text>
-          </Pressable>
+          </Pressable>}
           {shown.map((p) => (
             <Pressable key={p.id} onPress={() => setAt(choosing, p.id)} style={{ paddingVertical: 11, borderBottomWidth: 1, borderColor: C.line }}>
               <Text style={s.t}>{p.name} <Text style={s.sub}>{p.unit}{p.code ? ` · ${p.code}` : ''}</Text></Text>
             </Pressable>
           ))}
-          <Pressable onPress={() => setAt(choosing, null)} style={{ paddingVertical: 12 }}>
+          {it && <Pressable onPress={() => setAt(choosing, null)} style={{ paddingVertical: 12 }}>
             <Text style={{ color: C.red, fontWeight: '700' }}>Skip this line (do not add to stock)</Text>
-          </Pressable>
+          </Pressable>}
         </ScrollView>
       </Sheet>
     );
   }
 
+  const qtyBox = { width: 72, textAlign: 'center', fontSize: 17, fontWeight: '800', color: C.ink, paddingVertical: 5, borderWidth: 1.5, borderRadius: 9, borderColor: C.butter, backgroundColor: '#fff' } as const;
   return (
     <Sheet visible onClose={onClose} title={`Add bill ${inv.bill_no} to stock`}>
-      <Text style={s.sub}>Tap a line to change it. Green = your product, blue = new product made from the bill.</Text>
-      <ScrollView style={{ maxHeight: 420 }}>
+      <Text style={s.sub}>Check what came against the bill. Untick a line if a different item or quantity came, then set what really came.</Text>
+      <ScrollView style={{ maxHeight: 440 }} keyboardShouldPersistTaps="handled">
         {inv.items.map((it, i) => {
           const p = typeof pick[i] === 'number' ? products.find((x) => x.id === pick[i]) : undefined;
           const np = pick[i] === 'new' ? productFromLine(it) : undefined;
+          const ok = same[i];
           return (
-            <Pressable key={i} onPress={() => setChoosing(i)} style={{ paddingVertical: 9, borderBottomWidth: 1, borderColor: C.line, gap: 2 }}>
+            <View key={i} style={{ paddingVertical: 9, borderBottomWidth: 1, borderColor: C.line, gap: 4, backgroundColor: ok ? 'transparent' : C.butterSoft }}>
               <View style={[s.row, { justifyContent: 'space-between' }]}>
                 <Text style={[s.t, { flex: 1, fontSize: 14 }]}>{it.name}</Text>
-                <Text style={[s.t, s.num, { fontWeight: '700', color: pick[i] == null ? C.sub : C.ink }]}>{pick[i] == null ? 'skip' : `+${billUnits(it)}`}</Text>
+                <Text style={[s.sub, s.num]}>bill: {billUnits(it)} pkts</Text>
               </View>
-              <Text style={{ fontSize: 13, color: p ? C.green : np ? C.blue : C.red }}>
-                {p ? `→ ${p.name} ${p.unit}` : np ? `→ new: ${np.category}, ${np.unit || 'unit'}, cost ${inr(np.price)}` : '→ skipped'}
-                <Text style={s.sub}>  ({it.qty} × {it.units_per_case || 1}{landingCost(it) ? ` · landing ${inr(landingCost(it))}/pkt` : ''})</Text>
-              </Text>
-            </Pressable>
+              <Pressable onPress={() => setChoosing(i)} hitSlop={4}>
+                <Text style={{ fontSize: 13, color: p ? C.green : np ? C.blue : C.red }}>
+                  {p ? `→ ${p.name} ${p.unit}` : np ? `→ new: ${np.category}, ${np.unit || 'unit'}, cost ${inr(np.price)}` : '→ skipped'} <Text style={{ color: C.blue }}>change ›</Text>
+                  <Text style={s.sub}>  ({it.qty} × {it.units_per_case || 1}{landingCost(it) ? ` · landing ${inr(landingCost(it))}/pkt` : ''})</Text>
+                </Text>
+              </Pressable>
+              <Pressable onPress={() => setSame((x) => x.map((v, j) => (j === i ? !v : v)))} style={s.row} accessibilityRole="checkbox" accessibilityState={{ checked: ok }}>
+                <Ionicons name={ok ? 'checkbox' : 'square-outline'} size={24} color={ok ? C.green : '#8A5A0B'} />
+                <Text style={[s.t, { flex: 1, fontSize: 15, fontWeight: ok ? '400' : '700', color: ok ? C.ink : '#8A5A0B' }]}>{ok ? 'Received as billed (same item & qty)' : 'Not as billed: what came?'}</Text>
+              </Pressable>
+              {!ok && (
+                <View style={[s.row, { paddingLeft: 32 }]}>
+                  <Text style={[s.sub, { flex: 1 }]}>Packets received of {p ? `${p.name} ${p.unit}` : np ? 'the new product' : 'this line'} (0 = none came). Wrong item? Tap "change" above.</Text>
+                  <TextInput value={got[i]} onChangeText={(v) => setGot((x) => x.map((g, j) => (j === i ? v.replace(/[^0-9.]/g, '') : g)))} keyboardType="decimal-pad" selectTextOnFocus
+                    accessibilityLabel={`Packets received for ${it.name}`} style={qtyBox} />
+                </View>
+              )}
+            </View>
           );
         })}
+        {extra.map((e) => (
+          <View key={e.id} style={[s.row, { paddingVertical: 9, borderBottomWidth: 1, borderColor: C.line, backgroundColor: C.butterSoft }]}>
+            <Ionicons name="add-circle" size={20} color="#8A5A0B" />
+            <Text style={[s.t, { flex: 1, fontSize: 14 }]}>{nameOf(e.id)} <Text style={s.sub}>(not on bill)</Text></Text>
+            <TextInput value={e.qty} placeholder="pkts" onChangeText={(v) => setExtra((x) => x.map((y) => (y.id === e.id ? { ...y, qty: v.replace(/[^0-9.]/g, '') } : y)))}
+              keyboardType="decimal-pad" accessibilityLabel={`Packets received of ${nameOf(e.id)}`} style={qtyBox} />
+            <Pressable onPress={() => setExtra((x) => x.filter((y) => y.id !== e.id))} hitSlop={8} accessibilityLabel="Remove"><Ionicons name="close-circle-outline" size={22} color={C.sub} /></Pressable>
+          </View>
+        ))}
+        <Pressable onPress={() => setChoosing('extra')} style={{ paddingVertical: 12 }}>
+          <Text style={{ color: C.blue, fontWeight: '700' }}>+ Item received that is not on the bill</Text>
+        </Pressable>
       </ScrollView>
+      {changed > 0 && <Text style={{ color: '#8A5A0B', fontWeight: '700' }}>{changed} line{changed === 1 ? '' : 's'} not as billed: stock will follow what really came.</Text>}
       <Btn icon="checkmark" title="Add to stock" onPress={save} />
     </Sheet>
   );

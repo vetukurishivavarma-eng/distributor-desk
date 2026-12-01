@@ -216,9 +216,10 @@ export const dayStart = (t: number) => new Date(t).setHours(0, 0, 0, 0);
 
 /** Stock movements for one product over a time range. ret = good returns back into stock, dmg = godown damage. */
 /** cnt = shelf count difference: what was found on the shelf minus what the app expected (negative = short). */
-export type StockMoves = { recv: number; adj: number; ret: number; out: number; dmg: number; cnt: number };
-export const noMoves = (): StockMoves => ({ recv: 0, adj: 0, ret: 0, out: 0, dmg: 0, cnt: 0 });
-const net = (m: StockMoves) => m.recv + m.adj + m.ret - m.out - m.dmg + m.cnt;
+/** mcnt = morning stock check difference (physical - opening in the app), counted at the very start of the day. */
+export type StockMoves = { recv: number; adj: number; ret: number; out: number; dmg: number; cnt: number; mcnt: number };
+export const noMoves = (): StockMoves => ({ recv: 0, adj: 0, ret: 0, out: 0, dmg: 0, cnt: 0, mcnt: 0 });
+const net = (m: StockMoves) => m.recv + m.adj + m.ret - m.out - m.dmg + m.cnt + m.mcnt;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 /** One day's stock line, worked back from today's stock: closing = now - all moves after that day, opening = closing - the day's moves. */
 export function stockDay(stockNow: number, day: StockMoves, after: StockMoves) {

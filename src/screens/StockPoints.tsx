@@ -46,6 +46,7 @@ export default function StockPoints({ navigation }: any) {
             <Pill tone="blue" text={`${n(g.closing)} pkts now`} />
           </View>
           <Line k="Opening stock" v={n(g.opening)} />
+          {g.morning ? <Line k={g.morning < 0 ? '− Morning check: short' : '+ Morning check: extra'} v={n(Math.abs(g.morning))} tone={g.morning < 0 ? C.red : C.green} /> : null}
           <Line k="+ Received (GCMMF bill)" v={n(g.received)} tone={C.green} />
           <Line k="+ Came back from vans / shops" v={n(g.back)} tone={C.green} />
           <Line k="− Went out (vans + counter)" v={n(g.out)} tone={C.red} />

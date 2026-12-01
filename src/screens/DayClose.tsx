@@ -40,7 +40,9 @@ export default function DayClose({ navigation }: any) {
         <DateBar />
 
         <Section icon="cube-outline" title="Stock (packets)">
-          <Row k="Opening stock" v={`${g.opening}`} />
+          <Row k={g.morning ? 'Opening stock (app)' : 'Opening stock'} v={`${g.opening}`} />
+          {g.morning ? <Row k={g.morning < 0 ? '− Morning check: short on shelf' : '+ Morning check: extra on shelf'} v={`${Math.abs(g.morning)}`} tone={g.morning < 0 ? C.red : C.green} /> : null}
+          {g.morning ? <Row k="= Opening on shelf (correct)" v={`${Math.round((g.opening + g.morning) * 1000) / 1000}`} big /> : null}
           <Row k="+ GCMMF bill (purchase)" v={`${g.received}`} tone={C.green} />
           <Row k="+ Came back (unsold / returns)" v={`${g.back}`} tone={C.green} />
           <Row k="− Sold / sent out" v={`${g.out}`} tone={C.red} />

@@ -408,6 +408,9 @@ console.log('day-book + sales report checks passed');
   // 100 open + 20 in - 50 out, counted 65 on the shelf (5 short): closing = the count
   const d = stockDay(65, { ...noMoves(), recv: 20, out: 50, cnt: -5 }, noMoves());
   assert.deepEqual([d.opening, d.closing], [100, 65]);
+  // morning check 3 short on a 100 opening: opening on shelf 97, closing follows
+  const m = stockDay(67, { ...noMoves(), mcnt: -3, out: 30 }, noMoves());
+  assert.deepEqual([m.opening, m.opening + m.mcnt, m.closing], [100, 97, 67]);
   const ps = [
     { id: 11, code: 'T5', name: 'Taaza', unit: '500 ml', category: 'Milk', stock: 40 },
     { id: 12, code: '', name: 'Curd', unit: '400 g', category: 'Curd', stock: 10 },

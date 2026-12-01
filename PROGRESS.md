@@ -497,3 +497,23 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   stock?"; the count line now reads "app was N short of the shelf, corrected" instead of "counted today (+N)".
 - db-check: past-date count keeps later sales; oversold to -5 then counted 7 gives +12.
 - 2026-12-01 RELEASED 1.15.1 / vc23: main 6a0d167 (user: "Push it and publish"), APK PUBLISHED (signer f1a9c014...).
+
+## 2026-12-01 (cloud) 1.16.0 / vc24 — shop rates, morning stock check, GCMMF bill "received as billed"
+- **Shop rates** (client: "retailer specific cost change"; taken as the SELLING rate per shop): new synced table `rates(retailer_id,
+  product_id, price, updated_at, by_name)`, SCHEMA_VERSION 5, server TABLES + MIN_V rates:5 (ops may write/delete, delivery not).
+  New bill: the price on each product is tappable (ops/admin) -> RateSheet: type the rate, tick "Use this rate for <shop> on every
+  bill from now" (saves db.setRate; same as normal rate = removes) or untick = this bill only. insertOrder resolves rate = typed > shop
+  rate > product rate, so route standing orders (placeOrders) use shop rates too; Route's batch totals follow. Shop page: "Special
+  rates (n)" card (rate in red if below normal), X = back to normal rate.
+- **Morning stock check** (Home step 1, ShelfStock with params.morning): physical count vs OPENING stock (appStockAt(day start));
+  rows that differ are highlighted red; save = 'mcount' stock moves at 00:00 of the working date (before every entry of the day), so
+  "opening on shelf" = the count. StockMoves.mcnt; Close the day: "Opening stock (app) / ± Morning check / = Opening on shelf
+  (correct)"; Stock points + stock report lines. A second morning count the same day compares with the corrected opening (no doubling).
+  Home is now 9 steps (Morning check, GCMMF bill, Sale at stock point, Van bills, Load, Deliveries, Collections, Final stock, Close).
+- **GCMMF bill -> Add to stock**: every line has "Received as billed (same item & qty)" ticked; untick -> type packets that really
+  came (0 = none) and/or "change" the product; "+ Item received that is not on the bill" (existing product + packets). A swapped
+  product does NOT take the bill line's landing price. Summary + alert: "N lines received differently: take it up with GCMMF".
+  The differences are not stored separately (stock follows what came; the bill PDF/summary stays on the server).
+- Checked: npm test, tsc, db-check (rates on single/typed/route bills, other shop normal, morning count at 00:00 + no doubling +
+  opening on shelf, swapped bill lines, sync to phone B), server checks; web build driven in Chromium (morning check, ₹25.50 shop
+  rate -> bill ₹51, special rates card, bill received differently).

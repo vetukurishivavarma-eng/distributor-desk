@@ -80,8 +80,9 @@ export function RouteOrders({ navigation, route: nav }: any) {
   const [busy, setBusy] = useState(false);
 
   const batch = useMemo(() => d.shops.map((x) => {
+    const own = db.ratesOf(x.r.id); // this shop's own rates (the bill uses them too)
     const lines = x.lines.map((l) => ({ product: l.product, qty: Math.max(0, Number(qty[x.r.id]?.[l.product.id]) || 0) })).filter((l) => l.qty > 0);
-    return { r: x.r, lines, total: round2(lines.reduce((a, l) => a + l.qty * l.product.price, 0)) };
+    return { r: x.r, lines, total: round2(lines.reduce((a, l) => a + l.qty * (own.get(l.product.id) ?? l.product.price), 0)) };
   }), [d, qty]);
   const chosen = batch.filter((b) => !off[b.r.id] && b.lines.length);
   const total = round2(chosen.reduce((a, b) => a + b.total, 0));
