@@ -432,3 +432,29 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Checked: npm test, tsc, db-check (throwaway PG16), web build driven in Chromium at 390 px (previous due 1494.90 saved, list +
   total; bill saved 2 days back shows "27 NOV" and the new balance).
 - 2026-11-29 RELEASED 1.13.0 / vc20: APK (signed f1a9c014...) PUBLISHED via scripts/publish.sh; main updated, Render deployed, /web live.
+
+## 2026-12-01 (cloud) 1.14.0 / vc21 — client: stock point sales, final shelf stock, live map in the app; previous day bill removed
+- **Previous day bill removed**: Home button and New bill's BILL DATE row are gone. The working date (DateBar on Home) stays; if it is not
+  today, New bill shows a butter note "saved on <day>" with a "Today" button so a bill never lands on another day by mistake.
+- **Sale at stock point** (Home step 2, before the vans): New bill with `counter` -> `orders.counter = 1` (new synced column, ADDED_COLUMNS;
+  old phones ignore it). Shops on a van route get an "At stock point / On van: <route>" switch on New bill; shops with no route are stock
+  point sales anyway. Counter bills count under the main stock point (kept at once), never show in Load the vans, Order shows "Sold at stock point".
+  Home is now 8 steps: GCMMF bill -> Sale at stock point -> Van bills (by route) [+ New bill for a shop, Previous dues] -> Load the vans ->
+  Deliveries & returns -> Collections -> Final stock on shelf -> Close the day.
+- **Final stock on shelf** (screen ShelfStock, Home step 7, link from Close the day): type the physical count per product (blank = not
+  counted, 0 = counted as zero), or "Get Excel template" (ID, Code, Product, Pack, Group, Stock in app, Final stock on shelf; all milk & curd
+  + packaged products with stock) -> fill the last column -> "Upload filled Excel" fills the boxes for review -> Save. Matching: ID, else code,
+  else name + pack (`parseShelfSheet`). Save (`db.saveShelfCount`, ops/admin, closed day blocked) writes one `stock_moves` row kind 'count'
+  per counted product with qty = counted - app stock (0 = matched), so stock = the count and that day's closing = the count. StockMoves has
+  `cnt`; shown as "Short/Extra on shelf count" in Close the day (+ value at landing price), Stock points, stock report. Red warning when van
+  bills are not yet marked delivered (their unsold packets are not back yet, the count would be off).
+- **Live map in the app** (screen LiveMap; Load the vans -> "Live map", per rider "See on map", Order -> "Where delivered"): Leaflet 1.9.4
+  (unpkg) + OpenStreetMap tiles in `react-native-webview` 13.15.0 (NEW NATIVE MODULE -> fresh APK) / an iframe on the website (works under
+  the site's COEP: crossorigin scripts + CORS tiles). Riders' last point (+ accuracy circle), today's trail (fixes worse than 100 m dropped),
+  delivered shops as green dots, red when on duty with no point for 10 min; refreshes every 15 s. Server `GET /track/today?from=<phone's
+  start of day>` (admin/ops). Rider GPS: Accuracy.High, every 30 s / 25 m while on duty (was Balanced, 2 min / 50 m); delivery stamp needs <= 50 m fix.
+  No Google Maps key needed. OSM tile policy: fine for a few users; if usage grows, switch the tile URL in src/map/html.ts to a paid provider.
+- Checked: npm test (shelf template round trip through real .xlsx, hand-typed sheet, counter stock points, stockDay with cnt), tsc,
+  db-check.sh + server checks on throwaway PG16, expo export android + web; website driven in Chromium at 390 px with seeded data:
+  stock point sale (Gold 6) -> Gold 104; template downloaded, filled (Taaza 178 vs 180, Curd 70), uploaded, saved -> "Short 2 (₹50)";
+  Close the day 400 in - 46 out - 2 short = 352; live map showed both riders, trails and 2 delivered shops.
