@@ -285,6 +285,41 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   same('SELECT id, created_at FROM orders ORDER BY id');
 }
 
+// ---- sale at the stock point + final stock on the shelf (1.14.0) ----
+{
+  const L = await import('../src/logic.ts');
+  D.setRole('ops'); D.setEditor('Ops');
+  const today = L.dayStart(Date.now());
+  const sh = D.retailers().find((x) => x.name === 'Ram Stores')!; // a shop on the van route "North"
+  const T = D.products().find((x) => x.id === p1)!, Cu = D.products().find((x) => x.id === p2)!;
+  const before = D.stockPointsDay(today);
+  const vanBefore = before.points.find((p) => p.name === 'North')?.orders ?? 0, mainBefore = before.points[0].orders;
+  const oc = D.placeOrder(sh.id, [{ product: T, qty: 3 }], 'collected at godown', { given: 0, taken: 0 }, true);
+  assert.equal(D.order(oc)!.counter, 1);
+  const after = D.stockPointsDay(today);
+  assert.equal(after.points[0].orders, mainBefore + 1, 'counted at the stock point');
+  assert.equal(after.points.find((p) => p.name === 'North')?.orders ?? 0, vanBefore, 'not on the van');
+  // shelf count: Taaza 2 short, Curd matches, saved as count moves; stock = the count; the day closes on the count
+  const sT = D.products().find((x) => x.id === p1)!.stock, sC = D.products().find((x) => x.id === p2)!.stock;
+  D.setRole('delivery'); assert.throws(() => D.saveShelfCount([{ id: p1, qty: 1 }]), /cannot do this/); D.setRole('ops');
+  assert.throws(() => D.saveShelfCount([{ id: p1, qty: -1 }]), /0 or more/);
+  const res = D.saveShelfCount([{ id: p1, qty: sT - 2 }, { id: p2, qty: sC }]);
+  assert.deepEqual(res, { counted: 2, short: 2, extra: 0 });
+  assert.equal(D.products().find((x) => x.id === p1)!.stock, sT - 2);
+  assert.deepEqual(D.shelfCountsOn(today).map((c) => c.diff).sort((a, b) => a - b), [-2, 0]);
+  const g = D.stockPointsDay(today).godown;
+  assert.equal(g.counted, -2);
+  assert.equal(D.stockReport(today).find((r) => r.p.id === p1)!.closing, sT - 2, 'closing = what was on the shelf');
+  const st = D.stockReport(today).find((r) => r.p.id === p1)!;
+  assert.equal(L.round2(st.opening + st.recv + st.adj + st.ret - st.out - st.dmg + st.cnt), st.closing);
+  void Cu;
+  await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
+  same('SELECT id, counter FROM orders ORDER BY id');
+  same('SELECT id, kind, qty FROM stock_moves ORDER BY id');
+  assert.equal(stockOf(D.syncSql), stockOf(bsql), 'shelf count gives the same stock on the other phone');
+  D.setRole('admin');
+}
+
 // roles in the data layer
 D.setRole('delivery');
 assert.throws(() => D.placeOrder(r1.id, [{ product: T, qty: 1 }], ''), /cannot do this/);

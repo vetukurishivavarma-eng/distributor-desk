@@ -30,3 +30,16 @@ export async function latest(pool) {
     FROM desk_track t JOIN desk_users u ON u.id = t.user_id ORDER BY t.user_id, t.at DESC`, [day.getTime()]);
   return rows.map((r) => ({ ...r, at: Number(r.at) }));
 }
+
+/** Each delivery login's points since `from` (ms; the phone sends its own start of day, the server may run in UTC). Oldest first. */
+export async function today(pool, from) {
+  const since = Number.isFinite(Number(from)) && Number(from) > 0 ? Number(from) : Date.now() - 864e5;
+  const { rows } = await pool.query(`SELECT t.user_id, u.name, t.at, t.lat, t.lng, t.acc FROM desk_track t JOIN desk_users u ON u.id = t.user_id
+    WHERE t.at >= $1 ORDER BY t.user_id, t.at LIMIT 20000`, [since]);
+  const by = new Map();
+  for (const r of rows) {
+    if (!by.has(r.user_id)) by.set(r.user_id, { user_id: r.user_id, name: r.name, points: [] });
+    by.get(r.user_id).points.push([Number(r.at), r.lat, r.lng, r.acc]);
+  }
+  return [...by.values()];
+}

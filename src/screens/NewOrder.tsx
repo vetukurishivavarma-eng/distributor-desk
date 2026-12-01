@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, useData, Btn, Search, Empty, Pill, ask } from '../ui';
-import { inr, round2, creditOver, linesFrom, groupOf, ProductGroup, DAY, dayStart } from '../logic';
+import { inr, round2, creditOver, linesFrom, groupOf, ProductGroup, pointOf, MAIN_POINT } from '../logic';
 
 export default function NewOrder({ navigation, route }: any) {
   const [rid, setRid] = useState<number | undefined>(route.params?.retailerId);
@@ -19,8 +19,9 @@ export default function NewOrder({ navigation, route }: any) {
   const [data] = useData(() => ({ rs: db.retailers(), ps: db.products() }));
   const shop = data.rs.find((r) => r.id === rid);
   const standingMode = !!route.params?.standing; // editing the shop's standing (daily) order, not placing one
-  // "Bill for a previous day" from Home: start on yesterday (a missed bill), unless an earlier date is already picked
-  useEffect(() => { if (route.params?.prevDay && db.isWorkToday()) try { db.setWorkDay(dayStart(Date.now()) - DAY / 2); } catch { /* not ops */ } }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Sold at the stock point (the shop collects it there) or sent on the shop's van. Home's "Sale at stock point" starts on the stock point.
+  const [atPoint, setAtPoint] = useState<boolean>(!!route.params?.counter);
+  const van = shop ? pointOf(shop.route) : MAIN_POINT; // MAIN_POINT = shop has no van route: always a stock point sale
   const saved = useMemo(() => rid ? { standing: db.standingOf(rid), last: db.lastOrderOf(rid) } : null, [rid]);
   const fill = (from: db.Saved[]) => setQty(Object.fromEntries(linesFrom(from, data.ps).map((l) => [l.product.id, l.qty])));
   useEffect(() => {
@@ -56,7 +57,8 @@ export default function NewOrder({ navigation, route }: any) {
       short.map((l) => `${l.product.name}: ordered ${l.qty}, in stock ${l.product.stock}`).join('\n') + '\n\nPlace the order anyway? Stock will go negative.', 'Place anyway'))) return;
     setBusy(true);
     try {
-      const id = db.placeOrder(shop!.id, lines, note.trim(), { given: Math.max(0, Math.round(Number(cr.given) || 0)), taken: Math.max(0, Math.round(Number(cr.taken) || 0)) });
+      const id = db.placeOrder(shop!.id, lines, note.trim(), { given: Math.max(0, Math.round(Number(cr.given) || 0)), taken: Math.max(0, Math.round(Number(cr.taken) || 0)) },
+        atPoint && van !== MAIN_POINT);
       navigation.replace('Order', { id, fresh: true });
     } catch (e: any) { Alert.alert('Could not save order', e.message); setBusy(false); }
   };
@@ -65,7 +67,7 @@ export default function NewOrder({ navigation, route }: any) {
     return (
       <SafeAreaView style={s.screen} edges={['bottom']}>
         <View style={s.pad}>
-          <Text style={s.label}>Step 1 · Choose retailer</Text>
+          <Text style={s.label}>{route.params?.counter ? 'Sale at stock point · choose the shop' : 'Step 1 · Choose retailer'}</Text>
           <Search value={q} onChangeText={setQ} placeholder="Shop name, area or phone" />
         </View>
         <FlatList data={list as db.RetailerRow[]} keyExtractor={(r) => String(r.id)} keyboardShouldPersistTaps="handled"
@@ -89,7 +91,19 @@ export default function NewOrder({ navigation, route }: any) {
           <View style={{ flex: 1 }}><Text style={s.h2} numberOfLines={1}>{shop.name}</Text><Text style={s.sub}>Balance due {inr(shop.due)}{shop.credit_limit ? ` · limit ${inr(shop.credit_limit)}` : ''}{shop.crates ? ` · ${shop.crates} crates out` : ''}</Text></View>
           {!route.params?.retailerId && <Text style={{ color: C.blue, fontWeight: '700' }}>Change</Text>}
         </Pressable>
-        {!standingMode && db.isOps() && <BillDate />}
+        {!standingMode && !db.isWorkToday() && <PastDayNote />}
+        {!standingMode && van !== MAIN_POINT && (
+          <View style={[s.row, { gap: 8 }]}>
+            {[true, false].map((on) => (
+              <Pressable key={String(on)} onPress={() => setAtPoint(on)} accessibilityRole="radio" accessibilityState={{ selected: atPoint === on }}
+                style={{ flex: 1, flexDirection: 'row', gap: 6, paddingVertical: 9, borderRadius: 10, alignItems: 'center', justifyContent: 'center',
+                  backgroundColor: atPoint === on ? C.butter : C.card, borderWidth: 1, borderColor: atPoint === on ? C.butter : C.line }}>
+                <Ionicons name={on ? 'business-outline' : 'bus-outline'} size={17} color={C.ink} />
+                <Text style={{ fontWeight: '700', color: C.ink }} numberOfLines={1}>{on ? 'At stock point' : `On van: ${van}`}</Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
         {standingMode ? <Text style={s.sub}>Quantities this shop takes on a normal day. Used by "Today's route" to make orders in one tap.</Text>
           : !lines.length && saved && (saved.standing.length > 0 || saved.last.length > 0) && (
           <View style={s.row}>
@@ -167,36 +181,14 @@ const stepBtn = { width: 36, height: 36, borderRadius: 10, backgroundColor: C.bl
 
 const dayName = (ms: number) => new Date(ms).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
 
-/** Bill date (= the working date): today, or an earlier day for a bill that was missed. Stock and dues of that day and every
- *  day after follow automatically (closing stock is worked back from today's stock). */
-function BillDate() {
-  const [d] = useData(() => ({ day: db.workDay(), closed: db.dayClosed(db.workDay()) }));
-  const today = dayStart(Date.now());
-  const back = Math.round((today - d.day) / DAY);
-  const go = (ms: number) => { try { db.setWorkDay(ms); } catch (e: any) { Alert.alert('Bill date', e.message); } };
-  const chip = (label: string, on: boolean, ms: number) => (
-    <Pressable key={label} onPress={() => go(ms)} accessibilityRole="button" accessibilityState={{ selected: on }}
-      style={{ paddingVertical: 7, paddingHorizontal: 11, borderRadius: 9, backgroundColor: on ? (back ? C.butter : C.blue) : C.card, borderWidth: 1, borderColor: on ? (back ? C.butter : C.blue) : C.line }}>
-      <Text style={{ fontWeight: '700', color: on ? (back ? C.ink : '#fff') : C.ink }}>{label}</Text>
-    </Pressable>
-  );
+/** The working date was moved back on Home: say so, so a bill is never saved on another day by mistake. */
+function PastDayNote() {
+  const day = db.workDay();
   return (
-    <View style={{ gap: 6, backgroundColor: back ? C.butterSoft : 'transparent', borderRadius: 12, padding: back ? 8 : 0 }}>
-      <View style={[s.row, { gap: 6 }]}>
-        <Ionicons name="calendar-outline" size={18} color={back ? '#8A5A0B' : C.sub} />
-        <View style={{ flex: 1 }}>
-          <Text style={{ fontSize: 12, fontWeight: '700', color: back ? '#8A5A0B' : C.sub }}>BILL DATE{back === 1 ? ' · YESTERDAY' : ''}</Text>
-          <Text style={{ fontWeight: '800', color: C.ink, fontSize: 16 }} numberOfLines={1}>{dayName(d.day)}</Text>
-        </View>
-        <Pressable onPress={() => go(dayStart(d.day - DAY / 2))} accessibilityLabel="One day earlier" hitSlop={6} style={dateBtn}><Ionicons name="chevron-back" size={18} color={C.blue} /></Pressable>
-        <Pressable onPress={() => back > 0 && go(dayStart(d.day + DAY * 1.5))} disabled={!back} accessibilityLabel="One day later" hitSlop={6} style={[dateBtn, !back && { opacity: 0.35 }]}><Ionicons name="chevron-forward" size={18} color={C.blue} /></Pressable>
-        {chip('Today', back === 0, today)}
-      </View>
-      {back > 0 && <Text style={{ fontSize: 13, color: d.closed ? C.red : '#8A5A0B' }}>
-        {d.closed ? `${dayName(d.day)} is closed.${db.isAdmin() ? ' As admin you can still add this bill.' : ' Ask an admin to reopen it.'}`
-          : `Saved on ${dayName(d.day)}: that day's sales and closing stock, and every day after, update by themselves.`}
-      </Text>}
+    <View style={[s.row, { backgroundColor: C.butterSoft, borderRadius: 10, padding: 8 }]}>
+      <Ionicons name="calendar-outline" size={18} color="#8A5A0B" />
+      <Text style={[s.sub, { flex: 1, color: '#8A5A0B' }]}>This bill is saved on {dayName(day)} (the working date on Home is not today).</Text>
+      <Btn small kind="ghost" title="Today" onPress={() => { try { db.setWorkDay(Date.now()); } catch { /* not ops */ } }} />
     </View>
   );
 }
-const dateBtn = { width: 32, height: 32, borderRadius: 9, backgroundColor: C.blueSoft, alignItems: 'center', justifyContent: 'center' } as const;

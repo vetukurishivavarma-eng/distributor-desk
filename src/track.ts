@@ -73,7 +73,8 @@ export async function syncTracking() {
     const want = onDuty() && (await Location.getBackgroundPermissionsAsync()).granted;
     if (want && !running) {
       await Location.startLocationUpdatesAsync(TASK, {
-        accuracy: Location.Accuracy.Balanced, timeInterval: 120_000, distanceInterval: 50, deferredUpdatesInterval: 120_000,
+        // GPS (not cell/wifi guesses), a point every 30 s or 25 m while on duty: accurate enough to see which street a van is on
+        accuracy: Location.Accuracy.High, timeInterval: 30_000, distanceInterval: 25, deferredUpdatesInterval: 30_000,
         pausesUpdatesAutomatically: false, showsBackgroundLocationIndicator: true,
         foregroundService: { notificationTitle: 'Sharing location for deliveries', notificationBody: 'Stops by itself when all your shops are done.', notificationColor: '#1F4E79' },
       });
@@ -89,9 +90,9 @@ export async function stampPosition(): Promise<{ lat: number; lng: number } | nu
   if (WEB) return null;
   try {
     if (!(await Location.getForegroundPermissionsAsync()).granted) return null;
-    const last = await Location.getLastKnownPositionAsync({ maxAge: 120_000, requiredAccuracy: 200 });
+    const last = await Location.getLastKnownPositionAsync({ maxAge: 60_000, requiredAccuracy: 50 });
     const p = last ?? await Promise.race([
-      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }),
       new Promise<null>((r) => setTimeout(() => r(null), 8000)),
     ]);
     return p ? { lat: p.coords.latitude, lng: p.coords.longitude } : null;
@@ -111,4 +112,3 @@ export function startDutyWatch() {
   return () => { clearTimeout(t); offs.forEach((f) => f()); };
 }
 
-export const mapsUrl = (lat: number, lng: number) => `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;

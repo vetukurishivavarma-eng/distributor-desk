@@ -7,8 +7,6 @@ import { C, s, useData, Btn, Pill, Sheet } from '../ui';
 import { inr, orderText, round2 } from '../logic';
 import { fmtDate, invoicePdf, openWhatsApp, shareFile } from '../files';
 import { Chip } from './Retailers';
-import { Linking } from 'react-native';
-import { mapsUrl } from '../track';
 import { CorrectOrderSheet, CorrectedNote } from './Corrections';
 
 const REASONS = ['Leaked', 'Spoiled / expired', 'Returned good'];
@@ -60,10 +58,11 @@ export default function Order({ navigation, route }: any) {
           <Text style={[s.h1, { fontSize: 22 }]} onPress={() => navigation.navigate('Retailer', { id: r.id })}>{r.name}</Text>
           {r.area ? <Text style={s.sub}>{r.area}</Text> : null}
           <View style={s.row}>
-            {dl ? <Pill tone="green" text={`Delivered ${fmtDate(dl.at)}${o.assigned_name ? ` by ${o.assigned_name}` : ''}`} />
+            {o.counter ? <Pill tone="green" text="Sold at stock point" />
+              : dl ? <Pill tone="green" text={`Delivered ${fmtDate(dl.at)}${o.assigned_name ? ` by ${o.assigned_name}` : ''}`} />
               : o.assigned_to ? <Pill text={`Out with ${o.assigned_name || 'delivery'}`} /> : <Pill tone="butter" text="Not assigned to delivery" />}
             {dl?.lat != null && dl.lng != null && (
-              <Text style={{ color: C.blue, fontWeight: '700' }} onPress={() => Linking.openURL(mapsUrl(dl.lat!, dl.lng!))}>  Where delivered ›</Text>
+              <Text style={{ color: C.blue, fontWeight: '700' }} onPress={() => navigation.navigate('LiveMap', { spot: { lat: dl.lat, lng: dl.lng, label: `${r.name}: delivered ${fmtDate(dl.at)}` } })}>  Where delivered ›</Text>
             )}
           </View>
         </View>

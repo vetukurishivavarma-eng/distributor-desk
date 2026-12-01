@@ -50,6 +50,7 @@ export default function StockPoints({ navigation }: any) {
           <Line k="+ Came back from vans / shops" v={n(g.back)} tone={C.green} />
           <Line k="− Went out (vans + counter)" v={n(g.out)} tone={C.red} />
           {g.damaged ? <Line k="− Damaged" v={n(g.damaged)} tone={C.red} /> : null}
+          {g.counted ? <Line k={g.counted < 0 ? '− Short on shelf count' : '+ Extra on shelf count'} v={n(Math.abs(g.counted))} tone={g.counted < 0 ? C.red : C.green} /> : null}
           <Line k="= Closing stock" v={n(g.closing)} bold />
           <Text style={s.sub}>Stock value at landing price: {inr(g.value)}</Text>
           {main.orders > 0 && <Text style={s.sub}>Direct / counter: {main.orders} order{main.orders === 1 ? '' : 's'} · {inr(main.sales)} · collected {inr(main.collected)}</Text>}

@@ -14,20 +14,21 @@ function daySummary(day: number) {
   const collected = round2(book.modes.reduce((a, x) => a + x.t, 0));
   return {
     orders: book.orders, sales: book.sales, returns: book.returns, damaged: book.damaged, collected, cash: m.cash, upi: m.upi, bank: m.other,
-    profit: pr.profit, duesEnd: db.duesAsOf(day + DAY), stock: sp.godown, points: sp.points.filter((p) => p.name !== MAIN_POINT || p.orders > 0),
+    profit: pr.profit, duesEnd: db.duesAsOf(day + DAY), stock: sp.godown, shelf: db.shelfCountsOn(day).length, points: sp.points.filter((p) => p.name !== MAIN_POINT || p.orders > 0),
   };
 }
 type Summary = ReturnType<typeof daySummary>;
 
 /** Like closing the books in Tally: check the day's stock and money, then close it. A closed day is locked (admin can still fix/reopen). */
-export default function DayClose() {
+export default function DayClose({ navigation }: any) {
+  const go = () => navigation.navigate('ShelfStock');
   const [d] = useData(() => { const day = db.workDay(); return { day, s: daySummary(day), closed: db.dayClosed(day) }; });
   const x = d.s, g = x.stock;
   const snap: Partial<Summary> | null = d.closed ? (() => { try { return JSON.parse(d.closed!.summary); } catch { return null; } })() : null;
   const changed = !!snap && (snap.sales !== x.sales || snap.collected !== x.collected);
   const close = () => Alert.alert('Close this day?', `Sales ${inr(x.sales)}, collected ${inr(x.collected)} (cash ${inr(x.cash)}). After closing, only an admin can change this day.`, [
     { text: 'Not yet', style: 'cancel' },
-    { text: 'Close day', onPress: () => { try { const { stock, points, ...rest } = x; db.closeDay(d.day, { ...rest, closing: stock.closing, stockValue: stock.value }); } catch (e: any) { Alert.alert('Not closed', e.message); } } },
+    { text: 'Close day', onPress: () => { try { const { stock, points, ...rest } = x; db.closeDay(d.day, { ...rest, closing: stock.closing, stockValue: stock.value, counted: stock.counted }); } catch (e: any) { Alert.alert('Not closed', e.message); } } },
   ]);
   const reopen = () => Alert.alert('Reopen this day?', 'Ops and delivery logins can then add or change entries on it again.', [
     { text: 'Keep closed', style: 'cancel' }, { text: 'Reopen', onPress: () => { try { db.reopenDay(d.day); } catch (e: any) { Alert.alert('Not reopened', e.message); } } },
@@ -44,8 +45,11 @@ export default function DayClose() {
           <Row k="+ Came back (unsold / returns)" v={`${g.back}`} tone={C.green} />
           <Row k="− Sold / sent out" v={`${g.out}`} tone={C.red} />
           {g.damaged ? <Row k="− Damaged" v={`${g.damaged}`} tone={C.red} /> : null}
+          {g.counted ? <Row k={g.counted < 0 ? '− Short on shelf count' : '+ Extra on shelf count'} v={`${Math.abs(g.counted)}`} tone={g.counted < 0 ? C.red : C.green} /> : null}
           <Row k="= Closing stock" v={`${g.closing}`} big />
+          {g.countValue < 0 ? <Text style={[s.sub, { color: C.red }]}>Shelf count short by {inr(-g.countValue)} at landing price.</Text> : null}
           <Text style={s.sub}>Closing stock value (landing price): {inr(g.value)}</Text>
+          {!x.shelf && <Text style={[s.sub, { color: '#8A5A0B' }]} onPress={go}>Shelf not counted today. Count it first: Final stock on shelf ›</Text>}
         </Section>
 
         <Section icon="cash-outline" title="Money">
@@ -61,7 +65,7 @@ export default function DayClose() {
         </Section>
 
         {x.points.length > 0 && (
-          <Section icon="bus-outline" title="Vans">
+          <Section icon="bus-outline" title="Stock point &amp; vans">
             {x.points.map((p) => (
               <View key={p.name} style={{ paddingVertical: 6, borderTopWidth: 1, borderTopColor: C.line }}>
                 <Row k={p.name} v={inr(p.sales)} big />

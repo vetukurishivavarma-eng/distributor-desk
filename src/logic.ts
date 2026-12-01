@@ -215,9 +215,10 @@ export const DAY = 86400000;
 export const dayStart = (t: number) => new Date(t).setHours(0, 0, 0, 0);
 
 /** Stock movements for one product over a time range. ret = good returns back into stock, dmg = godown damage. */
-export type StockMoves = { recv: number; adj: number; ret: number; out: number; dmg: number };
-export const noMoves = (): StockMoves => ({ recv: 0, adj: 0, ret: 0, out: 0, dmg: 0 });
-const net = (m: StockMoves) => m.recv + m.adj + m.ret - m.out - m.dmg;
+/** cnt = shelf count difference: what was found on the shelf minus what the app expected (negative = short). */
+export type StockMoves = { recv: number; adj: number; ret: number; out: number; dmg: number; cnt: number };
+export const noMoves = (): StockMoves => ({ recv: 0, adj: 0, ret: 0, out: 0, dmg: 0, cnt: 0 });
+const net = (m: StockMoves) => m.recv + m.adj + m.ret - m.out - m.dmg + m.cnt;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 /** One day's stock line, worked back from today's stock: closing = now - all moves after that day, opening = closing - the day's moves. */
 export function stockDay(stockNow: number, day: StockMoves, after: StockMoves) {
@@ -601,7 +602,7 @@ export function usualToStanding(text: string, products: UsualProduct[]) {
 export const MAIN_POINT = 'Stock point';
 /** Shops without a route (or on the route "Stock point") are served straight from the main stock point. */
 export const pointOf = (route: string) => (route && !/^stock\s*point$/i.test(route.trim()) ? route.trim() : MAIN_POINT);
-export type PointOrder = { route: string; total: number; delivered_at: number | null; lines: { product_id: number | null; name: string; unit: string; qty: number; returned: number }[] };
+export type PointOrder = { route: string; counter?: number; total: number; delivered_at: number | null; lines: { product_id: number | null; name: string; unit: string; qty: number; returned: number }[] };
 export type Point = { name: string; shops: number; orders: number; delivered: number; sales: number; collected: number; dues: number;
   loaded: number; kept: number; back: number; onVan: number; rows: LoadRow[] };
 /** Per stock point: what went out, what shops kept, what came back to the stock point, what is still on the van; money in and owed.
@@ -617,7 +618,8 @@ export function stockPoints(orders: PointOrder[], shops: { route: string; due: n
   for (const s of shops) { const p = get(s.route); p.shops++; if (s.due > 0) p.dues += s.due; }
   for (const x of pays) get(x.route).collected += x.amount;
   for (const o of orders) {
-    const p = get(o.route), main = p.name === MAIN_POINT, done = main || !!o.delivered_at;
+    // sold at the stock point (the shop came to collect): counts there even when the shop is on a van route
+    const p = get(o.counter ? '' : o.route), main = p.name === MAIN_POINT, done = main || !!o.delivered_at;
     p.orders++; p.sales += o.total; if (done) p.delivered++;
     for (const l of o.lines) {
       const key = l.product_id != null ? `p${l.product_id}` : `n${l.name}|${l.unit}`;
@@ -712,4 +714,45 @@ export function bytesToB64(u: Uint8Array): string {
   let bin = '';
   for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode(...u.subarray(i, i + 0x8000));
   return btoa(bin);
+}
+
+// ---- final stock on the shelf: the Excel template and reading it back ----
+export const SHELF_COL = 'Final stock on shelf';
+type ShelfProduct = { id: number; code: string; name: string; unit: string; category: string; stock: number };
+/** One row per product for the template: the user only fills the last column. `ID` lets us match each row back exactly. */
+export function shelfTemplate(products: ShelfProduct[]) {
+  return products.map((p) => ({ ID: p.id, Code: p.code, Product: p.name, Pack: p.unit,
+    Group: groupOf(p.category) === 'fresh' ? 'Milk & curd' : 'Packaged dairy', 'Stock in app': p.stock, [SHELF_COL]: '' }));
+}
+/**
+ * Read a filled template back. Rows with the shelf column empty are skipped (not counted); a 0 is a real count.
+ * Each row is matched by ID, else by code, else by product name + pack, so a sheet re-typed by hand still works.
+ */
+export function parseShelfSheet(grid: unknown[][], products: ShelfProduct[]) {
+  const norm = (x: unknown) => String(x ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+  // the header row: has the shelf column and other headings (a title like "Shelf count 30-11" above it is skipped)
+  const hi = grid.findIndex((r) => r.filter((c) => norm(c)).length >= 2 && r.some((c) => /final|shelf|physical|counted/.test(norm(c))));
+  if (hi < 0) return { error: `No "${SHELF_COL}" column found. Use the template from the app.`, lines: [] as { id: number; qty: number }[], unmatched: [] as string[], blank: 0 };
+  const head = grid[hi].map(norm);
+  const col = (re: RegExp) => head.findIndex((h) => re.test(h));
+  const cQty = col(/final|shelf|physical|counted/), cId = col(/^id$/), cCode = col(/^code$|material/), cName = col(/^product$|^name$|description|item/), cPack = col(/^pack$|^unit$|size/);
+  const byId = new Map(products.map((p) => [String(p.id), p]));
+  const byCode = new Map(products.filter((p) => p.code).map((p) => [norm(p.code), p]));
+  const byName = new Map(products.map((p) => [`${norm(p.name)}|${norm(p.unit)}`, p]));
+  const byNameOnly = new Map<string, ShelfProduct | null>();
+  for (const p of products) byNameOnly.set(norm(p.name), byNameOnly.has(norm(p.name)) ? null : p); // null = same name, several packs
+  const out = new Map<number, number>(), unmatched: string[] = [];
+  let blank = 0;
+  for (const r of grid.slice(hi + 1)) {
+    const raw = r[cQty];
+    if (raw === '' || raw == null || String(raw).trim() === '') { blank++; continue; }
+    const qty = typeof raw === 'number' ? raw : Number(String(raw).replace(/,/g, '').trim());
+    const label = [cCode >= 0 ? r[cCode] : '', cName >= 0 ? r[cName] : '', cPack >= 0 ? r[cPack] : ''].map((x) => String(x ?? '').trim()).filter(Boolean).join(' ') || `row ${grid.indexOf(r) + 1}`;
+    if (!Number.isFinite(qty) || qty < 0) { unmatched.push(`${label} (not a number: ${raw})`); continue; }
+    const p = (cId >= 0 && byId.get(String(r[cId]).trim())) || (cCode >= 0 && byCode.get(norm(r[cCode])))
+      || (cName >= 0 && (byName.get(`${norm(r[cName])}|${cPack >= 0 ? norm(r[cPack]) : ''}`) || byNameOnly.get(norm(r[cName])))) || null;
+    if (!p) { unmatched.push(label); continue; }
+    out.set(p.id, Math.round(qty * 1000) / 1000);
+  }
+  return { error: null, lines: [...out].map(([id, qty]) => ({ id, qty })), unmatched, blank };
 }

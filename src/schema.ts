@@ -10,7 +10,7 @@ export const SPECS: Spec[] = [
     update: 'code, name, category, unit, price, mrp, low_at, updated_at, cost, per_crate', children: [['stock_moves', 'product_id'], ['standing', 'product_id']] },
   { t: 'retailers', keys: ['id'], cols: ['id', 'code', 'name', 'phone', 'area', 'opening_due', 'created_at', 'credit_limit', 'route', 'route_days', 'route_seq'],
     children: [['standing', 'retailer_id']] },
-  { t: 'orders', keys: ['id'], cols: ['id', 'retailer_id', 'total', 'note', 'created_at', 'assigned_to', 'assigned_name'],
+  { t: 'orders', keys: ['id'], cols: ['id', 'retailer_id', 'total', 'note', 'created_at', 'assigned_to', 'assigned_name', 'counter'],
     children: [['order_items', 'order_id'], ['crates', 'order_id'], ['deliveries', 'order_id']] },
   { t: 'order_items', keys: ['id'], cols: ['id', 'order_id', 'product_id', 'name', 'unit', 'qty', 'price', 'cost'] },
   { t: 'payments', keys: ['id'], cols: ['id', 'retailer_id', 'amount', 'mode', 'note', 'created_at'] },
@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS retailers(
   credit_limit REAL NOT NULL DEFAULT 0, route TEXT NOT NULL DEFAULT '', route_days INTEGER NOT NULL DEFAULT 127, route_seq INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS orders(
   id INTEGER PRIMARY KEY, retailer_id INTEGER NOT NULL REFERENCES retailers(id), total REAL NOT NULL,
-  note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, assigned_to INTEGER NOT NULL DEFAULT 0, assigned_name TEXT NOT NULL DEFAULT '');
+  note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, assigned_to INTEGER NOT NULL DEFAULT 0, assigned_name TEXT NOT NULL DEFAULT '',
+  counter INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS order_items(
   id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE, product_id INTEGER, name TEXT NOT NULL,
   unit TEXT NOT NULL DEFAULT '', qty REAL NOT NULL, price REAL NOT NULL, cost REAL NOT NULL DEFAULT 0);
@@ -103,6 +104,7 @@ export const ADDED_COLUMNS: [table: string, col: string, def: string][] = [
   ['order_items', 'cost', 'REAL NOT NULL DEFAULT 0'], // landing price at the time of the sale: profit history never changes
   ['returns', 'cost', 'REAL NOT NULL DEFAULT 0'],
   ['products', 'per_crate', 'INTEGER NOT NULL DEFAULT 0'], // packets in one crate (from the product sheet / GCMMF bill)
+  ['orders', 'counter', 'INTEGER NOT NULL DEFAULT 0'], // 1 = sold at the stock point (shop collected it there), never goes on a van (1.14.0)
 ];
 /** Run after TABLES_SQL: adds missing columns, then the indexes that need them. `cols(t)` = current column names. */
 export function migrate(exec: (sql: string) => void, cols: (t: string) => string[]): number {

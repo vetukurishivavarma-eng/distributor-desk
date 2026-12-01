@@ -67,7 +67,7 @@ function Stock() {
               <Text style={[s.t, s.num, { fontWeight: '800', color: isLow ? C.red : C.ink }]}>{r.closing}</Text>
             </View>
             <Text style={[s.sub, s.num]}>
-              Open {r.opening} · In {inn}{r.adj ? ` (adj ${r.adj})` : ''}{r.ret ? ` (ret ${r.ret})` : ''} · Out {r.out}{r.dmg ? ` · Damaged ${r.dmg}` : ''}
+              Open {r.opening} · In {inn}{r.adj ? ` (adj ${r.adj})` : ''}{r.ret ? ` (ret ${r.ret})` : ''} · Out {r.out}{r.dmg ? ` · Damaged ${r.dmg}` : ''}{r.cnt ? ` · Shelf count ${r.cnt > 0 ? '+' : ''}${r.cnt}` : ''}
               {isLow ? ` · low (≤ ${r.p.low_at})` : ''}
             </Text>
           </View>

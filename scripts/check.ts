@@ -340,6 +340,11 @@ console.log('day-book + sales report checks passed');
   const main = sp.points[0];
   assert.deepEqual([main.loaded, main.kept, main.onVan, main.dues], [1, 1, 0, 40], 'counter sales are kept at once');
   assert.deepEqual([sp.total.loaded, sp.total.kept, sp.total.back, sp.total.onVan, sp.total.sales, sp.total.collected], [18, 11, 2, 5, 504, 228]);
+  // a van shop that came to the stock point to buy: counted at the stock point (kept at once), not on its van
+  const sp2 = stockPoints([{ route: 'Ajay Van', counter: 1, total: 56, delivered_at: null, lines: [L(2)] }, { route: 'Ajay Van', total: 28, delivered_at: null, lines: [L(1)] }],
+    [{ route: 'Ajay Van', due: 0 }], []);
+  assert.deepEqual([sp2.points[0].orders, sp2.points[0].kept, sp2.points[0].sales], [1, 2, 56], 'stock point sale');
+  assert.deepEqual([sp2.points[1].orders, sp2.points[1].loaded, sp2.points[1].onVan], [1, 1, 1], 'van keeps only its own bill');
   console.log('stock point + date checks passed');
 }
 
@@ -395,4 +400,41 @@ console.log('day-book + sales report checks passed');
   assert.deepEqual([...b64ToBytes(bytesToB64(jpg(5, 6)))], [...jpg(5, 6)]);
   assert.deepEqual([...b64ToBytes(bytesToB64(jpg(5, 6)).replace(/(.{8})/g, '$1\n'))], [...jpg(5, 6)]); // Android base64 has line breaks
   console.log('scan -> PDF checks passed');
+}
+
+// ---- final stock on shelf: shelf count in the day's stock, the Excel template and reading it back ----
+{
+  const { stockDay, noMoves, shelfTemplate, parseShelfSheet, SHELF_COL } = await import('../src/logic.ts');
+  // 100 open + 20 in - 50 out, counted 65 on the shelf (5 short): closing = the count
+  const d = stockDay(65, { ...noMoves(), recv: 20, out: 50, cnt: -5 }, noMoves());
+  assert.deepEqual([d.opening, d.closing], [100, 65]);
+  const ps = [
+    { id: 11, code: 'T5', name: 'Taaza', unit: '500 ml', category: 'Milk', stock: 40 },
+    { id: 12, code: '', name: 'Curd', unit: '400 g', category: 'Curd', stock: 10 },
+    { id: 13, code: '', name: 'Curd', unit: '1 kg', category: 'Curd', stock: 3 },
+    { id: 14, code: 'IC1', name: 'Kesar Kulfi', unit: '60 ml', category: 'Dairy · Ice cream', stock: 0 },
+  ];
+  const t = shelfTemplate(ps);
+  assert.deepEqual(Object.keys(t[0]), ['ID', 'Code', 'Product', 'Pack', 'Group', 'Stock in app', SHELF_COL]);
+  assert.equal(t[3].Group, 'Packaged dairy');
+  // the template as it comes back from Excel (a header row, the user filled some rows)
+  const rt = (rows: (typeof t)) => [Object.keys(rows[0]), ...rows.map((r) => Object.values(r))];
+  const filled = t.map((r) => ({ ...r }));
+  filled[0][SHELF_COL] = 38 as any; filled[1][SHELF_COL] = '0' as any; filled[2][SHELF_COL] = '' as any; filled[3][SHELF_COL] = 'abc' as any;
+  const r = parseShelfSheet(rt(filled), ps);
+  assert.equal(r.error, null);
+  assert.deepEqual(r.lines, [{ id: 11, qty: 38 }, { id: 12, qty: 0 }], 'blank = not counted, 0 = counted as zero');
+  assert.equal(r.blank, 1); assert.equal(r.unmatched.length, 1); assert.match(r.unmatched[0], /not a number/);
+  // re-typed by hand without the ID column: code, then name + pack
+  const hand = [['Shelf count 30-11'], ['Code', 'Product', 'Pack', 'Final stock'], ['T5', '', '', 41], ['', 'curd', '1 KG', 2], ['', 'Curd', '', 5], ['', 'Ghee', '1 L', 3]];
+  const h = parseShelfSheet(hand, ps);
+  assert.deepEqual(h.lines, [{ id: 11, qty: 41 }, { id: 13, qty: 2 }]);
+  assert.deepEqual(h.unmatched, ['Curd', 'Ghee 1 L'], 'a name with two packs needs the pack');
+  assert.match(parseShelfSheet([['Code', 'Product']], ps).error!, /column/);
+  // a real .xlsx round trip through the same lib the app uses
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(filled), 'Shelf stock');
+  const back = XLSX.read(XLSX.write(wb, { type: 'base64', bookType: 'xlsx' }), { type: 'base64' });
+  const grid = XLSX.utils.sheet_to_json<unknown[]>(back.Sheets['Shelf stock'], { header: 1, defval: '', raw: true });
+  assert.deepEqual(parseShelfSheet(grid, ps).lines, [{ id: 11, qty: 38 }, { id: 12, qty: 0 }]);
+  console.log('shelf stock checks passed');
 }

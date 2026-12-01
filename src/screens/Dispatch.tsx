@@ -21,7 +21,7 @@ const pkts = (rows: LoadRow[], k: 'loaded' | 'kept' | 'back') => `${sumOf(rows, 
  * so "Left in godown" is the live leftover: yesterday's closing + today's bill - what went out + what came back.
  */
 export default function Dispatch({ navigation }: any) {
-  const [d] = useData(() => ({ orders: db.dispatchOrders(db.workDay()), products: db.products() }));
+  const [d] = useData(() => ({ orders: db.dispatchOrders(db.workDay()).filter((o) => !o.counter), products: db.products() })); // stock point sales never go on a van
   const [rs, setRs] = useState<cloud.Rider[]>(cloud.cachedRiders);
   const [route, setRoute] = useState('');
   const [pick, setPick] = useState<number[] | null>(null);
@@ -51,7 +51,10 @@ export default function Dispatch({ navigation }: any) {
       <ScrollView contentContainerStyle={s.pad}>
         <DateBar />
         <View style={[s.card, { gap: 8 }]}>
-          <Text style={s.h2}>Delivery</Text>
+          <View style={[s.row, { justifyContent: 'space-between' }]}>
+            <Text style={s.h2}>Delivery</Text>
+            {rs.length > 0 && <Btn small kind="ghost" icon="navigate-outline" title="Live map" onPress={() => navigation.navigate('LiveMap')} />}
+          </View>
           {!rs.length && <Text style={s.sub}>No delivery logins yet (or no internet to load them). Admin adds them in More → Users with the role "delivery".</Text>}
           {[...people, ...(L.has(0) ? [0] : [])].map((pid) => {
             const rows = L.get(pid) ?? [];
@@ -68,9 +71,9 @@ export default function Dispatch({ navigation }: any) {
                   const sp = spots.find((x) => x.user_id === pid);
                   if (!sp) return <Text style={s.sub}>Location: not shared yet</Text>;
                   return (
-                    <Pressable onPress={() => Linking.openURL(track.mapsUrl(sp.lat, sp.lng))} style={s.row} accessibilityRole="link">
+                    <Pressable onPress={() => navigation.navigate('LiveMap', { focus: pid })} style={s.row} accessibilityRole="button">
                       <Text style={[s.sub, Date.now() - sp.at > 15 * 60000 && os.some((o) => !o.delivered_at) && { color: C.red }]}>Last seen {ago(sp.at)}</Text>
-                      <Text style={{ color: C.blue, fontWeight: '700', fontSize: 13 }}>Open map ›</Text>
+                      <Text style={{ color: C.blue, fontWeight: '700', fontSize: 13 }}>See on map ›</Text>
                     </Pressable>
                   );
                 })()}

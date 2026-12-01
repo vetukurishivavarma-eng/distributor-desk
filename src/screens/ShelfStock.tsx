@@ -1,0 +1,148 @@
+import React, { useMemo, useState } from 'react';
+import { Alert, FlatList, Pressable, Text, TextInput, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import * as db from '../db';
+import { C, s, Btn, Search, Pill, useData, ask } from '../ui';
+import { groupOf, inr, pointOf, MAIN_POINT, parseShelfSheet, shelfTemplate, ProductGroup } from '../logic';
+import { pickSheet, shareXlsx } from '../files';
+import DateBar from './DateBar';
+
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+const signed = (n: number) => (n > 0 ? `+${n}` : `${n}`);
+
+/**
+ * Final stock on the shelf (physical count) at the stock point, at the end of the day.
+ * Type what is really on the shelf for each product, or download the Excel template, fill the last column and upload it.
+ * Saving makes the app's stock = the count; the differences (short / extra) show here and in Close the day.
+ */
+export default function ShelfStock() {
+  const [d] = useData(() => {
+    const day = db.workDay();
+    const vanOpen = db.dispatchOrders(day).filter((o) => !o.counter && pointOf(o.route) !== MAIN_POINT && !o.delivered_at).length;
+    return { day, ps: db.products(), counted: new Map(db.shelfCountsOn(day).map((c) => [c.product_id, c])), vanOpen };
+  });
+  const [grp, setGrp] = useState<ProductGroup>('fresh');
+  const [q, setQ] = useState('');
+  const [typed, setTyped] = useState<Record<number, string>>({});
+  const [from, setFrom] = useState<{ file: string; n: number; unmatched: string[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const entered = useMemo(() => d.ps.flatMap((p) => {
+    const t = typed[p.id];
+    if (t == null || t.trim() === '') return [];
+    const qty = Number(t);
+    return Number.isFinite(qty) && qty >= 0 ? [{ p, qty: r3(qty), diff: r3(qty - p.stock) }] : [];
+  }), [d.ps, typed]);
+  const short = r3(entered.reduce((a, x) => a + Math.min(x.diff, 0), 0));
+  const extra = r3(entered.reduce((a, x) => a + Math.max(x.diff, 0), 0));
+  const shortValue = entered.reduce((a, x) => a + Math.min(x.diff, 0) * (x.p.cost || 0), 0);
+
+  const ql = q.trim().toLowerCase();
+  const list = useMemo(() => d.ps.filter((p) => {
+    if (ql) return p.name.toLowerCase().includes(ql) || p.code.toLowerCase().includes(ql) || p.unit.toLowerCase().includes(ql);
+    // packaged dairy is a long list (1,400+): show what is in stock, counted or typed; search finds the rest
+    return groupOf(p.category) === grp && (grp === 'fresh' || p.stock !== 0 || typed[p.id] != null || d.counted.has(p.id));
+  }), [d, ql, grp, typed]);
+
+  const template = async () => {
+    try {
+      const rows = shelfTemplate(d.ps.filter((p) => groupOf(p.category) === 'fresh' || p.stock !== 0));
+      await shareXlsx(`Shelf-stock-${db.dayKey(d.day)}.xlsx`, { 'Shelf stock': rows }, 'Shelf stock template');
+    } catch (e: any) { Alert.alert('Could not make the template', e.message ?? String(e)); }
+  };
+  const upload = async () => {
+    setBusy(true);
+    try {
+      const sheet = await pickSheet();
+      if (!sheet) return;
+      const r = parseShelfSheet(sheet.grid, d.ps);
+      if (r.error) return Alert.alert('Could not read this file', r.error);
+      if (!r.lines.length) return Alert.alert('Nothing filled in', `No numbers found in the "Final stock on shelf" column of ${sheet.name}.`);
+      setTyped((m) => ({ ...m, ...Object.fromEntries(r.lines.map((l) => [l.id, String(l.qty)])) }));
+      setFrom({ file: sheet.name, n: r.lines.length, unmatched: r.unmatched });
+    } catch (e: any) { Alert.alert('Could not open file', e.message ?? String(e)); } finally { setBusy(false); }
+  };
+  const save = async () => {
+    const msg = `${entered.length} product${entered.length === 1 ? '' : 's'} counted.` +
+      (short ? `\nShort: ${-short} packets${shortValue ? ` (${inr(-shortValue)} at landing price)` : ''}.` : '') +
+      (extra ? `\nExtra: ${extra} packets.` : '') + (!short && !extra ? '\nEverything matches the app.' : '') +
+      '\n\nThe app\'s stock will be set to these numbers.';
+    if (!(await ask('Save shelf stock?', msg, 'Save'))) return;
+    try {
+      db.saveShelfCount(entered.map((x) => ({ id: x.p.id, qty: x.qty })));
+      setTyped({}); setFrom(null);
+      Alert.alert('Shelf stock saved', 'Stock now matches the shelf. Next: Close the day.');
+    } catch (e: any) { Alert.alert('Not saved', e.message); }
+  };
+
+  return (
+    <SafeAreaView style={s.screen} edges={['bottom']}>
+      <FlatList data={list} keyExtractor={(p) => String(p.id)} keyboardShouldPersistTaps="handled" initialNumToRender={20} windowSize={7}
+        contentContainerStyle={{ padding: 16, gap: 8 }}
+        ListHeaderComponent={<View style={{ gap: 10, marginBottom: 4 }}>
+          <DateBar />
+          {d.vanOpen > 0 && (
+            <View style={[s.row, { backgroundColor: C.redSoft, borderRadius: 12, padding: 10, alignItems: 'flex-start' }]}>
+              <Ionicons name="warning-outline" size={20} color={C.red} />
+              <Text style={[s.t, { flex: 1, color: C.red, fontSize: 14 }]}>
+                {d.vanOpen} van bill{d.vanOpen === 1 ? ' is' : 's are'} not marked delivered yet, so unsold packets from the vans are not back in stock.
+                Count after the vans are back and every delivery is marked, or the count will be off.
+              </Text>
+            </View>
+          )}
+          <Text style={s.sub}>Count what is on the shelf now and type it in. Leave a product empty if you did not count it. Or use Excel:</Text>
+          <View style={s.row}>
+            <Btn small kind="ghost" icon="download-outline" title="Get Excel template" onPress={template} style={{ flex: 1 }} />
+            <Btn small kind="ghost" icon="cloud-upload-outline" title="Upload filled Excel" busy={busy} onPress={upload} style={{ flex: 1 }} />
+          </View>
+          {from && (
+            <View style={{ backgroundColor: C.butterSoft, borderRadius: 10, padding: 8, gap: 2 }}>
+              <Text style={[s.sub, { color: '#8A5A0B' }]}>Filled {from.n} product{from.n === 1 ? '' : 's'} from {from.file}. Check the numbers, then Save.</Text>
+              {from.unmatched.length > 0 && <Text style={[s.sub, { color: C.red }]}>Not matched ({from.unmatched.length}): {from.unmatched.slice(0, 6).join(', ')}{from.unmatched.length > 6 ? ', ...' : ''}</Text>}
+            </View>
+          )}
+          <View style={[s.row, { gap: 8 }]}>
+            {(['fresh', 'dairy'] as const).map((g) => (
+              <Pressable key={g} onPress={() => setGrp(g)} accessibilityRole="tab" accessibilityState={{ selected: grp === g }}
+                style={{ flex: 1, paddingVertical: 8, borderRadius: 10, alignItems: 'center', backgroundColor: grp === g ? C.blue : C.card, borderWidth: 1, borderColor: grp === g ? C.blue : C.line }}>
+                <Text style={{ fontWeight: '700', color: grp === g ? '#fff' : C.ink }}>{g === 'fresh' ? 'Milk & curd' : 'Packaged dairy'}</Text>
+              </Pressable>
+            ))}
+          </View>
+          <Search value={q} onChangeText={setQ} placeholder="Search any product" />
+          {grp === 'dairy' && !ql && <Text style={s.sub}>Showing packaged products that have stock. Search to count any other one.</Text>}
+        </View>}
+        ListEmptyComponent={<Text style={s.sub}>No products here.</Text>}
+        renderItem={({ item: p }) => {
+          const t = typed[p.id] ?? '';
+          const has = t.trim() !== '' && Number.isFinite(Number(t));
+          const diff = has ? r3(Number(t) - p.stock) : 0;
+          const c = d.counted.get(p.id);
+          return (
+            <View style={[s.card, s.row, { paddingVertical: 10, borderColor: has ? C.blue : C.line }]}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={s.t} numberOfLines={2}>{p.name} <Text style={s.sub}>{p.unit}</Text></Text>
+                <Text style={s.sub}>In app: <Text style={{ fontWeight: '700', color: C.ink }}>{p.stock}</Text>
+                  {c ? `  · counted today${c.diff ? ` (${signed(c.diff)})` : ' ✓'}` : ''}</Text>
+                {has && <Pill tone={diff < 0 ? 'red' : diff > 0 ? 'butter' : 'green'} text={diff < 0 ? `${-diff} short` : diff > 0 ? `${diff} extra` : 'Matches'} />}
+              </View>
+              <TextInput value={t} placeholder="—" placeholderTextColor="#B8BEC1" keyboardType="decimal-pad" selectTextOnFocus
+                accessibilityLabel={'On shelf: ' + p.name} onChangeText={(v) => setTyped((m) => ({ ...m, [p.id]: v.replace(/[^0-9.]/g, '') }))}
+                style={{ width: 76, textAlign: 'center', fontSize: 19, fontWeight: '800', color: C.ink, paddingVertical: 6, borderWidth: 1.5,
+                  borderRadius: 10, borderColor: has ? C.butter : C.line, backgroundColor: has ? C.butterSoft : '#fff' }} />
+            </View>
+          );
+        }} />
+      <View style={{ backgroundColor: C.card, borderTopWidth: 1, borderColor: C.line, padding: 14, gap: 8 }}>
+        <View style={s.row}>
+          <View style={{ flex: 1 }}>
+            <Text style={s.sub}>{entered.length} counted{short ? ` · ${-short} short` : ''}{extra ? ` · ${extra} extra` : ''}</Text>
+            {shortValue < 0 && <Text style={[s.t, { color: C.red, fontWeight: '700' }]}>Short {inr(-shortValue)}</Text>}
+          </View>
+          <Btn icon="checkmark-circle" title="Save shelf stock" disabled={!entered.length} onPress={save} />
+        </View>
+      </View>
+    </SafeAreaView>
+  );
+}
