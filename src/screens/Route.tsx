@@ -36,6 +36,7 @@ export default function Route({ navigation, route: nav }: any) {
           <Text style={[{ fontSize: 26, fontWeight: '800', color: '#fff' }, s.num]}>{shops.length} shops · {inr(due)} due</Text>
           <Text style={{ color: '#BFD3E6' }}>{shops.filter((r) => d.done.has(r.id)).length} ordered today</Text>
         </View>
+        <Btn small kind="ghost" icon="map-outline" title={`Route map & fastest order: ${route}`} onPress={() => navigation.navigate('RoutePlan', { route })} />
         {db.isOps() && pending > 0 && <Btn kind="butter" icon="flash-outline" title={`Make standing orders (${pending} shops)`} onPress={() => navigation.navigate('RouteOrders', { route })} />}
         {shops.length === 0 && <Text style={s.sub}>No shop on this route is set for today.</Text>}
         {shops.map((r, i) => {

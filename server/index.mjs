@@ -9,6 +9,7 @@ import pg from 'pg';
 import * as auth from './auth.mjs';
 import * as sync from './sync.mjs';
 import * as track from './track.mjs';
+import * as route from './route.mjs';
 import * as admin from './admin.mjs';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
@@ -253,7 +254,7 @@ const server = http.createServer(async (req, res) => {
       return res.writeHead(200, { 'content-type': PAGE[path][0], 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer',
         'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'" }).end(PAGE[path][1]);
     }
-    const known = fn || del || retry || (req.method === 'GET' && path === '/app/apk') || path.startsWith('/auth/') || path.startsWith('/users') || path.startsWith('/sync/') || path.startsWith('/admin/') || path.startsWith('/track');
+    const known = fn || del || retry || (req.method === 'GET' && path === '/app/apk') || path.startsWith('/auth/') || path.startsWith('/users') || path.startsWith('/sync/') || path.startsWith('/admin/') || path.startsWith('/track') || path === '/route/trip';
     if (!known) throw httpErr(404, 'Not found');
     const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress).split(',')[0].trim();
     const authBody = async () => await body(req, 20e3);
@@ -272,6 +273,7 @@ const server = http.createServer(async (req, res) => {
     if (path === '/auth/logout' && req.method === 'POST') { await auth.logout(pool, req.headers.authorization); return json(res, 200, { ok: true }); }
     if (path === '/track' && req.method === 'POST') return json(res, 200, await track.addPoints(pool, me, await body(req, 100e3)));
     if (path === '/track/latest' && req.method === 'GET') return json(res, 200, await track.latest(pool));
+    if (path === '/route/trip' && req.method === 'POST') return json(res, 200, await route.trip(await body(req, 20e3)));
     if (path === '/track/today' && req.method === 'GET') return json(res, 200, await track.today(pool, new URL(req.url, 'http://x').searchParams.get('from')));
     // Ops needs the delivery logins (id + name only) to assign orders.
     if (path === '/users/delivery' && req.method === 'GET') return json(res, 200, (await auth.listUsers(pool)).filter((u) => u.role === 'delivery' && u.active).map(({ id, name }) => ({ id, name })));

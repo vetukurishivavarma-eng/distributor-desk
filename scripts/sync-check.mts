@@ -119,6 +119,17 @@ await B.sync(); await A.sync();
 assert.equal(A.q('SELECT area, credit_limit c FROM retailers')[0].area, 'Zone 9');
 assert.equal(A.q('SELECT credit_limit c FROM retailers')[0].c, 5000);
 assert.equal(B.q('SELECT credit_limit c FROM retailers')[0].c, 5000, 'ops phone is corrected back');
+// 7b. shop location: ops may save it once; moving it afterwards is admin only (the server keeps the saved one)
+B.d.run('UPDATE retailers SET lat = 17.7466, lng = 83.3326, loc_acc = 6 WHERE id = ?', R);
+await B.sync(); await A.sync();
+assert.deepEqual({ ...A.q('SELECT lat, lng FROM retailers')[0] }, { lat: 17.7466, lng: 83.3326 }, 'ops saves a missing location');
+B.d.run('UPDATE retailers SET lat = 17.9, lng = 83.9, area = ? WHERE id = ?', 'Zone 10', R);
+await B.sync(); await A.sync(); await B.sync();
+assert.deepEqual({ ...A.q('SELECT lat, lng, area FROM retailers')[0] }, { lat: 17.7466, lng: 83.3326, area: 'Zone 10' }, 'ops cannot move it');
+assert.deepEqual({ ...B.q('SELECT lat, lng FROM retailers')[0] }, { lat: 17.7466, lng: 83.3326 }, 'ops phone is corrected back');
+A.d.run('UPDATE retailers SET lat = 17.75, lng = 83.33 WHERE id = ?', R);
+await A.sync(); await B.sync();
+assert.deepEqual({ ...B.q('SELECT lat, lng FROM retailers')[0] }, { lat: 17.75, lng: 83.33 }, 'admin corrects it');
 
 // 8. paging: 1200 payments cross the 500-row pull limit
 A.d.exec('BEGIN');

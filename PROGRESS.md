@@ -458,3 +458,30 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   db-check.sh + server checks on throwaway PG16, expo export android + web; website driven in Chromium at 390 px with seeded data:
   stock point sale (Gold 6) -> Gold 104; template downloaded, filled (Taaza 178 vs 180, Curd 70), uploaded, saved -> "Short 2 (₹50)";
   Close the day 400 in - 46 out - 2 short = 352; live map showed both riders, trails and 2 delivered shops.
+- 2026-12-01: 1.14.0 / vc21 APK BUILT + signed (f1a9c014...) but NOT released: pushing to main was refused by the session's permission
+  check, so it waits for the user. 1.15.0 below supersedes it (same session).
+
+## 2026-12-01 (cloud) 1.15.0 / vc22 — shop locations, fastest route + navigation for delivery, route adherence for ops
+- **Shop location**: `retailers.lat/lng/loc_acc/loc_at/loc_by` (ADDED_COLUMNS, synced). Retailer screen card: ops/admin "I'm at the shop:
+  save location" -> PickLocation (pin follows the phone's GPS at BestForNavigation, accuracy shown green <= 15 m / butter <= 40 m / red,
+  drag the pin or tap the map to adjust, "Save anyway" prompt when > 40 m). Once saved: Navigate / On map / admin "Correct" (logged
+  'shoploc' in the corrections log; db.clearShopLocation admin). Ops cannot move a saved location: db.ts throws, and the SERVER keeps the
+  saved one on an ops push (sync.mjs, like credit_limit; sync-check 7b). Retailers list: "No location (n)" chip + 📍 on saved shops.
+- **Stock point location**: settings point_lat / point_lng (admin; Stock points -> godown card). Vans' routes start there.
+- **Fastest route**: server `POST /route/trip` (any login) -> public OSRM router (`OSRM_URL` env to swap), trip from the start through all
+  stops, cached 6 h; returns order, legs, km, min, road line. App falls back to `planStops` (nearest-next + 2-opt, straight line, km x1.3)
+  when offline. Render needs no new env var (NOTE locally Node needs NODE_USE_ENV_PROXY=1 behind the sandbox proxy).
+- **Delivery: My deliveries -> "Route & navigation"** (RoutePlan): my undelivered shops in fastest order from MY GPS position, road line,
+  numbered stops (next = big butter pin), "Next shop" card with km/min, **Navigate** (Google Maps turn-by-turn: `google.navigation:` on
+  Android, directions URL elsewhere; src/nav.ts) and **Delivered** (same MarkSheet as My deliveries); re-plans after each delivery.
+- **Ops: Route map per van** (Stock points van card "Route map ›", Today's route button): that route's shops (today's bills, else all
+  shops on the route) from the stock point; "Save this order as stop numbers" (db.setRouteOrder).
+- **Live map adherence**: per rider "Driven X km (trailKm, jitter ignored) · fastest route Y km · N/M shops in planned order"
+  (followedPlan) and the planned route dashed next to the solid driven trail.
+- Map page (src/map/html.ts) now: numbered stop pins, white-cased road line, blue "me" dot with accuracy, draggable pin, events back to the
+  app (WebView postMessage / iframe postMessage), bigger zoom buttons. Website GPS uses navigator.geolocation (expo-location's web
+  watcher crashes when stopped: "LocationEventEmitter.removeSubscription is not a function").
+- Checked: npm test (haversine, planStops incl. 2-opt, followedPlan, trailKm jitter, navUrl), db-check (roles, ops cannot move, admin
+  corrects + log, point location, stop numbers, sync to phone B), sync-check 7b (server enforcement), server checks, tsc, web build driven
+  in Chromium with browser geolocation: Sky Park saved at ± 8 m, ops route map 3 stops 8.5 km by road, rider route 2 stops 5.1 km with
+  Next shop card, live map planned vs driven. Real OSRM answered through the local server.

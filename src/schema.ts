@@ -8,7 +8,7 @@ export const SPECS: Spec[] = [
   { t: 'settings', keys: ['k'], cols: ['k', 'v'] },
   { t: 'products', keys: ['id'], cols: ['id', 'code', 'name', 'category', 'unit', 'price', 'mrp', 'low_at', 'updated_at', 'cost', 'per_crate'],
     update: 'code, name, category, unit, price, mrp, low_at, updated_at, cost, per_crate', children: [['stock_moves', 'product_id'], ['standing', 'product_id']] },
-  { t: 'retailers', keys: ['id'], cols: ['id', 'code', 'name', 'phone', 'area', 'opening_due', 'created_at', 'credit_limit', 'route', 'route_days', 'route_seq'],
+  { t: 'retailers', keys: ['id'], cols: ['id', 'code', 'name', 'phone', 'area', 'opening_due', 'created_at', 'credit_limit', 'route', 'route_days', 'route_seq', 'lat', 'lng', 'loc_acc', 'loc_at', 'loc_by'],
     children: [['standing', 'retailer_id']] },
   { t: 'orders', keys: ['id'], cols: ['id', 'retailer_id', 'total', 'note', 'created_at', 'assigned_to', 'assigned_name', 'counter'],
     children: [['order_items', 'order_id'], ['crates', 'order_id'], ['deliveries', 'order_id']] },
@@ -35,7 +35,8 @@ CREATE TABLE IF NOT EXISTS products(
 CREATE TABLE IF NOT EXISTS retailers(
   id INTEGER PRIMARY KEY, code TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '',
   area TEXT NOT NULL DEFAULT '', opening_due REAL NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
-  credit_limit REAL NOT NULL DEFAULT 0, route TEXT NOT NULL DEFAULT '', route_days INTEGER NOT NULL DEFAULT 127, route_seq INTEGER NOT NULL DEFAULT 0);
+  credit_limit REAL NOT NULL DEFAULT 0, route TEXT NOT NULL DEFAULT '', route_days INTEGER NOT NULL DEFAULT 127, route_seq INTEGER NOT NULL DEFAULT 0,
+  lat REAL, lng REAL, loc_acc REAL, loc_at INTEGER, loc_by TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS orders(
   id INTEGER PRIMARY KEY, retailer_id INTEGER NOT NULL REFERENCES retailers(id), total REAL NOT NULL,
   note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, assigned_to INTEGER NOT NULL DEFAULT 0, assigned_name TEXT NOT NULL DEFAULT '',
@@ -104,6 +105,11 @@ export const ADDED_COLUMNS: [table: string, col: string, def: string][] = [
   ['order_items', 'cost', 'REAL NOT NULL DEFAULT 0'], // landing price at the time of the sale: profit history never changes
   ['returns', 'cost', 'REAL NOT NULL DEFAULT 0'],
   ['products', 'per_crate', 'INTEGER NOT NULL DEFAULT 0'], // packets in one crate (from the product sheet / GCMMF bill)
+  ['retailers', 'lat', 'REAL'], // where the shop is (saved once at the shop by ops/admin; only admin corrects it) (1.15.0)
+  ['retailers', 'lng', 'REAL'],
+  ['retailers', 'loc_acc', 'REAL'], // GPS accuracy in metres when saved (null = placed by hand on the map)
+  ['retailers', 'loc_at', 'INTEGER'],
+  ['retailers', 'loc_by', "TEXT NOT NULL DEFAULT ''"],
   ['orders', 'counter', 'INTEGER NOT NULL DEFAULT 0'], // 1 = sold at the stock point (shop collected it there), never goes on a van (1.14.0)
 ];
 /** Run after TABLES_SQL: adds missing columns, then the indexes that need them. `cols(t)` = current column names. */

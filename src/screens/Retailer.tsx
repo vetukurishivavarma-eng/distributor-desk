@@ -3,6 +3,7 @@ import { ScrollView, Text, View, Pressable, Alert, Linking } from 'react-native'
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
+import { openNav } from '../nav';
 import { CorrectEntrySheet, LedgerEntry } from './Corrections';
 import { C, s, useData, Btn, Sheet, Field, Pill, Search } from '../ui';
 import { inr, reminderText, round2, daysText, linesFrom } from '../logic';
@@ -116,6 +117,8 @@ export default function Retailer({ navigation, route }: any) {
           <Ionicons name="chevron-forward" size={16} color={C.sub} />
         </Pressable>}
 
+        <ShopLocation r={r} navigation={navigation} />
+
         <Text style={[s.label, { marginTop: 6 }]}>Ledger</Text>
         {ledger.length === 0 && <Text style={s.sub}>No orders or payments yet.</Text>}
         {ledger.map((e) => (
@@ -208,5 +211,36 @@ function CrateSheet({ visible, r, onClose }: { visible: boolean; r: db.RetailerR
       </View>
       <Btn icon="checkmark" title="Save" onPress={save} />
     </Sheet>
+  );
+}
+
+/** Where the shop is: saved once at the shop by ops/admin (only admin corrects it). Delivery gets turn-by-turn navigation to it. */
+function ShopLocation({ r, navigation }: { r: db.RetailerRow; navigation: any }) {
+  const has = r.lat != null && r.lng != null;
+  const navigate = () => openNav({ lat: r.lat!, lng: r.lng! });
+  if (!has) return (
+    <View style={[s.card, { gap: 8, borderColor: db.isOps() ? '#F0D9A8' : C.line, backgroundColor: db.isOps() ? C.butterSoft : C.card }]}>
+      <View style={s.row}><Ionicons name="location-outline" size={20} color="#8A5A0B" /><Text style={[s.t, { flex: 1, fontWeight: '700' }]}>Shop location not saved</Text></View>
+      {db.isOps() ? <>
+        <Text style={s.sub}>Stand at the shop and tap below. Saved once, it helps delivery find the shop and plan the fastest route.</Text>
+        <Btn icon="locate" title="I'm at the shop: save location" onPress={() => navigation.navigate('PickLocation', { retailerId: r.id })} />
+      </> : <Text style={s.sub}>Ask ops to save it when they visit the shop.</Text>}
+    </View>
+  );
+  return (
+    <View style={[s.card, { gap: 8 }]}>
+      <View style={s.row}>
+        <Ionicons name="location" size={20} color={C.green} />
+        <View style={{ flex: 1 }}>
+          <Text style={[s.t, { fontWeight: '700' }]}>Shop location saved</Text>
+          <Text style={s.sub}>{[r.loc_acc != null ? `GPS ± ${Math.round(r.loc_acc)} m` : 'placed on the map', r.loc_by ? `by ${r.loc_by}` : '', r.loc_at ? fmtDate(r.loc_at) : ''].filter(Boolean).join(' · ')}</Text>
+        </View>
+      </View>
+      <View style={s.row}>
+        <Btn small style={{ flex: 1 }} icon="navigate" title="Navigate" onPress={navigate} />
+        <Btn small style={{ flex: 1 }} kind="ghost" icon="map-outline" title="On map" onPress={() => navigation.navigate('LiveMap', { spot: { lat: r.lat, lng: r.lng, label: r.name } })} />
+        {db.isAdmin() && <Btn small style={{ flex: 1 }} kind="ghost" icon="create-outline" title="Correct" onPress={() => navigation.navigate('PickLocation', { retailerId: r.id })} />}
+      </View>
+    </View>
   );
 }

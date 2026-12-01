@@ -153,11 +153,12 @@ export function MyDeliveries({ navigation }: any) {
         {pending && loc === 'needs-permission' && (
           <View style={[s.card, { gap: 8, backgroundColor: C.butterSoft, borderColor: '#F0D9A8' }]}>
             <Text style={s.h2}>Share your location</Text>
-            <Text style={s.sub}>While you have deliveries today the office sees where you are (every ~2 min). It stops by itself when all shops are done.</Text>
+            <Text style={s.sub}>While you have deliveries today the office sees where you are (live). It stops by itself when all shops are done.</Text>
             <Btn icon="navigate-outline" title="Turn on location sharing" onPress={turnOn} />
           </View>
         )}
         {pending && loc === 'on' && <Pill tone="green" text="Sharing location with the office until all shops are done" />}
+        {pending && <Btn icon="navigate" kind="butter" title="Route & navigation" onPress={() => navigation.navigate('RoutePlan')} style={{ paddingVertical: 16 }} />}
         {!d.orders.length ? <Empty icon="bicycle-outline" title="Nothing to deliver yet" hint="When the office gives you orders they show here (they sync by themselves; pull in More → Sync now if you are in a hurry)." /> : <>
           <View style={[s.card, { gap: 6 }]}>
             <View style={[s.row, { justifyContent: 'space-between' }]}>
@@ -193,7 +194,7 @@ export function MyDeliveries({ navigation }: any) {
   );
 }
 
-function MarkSheet({ o, userId, onClose }: { o: db.DispatchOrder; userId: number; onClose: () => void }) {
+export function MarkSheet({ o, userId, onClose }: { o: db.DispatchOrder; userId: number; onClose: () => void }) {
   const [kept, setKept] = useState<Record<number, number>>(() => Object.fromEntries(o.lines.map((l) => [l.id, l.left])));
   const back = o.lines.reduce((a, l) => a + l.left - kept[l.id], 0);
   const [busy, setBusy] = useState(false);

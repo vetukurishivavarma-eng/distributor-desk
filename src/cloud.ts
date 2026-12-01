@@ -95,3 +95,6 @@ export const riderSpots = () => call<RiderSpot[]>('GET', '/track/latest');
 /** Today's GPS trail of every delivery login: points are [at, lat, lng, accuracy m]. `from` = start of the day on this phone. */
 export type RiderTrail = { user_id: number; name: string; points: [number, number, number, number | null][] };
 export const riderTrails = (from: number) => call<RiderTrail[]>('GET', `/track/today?from=${from}`);
+/** Fastest road order of the stops after points[0] (the start). `order` indexes the stops; `line` is the road to draw. */
+export type Trip = { order: number[]; legs: { km: number; min: number }[]; km: number; min: number; line: [number, number][] };
+export const roadTrip = (points: [number, number][]) => call<Trip>('POST', '/route/trip', { points });

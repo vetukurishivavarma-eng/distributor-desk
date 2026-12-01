@@ -756,3 +756,66 @@ export function parseShelfSheet(grid: unknown[][], products: ShelfProduct[]) {
   }
   return { error: null, lines: [...out].map(([id, qty]) => ({ id, qty })), unmatched, blank };
 }
+
+// ---- shop locations, the fastest order of stops, and how well a rider followed it ----
+export type LatLng = { lat: number; lng: number };
+/** Straight-line distance in km. */
+export function km(a: LatLng, b: LatLng) {
+  const R = 6371, r = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * r, dLng = (b.lng - a.lng) * r;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+/** Length of a path in km (e.g. a rider's GPS trail). */
+export const pathKm = (pts: LatLng[]) => pts.reduce((a, p, i) => (i ? a + km(pts[i - 1], p) : 0), 0);
+/**
+ * Offline fallback for the stop order (the server asks a road router first): from `start`, always the nearest shop next,
+ * then 2-opt swaps while they shorten the trip. Open path (no return to start). Returns indexes into `stops`.
+ */
+export function planStops(start: LatLng | null, stops: LatLng[]): number[] {
+  const n = stops.length;
+  if (n < 2) return stops.map((_, i) => i);
+  const left = new Set(stops.map((_, i) => i));
+  let at: LatLng = start ?? stops[0];
+  const order: number[] = [];
+  if (!start) { order.push(0); left.delete(0); }
+  while (left.size) {
+    let best = -1, bd = Infinity;
+    for (const i of left) { const d = km(at, stops[i]); if (d < bd) { bd = d; best = i; } }
+    order.push(best); left.delete(best); at = stops[best];
+  }
+  const pt = (k: number) => (k < 0 ? start! : stops[order[k]]);
+  const first = start ? 0 : 1; // the first stop is fixed when there is no start point
+  for (let improved = true, guard = 0; improved && guard < 50; guard++) {
+    improved = false;
+    for (let i = first; i < n - 1; i++) for (let j = i + 1; j < n; j++) {
+      const a = pt(i - 1), b = pt(i), c = pt(j), d = j + 1 < n ? pt(j + 1) : null;
+      const before = km(a, b) + (d ? km(c, d) : 0), after = km(a, c) + (d ? km(b, d) : 0);
+      if (after < before - 1e-9) { order.splice(i, j - i + 1, ...order.slice(i, j + 1).reverse()); improved = true; }
+    }
+  }
+  return order;
+}
+/**
+ * How closely the shops were visited in the planned order: of the shops delivered so far, how many were delivered in the same
+ * position as in the plan (the plan narrowed to those shops). `planned` and `actual` are shop ids; actual = in delivery time order.
+ */
+export function followedPlan(planned: number[], actual: number[]) {
+  const done = new Set(actual);
+  const p = planned.filter((id) => done.has(id));
+  const same = actual.filter((id, i) => p[i] === id).length;
+  return { same, of: actual.length };
+}
+/** Google Maps turn-by-turn to a place (Android starts navigation directly; elsewhere the directions page). */
+export const navUrl = (to: LatLng, android: boolean) =>
+  android ? `google.navigation:q=${to.lat},${to.lng}&mode=d` : `https://www.google.com/maps/dir/?api=1&destination=${to.lat},${to.lng}&travelmode=driving`;
+/** km driven along a GPS trail, ignoring jitter while standing still (a point counts once it is `step` km from the last one counted). */
+export function trailKm(pts: LatLng[], step = 0.025) {
+  let total = 0, last: LatLng | null = null;
+  for (const p of pts) {
+    if (!last) { last = p; continue; }
+    const d = km(last, p);
+    if (d >= step) { total += d; last = p; }
+  }
+  return Math.round(total * 10) / 10;
+}

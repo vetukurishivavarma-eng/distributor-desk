@@ -320,6 +320,33 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   D.setRole('admin');
 }
 
+// ---- shop locations (1.15.0) ----
+{
+  const sh = D.retailers().find((x) => x.name === 'Sita Dairy')!;
+  D.setRole('delivery'); assert.throws(() => D.setShopLocation(sh.id, 17.7, 83.3, 5), /cannot do this/);
+  D.setRole('ops'); D.setEditor('Ravi');
+  assert.throws(() => D.setShopLocation(sh.id, 0, 0, 5), /not a position/);
+  D.setShopLocation(sh.id, 17.7466, 83.3326, 6.5);
+  const r = D.retailer(sh.id)!;
+  assert.deepEqual([r.lat, r.lng, r.loc_acc, r.loc_by], [17.7466, 83.3326, 6.5, 'Ravi']);
+  assert.throws(() => D.setShopLocation(sh.id, 17.8, 83.4, 5), /Only admin/);
+  assert.throws(() => D.setPointLocation(17.72, 83.30), /Admin only/);
+  D.saveRetailer({ ...r, area: 'Zone 2b' }); // editing the shop keeps its location
+  assert.equal(D.retailer(sh.id)!.lat, 17.7466);
+  D.setRole('admin'); D.setEditor('Owner');
+  D.setShopLocation(sh.id, 17.7470, 83.3330, null);
+  assert.equal(D.allEdits(1)[0].what, 'shoploc');
+  D.setPointLocation(17.72, 83.30);
+  assert.deepEqual(D.pointLocation(), { lat: 17.72, lng: 83.30 });
+  D.setRole('ops'); D.setRouteOrder([sh.id]); D.setRole('admin');
+  assert.equal(D.retailer(sh.id)!.route_seq, 1);
+  await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
+  same('SELECT id, lat, lng, loc_acc, loc_by, route_seq FROM retailers ORDER BY id');
+  same("SELECT k, v FROM settings WHERE k LIKE 'point_%' ORDER BY k");
+  D.clearShopLocation(sh.id);
+  assert.equal(D.retailer(sh.id)!.lat, null);
+}
+
 // roles in the data layer
 D.setRole('delivery');
 assert.throws(() => D.placeOrder(r1.id, [{ product: T, qty: 1 }], ''), /cannot do this/);

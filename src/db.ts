@@ -46,7 +46,8 @@ export const syncSql: Sql = {
 // ---- types ----
 /** price = what shops pay us; cost = landing price (what one packet costs us from GCMMF); mrp = what the shop sells it for. */
 export type Product = { id: number; code: string; name: string; category: string; unit: string; price: number; mrp: number; stock: number; low_at: number; updated_at: number; cost: number; per_crate: number };
-export type Retailer = { id: number; code: string; name: string; phone: string; area: string; opening_due: number; credit_limit: number; route: string; route_days: number; route_seq: number; created_at: number };
+export type Retailer = { id: number; code: string; name: string; phone: string; area: string; opening_due: number; credit_limit: number; route: string; route_days: number; route_seq: number; created_at: number;
+  lat: number | null; lng: number | null; loc_acc: number | null; loc_at: number | null; loc_by: string };
 export type RetailerRow = Retailer & { ordered: number; paid: number; returned: number; crates: number; due: number; last_order: number | null };
 export type Order = { id: number; retailer_id: number; total: number; note: string; created_at: number; assigned_to: number; assigned_name: string; counter: number };
 export type Item = { id: number; order_id: number; product_id: number | null; name: string; unit: string; qty: number; price: number; cost: number };
@@ -216,6 +217,52 @@ export function saveRetailer(r: RetailerSave) {
   const v = [r.name, r.phone, r.area, r.code, r.opening_due, r.credit_limit, r.route, r.route_days, r.route_seq];
   if (r.id) db.runSync('UPDATE retailers SET name=?, phone=?, area=?, code=?, opening_due=?, credit_limit=?, route=?, route_days=?, route_seq=? WHERE id=?', [...v, r.id]);
   else db.runSync('INSERT INTO retailers(id, name, phone, area, code, opening_due, credit_limit, route, route_days, route_seq, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)', [newId(), ...v, Date.now()]);
+  changed();
+}
+
+// ---- where the shops are ----
+// Ops/admin stand at the shop once and save the phone's GPS position (or place the pin by hand). After that only admin can move it.
+export function setShopLocation(id: number, lat: number, lng: number, acc: number | null) {
+  need('ops');
+  if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180) || (lat === 0 && lng === 0)) throw new Error('That is not a position.');
+  const old = db.getFirstSync<{ lat: number | null; lng: number | null; name: string }>('SELECT lat, lng, name FROM retailers WHERE id = ?', id);
+  if (!old) throw new Error('Shop not found.');
+  const had = old.lat != null && old.lng != null;
+  if (had && !isAdmin()) throw new Error('This shop already has a location. Only admin can correct it.');
+  db.withTransactionSync(() => {
+    db.runSync('UPDATE retailers SET lat = ?, lng = ?, loc_acc = ?, loc_at = ?, loc_by = ? WHERE id = ?', lat, lng, acc, Date.now(), editor, id);
+    if (had) logEdit('shoploc', id, { lat: old.lat, lng: old.lng }, { lat, lng });
+  });
+  changed();
+}
+/** Admin only: forget a wrong location so it can be captured again at the shop. */
+export function clearShopLocation(id: number) {
+  need('admin');
+  const old = db.getFirstSync<{ lat: number | null; lng: number | null }>('SELECT lat, lng FROM retailers WHERE id = ?', id);
+  db.withTransactionSync(() => {
+    db.runSync("UPDATE retailers SET lat = NULL, lng = NULL, loc_acc = NULL, loc_at = NULL, loc_by = '' WHERE id = ?", id);
+    if (old?.lat != null) logEdit('shoploc', id, old, null);
+  });
+  changed();
+}
+/** The main stock point (godown): where the vans start. Admin sets it (settings point_lat / point_lng). */
+export function pointLocation(): { lat: number; lng: number } | null {
+  const g = (k: string) => Number(db.getFirstSync<{ v: string }>('SELECT v FROM settings WHERE k = ?', k)?.v);
+  const lat = g('point_lat'), lng = g('point_lng');
+  return Number.isFinite(lat) && Number.isFinite(lng) && (lat || lng) ? { lat, lng } : null;
+}
+export function setPointLocation(lat: number, lng: number) {
+  need('admin');
+  db.withTransactionSync(() => {
+    db.runSync("INSERT OR REPLACE INTO settings(k, v) VALUES ('point_lat', ?)", String(lat));
+    db.runSync("INSERT OR REPLACE INTO settings(k, v) VALUES ('point_lng', ?)", String(lng));
+  });
+  changed();
+}
+/** Ops: save a route's stop numbers in the given order (e.g. the fastest order from the route map). */
+export function setRouteOrder(ids: number[]) {
+  need('ops');
+  db.withTransactionSync(() => ids.forEach((id, i) => db.runSync('UPDATE retailers SET route_seq = ? WHERE id = ?', i + 1, id)));
   changed();
 }
 

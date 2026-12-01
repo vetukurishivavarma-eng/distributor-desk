@@ -11,13 +11,15 @@ export default function Retailers({ navigation }: any) {
   const [q, setQ] = useState('');
   const [area, setArea] = useState('');
   const [dueOnly, setDueOnly] = useState(false);
+  const [noLoc, setNoLoc] = useState(false); // shops whose location is not saved yet (ops goes round and saves them)
   const [edit, setEdit] = useState<Partial<db.Retailer> | null>(null);
 
   const areas = useMemo(() => [...new Set(rs.map((r) => r.area).filter(Boolean))].sort(), [rs]);
   const ql = q.trim().toLowerCase();
   const list = useMemo(() => rs
-    .filter((r) => (!area || r.area === area) && (!dueOnly || r.due > 0) && (!ql || r.name.toLowerCase().includes(ql) || r.phone.includes(ql) || r.area.toLowerCase().includes(ql)))
-    .sort((a, b) => (dueOnly ? b.due - a.due : a.name.localeCompare(b.name))), [rs, area, dueOnly, ql]);
+    .filter((r) => (!area || r.area === area) && (!dueOnly || r.due > 0) && (!noLoc || r.lat == null) && (!ql || r.name.toLowerCase().includes(ql) || r.phone.includes(ql) || r.area.toLowerCase().includes(ql)))
+    .sort((a, b) => (dueOnly ? b.due - a.due : a.name.localeCompare(b.name))), [rs, area, dueOnly, noLoc, ql]);
+  const missing = rs.filter((r) => r.lat == null).length;
   const sum = list.reduce((a, r) => a + Math.max(0, r.due), 0);
 
   return (
@@ -30,6 +32,7 @@ export default function Retailers({ navigation }: any) {
         <Search value={q} onChangeText={setQ} placeholder="Search shop, phone or area" />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
           <Chip on={dueOnly} text="Has dues" onPress={() => setDueOnly(!dueOnly)} />
+          {missing > 0 && <Chip on={noLoc} text={`No location (${missing})`} onPress={() => setNoLoc(!noLoc)} />}
           <Chip on={!area} text="All areas" onPress={() => setArea('')} />
           {areas.map((a) => <Chip key={a} on={area === a} text={a} onPress={() => setArea(area === a ? '' : a)} />)}
         </ScrollView>
@@ -45,7 +48,7 @@ export default function Retailers({ navigation }: any) {
               <Text style={{ fontWeight: '800', color: '#8A5A0B', fontSize: 16 }}>{r.name.trim()[0]?.toUpperCase()}</Text>
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={s.t} numberOfLines={1}>{r.name}</Text>
+              <Text style={s.t} numberOfLines={1}>{r.name}{r.lat == null ? '' : '  📍'}</Text>
               <Text style={s.sub} numberOfLines={1}>{[r.area, r.phone ? '+' + r.phone : 'no phone'].filter(Boolean).join(' · ')}</Text>
             </View>
             {r.due > 0 ? <Pill tone="red" text={inr(r.due)} /> : r.due < 0 ? <Pill tone="green" text={'Adv ' + inr(-r.due)} /> : <Pill tone="green" text="Clear" />}

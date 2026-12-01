@@ -16,7 +16,7 @@ const n = (x: number) => `${x}`;
 export default function StockPoints({ navigation }: any) {
   const [day, setDay] = useState(db.workDay());
   const [open, setOpen] = useState<string | null>(null);
-  const [d] = useData(() => db.stockPointsDay(day), [day]);
+  const [d] = useData(() => ({ ...db.stockPointsDay(day), loc: db.pointLocation() }), [day]);
   const vans = d.points.filter((p) => p.name !== MAIN_POINT);
   const main = d.points.find((p) => p.name === MAIN_POINT)!;
   const g = d.godown;
@@ -53,6 +53,9 @@ export default function StockPoints({ navigation }: any) {
           {g.counted ? <Line k={g.counted < 0 ? '− Short on shelf count' : '+ Extra on shelf count'} v={n(Math.abs(g.counted))} tone={g.counted < 0 ? C.red : C.green} /> : null}
           <Line k="= Closing stock" v={n(g.closing)} bold />
           <Text style={s.sub}>Stock value at landing price: {inr(g.value)}</Text>
+          {db.isAdmin() && <Pressable onPress={() => navigation.navigate('PickLocation', {})} hitSlop={6}>
+            <Text style={{ color: C.blue, fontWeight: '700' }}>{d.loc ? 'Stock point location saved · correct ›' : 'Save stock point location (vans start here) ›'}</Text>
+          </Pressable>}
           {main.orders > 0 && <Text style={s.sub}>Direct / counter: {main.orders} order{main.orders === 1 ? '' : 's'} · {inr(main.sales)} · collected {inr(main.collected)}</Text>}
           <Pressable onPress={() => setOpen(open === MAIN_POINT ? null : MAIN_POINT)} hitSlop={6}>
             <Text style={{ color: C.blue, fontWeight: '700' }}>{open === MAIN_POINT ? 'Hide stock by product' : 'Stock by product ›'}</Text>
@@ -68,13 +71,13 @@ export default function StockPoints({ navigation }: any) {
         {/* the vans */}
         {vans.length === 0 && <Text style={s.sub}>No vans yet: give shops a route (Ajay Van, Ganesh Auto, Murthy Auto...) in their details or by importing the retailer list.</Text>}
         {vans.map((p) => <Van key={p.name} p={p} open={open === p.name} toggle={() => setOpen(open === p.name ? null : p.name)}
-          onRoute={() => navigation.navigate('Route', { route: p.name })} />)}
+          onRoute={() => navigation.navigate('Route', { route: p.name })} onMap={() => navigation.navigate('RoutePlan', { route: p.name })} />)}
       </ScrollView>
     </SafeAreaView>
   );
 }
 
-function Van({ p, open, toggle, onRoute }: { p: Point; open: boolean; toggle: () => void; onRoute: () => void }) {
+function Van({ p, open, toggle, onRoute, onMap }: { p: Point; open: boolean; toggle: () => void; onRoute: () => void; onMap: () => void }) {
   const done = p.orders > 0 && p.delivered === p.orders;
   return (
     <View style={[s.card, { gap: 6 }]}>
@@ -91,7 +94,8 @@ function Van({ p, open, toggle, onRoute }: { p: Point; open: boolean; toggle: ()
       </View>
       <View style={[s.row, { justifyContent: 'space-between' }]}>
         <Pressable onPress={toggle} hitSlop={6}><Text style={{ color: C.blue, fontWeight: '700' }}>{open ? 'Hide products' : 'By product ›'}</Text></Pressable>
-        <Pressable onPress={onRoute} hitSlop={6}><Text style={{ color: C.blue, fontWeight: '700' }}>Shops on this route ›</Text></Pressable>
+        <Pressable onPress={onMap} hitSlop={6}><Text style={{ color: C.blue, fontWeight: '700' }}>Route map ›</Text></Pressable>
+        <Pressable onPress={onRoute} hitSlop={6}><Text style={{ color: C.blue, fontWeight: '700' }}>Shops ›</Text></Pressable>
       </View>
       {open && (p.rows.length ? p.rows.map((r) => (
         <View key={r.key} style={[s.row, { paddingVertical: 3 }]}>

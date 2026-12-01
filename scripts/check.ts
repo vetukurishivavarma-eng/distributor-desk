@@ -438,3 +438,29 @@ console.log('day-book + sales report checks passed');
   assert.deepEqual(parseShelfSheet(grid, ps).lines, [{ id: 11, qty: 38 }, { id: 12, qty: 0 }]);
   console.log('shelf stock checks passed');
 }
+
+// ---- shop locations: distances, fastest order fallback, following the plan, navigation link ----
+{
+  const { km, planStops, followedPlan, trailKm, pathKm, navUrl } = await import('../src/logic.ts');
+  assert.ok(Math.abs(km({ lat: 17.7215, lng: 83.3050 }, { lat: 17.7466, lng: 83.3326 }) - 4.04) < 0.02, 'haversine');
+  // stops on a line east of the start, given shuffled: nearest-next + 2-opt visits them west to east
+  const S = { lat: 17.70, lng: 83.20 };
+  const stops = [0.05, 0.01, 0.04, 0.02, 0.03].map((d) => ({ lat: 17.70, lng: 83.20 + d }));
+  assert.deepEqual(planStops(S, stops), [1, 3, 4, 2, 0]);
+  // 2-opt fixes a nearest-next trap: start in the middle, then the route should not zig-zag
+  const zig = [{ lat: 0, lng: 1 }, { lat: 0, lng: -1.1 }, { lat: 0, lng: 2 }, { lat: 0, lng: -2 }];
+  const o = planStops({ lat: 0, lng: 0 }, zig);
+  const len = (ord: number[]) => pathKm([{ lat: 0, lng: 0 }, ...ord.map((i) => zig[i])]);
+  assert.ok(len(o) <= len([0, 1, 2, 3]) && len(o) <= len([0, 2, 1, 3]) + 1e-9, 'no worse than the obvious orders');
+  assert.deepEqual(planStops(null, [{ lat: 1, lng: 1 }]), [0]);
+  assert.deepEqual(followedPlan([5, 6, 7, 8], [5, 7, 6]), { same: 1, of: 3 });
+  assert.deepEqual(followedPlan([5, 6, 7, 8], [5, 6, 8]), { same: 3, of: 3 }, 'skipping an undelivered shop is still in order');
+  // standing still with GPS jitter adds nothing; driving 1 km east adds ~1 km
+  const jitter = Array.from({ length: 50 }, (_, i) => ({ lat: 17.7 + (i % 2) * 0.00005, lng: 83.3 }));
+  assert.equal(trailKm(jitter), 0);
+  const drive = Array.from({ length: 21 }, (_, i) => ({ lat: 17.7, lng: 83.3 + i * 0.000473 }));
+  assert.ok(Math.abs(trailKm(drive) - 1) < 0.1);
+  assert.equal(navUrl({ lat: 17.7, lng: 83.3 }, true), 'google.navigation:q=17.7,83.3&mode=d');
+  assert.match(navUrl({ lat: 17.7, lng: 83.3 }, false), /maps\/dir\/\?api=1&destination=17.7,83.3&travelmode=driving/);
+  console.log('route + location checks passed');
+}

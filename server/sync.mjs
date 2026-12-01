@@ -55,6 +55,9 @@ export async function push(pool, me, body) {
       }
       // Ops may edit a shop but never its credit limit (admin only): keep what the server has.
       if (!del && ch.t === 'retailers' && me.role !== 'admin') d = { ...d, credit_limit: cur && !cur.deleted ? cur.d.credit_limit ?? 0 : 0 };
+      // A shop's saved location: ops may fill it in once; moving or clearing it is admin only.
+      if (!del && ch.t === 'retailers' && me.role !== 'admin' && cur && !cur.deleted && cur.d.lat != null && cur.d.lng != null)
+        d = { ...d, lat: cur.d.lat, lng: cur.d.lng, loc_acc: cur.d.loc_acc ?? null, loc_at: cur.d.loc_at ?? null, loc_by: cur.d.loc_by ?? '' };
       await c.query(`INSERT INTO desk_rows(t, k, d, ts, deleted, seq, by_user) VALUES ($1, $2, $3, $4, $5, nextval('desk_row_seq'), $6)
         ON CONFLICT (t, k) DO UPDATE SET d = EXCLUDED.d, ts = EXCLUDED.ts, deleted = EXCLUDED.deleted, seq = EXCLUDED.seq, by_user = EXCLUDED.by_user`,
         [ch.t, ch.k, del ? null : JSON.stringify(d), ts, del, me.id]);

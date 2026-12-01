@@ -14,6 +14,8 @@ import Products from './src/screens/Products';
 import NewOrder from './src/screens/NewOrder';
 import ShelfStock from './src/screens/ShelfStock';
 import LiveMap from './src/screens/LiveMap';
+import PickLocation from './src/screens/PickLocation';
+import RoutePlan from './src/screens/RoutePlan';
 import Order from './src/screens/Order';
 import Import from './src/screens/Import';
 import More from './src/screens/More';
@@ -93,6 +95,8 @@ export default function App() {
           <Stack.Screen name="Corrections" component={CorrectionsLog} options={{ title: 'Corrections log' }} />
           <Stack.Screen name="StockPoints" component={StockPoints} options={{ title: 'Stock points' }} />
           <Stack.Screen name="Dispatch" component={Dispatch} options={{ title: 'Load the vans' }} />
+          <Stack.Screen name="PickLocation" component={PickLocation} options={{ title: 'Save shop location' }} />
+          <Stack.Screen name="RoutePlan" component={RoutePlan} options={({ route }: any) => ({ title: route.params?.route ? `Route map: ${route.params.route}` : 'Route & navigation' })} />
           <Stack.Screen name="ShelfStock" component={ShelfStock} options={{ title: 'Final stock on shelf' }} />
           <Stack.Screen name="LiveMap" component={LiveMap} options={({ route }: any) => ({ title: route.params?.spot ? 'Where delivered' : 'Live map' })} />
           <Stack.Screen name="MyDeliveries" component={MyDeliveries} options={{ title: 'My deliveries' }} />
