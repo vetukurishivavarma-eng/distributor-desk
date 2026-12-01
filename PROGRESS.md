@@ -551,3 +551,4 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Export to Excel: new sheet "Sold items" (one row per bill line: Date, Time, Bill no, Product, Pack, Qty, Returned, Kept, Rate,
   Amount, Sold to, Area, Sold from, Billed by, Delivered by, Delivered at).
 - Tests: db-check (soldLines fields, by_name syncs), sync-check 12 (backfill once, seq bumped, existing names kept).
+- 2026-12-01 RELEASED 1.17.0 / vc28: main 21cd4e7 (user: "Push"), APK PUBLISHED (signer f1a9c014...).
