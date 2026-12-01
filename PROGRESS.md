@@ -529,3 +529,4 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Home tiles: Sales | Collected, then **Prev dues pending** | **Today to collect** (was one "To collect"). Per shop (db.duesSplit ->
   logic.splitDues): payments/credits of the day clear the OLDEST dues first; prev = start-of-day due still unpaid, today = rest of what
   it owes at the end of the working date. prev + today = all positive dues (db-check). Advances (negative) count as 0. App-only change.
+- 2026-12-01 RELEASED 1.16.2 / vc26: main 529d6e8 (user: "Push"), APK PUBLISHED (signer f1a9c014...).
