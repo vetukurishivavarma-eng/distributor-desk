@@ -517,3 +517,4 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Checked: npm test, tsc, db-check (rates on single/typed/route bills, other shop normal, morning count at 00:00 + no doubling +
   opening on shelf, swapped bill lines, sync to phone B), server checks; web build driven in Chromium (morning check, ₹25.50 shop
   rate -> bill ₹51, special rates card, bill received differently).
+- 2026-12-01 RELEASED 1.16.0 / vc24: main 3dedde2 (user: "Push it and publish"), Render deployed first (web bundle has 'Morning stock check'), then APK PUBLISHED (signer f1a9c014...). NOT device-tested.
