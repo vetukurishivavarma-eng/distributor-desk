@@ -518,3 +518,8 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   opening on shelf, swapped bill lines, sync to phone B), server checks; web build driven in Chromium (morning check, ₹25.50 shop
   rate -> bill ₹51, special rates card, bill received differently).
 - 2026-12-01 RELEASED 1.16.0 / vc24: main 3dedde2 (user: "Push it and publish"), Render deployed first (web bundle has 'Morning stock check'), then APK PUBLISHED (signer f1a9c014...). NOT device-tested.
+
+## 2026-12-01 (cloud) 1.16.1 / vc25 — below-zero stock alert on Home
+- Home (ops/admin): red card "N products below zero stock" (db.belowZero(stamp()) = app stock on the working date < 0, most negative
+  first; 4 shown, "Show all"), with the likely causes and buttons "GCMMF bills" and "Count the shelf" (morning check if no morning
+  check and no bills yet that day, else final shelf count). App-only change (no server change). db-check covers belowZero.

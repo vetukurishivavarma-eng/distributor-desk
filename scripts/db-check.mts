@@ -325,7 +325,9 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   const neg = D.products().find((x) => x.id === p2)!;
   D.placeOrder(r1.id, [{ product: neg, qty: neg.stock + 5 }], 'oversold'); // app now at -5
   assert.equal(D.products().find((x) => x.id === p2)!.stock, -5);
+  assert.deepEqual(D.belowZero(D.stamp()).map((x) => [x.id, x.stock]), [[p2, -5]], 'below-zero alert on Home');
   assert.deepEqual(D.saveShelfCount([{ id: p2, qty: 7 }]), { counted: 1, short: 0, extra: 12 }, 'the +12 the client saw: 7 - (-5)');
+  assert.equal(D.belowZero(D.stamp()).length, 0);
   void Cu;
   await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
   same('SELECT id, counter FROM orders ORDER BY id');

@@ -734,6 +734,12 @@ export function appStockAt(at: number) {
   const after = movesBetween(at + 1, Number.MAX_SAFE_INTEGER);
   return new Map(products().map((p) => [p.id, stockDay(p.stock, noMoves(), after.get(p.id) ?? noMoves()).closing]));
 }
+/** Products whose stock in the app is below zero at moment `at` (more billed than the app knows came in), most negative first. */
+export function belowZero(at: number) {
+  const st = appStockAt(at);
+  return products().map((p) => ({ id: p.id, name: p.name, unit: p.unit, stock: st.get(p.id) ?? p.stock }))
+    .filter((p) => p.stock < 0).sort((a, b) => a.stock - b.stock);
+}
 /** Products counted on the day starting at `day`: the latest count's difference per product (+ when). */
 export const shelfCountsOn = (day: number, morning = false) => db.getAllSync<{ product_id: number; diff: number; at: number }>(
   `SELECT product_id, SUM(qty) diff, MAX(created_at) at FROM stock_moves WHERE kind = ? AND created_at >= ? AND created_at < ? GROUP BY product_id`,

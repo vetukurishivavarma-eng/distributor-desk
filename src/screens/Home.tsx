@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ScrollView, Text, View, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -23,9 +23,11 @@ export default function Home({ navigation }: any) {
       assigned: ops ? db.dispatchOrders(day).filter((o) => o.assigned_to > 0).length : 0,
       products: db.productCount(), shops: rs.length,
       counts: ops ? db.shelfCountsOn(day) : [], mcounts: ops ? db.shelfCountsOn(day, true) : [],
+      below: ops ? db.belowZero(db.stamp()) : [], // stock below zero on the working date
     };
   });
   const go = (screen: string, params?: object) => navigation.navigate(screen, params);
+  const [allBelow, setAllBelow] = useState(false);
   const T = d.sp?.total, G = d.sp?.godown;
   const main = d.sp?.points.find((p) => p.name === MAIN_POINT);
   const direct = main?.orders ?? 0, vanBills = (T?.orders ?? 0) - direct;
@@ -42,6 +44,29 @@ export default function Home({ navigation }: any) {
           <Big label="Collected" value={inr(d.collected)} tone={C.green} />
           <Big label="To collect" value={inr(d.outstanding)} tone={d.outstanding > 0 ? C.red : C.ink} onPress={() => go('Tabs', { screen: 'Retailers' })} />
         </View>
+
+        {d.ops && d.below.length > 0 && (
+          <View style={[s.card, { backgroundColor: C.redSoft, borderColor: '#F0C9B8', gap: 8 }]} accessibilityRole="alert">
+            <View style={s.row}>
+              <Ionicons name="warning" size={22} color={C.red} />
+              <Text style={[s.h2, { flex: 1, color: C.red }]}>{d.below.length} product{d.below.length === 1 ? '' : 's'} below zero stock</Text>
+            </View>
+            <Text style={[s.sub, { color: C.ink }]}>More was billed than the app knows came in. Usually a GCMMF bill not added to stock, or a bill line matched to another product.</Text>
+            {(allBelow ? d.below : d.below.slice(0, 4)).map((p) => (
+              <View key={p.id} style={[s.row, { justifyContent: 'space-between' }]}>
+                <Text style={[s.t, { flex: 1, fontSize: 15 }]} numberOfLines={1}>{p.name} <Text style={s.sub}>{p.unit}</Text></Text>
+                <Text style={[s.t, s.num, { fontWeight: '800', color: C.red }]}>{p.stock}</Text>
+              </View>
+            ))}
+            {d.below.length > 4 && <Pressable onPress={() => setAllBelow(!allBelow)} hitSlop={6}>
+              <Text style={{ color: C.blue, fontWeight: '700' }}>{allBelow ? 'Show fewer' : `Show all ${d.below.length}`}</Text>
+            </Pressable>}
+            <View style={s.row}>
+              <Btn small icon="document-text-outline" title="GCMMF bills" onPress={() => go('Bills')} style={{ flex: 1 }} />
+              <Btn small kind="ghost" icon="file-tray-full-outline" title="Count the shelf" onPress={() => go('ShelfStock', { morning: d.mcounts.length === 0 && d.book.orders === 0 })} style={{ flex: 1 }} />
+            </View>
+          </View>
+        )}
 
         {d.ops && (d.products === 0 || d.shops === 0) && (
           <View style={[s.card, { backgroundColor: C.butterSoft, borderColor: '#F0D9A8', gap: 10 }]}>
