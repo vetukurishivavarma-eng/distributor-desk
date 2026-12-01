@@ -397,13 +397,17 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   D.setWorkDay(today); D.setRole('ops');
   assert.equal(D.appStockAt(today).get(fresh), 7, 'opening = yesterday closing');
   D.receiveBill({ bill_no: 'MORN1', supplier: 'GCMMF', bill_date: '01.12.2026', total: 840 }, [{ productId: fresh, units: 12 }]);
+  // a van bill of 5 made BEFORE the morning check: the 5 are still on the shelf, so 19 still matches; stock = 19 - 5 sold
+  const vanShop = D.retailers().find((x) => x.name === 'Ram Stores')!;
+  D.placeOrder(vanShop.id, [{ product: D.products().find((x) => x.id === fresh)!, qty: 5 }], 'van bill before the check');
+  assert.equal(D.morningExpected(D.stamp()).get(fresh), 19, 'should be on shelf = yesterday + bill, sales not taken off');
   assert.deepEqual(D.saveShelfCount([{ id: fresh, qty: 19 }], true), { counted: 1, short: 0, extra: 0 }, '7 + 12 = 19 matches');
-  assert.equal(D.products().find((x) => x.id === fresh)!.stock, 19, 'not 31');
+  assert.equal(D.products().find((x) => x.id === fresh)!.stock, 14, 'not 31; the van bill of 5 still counts');
   // one packet missing from the delivery: counted 18 -> 1 short, stock 18
   assert.deepEqual(D.saveShelfCount([{ id: fresh, qty: 18 }], true), { counted: 1, short: 1, extra: 0 });
-  assert.equal(D.products().find((x) => x.id === fresh)!.stock, 18);
+  assert.equal(D.products().find((x) => x.id === fresh)!.stock, 13);
   const rep = D.stockReport(today).find((x) => x.p.id === fresh)!;
-  assert.deepEqual([rep.opening, rep.recv, rep.mcnt, rep.closing], [7, 12, -1, 18]);
+  assert.deepEqual([rep.opening, rep.recv, rep.out, rep.mcnt, rep.closing], [7, 12, 5, -1, 13]);
   assert.equal(D.stockPointsDay(today).godown.morning, -1);
   assert.equal(D.shelfCountsOn(today, true).find((c) => c.product_id === fresh)!.diff, -1);
   const md = -1;

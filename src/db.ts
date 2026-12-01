@@ -720,7 +720,7 @@ export function receiveBill(bill: { bill_no: string; supplier: string; bill_date
 export type ShelfLine = { id: number; qty: number };
 /**
  * `morning` = the morning stock check, done AFTER the GCMMF bill is in: the shelf should hold yesterday's closing + the bill
- * (- anything already sold). Like the evening count it is compared with the app's stock at the moment of counting, so a bill is
+ * (sales are not taken off: see morningExpected). Like the evening count it is compared with the app's stock at the moment of counting, so a bill is
  * never counted twice. (Before 1.16.3 it was compared with yesterday's closing only and saved at 00:00: 7 + a bill of 12 counted
  * as 19 gave +12 AND the bill's 12 = 31. Doing the morning check again now corrects that.)
  */
@@ -731,7 +731,9 @@ export function saveShelfCount(lines: ShelfLine[], morning = false) {
   let short = 0, extra = 0, n = 0;
   // compare with the app's stock ON THE WORKING DATE (up to this time of that day), not today's: a count for a past day must not
   // wipe out the sales and bills entered on the days after it
-  const app = appStockAt(now);
+  // morning: what should be on the shelf = yesterday's closing + the bill, NOT minus the day's bills so far (van bills are made
+  // before loading, the packets are still on the shelf); those sales still come off the stock as usual
+  const app = morning ? morningExpected(now) : appStockAt(now);
   db.withTransactionSync(() => {
     for (const l of lines) {
       if (!(l.qty >= 0) || !Number.isFinite(l.qty)) throw new Error('Shelf stock must be 0 or more.');
@@ -750,6 +752,11 @@ export function saveShelfCount(lines: ShelfLine[], morning = false) {
 export function appStockAt(at: number) {
   const after = movesBetween(at + 1, Number.MAX_SAFE_INTEGER);
   return new Map(products().map((p) => [p.id, stockDay(p.stock, noMoves(), after.get(p.id) ?? noMoves()).closing]));
+}
+/** Morning check: per product, what should be on the shelf at `at` = app stock + what the day's bills took out so far (net of returns). */
+export function morningExpected(at: number) {
+  const st = appStockAt(at), sold = movesBetween(dayStart(at), at + 1);
+  return new Map([...st].map(([id, q]) => { const m = sold.get(id); return [id, Math.round((q + (m ? m.out - m.ret : 0)) * 1000) / 1000]; }));
 }
 /** Products whose stock in the app is below zero at moment `at` (more billed than the app knows came in), most negative first. */
 export function belowZero(at: number) {

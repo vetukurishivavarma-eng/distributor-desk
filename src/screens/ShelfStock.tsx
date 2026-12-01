@@ -22,7 +22,7 @@ export default function ShelfStock({ route }: any) {
     const day = db.workDay();
     const vanOpen = db.dispatchOrders(day).filter((o) => !o.counter && pointOf(o.route) !== MAIN_POINT && !o.delivered_at).length;
     // "In app" = the app's stock on the working date (a past date shows that day's stock, not today's)
-    const at = db.appStockAt(db.stamp());
+    const at = morning ? db.morningExpected(db.stamp()) : db.appStockAt(db.stamp());
     // morning: how "expected" is made up, per product: yesterday's closing, + GCMMF bill, - sold so far, ± earlier checks
     const parts = morning ? new Map(db.stockReport(day).map((r) => [r.p.id, r])) : null;
     const billIn = morning ? db.stockPointsDay(day).godown.received : 0;
@@ -106,7 +106,7 @@ export default function ShelfStock({ route }: any) {
             </View>
           )}
           <Text style={s.sub}>{morning
-            ? 'After the GCMMF bill is added to stock: count the shelf and type it in. It should be yesterday\'s closing + the bill (− anything already sold). Differences are highlighted; the shelf count is taken as correct. Leave a product empty if you did not count it. Or use Excel:'
+            ? 'After the GCMMF bill is added to stock: count the shelf and type it in. It should be yesterday\'s closing + the bill. Do it before any goods leave the stock point (bills already made are fine). Differences are highlighted; the shelf count is taken as correct. Leave a product empty if you did not count it. Or use Excel:'
             : 'Count what is on the shelf now and type it in. Leave a product empty if you did not count it. Or use Excel:'}</Text>
           <View style={s.row}>
             <Btn small kind="ghost" icon="download-outline" title="Get Excel template" onPress={template} style={{ flex: 1 }} />
@@ -144,8 +144,8 @@ export default function ShelfStock({ route }: any) {
                 {morning && (() => {
                   const r = d.parts?.get(p.id);
                   if (!r) return null;
-                  const sold = r3(r.out - r.ret), before = r3(r.mcnt + r.adj + r.cnt - r.dmg);
-                  return <Text style={s.sub}>= yesterday {r.opening}{r.recv ? ` + bill ${r.recv}` : ''}{sold ? ` − sold ${sold}` : ''}{before ? ` ${before > 0 ? '+' : '−'} ${Math.abs(before)} earlier check/adjust` : ''}</Text>;
+                  const before = r3(r.mcnt + r.adj + r.cnt - r.dmg);
+                  return <Text style={s.sub}>= yesterday {r.opening}{r.recv ? ` + bill ${r.recv}` : ''}{before ? ` ${before > 0 ? '+' : '−'} ${Math.abs(before)} earlier check/adjust` : ''}</Text>;
                 })()}
                 {c ? <Text style={s.sub}>{c.diff ? `${countWord} ${d.today ? 'today' : 'that day'}: app was ${c.diff > 0 ? `${c.diff} short of` : `${-c.diff} over`} the shelf, corrected` : `${countWord} ${d.today ? 'today' : 'that day'}: matched ✓`}</Text> : null}
                 {p.stock < 0 && !has && <Text style={[s.sub, { color: C.red }]}>Below zero: more was billed than the app knows came in. Is a GCMMF bill not added to stock?</Text>}
