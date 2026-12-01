@@ -326,6 +326,10 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   D.placeOrder(r1.id, [{ product: neg, qty: neg.stock + 5 }], 'oversold'); // app now at -5
   assert.equal(D.products().find((x) => x.id === p2)!.stock, -5);
   assert.deepEqual(D.belowZero(D.stamp()).map((x) => [x.id, x.stock]), [[p2, -5]], 'below-zero alert on Home');
+  // Home split: previous dues + today's dues = every shop's positive due today
+  const sp = D.duesSplit(today);
+  assert.equal(L.round2(sp.prev + sp.today), L.round2(D.retailers().reduce((x, r) => x + Math.max(0, r.due), 0)));
+  assert.ok(sp.today > 0 && sp.prev > 0);
   assert.deepEqual(D.saveShelfCount([{ id: p2, qty: 7 }]), { counted: 1, short: 0, extra: 12 }, 'the +12 the client saw: 7 - (-5)');
   assert.equal(D.belowZero(D.stamp()).length, 0);
   void Cu;

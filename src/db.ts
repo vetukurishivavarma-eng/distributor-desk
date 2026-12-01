@@ -2,7 +2,7 @@ import { openDatabaseSync } from './sqlite'; // phone: expo-sqlite; website: sql
 import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION } from './schema';
 import type { Sql } from './syncengine';
 import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct } from './logic';
-import { EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
+import { splitDues, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
 export const db = openDatabaseSync('desk2.db');
@@ -855,6 +855,19 @@ export const crateById = (id: number) => db.getFirstSync<Crate>('SELECT * FROM c
 /** Shops that got an order on the day starting at `day` (that day only). */
 export const orderedOn = (day: number) => new Set(db.getAllSync<{ id: number }>('SELECT DISTINCT retailer_id id FROM orders WHERE created_at >= ? AND created_at < ?', day, day + DAY).map((r) => r.id));
 /** All shops' dues as they stood at `at` (opening dues + orders - payments - returns up to then). */
+/** Every shop's due at moment `at` (opening + bills - payments - shop returns before it). */
+export const duesByShopAsOf = (at: number) => new Map(db.getAllSync<{ id: number; d: number }>(`SELECT r.id,
+    r.opening_due
+  + COALESCE((SELECT SUM(total) FROM orders o WHERE o.retailer_id = r.id AND o.created_at < ?), 0)
+  - COALESCE((SELECT SUM(amount) FROM payments p WHERE p.retailer_id = r.id AND p.created_at < ?), 0)
+  - COALESCE((SELECT SUM(qty * price) FROM returns x WHERE x.retailer_id = r.id AND x.created_at < ?), 0) d FROM retailers r`, at, at, at)
+  .map((r) => [r.id, round2(r.d)]));
+/** Home: dues still pending from before the working date vs. the working date's own bills still to collect. */
+export function duesSplit(day: number) {
+  const start = duesByShopAsOf(day), end = duesByShopAsOf(day + DAY);
+  const billed = new Map(db.getAllSync<{ id: number; t: number }>('SELECT retailer_id id, SUM(total) t FROM orders WHERE created_at >= ? AND created_at < ? GROUP BY retailer_id', day, day + DAY).map((r) => [r.id, r.t]));
+  return splitDues([...end].map(([id, e]) => ({ start: start.get(id) ?? 0, billed: billed.get(id) ?? 0, end: e })));
+}
 export const duesAsOf = (at: number) => round2(db.getFirstSync<{ d: number }>(`SELECT
     COALESCE((SELECT SUM(opening_due) FROM retailers), 0)
   + COALESCE((SELECT SUM(total) FROM orders WHERE created_at < ?), 0)

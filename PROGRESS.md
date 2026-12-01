@@ -524,3 +524,8 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   first; 4 shown, "Show all"), with the likely causes and buttons "GCMMF bills" and "Count the shelf" (morning check if no morning
   check and no bills yet that day, else final shelf count). App-only change (no server change). db-check covers belowZero.
 - 2026-12-01 RELEASED 1.16.1 / vc25: main 3c6d76f (user: "Push"), APK PUBLISHED (signer f1a9c014...).
+
+## 2026-12-01 (cloud) 1.16.2 / vc26 — Home "To collect" split
+- Home tiles: Sales | Collected, then **Prev dues pending** | **Today to collect** (was one "To collect"). Per shop (db.duesSplit ->
+  logic.splitDues): payments/credits of the day clear the OLDEST dues first; prev = start-of-day due still unpaid, today = rest of what
+  it owes at the end of the working date. prev + today = all positive dues (db-check). Advances (negative) count as 0. App-only change.

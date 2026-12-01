@@ -20,6 +20,7 @@ export default function Home({ navigation }: any) {
       biz: db.getBiz(), day, book, ops, sp, closed: !!db.dayClosed(day),
       collected: book.modes.reduce((a, m) => a + m.t, 0),
       outstanding: rs.reduce((a, r) => a + Math.max(r.due, 0), 0),
+      split: db.duesSplit(day), // previous dues still pending vs. this day's bills still to collect
       assigned: ops ? db.dispatchOrders(day).filter((o) => o.assigned_to > 0).length : 0,
       products: db.productCount(), shops: rs.length,
       counts: ops ? db.shelfCountsOn(day) : [], mcounts: ops ? db.shelfCountsOn(day, true) : [],
@@ -42,7 +43,11 @@ export default function Home({ navigation }: any) {
         <View style={s.row}>
           {d.ops && <Big label="Sales" value={inr(d.book.sales)} />}
           <Big label="Collected" value={inr(d.collected)} tone={C.green} />
-          <Big label="To collect" value={inr(d.outstanding)} tone={d.outstanding > 0 ? C.red : C.ink} onPress={() => go('Tabs', { screen: 'Retailers' })} />
+        </View>
+        <View style={s.row}>
+          <Big label="Prev dues pending" value={inr(d.split.prev)} tone={d.split.prev > 0 ? C.red : C.ink} onPress={() => go('Tabs', { screen: 'Retailers' })} />
+          <Big label={d.day === db.workDay() && db.isWorkToday() ? 'Today to collect' : 'This day to collect'} value={inr(d.split.today)}
+            tone={d.split.today > 0 ? '#8A5A0B' : C.ink} onPress={() => go('Tabs', { screen: 'Retailers' })} />
         </View>
 
         {d.ops && d.below.length > 0 && (

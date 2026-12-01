@@ -467,3 +467,17 @@ console.log('day-book + sales report checks passed');
   assert.match(navUrl({ lat: 17.7, lng: 83.3 }, false), /maps\/dir\/\?api=1&destination=17.7,83.3&travelmode=driving/);
   console.log('route + location checks passed');
 }
+
+// ---- Home: previous dues pending vs today's bills to collect ----
+{
+  const { splitDues } = await import('../src/logic.ts');
+  assert.deepEqual(splitDues([
+    { start: 1000, billed: 500, end: 1500 },  // old 1000 unpaid + 500 billed today
+    { start: 1000, billed: 0, end: 700 },   // paid 300 against old dues, nothing new
+    { start: 1000, billed: 500, end: 1200 },  // billed 500, paid 300: payment clears old first -> old 700 + today 500
+    { start: 0, billed: 400, end: 400 },      // new shop today
+    { start: -200, billed: 500, end: 300 },   // had an advance, billed 500: owes 300, all of it today's
+    { start: 800, billed: 0, end: -50 },    // paid everything and more
+  ]), { prev: 2400, today: 1700 });
+  console.log('dues split checks passed');
+}
