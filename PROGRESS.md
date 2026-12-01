@@ -485,3 +485,5 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   corrects + log, point location, stop numbers, sync to phone B), sync-check 7b (server enforcement), server checks, tsc, web build driven
   in Chromium with browser geolocation: Sky Park saved at ± 8 m, ops route map 3 stops 8.5 km by road, rider route 2 stops 5.1 km with
   Next shop card, live map planned vs driven. Real OSRM answered through the local server.
+- 2026-12-01 RELEASED 1.15.0 / vc22 (includes 1.14.0): main fast-forwarded to 706bede (user said "Push it"), Render deployed
+  (/route/trip live), APK signed f1a9c014... PUBLISHED via scripts/publish.sh (33.6 MB). NOT device-tested.
