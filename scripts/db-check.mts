@@ -312,6 +312,20 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   assert.equal(D.stockReport(today).find((r) => r.p.id === p1)!.closing, sT - 2, 'closing = what was on the shelf');
   const st = D.stockReport(today).find((r) => r.p.id === p1)!;
   assert.equal(L.round2(st.opening + st.recv + st.adj + st.ret - st.out - st.dmg + st.cnt), st.closing);
+  // a count for a PAST working date: compared with that day's stock, and the sales entered after it still count today
+  const yd = L.dayStart(today - 43200e3);
+  const now0 = D.products().find((x) => x.id === p2)!.stock;
+  D.setRole('admin'); D.setWorkDay(yd); // yesterday is closed by now in this test: admin may still enter on it
+  const ydStock = D.appStockAt(D.stamp()).get(p2)!;
+  D.saveShelfCount([{ id: p2, qty: ydStock + 3 }]); // 3 more on the shelf yesterday than the app knew
+  D.setWorkDay(today); D.setRole('ops');
+  assert.equal(D.products().find((x) => x.id === p2)!.stock, now0 + 3, 'today keeps its own sales, plus the 3 found');
+  assert.equal(D.shelfCountsOn(yd).find((c) => c.product_id === p2)!.diff, 3);
+  // stock below zero (billed more than came in): the count brings it to the shelf, diff = shelf - (negative app stock)
+  const neg = D.products().find((x) => x.id === p2)!;
+  D.placeOrder(r1.id, [{ product: neg, qty: neg.stock + 5 }], 'oversold'); // app now at -5
+  assert.equal(D.products().find((x) => x.id === p2)!.stock, -5);
+  assert.deepEqual(D.saveShelfCount([{ id: p2, qty: 7 }]), { counted: 1, short: 0, extra: 12 }, 'the +12 the client saw: 7 - (-5)');
   void Cu;
   await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
   same('SELECT id, counter FROM orders ORDER BY id');

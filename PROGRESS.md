@@ -487,3 +487,12 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Next shop card, live map planned vs driven. Real OSRM answered through the local server.
 - 2026-12-01 RELEASED 1.15.0 / vc22 (includes 1.14.0): main fast-forwarded to 706bede (user said "Push it"), Render deployed
   (/route/trip live), APK signed f1a9c014... PUBLISHED via scripts/publish.sh (33.6 MB). NOT device-tested.
+
+## 2026-12-01 (cloud) 1.15.1 / vc23 — shelf count fixes (client asked why "+12" / "+86")
+- Explained: the number is shelf count minus the app's stock at that moment. Curd 1kg packet: app -5, shelf 7 -> +12; Curd 450g: app -43,
+  shelf 43 -> +86. App stock was BELOW ZERO because more was billed than had been added to stock (GCMMF bill / opening stock not entered).
+- BUG fixed: on a past working date (here Mon 30 Nov) the count was compared with TODAY's stock and set stock to the count, wiping out
+  later days' sales. Now `appStockAt(stamp())` = the app's stock at that moment of the working date; diff against it; stock += diff.
+- ShelfStock: "In app" (or "In app that day") = stock on the working date; red when below zero with "Is a GCMMF bill not added to
+  stock?"; the count line now reads "app was N short of the shelf, corrected" instead of "counted today (+N)".
+- db-check: past-date count keeps later sales; oversold to -5 then counted 7 gives +12.

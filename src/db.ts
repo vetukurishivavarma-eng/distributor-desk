@@ -689,13 +689,15 @@ export function saveShelfCount(lines: ShelfLine[]) {
   const now = stamp();
   assertOpen(now);
   let short = 0, extra = 0, n = 0;
+  // compare with the app's stock ON THE WORKING DATE (up to this time of that day), not today's: a count for a past day must not
+  // wipe out the sales and bills entered on the days after it
+  const app = appStockAt(now);
   db.withTransactionSync(() => {
     for (const l of lines) {
       if (!(l.qty >= 0) || !Number.isFinite(l.qty)) throw new Error('Shelf stock must be 0 or more.');
-      const p = db.getFirstSync<{ stock: number }>('SELECT stock FROM products WHERE id = ?', l.id);
-      if (!p) continue;
-      const diff = Math.round((l.qty - p.stock) * 1000) / 1000;
-      if (diff) db.runSync('UPDATE products SET stock = ? WHERE id = ?', l.qty, l.id);
+      if (!app.has(l.id)) continue;
+      const diff = Math.round((l.qty - app.get(l.id)!) * 1000) / 1000;
+      if (diff) db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', diff, l.id);
       move(l.id, 'count', diff, now);
       if (diff < 0) short -= diff; else extra += diff;
       n++;
@@ -703,6 +705,11 @@ export function saveShelfCount(lines: ShelfLine[]) {
   });
   changed();
   return { counted: n, short: Math.round(short * 1000) / 1000, extra: Math.round(extra * 1000) / 1000 };
+}
+/** What the app says is in stock at moment `at`, per product: stock now minus everything entered after `at`. */
+export function appStockAt(at: number) {
+  const after = movesBetween(at + 1, Number.MAX_SAFE_INTEGER);
+  return new Map(products().map((p) => [p.id, stockDay(p.stock, noMoves(), after.get(p.id) ?? noMoves()).closing]));
 }
 /** Products counted on the day starting at `day`: the latest count's difference per product (+ when). */
 export const shelfCountsOn = (day: number) => db.getAllSync<{ product_id: number; diff: number; at: number }>(

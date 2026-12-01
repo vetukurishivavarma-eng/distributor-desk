@@ -9,7 +9,6 @@ import { pickSheet, shareXlsx } from '../files';
 import DateBar from './DateBar';
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
-const signed = (n: number) => (n > 0 ? `+${n}` : `${n}`);
 
 /**
  * Final stock on the shelf (physical count) at the stock point, at the end of the day.
@@ -20,7 +19,9 @@ export default function ShelfStock() {
   const [d] = useData(() => {
     const day = db.workDay();
     const vanOpen = db.dispatchOrders(day).filter((o) => !o.counter && pointOf(o.route) !== MAIN_POINT && !o.delivered_at).length;
-    return { day, ps: db.products(), counted: new Map(db.shelfCountsOn(day).map((c) => [c.product_id, c])), vanOpen };
+    // "In app" = the app's stock on the working date (a past date shows that day's stock, not today's)
+    const at = db.appStockAt(db.stamp());
+    return { day, today: db.isWorkToday(), ps: db.products().map((p) => ({ ...p, stock: at.get(p.id) ?? p.stock })), counted: new Map(db.shelfCountsOn(day).map((c) => [c.product_id, c])), vanOpen };
   });
   const [grp, setGrp] = useState<ProductGroup>('fresh');
   const [q, setQ] = useState('');
@@ -123,8 +124,9 @@ export default function ShelfStock() {
             <View style={[s.card, s.row, { paddingVertical: 10, borderColor: has ? C.blue : C.line }]}>
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={s.t} numberOfLines={2}>{p.name} <Text style={s.sub}>{p.unit}</Text></Text>
-                <Text style={s.sub}>In app: <Text style={{ fontWeight: '700', color: C.ink }}>{p.stock}</Text>
-                  {c ? `  · counted today${c.diff ? ` (${signed(c.diff)})` : ' ✓'}` : ''}</Text>
+                <Text style={s.sub}>In app{d.today ? '' : ' that day'}: <Text style={{ fontWeight: '700', color: p.stock < 0 ? C.red : C.ink }}>{p.stock}</Text></Text>
+                {c ? <Text style={s.sub}>{c.diff ? `Shelf count ${d.today ? 'today' : 'that day'}: app was ${c.diff > 0 ? `${c.diff} short of` : `${-c.diff} over`} the shelf, corrected` : `Shelf count ${d.today ? 'today' : 'that day'}: matched ✓`}</Text> : null}
+                {p.stock < 0 && !has && <Text style={[s.sub, { color: C.red }]}>Below zero: more was billed than the app knows came in. Is a GCMMF bill not added to stock?</Text>}
                 {has && <Pill tone={diff < 0 ? 'red' : diff > 0 ? 'butter' : 'green'} text={diff < 0 ? `${-diff} short` : diff > 0 ? `${diff} extra` : 'Matches'} />}
               </View>
               <TextInput value={t} placeholder="—" placeholderTextColor="#B8BEC1" keyboardType="decimal-pad" selectTextOnFocus
