@@ -561,3 +561,4 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Same 1.17.1 (before release): Home "Sale at stock point" and "Van bills" merged into one step 3 "Sales: vans + stock point"
   (sub: "Vans n bills · ₹ | Stock point n · ₹"; tap = Today's route; "New bill for a shop" below, the bill's own switch picks
   stock point or van). Home is 8 steps: GCMMF bill, Morning check, Sales, Load the vans, Deliveries, Collections, Final stock, Close.
+- 2026-12-01 RELEASED 1.17.1 / vc29: main 6f5c174 (user: "Push"), APK PUBLISHED (signer f1a9c014...).
