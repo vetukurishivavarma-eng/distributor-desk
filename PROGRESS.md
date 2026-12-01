@@ -539,3 +539,4 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Home order: 1 GCMMF bill, 2 Morning stock check, then sales... Close the day / Stock points: Opening, + GCMMF bill, ± Morning check.
 - Data already saved the old way (e.g. stock 31): doing the morning check again (count 19) corrects it to 19 (-12).
 - db-check: the client's case (7 + 12, counted 19 -> matches, stock 19; counted 18 -> 1 short).
+- 2026-12-01 RELEASED 1.16.3 / vc27: main b1e4e57 (user: "Push"), APK PUBLISHED (signer f1a9c014...).
