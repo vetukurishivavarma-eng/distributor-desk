@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { ScrollView, Text, View, Pressable, TextInput, Switch, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -87,7 +87,13 @@ export function RouteOrders({ navigation, route: nav }: any) {
   const chosen = batch.filter((b) => !off[b.r.id] && b.lines.length);
   const total = round2(chosen.reduce((a, b) => a + b.total, 0));
 
+  const saving = useRef(false); // a fast double tap must not make every bill twice
   const save = async () => {
+    if (saving.current) return;
+    saving.current = true;
+    try { await saveOnce(); } finally { saving.current = false; }
+  };
+  const saveOnce = async () => {
     let go = chosen;
     const over = go.filter((b) => creditOver(b.r.due, b.total, b.r.credit_limit) > 0);
     if (over.length) {

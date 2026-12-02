@@ -15,7 +15,7 @@ function daySummary(day: number) {
   const collected = round2(book.modes.reduce((a, x) => a + x.t, 0));
   return {
     orders: book.orders, sales: book.sales, returns: book.returns, damaged: book.damaged, collected, cash: m.cash, upi: m.upi, bank: m.other,
-    profit: pr.profit, duesEnd: db.duesAsOf(day + DAY), stock: sp.godown, shelf: db.shelfCountsOn(day).length, points: sp.points.filter((p) => p.name !== MAIN_POINT || p.orders > 0),
+    shortWhy: db.shortByReason(day), profit: pr.profit, duesEnd: db.duesAsOf(day + DAY), stock: sp.godown, shelf: db.shelfCountsOn(day).length, points: sp.points.filter((p) => p.name !== MAIN_POINT || p.orders > 0),
   };
 }
 type Summary = ReturnType<typeof daySummary>;
@@ -50,6 +50,7 @@ export default function DayClose({ navigation }: any) {
           <Row k="− Sold / sent out" v={`${g.out}`} tone={C.red} />
           {g.damaged ? <Row k="− Damaged" v={`${g.damaged}`} tone={C.red} /> : null}
           {g.counted ? <Row k={g.counted < 0 ? '− Short on shelf count' : '+ Extra on shelf count'} v={`${Math.abs(g.counted)}`} tone={g.counted < 0 ? C.red : C.green} /> : null}
+          {x.shortWhy.length > 0 && <Text style={[s.sub, { color: C.red }]}>Short on shelf: {x.shortWhy.map((r) => `${r.reason} ${r.qty}`).join(' · ')}</Text>}
           <Row k="= Closing stock" v={`${g.closing}`} big />
           {g.countValue < 0 ? <Text style={[s.sub, { color: C.red }]}>Shelf count short by {inr(-g.countValue)} at landing price.</Text> : null}
           <Text style={s.sub}>Closing stock value (landing price): {inr(g.value)}</Text>

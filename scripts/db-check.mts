@@ -303,10 +303,17 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   const sT = D.products().find((x) => x.id === p1)!.stock, sC = D.products().find((x) => x.id === p2)!.stock;
   D.setRole('delivery'); assert.throws(() => D.saveShelfCount([{ id: p1, qty: 1 }]), /cannot do this/); D.setRole('ops');
   assert.throws(() => D.saveShelfCount([{ id: p1, qty: -1 }]), /0 or more/);
-  const res = D.saveShelfCount([{ id: p1, qty: sT - 2 }, { id: p2, qty: sC }]);
+  const res = D.saveShelfCount([{ id: p1, qty: sT - 2, reason: 'Leak' }, { id: p2, qty: sC, reason: 'Leak' }]);
   assert.deepEqual(res, { counted: 2, short: 2, extra: 0 });
   assert.equal(D.products().find((x) => x.id === p1)!.stock, sT - 2);
   assert.deepEqual(D.shelfCountsOn(today).map((c) => c.diff).sort((a, b) => a - b), [-2, 0]);
+  // 1.18.4: the short is kept with its reason (a matching row gets none); Close the day lists it
+  assert.deepEqual(D.shortByReason(today).map((r) => `${r.reason} ${r.qty}`), ['Leak 2']);
+  assert.equal(D.syncSql.first("SELECT reason FROM stock_moves WHERE kind = 'count' AND product_id = ? ORDER BY created_at DESC", p2).reason, '');
+  // the shop billed today is found, so New bill can warn before a second bill
+  const nb = D.placeOrder(r1.id, [{ product: D.products().find((x) => x.id === p1)!, qty: 1 }], 'same day');
+  assert.ok(D.billsOn(r1.id, today).some((o) => o.id === nb)); assert.equal(D.billsOn(r1.id, today - 400 * 864e5).length, 0);
+  D.deleteOrder(nb);
   const g = D.stockPointsDay(today).godown;
   assert.equal(g.counted, -2);
   assert.equal(D.stockReport(today).find((r) => r.p.id === p1)!.closing, sT - 2, 'closing = what was on the shelf');
@@ -335,7 +342,7 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   void Cu;
   await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
   same('SELECT id, counter FROM orders ORDER BY id');
-  same('SELECT id, kind, qty FROM stock_moves ORDER BY id');
+  same('SELECT id, kind, qty, reason FROM stock_moves ORDER BY id');
   assert.equal(stockOf(D.syncSql), stockOf(bsql), 'shelf count gives the same stock on the other phone');
   D.setRole('admin');
 }

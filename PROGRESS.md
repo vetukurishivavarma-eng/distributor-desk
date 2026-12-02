@@ -636,3 +636,21 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   ("Closing is not the final count"), Home + morning check for yesterday ("Opening is not yesterday's final count"), with
   "Make closing of <date> = final count". db-check: client case (count 0, late return 3 -> fix -> opening 0) + old-style count.
 - 2026-12-02 RELEASED 1.18.3 / vc33: main fbcfbde (user: "Push"), APK PUBLISHED (signer f1a9c014...).
+
+## 2026-12-03 (laptop) 1.18.4 / vc34 — from the client calls of 2-12 (22:24 + 22:39, walkthrough of 1.18.3)
+- Calls transcribed locally (faster-whisper large-v3-turbo, CPU; Telugu/English mix rendered as English, rough). The client walked the
+  Home steps; most items were confirmations of what 1.16-1.18 already do (morning check = yesterday's closing + bill vs shelf, shelf wins;
+  shop-wise rate "use on every bill from now"; GCMMF balance & crates after closing; business as on date).
+- **Final stock on shelf / morning check: why short** (client: "difference = leak or misplaced / not traceable; leak goes back next day,
+  written off"): short rows get Leak / Not traceable chips (default Not traceable); saved on the count move (new synced column
+  stock_moves.reason, ADDED_COLUMNS); save message splits the short by reason; Close the day: "Short on shelf: Leak n · Not traceable n"
+  (db.shortByReason, counts before 1.18.4 show as "No reason").
+- **"Two bills"** (client: save from the standing order gave two bills): New bill warns when the shop already has a bill on the working
+  date (Today's route standing orders + a New bill = two) and asks "Make another?"; double-tap guard on Place order and Route "Save all".
+- NOT done / to ask the client (transcript unclear): (1) collections vs bank — shops pay into Bank of India, BOI -> GCMMF + HDFC;
+  they want collected vs transferred to match (Pujitha posts it; WhatsApp group). Recording transfers to GCMMF is not built.
+  (2) "10,669.82 on the starting page, I'll correct it". (3) GCMMF portal API (user/password) — client to check access.
+  (4) "There is no GCMMF bill with this date" on GCMMF screen around 1st/2nd (supply date vs working date?).
+  (5) one retailer with five shops: one rate for all five? (today a rate is per shop).
+- Checked: npm test, tsc, db-check + sync-check on throwaway PG17 (reason syncs, billsOn), check-auth/admin ok; check.mjs 500 on the
+  bill-reading step locally (needs AI keys; server code unchanged).

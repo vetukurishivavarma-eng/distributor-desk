@@ -36,6 +36,7 @@ export default function ShelfStock({ route }: any) {
   const [grp, setGrp] = useState<ProductGroup>('fresh');
   const [q, setQ] = useState('');
   const [typed, setTyped] = useState<Record<number, string>>({});
+  const [why, setWhy] = useState<Record<number, string>>({}); // short rows: Leak / Not traceable
   const [from, setFrom] = useState<{ file: string; n: number; unmatched: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -77,12 +78,13 @@ export default function ShelfStock({ route }: any) {
   const save = async () => {
     const msg = `${entered.length} product${entered.length === 1 ? '' : 's'} counted.` +
       (short ? `\nShort: ${-short} packets${shortValue ? ` (${inr(-shortValue)} at landing price)` : ''}.` : '') +
+      (short ? '\n' + db.SHORT_REASONS.map((r) => `${r}: ${-r3(entered.filter((x) => x.diff < 0 && (why[x.p.id] || 'Not traceable') === r).reduce((a, x) => a + x.diff, 0))}`).join(' · ') : '') +
       (extra ? `\nExtra: ${extra} packets.` : '') + (!short && !extra ? '\nEverything matches the app.' : '') +
       '\n\nThe shelf is right: the app\'s stock will be set to these numbers.';
     if (!(await ask(morning ? 'Save morning stock?' : 'Save shelf stock?', msg, 'Save'))) return;
     try {
-      db.saveShelfCount(entered.map((x) => ({ id: x.p.id, qty: x.qty })), morning);
-      setTyped({}); setFrom(null);
+      db.saveShelfCount(entered.map((x) => ({ id: x.p.id, qty: x.qty, reason: why[x.p.id] })), morning);
+      setTyped({}); setWhy({}); setFrom(null);
       Alert.alert(morning ? 'Morning stock saved' : 'Shelf stock saved', morning ? 'Stock now matches the shelf. Next: sales.' : 'Stock now matches the shelf. Next: Close the day.');
     } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
@@ -154,6 +156,13 @@ export default function ShelfStock({ route }: any) {
                 {c ? <Text style={s.sub}>{c.diff ? `${countWord} ${d.today ? 'today' : 'that day'}: app was ${c.diff > 0 ? `${c.diff} short of` : `${-c.diff} over`} the shelf, corrected` : `${countWord} ${d.today ? 'today' : 'that day'}: matched ✓`}</Text> : null}
                 {p.stock < 0 && !has && <Text style={[s.sub, { color: C.red }]}>Below zero: more was billed than the app knows came in. Is a GCMMF bill not added to stock?</Text>}
                 {has && <Pill tone={diff < 0 ? 'red' : diff > 0 ? 'butter' : 'green'} text={diff < 0 ? `${-diff} short` : diff > 0 ? `${diff} extra` : 'Matches'} />}
+                {has && diff < 0 && <View style={[s.row, { gap: 6, flexWrap: 'wrap' }]}>
+                  {db.SHORT_REASONS.map((r) => { const on = (why[p.id] || 'Not traceable') === r; return (
+                    <Pressable key={r} onPress={() => setWhy((m) => ({ ...m, [p.id]: r }))} accessibilityRole="radio" accessibilityState={{ selected: on }}
+                      style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 99, borderWidth: 1, borderColor: on ? C.red : C.line, backgroundColor: on ? C.red : '#fff' }}>
+                      <Text style={{ fontSize: 13, fontWeight: '700', color: on ? '#fff' : C.ink }}>{r}</Text>
+                    </Pressable>); })}
+                </View>}
               </View>
               <TextInput value={t} placeholder="—" placeholderTextColor="#B8BEC1" keyboardType="decimal-pad" selectTextOnFocus
                 accessibilityLabel={'On shelf: ' + p.name} onChangeText={(v) => setTyped((m) => ({ ...m, [p.id]: v.replace(/[^0-9.]/g, '') }))}

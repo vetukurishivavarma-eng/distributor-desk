@@ -154,8 +154,8 @@ export function applyPriceImport(changes: PriceChange[], added: ProductIn[], upd
 }
 
 /** Every stock change that isn't an order or a return is logged here, so the day-wise stock report adds up. */
-const move = (id: number, kind: 'recv' | 'adj' | 'count' | 'mcount', qty: number, at = stamp(), counted: number | null = null) =>
-  db.runSync('INSERT INTO stock_moves(id, product_id, kind, qty, created_at, counted) VALUES (?,?,?,?,?,?)', newId(), id, kind, qty, at, counted);
+const move = (id: number, kind: 'recv' | 'adj' | 'count' | 'mcount', qty: number, at = stamp(), counted: number | null = null, reason = '') =>
+  db.runSync('INSERT INTO stock_moves(id, product_id, kind, qty, created_at, counted, reason) VALUES (?,?,?,?,?,?,?)', newId(), id, kind, qty, at, counted, reason);
 
 /** `stock` = the "stock now" field (changing it on an existing product is a correction: admin only); `received` is added on top. */
 export function saveProduct(p: Pick<Product, 'name' | 'code' | 'unit' | 'category' | 'price' | 'mrp' | 'stock' | 'low_at'> & { id?: number; cost?: number }, received = 0) {
@@ -434,6 +434,7 @@ export function usualAll() {
     get(x.rid).last.push(x);
   return m;
 }
+export const billsOn = (rid: number, day: number) => db.getAllSync<{ id: number; total: number }>('SELECT id, total FROM orders WHERE retailer_id = ? AND created_at >= ? AND created_at < ? ORDER BY created_at', rid, day, day + DAY);
 export const orderedSince = (t: number) => new Set(db.getAllSync<{ id: number }>('SELECT DISTINCT retailer_id id FROM orders WHERE created_at >= ?', t).map((r) => r.id));
 
 // ---- crates (trays) ----
@@ -719,7 +720,9 @@ export function receiveBill(bill: { bill_no: string; supplier: string; bill_date
 // Ops counts what is really on the shelf at the stock point and types it in (or fills the Excel template). For each counted product
 // the difference from the app's stock is saved as a 'count' stock move, so the app's stock becomes exactly what was counted and
 // that day's closing = the count. A product counted with no difference still gets a 0 move: it shows as counted.
-export type ShelfLine = { id: number; qty: number };
+/** Why the shelf is short (client): a leak goes back to GCMMF the next day and is written off; not traceable = misplaced / lost. */
+export const SHORT_REASONS = ['Leak', 'Not traceable'] as const;
+export type ShelfLine = { id: number; qty: number; reason?: string };
 /**
  * `morning` = the morning stock check, done AFTER the GCMMF bill is in: the shelf should hold yesterday's closing + the bill
  * (sales are not taken off: see morningExpected). Like the evening count it is compared with the app's stock at the moment of counting, so a bill is
@@ -743,7 +746,7 @@ export function saveShelfCount(lines: ShelfLine[], morning = false) {
       if (!app.has(l.id)) continue;
       const diff = Math.round((l.qty - app.get(l.id)!) * 1000) / 1000;
       if (diff) db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', diff, l.id);
-      move(l.id, morning ? 'mcount' : 'count', diff, now, l.qty);
+      move(l.id, morning ? 'mcount' : 'count', diff, now, l.qty, diff < 0 ? l.reason || 'Not traceable' : '');
       if (diff < 0) short -= diff; else extra += diff;
       n++;
     }
@@ -751,6 +754,9 @@ export function saveShelfCount(lines: ShelfLine[], morning = false) {
   changed();
   return { counted: n, short: Math.round(short * 1000) / 1000, extra: Math.round(extra * 1000) / 1000 };
 }
+/** Packets short on the day's shelf counts (morning + final), by reason. Counts saved before 1.18.4 have no reason. */
+export const shortByReason = (day: number) => db.getAllSync<{ reason: string; qty: number }>(`SELECT CASE WHEN reason = '' THEN 'No reason' ELSE reason END reason,
+  ROUND(-SUM(qty), 3) qty FROM stock_moves WHERE kind IN ('count', 'mcount') AND qty < 0 AND created_at >= ? AND created_at < ? GROUP BY 1 ORDER BY 1`, day, day + DAY);
 /**
  * Products whose closing on `day` is not the final shelf count of that day (something was entered for that day after the count).
  * counted = the quantity counted (stored since 1.18.3; for older counts, the app's stock right after the count).

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Text, View, Pressable, TextInput, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -48,7 +48,16 @@ export default function NewOrder({ navigation, route }: any) {
 
   const set = (id: number, n: number) => setQty((m) => ({ ...m, [id]: Math.max(0, Math.round(n * 1000) / 1000) }));
 
+  const placing = useRef(false); // a fast double tap must not make the same bill twice
   const place = async () => {
+    if (placing.current) return;
+    placing.current = true;
+    try { await placeOnce(); } finally { placing.current = false; }
+  };
+  const placeOnce = async () => {
+    // the shop's standing order may already have been billed (Today's route -> standing orders): don't make a second bill by mistake
+    const prev = db.billsOn(shop!.id, db.workDay());
+    if (prev.length && !(await ask(`${shop!.name} already has a bill`, `${prev.map((o) => `Bill #${o.id} · ${inr(o.total)}`).join('\n')}\n\non this day. Make another bill?`, 'Make another'))) return;
     const over = creditOver(shop!.due, total, shop!.credit_limit);
     if (over) {
       const msg = `Credit limit ${inr(shop!.credit_limit)}. This order takes the due to ${inr(shop!.due + total)}, ${inr(over)} over the limit.`;
