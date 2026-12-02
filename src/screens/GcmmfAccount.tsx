@@ -1,0 +1,112 @@
+import React, { useEffect, useState } from 'react';
+import { Alert, ScrollView, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import * as db from '../db';
+import { C, s, Btn, Field, useData } from '../ui';
+import { inr } from '../logic';
+import DateBar from './DateBar';
+
+const dmy = (k: string) => k.split('-').reverse().join('-');
+const num = (t: string) => (t.trim() === '' ? null : Number(t));
+
+/**
+ * GCMMF account after closing the day: the GCMMF balance as on that date (typed by ops/admin) and the crate account worked out only
+ * from numbers printed on the GCMMF bills: crates credited today = previous day's closing balance + crates sent today - today's
+ * closing balance (milk + curd added). Typed crate figures win over the bills' ones (for a misread or missing bill).
+ */
+export default function GcmmfAccount() {
+  const [d] = useData(() => {
+    const day = db.workDay(), k = db.dayKey(day);
+    const acc = db.crateAccount();
+    return { day, k, row: db.gcmmfRow(day), bills: db.purchasesOn(day), prevBal: db.gcmmfBalanceAsOf(day - 1), acc,
+      today: acc.days.find((x) => x.k === k) ?? null, rate: db.crateRate() };
+  });
+  const [bal, setBal] = useState(''), [sent, setSent] = useState(''), [close, setClose] = useState('');
+  useEffect(() => {
+    setBal(d.row?.balance != null ? String(d.row.balance) : '');
+    setSent(d.row?.crates_sent != null ? String(d.row.crates_sent) : '');
+    setClose(d.row?.crate_closing != null ? String(d.row.crate_closing) : '');
+  }, [d.k, d.row?.updated_at]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fromBills = { sent: d.bills.some((b) => b.crates_sent != null) ? d.bills.reduce((a, b) => a + (b.crates_sent ?? 0), 0) : null,
+    closing: d.bills.some((b) => b.crate_closing != null) ? d.bills.reduce((a, b) => a + (b.crate_closing ?? 0), 0) : null };
+  const t = d.today, A = d.acc;
+  const save = () => {
+    try {
+      const x = { balance: num(bal), crates_sent: num(sent), crate_closing: num(close) };
+      if ([x.balance, x.crates_sent, x.crate_closing].some((v) => v != null && !Number.isFinite(v))) return Alert.alert('Check the numbers', 'Only numbers, please.');
+      db.saveGcmmf(d.day, x);
+      Alert.alert('Saved', `GCMMF account for ${dmy(d.k)} saved.`);
+    } catch (e: any) { Alert.alert('Not saved', e.message); }
+  };
+  const recent = [...A.days].reverse().slice(0, 30);
+
+  return (
+    <SafeAreaView style={s.screen} edges={['bottom']}>
+      <ScrollView contentContainerStyle={s.pad} keyboardShouldPersistTaps="handled">
+        <DateBar />
+
+        <View style={[s.card, { gap: 8 }]}>
+          <View style={s.row}><Ionicons name="business-outline" size={20} color={C.blue} /><Text style={s.h2}>GCMMF balance as on {dmy(d.k)}</Text></View>
+          <Text style={s.sub}>From GCMMF's statement / portal, after the day is closed.{d.prevBal && d.prevBal.k !== d.k ? ` Last entered: ${inr(d.prevBal.balance)} on ${dmy(d.prevBal.k)}.` : ''}</Text>
+          <Field label="GCMMF balance (₹)" value={bal} onChangeText={(v) => setBal(v.replace(/[^0-9.-]/g, ''))} keyboardType="numbers-and-punctuation" placeholder="e.g. 125000" editable={db.isOps()} />
+        </View>
+
+        <View style={[s.card, { gap: 6 }]}>
+          <View style={s.row}><Ionicons name="file-tray-stacked-outline" size={20} color={C.blue} /><Text style={s.h2}>Crates with GCMMF</Text></View>
+          {d.bills.length > 0 ? d.bills.map((b) => (
+            <Text key={b.bill_no} style={[s.sub, s.num]}>Bill {b.bill_no}: sent {b.crates_sent ?? '?'} · closing balance {b.crate_closing ?? '?'}</Text>
+          )) : <Text style={s.sub}>No GCMMF bill added to stock on this day.</Text>}
+          <Row k="Previous day's closing balance" v={t?.prev != null ? `${t.prev}` : '—'} />
+          <Row k="+ Crates sent today" v={t?.sent != null ? `${t.sent}` : '—'} />
+          <Row k="− Today's closing balance" v={t?.closing != null ? `${t.closing}` : '—'} />
+          <Row k="= Crates credited today" v={t?.credited != null ? `${t.credited}` : '—'} big tone={t?.credited != null && t.credited < 0 ? C.red : C.green} />
+          {t?.zero && <Text style={[s.sub, { color: '#8A5A0B' }]}>Zero credited: the balance rose by exactly the crates sent, so no empties were credited today.</Text>}
+          {t?.credited != null && t.credited < 0 && <Text style={[s.sub, { color: C.red }]}>Below zero: check the crate figures against the bills.</Text>}
+          {t?.prev == null && t?.closing != null && <Text style={s.sub}>First day with a crate balance: nothing to compare with yet.</Text>}
+          {t?.closing != null && <Row k={`Crates held (${t.closing} × ${inr(d.rate)})`} v={inr(t.closing * d.rate)} />}
+          <Text style={[s.label, { marginTop: 6 }]}>Correct the crate figures (only if the bill was misread or missing)</Text>
+          <View style={s.row}>
+            <View style={{ flex: 1 }}><Field label={`Crates sent${fromBills.sent != null ? ` (bills: ${fromBills.sent})` : ''}`} value={sent} onChangeText={(v) => setSent(v.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" placeholder="from bills" editable={db.isOps()} /></View>
+            <View style={{ flex: 1 }}><Field label={`Closing balance${fromBills.closing != null ? ` (bills: ${fromBills.closing})` : ''}`} value={close} onChangeText={(v) => setClose(v.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" placeholder="from bills" editable={db.isOps()} /></View>
+          </View>
+        </View>
+
+        {db.isOps() && <Btn icon="checkmark-circle" title="Save GCMMF account" onPress={save} />}
+
+        <View style={[s.card, { gap: 6 }]}>
+          <View style={s.row}><Ionicons name="stats-chart-outline" size={20} color={C.blue} /><Text style={s.h2}>Crate averages</Text></View>
+          <Row k={`Average sent (${A.totalSent} ÷ ${A.sentDays} days)`} v={`${Math.round(A.avgSent)} a day`} />
+          <Row k={`Average credited (÷ ${A.creditDays} days)`} v={`${Math.round(A.avgCredited)} a day`} />
+          <Row k="Average held (mean closing balance)" v={`${Math.round(A.avgHeld)}`} />
+          <Row k="Days with zero credited" v={`${A.zeroDays}`} />
+          <Text style={s.sub}>Credited days leave out the first day (no earlier balance). This shows what GCMMF has credited to us, not where crates physically are (shops, godown, vans): only a physical count checks that.</Text>
+        </View>
+
+        {recent.length > 0 && (
+          <View style={[s.card, { gap: 4 }]}>
+            <Text style={s.h2}>Day by day</Text>
+            <View style={[s.row, { justifyContent: 'space-between' }]}>
+              {['Date', 'Sent', 'Closing', 'Credited'].map((h) => <Text key={h} style={[s.label, { flex: 1, textAlign: h === 'Date' ? 'left' : 'right' }]}>{h}</Text>)}
+            </View>
+            {recent.map((x) => (
+              <View key={x.k} style={[s.row, { justifyContent: 'space-between', paddingVertical: 3, borderTopWidth: 1, borderColor: C.line }]}>
+                <Text style={[s.t, { flex: 1, fontSize: 14 }]}>{dmy(x.k).slice(0, 5)}</Text>
+                <Text style={[s.t, s.num, { flex: 1, fontSize: 14, textAlign: 'right' }]}>{x.sent ?? '—'}</Text>
+                <Text style={[s.t, s.num, { flex: 1, fontSize: 14, textAlign: 'right' }]}>{x.closing ?? '—'}</Text>
+                <Text style={[s.t, s.num, { flex: 1, fontSize: 14, textAlign: 'right', fontWeight: '700', color: x.zero ? '#8A5A0B' : x.credited != null && x.credited < 0 ? C.red : C.ink }]}>{x.credited ?? '—'}</Text>
+              </View>
+            ))}
+          </View>
+        )}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const Row = ({ k, v, tone, big }: { k: string; v: string; tone?: string; big?: boolean }) => (
+  <View style={[s.row, { justifyContent: 'space-between' }]}>
+    <Text style={[s.t, { flex: 1 }, big && { fontWeight: '800' }]}>{k}</Text>
+    <Text style={[s.t, s.num, { fontWeight: big ? '800' : '600', color: tone ?? C.ink }]}>{v}</Text>
+  </View>
+);

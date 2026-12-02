@@ -141,6 +141,7 @@ export default function Bills({ navigation }: any) {
                       </View>
                     ))}
                     <Text style={[s.sub, s.num]}>Items {inr(inv.items_sum)}{inv.tax_sum ? ` · GST ${inr(inv.tax_sum)}` : ''} · Bill total {inr(inv.total || 0)}</Text>
+                    {(inv.crates_in_invoice || inv.crate_closing != null) ? <Text style={[s.sub, s.num]}>Crates in this invoice {inv.crates_in_invoice ?? '?'}{inv.crates_in_invoice ? ` (deposit ${inr(inv.crates_in_invoice * db.crateRate())})` : ''} · closing crate balance {inv.crate_closing ?? '?'}</Text> : null}
                     {!received.has(inv.bill_no) && <Btn small icon="cube-outline" title="Add to stock" onPress={() => setReceiving(inv)} />}
                   </View>
                 ))}
@@ -170,6 +171,10 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
   const [same, setSame] = useState<boolean[]>(() => inv.items.map(() => true));
   const [got, setGot] = useState<string[]>(() => inv.items.map((it) => String(billUnits(it))));
   const [extra, setExtra] = useState<{ id: number; qty: string }[]>([]);
+  // crate figures printed on the bill (read by the server; check them against the paper)
+  const [crSent, setCrSent] = useState(inv.crates_in_invoice ? String(inv.crates_in_invoice) : '');
+  const [crClose, setCrClose] = useState(inv.crate_closing != null ? String(inv.crate_closing) : '');
+  const rate = db.crateRate();
   const [choosing, setChoosing] = useState<number | 'extra' | null>(null);
   const [q, setQ] = useState('');
   const setAt = (i: number | 'extra', v: Pick) => {
@@ -195,7 +200,8 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
         }];
       });
       for (const e of extra) if (Number(e.qty) > 0) lines.push({ productId: e.id, newProduct: undefined, units: Number(e.qty), cost: undefined });
-      db.receiveBill(inv, lines);
+      const num = (t: string) => (t.trim() === '' ? null : Number(t));
+      db.receiveBill({ ...inv, crates_sent: num(crSent), crate_closing: num(crClose) }, lines);
       onClose();
       const diffs = changed ? `\n${changed} line${changed === 1 ? '' : 's'} received differently from the bill: stock follows what really came. Take it up with GCMMF.` : '';
       Alert.alert('Added to stock', (created
@@ -278,6 +284,19 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
           <Text style={{ color: C.blue, fontWeight: '700' }}>+ Item received that is not on the bill</Text>
         </Pressable>
       </ScrollView>
+      <View style={{ gap: 6, borderTopWidth: 1, borderColor: C.line, paddingTop: 8 }}>
+        <Text style={[s.t, { fontWeight: '700' }]}>Crates on this bill</Text>
+        <View style={s.row}>
+          <Text style={[s.sub, { flex: 1 }]}>Crate in Current Invoice</Text>
+          <TextInput value={crSent} onChangeText={(v) => setCrSent(v.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" placeholder="—" accessibilityLabel="Crates in this invoice" style={qtyBox} />
+        </View>
+        <View style={s.row}>
+          <Text style={[s.sub, { flex: 1 }]}>Closing Crate Balance</Text>
+          <TextInput value={crClose} onChangeText={(v) => setCrClose(v.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" placeholder="—" accessibilityLabel="Closing crate balance" style={qtyBox} />
+        </View>
+        {Number(crSent) > 0 && <Text style={[s.sub, s.num]}>Crate deposit (separate from the goods): {crSent} × {inr(rate)} = {inr(Number(crSent) * rate)}</Text>}
+        <Text style={s.sub}>Read from the bill: check them against the paper. Empty if not printed.</Text>
+      </View>
       {changed > 0 && <Text style={{ color: '#8A5A0B', fontWeight: '700' }}>{changed} line{changed === 1 ? '' : 's'} not as billed: stock will follow what really came.</Text>}
       <Btn icon="checkmark" title="Add to stock" onPress={save} />
     </Sheet>

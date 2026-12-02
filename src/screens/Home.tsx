@@ -25,6 +25,7 @@ export default function Home({ navigation }: any) {
       products: db.productCount(), shops: rs.length,
       counts: ops ? db.shelfCountsOn(day) : [], mcounts: ops ? db.shelfCountsOn(day, true) : [],
       below: ops ? db.belowZero(db.stamp()) : [], // stock below zero on the working date
+      gcmmf: ops ? db.gcmmfRow(day) : null,
     };
   });
   const go = (screen: string, params?: object) => navigation.navigate(screen, params);
@@ -108,6 +109,8 @@ export default function Home({ navigation }: any) {
               onPress={() => go('ShelfStock')} />
             <Step n={8} icon={d.closed ? 'lock-closed' : 'lock-closed-outline'} title="Close the day" done={d.closed}
               sub={d.closed ? 'Closed. Tap to see the day.' : 'Check stock and cash, then close'} onPress={() => go('DayClose')} />
+            <Step n={9} icon="business-outline" title="GCMMF balance & crates" done={d.gcmmf?.balance != null}
+              sub={d.gcmmf?.balance != null ? `Balance ${inr(d.gcmmf.balance)} entered` : 'After closing: enter GCMMF balance, check crates credited'} onPress={() => go('GcmmfAccount')} />
           </>
         ) : null}
 

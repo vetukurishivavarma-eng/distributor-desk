@@ -836,3 +836,34 @@ export function splitDues(shops: { start: number; billed: number; end: number }[
   }
   return { prev: round2(prev), today: round2(today) };
 }
+
+// ---- GCMMF crate account (only numbers printed on the GCMMF bills) ----
+export const CRATE_RATE = 150; // ₹ deposit per crate (settings 'crate_rate' overrides)
+export type CrateDayIn = { k: string; sent: number | null; closing: number | null };
+export type CrateDay = CrateDayIn & { prev: number | null; credited: number | null; zero: boolean };
+/**
+ * Per day, oldest first: crates credited = previous day's closing balance + crates sent today - today's closing balance.
+ * A day with no closing balance (no bill) has nothing credited and does not break the chain: the next day uses the last known closing.
+ * Averages: sent = total sent / days with bills; credited = total credited / days that had an earlier balance; held = mean closing.
+ */
+export function crateDays(days: CrateDayIn[]) {
+  const sorted = [...days].sort((a, b) => a.k.localeCompare(b.k));
+  let prev: number | null = null;
+  const out: CrateDay[] = sorted.map((d) => {
+    const credited = prev != null && d.closing != null ? round2(prev + (d.sent ?? 0) - d.closing) : null;
+    const row = { ...d, prev, credited, zero: credited === 0 };
+    if (d.closing != null) prev = d.closing;
+    return row;
+  });
+  const withSent = out.filter((d) => d.sent != null), withCredit = out.filter((d) => d.credited != null), withClose = out.filter((d) => d.closing != null);
+  const sum = (xs: (number | null)[]) => xs.reduce<number>((a, x) => a + (x ?? 0), 0);
+  return {
+    days: out,
+    totalSent: sum(withSent.map((d) => d.sent)), totalCredited: sum(withCredit.map((d) => d.credited)),
+    avgSent: withSent.length ? round2(sum(withSent.map((d) => d.sent)) / withSent.length) : 0,
+    avgCredited: withCredit.length ? round2(sum(withCredit.map((d) => d.credited)) / withCredit.length) : 0,
+    avgHeld: withClose.length ? round2(sum(withClose.map((d) => d.closing)) / withClose.length) : 0,
+    zeroDays: withCredit.filter((d) => d.zero).length,
+    sentDays: withSent.length, creditDays: withCredit.length,
+  };
+}

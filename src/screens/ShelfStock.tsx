@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, Btn, Search, Pill, useData, ask } from '../ui';
-import { groupOf, inr, pointOf, MAIN_POINT, parseShelfSheet, shelfTemplate, ProductGroup } from '../logic';
+import { DAY, groupOf, inr, pointOf, MAIN_POINT, parseShelfSheet, shelfTemplate, ProductGroup } from '../logic';
 import { pickSheet, shareXlsx } from '../files';
 import DateBar from './DateBar';
 
@@ -25,8 +25,10 @@ export default function ShelfStock({ route }: any) {
     const at = morning ? db.morningExpected(db.stamp()) : db.appStockAt(db.stamp());
     // morning: how "expected" is made up, per product: yesterday's closing, + GCMMF bill, - sold so far, ± earlier checks
     const parts = morning ? new Map(db.stockReport(day).map((r) => [r.p.id, r])) : null;
+    // products whose closing yesterday was the final shelf count (that count IS yesterday's closing stock)
+    const finalYday = morning ? new Set(db.shelfCountsOn(day - DAY).map((c) => c.product_id)) : new Set<number>();
     const billIn = morning ? db.stockPointsDay(day).godown.received : 0;
-    return { day, today: db.isWorkToday(), parts, billIn, ps: db.products().map((p) => ({ ...p, stock: at.get(p.id) ?? p.stock })),
+    return { day, today: db.isWorkToday(), parts, billIn, finalYday, ps: db.products().map((p) => ({ ...p, stock: at.get(p.id) ?? p.stock })),
       counted: new Map(db.shelfCountsOn(day, morning).map((c) => [c.product_id, c])), vanOpen: morning ? 0 : vanOpen };
   }, [morning]);
   const countWord = morning ? 'Morning check' : 'Shelf count';
@@ -145,7 +147,7 @@ export default function ShelfStock({ route }: any) {
                   const r = d.parts?.get(p.id);
                   if (!r) return null;
                   const before = r3(r.mcnt + r.adj + r.cnt - r.dmg);
-                  return <Text style={s.sub}>= yesterday {r.opening}{r.recv ? ` + bill ${r.recv}` : ''}{before ? ` ${before > 0 ? '+' : '−'} ${Math.abs(before)} earlier check/adjust` : ''}</Text>;
+                  return <Text style={s.sub}>= {d.finalYday.has(p.id) ? "yesterday's final stock" : 'yesterday closing'} {r.opening}{r.recv ? ` + bill ${r.recv}` : ''}{before ? ` ${before > 0 ? '+' : '−'} ${Math.abs(before)} earlier check/adjust` : ''}</Text>;
                 })()}
                 {c ? <Text style={s.sub}>{c.diff ? `${countWord} ${d.today ? 'today' : 'that day'}: app was ${c.diff > 0 ? `${c.diff} short of` : `${-c.diff} over`} the shelf, corrected` : `${countWord} ${d.today ? 'today' : 'that day'}: matched ✓`}</Text> : null}
                 {p.stock < 0 && !has && <Text style={[s.sub, { color: C.red }]}>Below zero: more was billed than the app knows came in. Is a GCMMF bill not added to stock?</Text>}

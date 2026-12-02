@@ -72,7 +72,7 @@ export const deleteUser = (id: number) => call<{ ok: true }>('DELETE', `/users/$
 export type BillItem = { code: string; name: string; hsn?: string; batch?: string; mrp?: number; units_per_case: number; qty: number;
   qty_unit?: string; rate: number; amount: number; tax?: number; line_total?: number };
 export type Invoice = { supplier: string; bill_no: string; bill_date: string; po_no?: string; items: BillItem[];
-  items_sum: number; tax_sum: number; total: number };
+  items_sum: number; tax_sum: number; total: number; crates_in_invoice?: number; crate_closing?: number };
 export type Bill = { id: number; at: string; file_name: string; status: 'reading' | 'done' | 'failed'; error: string | null;
   summary: { invoices: Invoice[]; total: number; summary: string; warnings: string[]; engine?: string } | null };
 export const bills = () => call<Bill[]>('GET', '/bills');

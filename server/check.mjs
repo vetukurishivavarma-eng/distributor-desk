@@ -55,6 +55,10 @@ assert.equal(parseBills(['Bill No. / Date 1166103563/22.11.2026',
   '040120 - STDCP01 - Amul Shakti 24x500 ml Pouch 20.11.2026 33.00 24 727.20 4 CRT 2900.80 0.00 2900.80',
   'No.of Cases / Packs 4.000 / 0.000', 'Net Invoice 2908.80'].join('\n')).ok, false);
 assert.equal(parseLine('no item here'), null);
+// crate figures printed on each invoice (the sample scan shows the milk bill's closing balance and the curd bill's crates sent)
+assert.equal(pb.invoices[0].crate_closing, 275); assert.equal(pb.invoices[1].crates_in_invoice, 40);
+const pr = (await import('./parse.mjs')).parseRows('BILL|1166103563|22.11.2026|91066|122/0\nCRATES|104|243\n040120 - STDCP01 - Amul Shakti|33|24|4|CRT|727.20|2908.80|0\nBILL|1167154079|22.11.2026|3038.10|5/0\nCRATES|32|\n040390 - CUDCP113 - Curd|10|80|5|CRT|607.62|3038.10|151.91');
+assert.deepEqual(pr.invoices.map((i) => [i.crates_in_invoice, i.crate_closing]), [[104, 243], [32, undefined]]);
 console.log('code bill parser checks passed');
 
 await pool.query("DELETE FROM desk_users WHERE username = 'check-admin'");

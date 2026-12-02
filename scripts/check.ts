@@ -481,3 +481,23 @@ console.log('day-book + sales report checks passed');
   ]), { prev: 2400, today: 1700 });
   console.log('dues split checks passed');
 }
+
+// ---- GCMMF crates: credited = previous closing + sent - closing (client's example, 26-11 supply) ----
+{
+  const { crateDays } = await import('../src/logic.ts');
+  const c = crateDays([
+    { k: '2026-11-26', sent: 104 + 32, closing: 243 },
+    { k: '2026-11-25', sent: 130, closing: 380 },     // first day: no earlier balance -> nothing credited
+    { k: '2026-11-27', sent: 140, closing: 383 },     // closing rose by exactly the crates sent -> zero credited
+    { k: '2026-11-28', sent: null, closing: null },   // no bill: skipped, chain continues from 27th
+    { k: '2026-11-29', sent: 100, closing: 300 },
+  ]);
+  assert.deepEqual(c.days.map((d) => [d.k, d.prev, d.credited, d.zero]), [
+    ['2026-11-25', null, null, false], ['2026-11-26', 380, 273, false], ['2026-11-27', 243, 0, true],
+    ['2026-11-28', 383, null, false], ['2026-11-29', 383, 183, false]]);
+  assert.equal(c.totalSent, 506); assert.equal(c.avgSent, 126.5);      // 506 / 4 days with bills
+  assert.equal(c.avgCredited, 152);                                      // (273 + 0 + 183) / 3 days with an earlier balance
+  assert.equal(c.avgHeld, 326.5);                                        // mean of 380, 243, 383, 300
+  assert.equal(c.zeroDays, 1);
+  console.log('crate account checks passed');
+}

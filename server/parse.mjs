@@ -88,6 +88,8 @@ export function parseBills(text) {
     if (cp) { cur.cases = q3(cp[1]); cur.packs = q3(cp[2]); }
     const cr = line.match(/Crate in Current Invoice\s*([\d.]+)/i);
     if (cr) cur.crates_in_invoice = +cr[1];
+    const cb = line.match(/Closing Crate Balance\s*([\d.]+)/i); // crates of ours GCMMF counts as still out with us after this bill
+    if (cb) cur.crate_closing = +cb[1];
     if (HSN_LINE.test(line)) {
       const it = parseLine(line);
       if (it && !costOk(it)) problems.push(`${it.code}: cost vs MRP not plausible`);
@@ -124,6 +126,10 @@ export function parseRows(text) {
   for (const raw of String(text ?? '').split(/\r?\n/)) {
     const f = raw.split('|').map((s) => s.trim().replace(/^[*`]+|[*`]+$/g, ''));
     if (f.length < 3) continue;
+    if (/^CRATES/i.test(f[0])) { // CRATES|<crate in current invoice>|<closing crate balance>
+      if (cur) { const a = n(f[1]), b = n(f[2]); if (Number.isFinite(a)) cur.crates_in_invoice = a; if (Number.isFinite(b) && f[2] !== '') cur.crate_closing = b; }
+      continue;
+    }
     if (/^BILL/i.test(f[0])) {
       const rest = f.slice(1).join('|');
       const no = rest.match(/\d{10}/)?.[0], d = rest.match(/(\d{2})[.\-/](\d{2})[.\-/](\d{4})/);

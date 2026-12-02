@@ -562,3 +562,22 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   (sub: "Vans n bills · ₹ | Stock point n · ₹"; tap = Today's route; "New bill for a shop" below, the bill's own switch picks
   stock point or van). Home is 8 steps: GCMMF bill, Morning check, Sales, Load the vans, Deliveries, Collections, Final stock, Close.
 - 2026-12-01 RELEASED 1.17.1 / vc29: main 6f5c174 (user: "Push"), APK PUBLISHED (signer f1a9c014...).
+
+## 2026-12-02 (cloud) 1.18.0 / vc30 — GCMMF crates from the bills, crate deposit, GCMMF balance after closing
+- Morning check confirmed as the client wants (yesterday's final count = closing, + today's bill, vs shelf, shelf wins); row label
+  now "= yesterday's final stock 7 + bill 12" when yesterday had a final count.
+- Bill reading: server parse.mjs reads "Closing Crate Balance" (crate_closing) besides "Crate in Current Invoice" (crates_in_invoice);
+  AI prompt asks for a `CRATES|<in invoice>|<closing balance>` line (parseRows). check.mjs covers both.
+- Add to stock: "Crates on this bill" (both figures prefilled from the bill, editable; empty = not printed) + "Crate deposit (separate
+  from the goods): n x ₹150". Saved on purchases (new synced columns crates_sent, crate_closing). Bills list shows them per invoice.
+- New synced table `gcmmf(k day, balance, crates_sent, crate_closing, updated_at, by_name)`, SCHEMA_VERSION 6, server MIN_V gcmmf:6.
+  Screen GcmmfAccount (Home step 9 "GCMMF balance & crates" after Close the day; link on Close the day): ops/admin type the GCMMF
+  balance as on date (allowed after the day is closed); crates per day = bills of that day added (milk + curd), typed figures win;
+  credited = previous closing + sent - closing (logic.crateDays; a day without a closing balance is skipped, the chain continues);
+  crates held = closing x crate rate (settings crate_rate, default ₹150, admin); averages: sent / days with bills, credited / days with
+  an earlier balance, held = mean closing; "zero credited" days; last 30 days table. Note shown: this is what GCMMF credited, not
+  where crates physically are.
+- Starting balance: bills added before 1.18.0 have no crate figures; to start the chain, set the working date to the day before and
+  type that day's closing crate balance on the GCMMF screen.
+- Tests: npm test (client's 26-11 example: 380 + 136 - 243 = 273, zero-credited day, skipped day, averages), db-check (bills ->
+  crates, typed override, balance, roles, sync), check.mjs (bill reading). Web: receive sheet + GCMMF screen driven in Chromium.

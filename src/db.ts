@@ -2,7 +2,7 @@ import { openDatabaseSync } from './sqlite'; // phone: expo-sqlite; website: sql
 import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION } from './schema';
 import type { Sql } from './syncengine';
 import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct } from './logic';
-import { splitDues, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
+import { crateDays, CRATE_RATE, splitDues, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
 export const db = openDatabaseSync('desk2.db');
@@ -682,7 +682,7 @@ export const receivedBillNos = () => new Set(db.getAllSync<{ bill_no: string }>(
 /** Add a supplier bill's packets to stock (one 'recv' move per product). A bill number can only be received once. */
 export type NewProduct = { name: string; code: string; unit: string; category: string; price: number; mrp: number };
 /** Lines with productId = null and a newProduct create that product first (stock starts at the bill's packets). */
-export function receiveBill(bill: { bill_no: string; supplier: string; bill_date: string; total: number },
+export function receiveBill(bill: { bill_no: string; supplier: string; bill_date: string; total: number; crates_sent?: number | null; crate_closing?: number | null },
   lines: { productId: number | null; newProduct?: NewProduct; units: number; cost?: number }[]) {
   need('ops');
   if (!bill.bill_no) throw new Error('This bill has no bill number.');
@@ -707,8 +707,8 @@ export function receiveBill(bill: { bill_no: string; supplier: string; bill_date
       move(id, 'recv', l.units, now);
       units += l.units;
     }
-    db.runSync('INSERT INTO purchases(id, bill_no, supplier, bill_date, total, units, created_at) VALUES (?,?,?,?,?,?,?)',
-      newId(), bill.bill_no, bill.supplier, bill.bill_date, bill.total, units, now);
+    db.runSync('INSERT INTO purchases(id, bill_no, supplier, bill_date, total, units, created_at, crates_sent, crate_closing) VALUES (?,?,?,?,?,?,?,?,?)',
+      newId(), bill.bill_no, bill.supplier, bill.bill_date, bill.total, units, now, bill.crates_sent ?? null, bill.crate_closing ?? null);
   });
   changed();
 }
@@ -768,6 +768,47 @@ export function belowZero(at: number) {
 export const shelfCountsOn = (day: number, morning = false) => db.getAllSync<{ product_id: number; diff: number; at: number }>(
   `SELECT product_id, SUM(qty) diff, MAX(created_at) at FROM stock_moves WHERE kind = ? AND created_at >= ? AND created_at < ? GROUP BY product_id`,
   morning ? 'mcount' : 'count', day, day + DAY);
+
+// ---- GCMMF account: money balance typed by ops/admin + crates from the GCMMF bills ----
+export type GcmmfRow = { k: string; balance: number | null; crates_sent: number | null; crate_closing: number | null; updated_at: number; by_name: string };
+export const crateRate = () => Number(db.getFirstSync<{ v: string }>("SELECT v FROM settings WHERE k = 'crate_rate'")?.v) || CRATE_RATE;
+export function setCrateRate(r: number) {
+  need('admin');
+  if (!(r > 0)) throw new Error('Crate deposit must be more than 0.');
+  db.runSync("INSERT OR REPLACE INTO settings(k, v) VALUES ('crate_rate', ?)", String(r)); changed();
+}
+export const gcmmfRow = (day: number) => db.getFirstSync<GcmmfRow>('SELECT * FROM gcmmf WHERE k = ?', dayKey(day)) ?? null;
+/** GCMMF bills put into stock on a day, with their crate figures. */
+export const purchasesOn = (day: number) => db.getAllSync<{ bill_no: string; total: number; crates_sent: number | null; crate_closing: number | null }>(
+  'SELECT bill_no, total, crates_sent, crate_closing FROM purchases WHERE created_at >= ? AND created_at < ? ORDER BY created_at', day, day + DAY);
+/** Ops/admin: the GCMMF balance as on that date, and crate figures when the bills' ones are missing or wrong (null = use the bills). */
+export function saveGcmmf(day: number, x: { balance: number | null; crates_sent: number | null; crate_closing: number | null }) {
+  need('ops');
+  for (const v of [x.crates_sent, x.crate_closing]) if (v != null && !(v >= 0)) throw new Error('Crates must be 0 or more.');
+  if (x.balance != null && !Number.isFinite(x.balance)) throw new Error('Balance must be a number.');
+  db.runSync('INSERT OR REPLACE INTO gcmmf(k, balance, crates_sent, crate_closing, updated_at, by_name) VALUES (?,?,?,?,?,?)',
+    dayKey(day), x.balance, x.crates_sent, x.crate_closing, Date.now(), editor);
+  changed();
+}
+/** Every day with a GCMMF bill or a GCMMF entry: crates sent / closing from the bills (milk + curd added), typed values win. */
+export function crateAccount() {
+  const bills = new Map<string, { sent: number | null; closing: number | null }>();
+  for (const p of db.getAllSync<{ created_at: number; crates_sent: number | null; crate_closing: number | null }>('SELECT created_at, crates_sent, crate_closing FROM purchases')) {
+    const k = dayKey(p.created_at), b = bills.get(k) ?? { sent: null, closing: null };
+    if (p.crates_sent != null) b.sent = (b.sent ?? 0) + p.crates_sent;
+    if (p.crate_closing != null) b.closing = (b.closing ?? 0) + p.crate_closing;
+    bills.set(k, b);
+  }
+  const typed = new Map(db.getAllSync<GcmmfRow>('SELECT * FROM gcmmf').map((r) => [r.k, r]));
+  const keys = new Set([...bills.keys(), ...[...typed.values()].filter((r) => r.crates_sent != null || r.crate_closing != null).map((r) => r.k)]);
+  return crateDays([...keys].map((k) => {
+    const b = bills.get(k), t = typed.get(k);
+    return { k, sent: t?.crates_sent ?? b?.sent ?? null, closing: t?.crate_closing ?? b?.closing ?? null };
+  }));
+}
+/** The last GCMMF balance typed on or before `day`. */
+export const gcmmfBalanceAsOf = (day: number) => db.getFirstSync<{ k: string; balance: number }>(
+  'SELECT k, balance FROM gcmmf WHERE balance IS NOT NULL AND k <= ? ORDER BY k DESC LIMIT 1', dayKey(day)) ?? null;
 
 // ---- file copy (share sheet). Restoring a file is gone: the server holds the shared data, a restore would fork it. ----
 const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_items', 'payments', 'returns', 'stock_moves', 'crates', 'standing', 'purchases'] as const;

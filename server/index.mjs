@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS desk_app(id INT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
 const PROMPT = `Scanned GCMMF (Amul) tax invoices; each page may be a separate invoice with its own Bill No.
 Copy every number exactly as printed. Output ONLY these text lines, no JSON, no commentary, no markdown:
 BILL|<bill no>|<bill date dd.mm.yyyy>|<Net Invoice Amount>|<No.of Cases>/<Packs>
+CRATES|<Crate in Current Invoice>|<Closing Crate Balance>   (leave a field empty if it is not printed)
 then one line per item row of that invoice:
 <HSN> - <material code> - <description>|<MRP>|<Unit/Case>|<quantity number>|<quantity unit CRT/CAR/EA>|<Basic Rate>|<Amount>|<CGST amount + SGST amount, 0 if none>`;
 

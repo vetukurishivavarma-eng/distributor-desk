@@ -433,6 +433,34 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   D.setRole('admin');
 }
 
+// ---- 1.18.0: GCMMF account (balance typed by ops/admin) + crates from the GCMMF bills ----
+{
+  const L = await import('../src/logic.ts');
+  const today = L.dayStart(Date.now()), yd = L.dayStart(today - 43200e3);
+  const T = D.products().find((x) => x.id === p1)!;
+  D.setRole('admin'); D.setWorkDay(yd); // yesterday's bill: closing balance 380 (yesterday is closed in this test: admin)
+  D.receiveBill({ bill_no: 'CR-Y', supplier: 'GCMMF', bill_date: '', total: 1, crates_sent: 130, crate_closing: 380 }, [{ productId: T.id, units: 1 }]);
+  D.setWorkDay(today); D.setRole('ops');
+  // today: milk bill 104 crates, curd bill 32 crates; closing balances milk 200 + curd 43 = 243 -> credited 380 + 136 - 243 = 273
+  D.receiveBill({ bill_no: 'CR-M', supplier: 'GCMMF', bill_date: '', total: 1, crates_sent: 104, crate_closing: 200 }, [{ productId: T.id, units: 1 }]);
+  D.receiveBill({ bill_no: 'CR-C', supplier: 'GCMMF', bill_date: '', total: 1, crates_sent: 32, crate_closing: 43 }, [{ productId: T.id, units: 1 }]);
+  let acc = D.crateAccount(), t = acc.days.find((x) => x.k === D.dayKey(today))!;
+  assert.deepEqual([t.prev, t.sent, t.closing, t.credited], [380, 136, 243, 273]);
+  assert.equal(D.crateRate(), 150); assert.equal(t.closing! * D.crateRate(), 36450);
+  // ops types the GCMMF balance (also after the day is closed) and corrects a misread closing balance; the bills' figures stay
+  D.setRole('delivery'); assert.throws(() => D.saveGcmmf(today, { balance: 1, crates_sent: null, crate_closing: null }), /cannot do this/); D.setRole('ops');
+  assert.throws(() => D.saveGcmmf(today, { balance: 5, crates_sent: -1, crate_closing: null }), /0 or more/);
+  D.saveGcmmf(today, { balance: 125000.5, crates_sent: null, crate_closing: 253 });
+  t = D.crateAccount().days.find((x) => x.k === D.dayKey(today))!;
+  assert.deepEqual([t.sent, t.closing, t.credited], [136, 253, 263], 'typed closing wins, sent still from the bills');
+  assert.deepEqual({ ...D.gcmmfBalanceAsOf(today + 1000) }, { k: D.dayKey(today), balance: 125000.5 });
+  assert.equal(D.purchasesOn(today).filter((x) => x.bill_no.startsWith('CR-')).length, 2);
+  D.setRole('ops'); assert.throws(() => D.setCrateRate(160), /Admin only/); D.setRole('admin');
+  await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
+  same('SELECT * FROM gcmmf ORDER BY k');
+  same("SELECT bill_no, crates_sent, crate_closing FROM purchases WHERE bill_no LIKE 'CR-%' ORDER BY bill_no");
+}
+
 // roles in the data layer
 D.setRole('delivery');
 assert.throws(() => D.placeOrder(r1.id, [{ product: T, qty: 1 }], ''), /cannot do this/);

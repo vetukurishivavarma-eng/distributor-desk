@@ -18,7 +18,7 @@ export const SPECS: Spec[] = [
   { t: 'stock_moves', keys: ['id'], cols: ['id', 'product_id', 'kind', 'qty', 'created_at'] },
   { t: 'crates', keys: ['id'], cols: ['id', 'retailer_id', 'order_id', 'given', 'taken', 'created_at'] },
   { t: 'standing', keys: ['retailer_id', 'product_id'], cols: ['retailer_id', 'product_id', 'qty'] },
-  { t: 'purchases', keys: ['id'], cols: ['id', 'bill_no', 'supplier', 'bill_date', 'total', 'units', 'created_at'] },
+  { t: 'purchases', keys: ['id'], cols: ['id', 'bill_no', 'supplier', 'bill_date', 'total', 'units', 'created_at', 'crates_sent', 'crate_closing'] },
   // "Order delivered" by a delivery login (what the shop did not keep is a return linked to the order, reason 'Unsold').
   { t: 'deliveries', keys: ['id'], cols: ['id', 'order_id', 'user_id', 'at', 'lat', 'lng'] },
   // admin corrections of old entries: who changed what, when, and the values before/after (1.9.0)
@@ -26,6 +26,8 @@ export const SPECS: Spec[] = [
   // Tally-style day closing: one row per closed date ("2026-11-27"), with that day's totals as they were when it was closed (1.11.0)
   { t: 'days', keys: ['k'], cols: ['k', 'closed_at', 'by_name', 'summary'] },
   // a shop's own selling rate for a product (overrides the product's rate on that shop's bills) (1.16.0)
+  // GCMMF account per day ('YYYY-MM-DD'): the money balance typed by ops/admin, and crate figures typed over the bills' ones (1.18.0)
+  { t: 'gcmmf', keys: ['k'], cols: ['k', 'balance', 'crates_sent', 'crate_closing', 'updated_at', 'by_name'] },
   { t: 'rates', keys: ['retailer_id', 'product_id'], cols: ['retailer_id', 'product_id', 'price', 'updated_at', 'by_name'] },
 ];
 
@@ -65,7 +67,7 @@ CREATE TABLE IF NOT EXISTS standing(
   qty REAL NOT NULL, PRIMARY KEY(retailer_id, product_id));
 CREATE TABLE IF NOT EXISTS purchases(
   id INTEGER PRIMARY KEY, bill_no TEXT NOT NULL, supplier TEXT NOT NULL DEFAULT '', bill_date TEXT NOT NULL DEFAULT '',
-  total REAL NOT NULL, units REAL NOT NULL, created_at INTEGER NOT NULL);
+  total REAL NOT NULL, units REAL NOT NULL, created_at INTEGER NOT NULL, crates_sent REAL, crate_closing REAL);
 CREATE TABLE IF NOT EXISTS deliveries(
   id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE, user_id INTEGER NOT NULL, at INTEGER NOT NULL,
   lat REAL, lng REAL);
@@ -83,6 +85,7 @@ CREATE TABLE IF NOT EXISTS edits(
   id INTEGER PRIMARY KEY, at INTEGER NOT NULL, by_name TEXT NOT NULL DEFAULT '', what TEXT NOT NULL, ref INTEGER NOT NULL,
   before TEXT NOT NULL DEFAULT '', after TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS ix_edits_ref ON edits(ref);
+CREATE TABLE IF NOT EXISTS gcmmf(k TEXT PRIMARY KEY, balance REAL, crates_sent REAL, crate_closing REAL, updated_at INTEGER NOT NULL, by_name TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS rates(
   retailer_id INTEGER NOT NULL REFERENCES retailers(id) ON DELETE CASCADE, product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
   price REAL NOT NULL, updated_at INTEGER NOT NULL, by_name TEXT NOT NULL DEFAULT '', PRIMARY KEY(retailer_id, product_id));
@@ -96,7 +99,7 @@ CREATE TABLE IF NOT EXISTS sync_state(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 `;
 
 /** Sent with every pull: the server only sends tables this version knows (2 = deliveries, 1.5.0). */
-export const SCHEMA_VERSION = 5; // 3 = edits (1.9.0), 4 = days (1.11.0), 5 = rates (1.16.0)
+export const SCHEMA_VERSION = 6; // 3 = edits (1.9.0), 4 = days (1.11.0), 5 = rates (1.16.0), 6 = gcmmf (1.18.0)
 
 /** Columns added after 1.4.x: phones that already have desk2.db get them with ALTER TABLE (CREATE TABLE IF NOT EXISTS skips them). */
 export const ADDED_COLUMNS: [table: string, col: string, def: string][] = [
@@ -116,6 +119,8 @@ export const ADDED_COLUMNS: [table: string, col: string, def: string][] = [
   ['retailers', 'loc_at', 'INTEGER'],
   ['retailers', 'loc_by', "TEXT NOT NULL DEFAULT ''"],
   ['orders', 'counter', 'INTEGER NOT NULL DEFAULT 0'],
+  ['purchases', 'crates_sent', 'REAL'], // "Crate in Current Invoice" on the GCMMF bill (1.18.0)
+  ['purchases', 'crate_closing', 'REAL'], // "Closing Crate Balance" on the GCMMF bill
   ['orders', 'by_name', "TEXT NOT NULL DEFAULT ''"], // who made the bill (login name) (1.17.0); older bills filled in by the server // 1 = sold at the stock point (shop collected it there), never goes on a van (1.14.0)
 ];
 /** Run after TABLES_SQL: adds missing columns, then the indexes that need them. `cols(t)` = current column names. */

@@ -76,6 +76,7 @@ export default function DayClose({ navigation }: any) {
           </Section>
         )}
 
+        <Btn kind="ghost" icon="business-outline" title="GCMMF balance & crates ›" onPress={() => navigation.navigate('GcmmfAccount')} />
         {d.closed ? (
           <View style={[s.card, { backgroundColor: C.greenSoft, borderColor: '#BFE0CB', gap: 6 }]}>
             <View style={s.row}><Ionicons name="lock-closed" size={20} color={C.green} /><Text style={[s.h2, { color: C.green }]}>Day closed</Text></View>
