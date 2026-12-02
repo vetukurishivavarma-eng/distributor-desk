@@ -603,3 +603,4 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   summaries, else calls the endpoint per bill file; db.setPurchaseCrates fills only empty figures (synced). Whatever still cannot be
   read is typed in the correction boxes. Checked locally: text-layer bill -> 104/200 + 32/43, delivery 403, button fills the screen.
   Scanned (no text layer) bills use the AI path: not testable here without keys, same ask() as bill reading.
+- 2026-12-02 RELEASED 1.18.1 / vc31: main ca6002b (user: "Push"), server live first (/bills/:id/crates -> 401 unauthenticated), APK PUBLISHED.
