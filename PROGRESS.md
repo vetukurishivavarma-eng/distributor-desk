@@ -635,3 +635,4 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   db.alignFinalCount(day) adds one correction at the end of that day (ops; closed day admin). Banner FinalCountGap: Close the day
   ("Closing is not the final count"), Home + morning check for yesterday ("Opening is not yesterday's final count"), with
   "Make closing of <date> = final count". db-check: client case (count 0, late return 3 -> fix -> opening 0) + old-style count.
+- 2026-12-02 RELEASED 1.18.3 / vc33: main fbcfbde (user: "Push"), APK PUBLISHED (signer f1a9c014...).
