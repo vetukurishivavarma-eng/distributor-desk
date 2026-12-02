@@ -610,3 +610,4 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   (paneer cartons); GCMMF's "Crate in Current Invoice" counts crates only. The code summary counted CRT + CAR as "crates".
   Now "102 crates + 3 cartons" (parse.mjs lineCrates/summarize); GET /bills rewrites the sentence for stored bills too.
   Bill card: red note when the printed crate count differs from the CRT lines. check.mjs covers the wording.
+- 2026-12-02 RELEASED 1.18.2 / vc32: main 075fd8e (user: "Push"), APK PUBLISHED.
