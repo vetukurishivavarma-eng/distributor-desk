@@ -27,7 +27,9 @@ export const SPECS: Spec[] = [
   { t: 'days', keys: ['k'], cols: ['k', 'closed_at', 'by_name', 'summary'] },
   // a shop's own selling rate for a product (overrides the product's rate on that shop's bills) (1.16.0)
   // GCMMF account per day ('YYYY-MM-DD'): the money balance typed by ops/admin, and crate figures typed over the bills' ones (1.18.0)
-  { t: 'gcmmf', keys: ['k'], cols: ['k', 'balance', 'crates_sent', 'crate_closing', 'updated_at', 'by_name'] },
+  { t: 'gcmmf', keys: ['k'], cols: ['k', 'balance', 'crates_sent', 'crate_closing', 'updated_at', 'by_name', 'cash'] },
+  // partners' top-ups (money put into the business), for "Business as on date" (1.18.0, admin only)
+  { t: 'topups', keys: ['id'], cols: ['id', 'at', 'amount', 'partner', 'note'] },
   { t: 'rates', keys: ['retailer_id', 'product_id'], cols: ['retailer_id', 'product_id', 'price', 'updated_at', 'by_name'] },
 ];
 
@@ -85,7 +87,8 @@ CREATE TABLE IF NOT EXISTS edits(
   id INTEGER PRIMARY KEY, at INTEGER NOT NULL, by_name TEXT NOT NULL DEFAULT '', what TEXT NOT NULL, ref INTEGER NOT NULL,
   before TEXT NOT NULL DEFAULT '', after TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS ix_edits_ref ON edits(ref);
-CREATE TABLE IF NOT EXISTS gcmmf(k TEXT PRIMARY KEY, balance REAL, crates_sent REAL, crate_closing REAL, updated_at INTEGER NOT NULL, by_name TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS gcmmf(k TEXT PRIMARY KEY, balance REAL, crates_sent REAL, crate_closing REAL, updated_at INTEGER NOT NULL, by_name TEXT NOT NULL DEFAULT '', cash REAL);
+CREATE TABLE IF NOT EXISTS topups(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, amount REAL NOT NULL, partner TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS rates(
   retailer_id INTEGER NOT NULL REFERENCES retailers(id) ON DELETE CASCADE, product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
   price REAL NOT NULL, updated_at INTEGER NOT NULL, by_name TEXT NOT NULL DEFAULT '', PRIMARY KEY(retailer_id, product_id));

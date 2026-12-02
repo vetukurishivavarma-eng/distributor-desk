@@ -16,6 +16,7 @@ import ShelfStock from './src/screens/ShelfStock';
 import LiveMap from './src/screens/LiveMap';
 import PickLocation from './src/screens/PickLocation';
 import GcmmfAccount from './src/screens/GcmmfAccount';
+import BusinessAsOf from './src/screens/BusinessAsOf';
 import RoutePlan from './src/screens/RoutePlan';
 import Order from './src/screens/Order';
 import Import from './src/screens/Import';
@@ -96,6 +97,7 @@ export default function App() {
           <Stack.Screen name="Corrections" component={CorrectionsLog} options={{ title: 'Corrections log' }} />
           <Stack.Screen name="StockPoints" component={StockPoints} options={{ title: 'Stock points' }} />
           <Stack.Screen name="Dispatch" component={Dispatch} options={{ title: 'Load the vans' }} />
+          <Stack.Screen name="BusinessAsOf" component={BusinessAsOf} options={{ title: 'Business as on date' }} />
           <Stack.Screen name="GcmmfAccount" component={GcmmfAccount} options={{ title: 'GCMMF account' }} />
           <Stack.Screen name="PickLocation" component={PickLocation} options={{ title: 'Save shop location' }} />
           <Stack.Screen name="RoutePlan" component={RoutePlan} options={({ route }: any) => ({ title: route.params?.route ? `Route map: ${route.params.route}` : 'Route & navigation' })} />

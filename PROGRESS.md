@@ -581,3 +581,14 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   type that day's closing crate balance on the GCMMF screen.
 - Tests: npm test (client's 26-11 example: 380 + 136 - 243 = 273, zero-credited day, skipped day, averages), db-check (bills ->
   crates, typed override, balance, roles, sync), check.mjs (bill reading). Web: receive sheet + GCMMF screen driven in Chromium.
+- Same 1.18.0 (before release): **Business as on date** (screen BusinessAsOf, admin; Home button under step 9 + GCMMF screen),
+  the client's partners' check. Set-up in settings (biz_start, biz_opening, biz_confirmed_to, biz_confirmed_profit,
+  biz_expense_month, biz_investment, biz_interest_lakh; admin only). New synced table `topups(id, at, amount, partner, note)`
+  (admin only on the server too; minus = money taken out). gcmmf gets `cash` (cash in hand at day end, typed with the GCMMF balance).
+  logic.businessCheck: profit = confirmed profit + app profit (days after the confirmed date that have bills) + estimate for days with
+  no bills at the average daily profit ((confirmed + app) / (confirmed days + app days)); should = opening + top-ups + profit;
+  less crates held (latest closing crate balance x rate) = should be in cash/pending/GCMMF/stock; "What is there" = latest cash typed
+  + shop dues + latest GCMMF balance + stock at landing price, gap shown; expenses = per month x days/30, interest = investment/1e5 x
+  ₹ per lakh x days/30, "after expenses and interest" from "should be in business". Client's numbers reproduced exactly in npm test
+  (338,342.07 / 301,892.07; estimate to 2-12: 3,627/day, 159,577, 360,103, 323,653; 68,200 + 12,076 = 80,276 -> 279,827).
+  Interest on money held by a partner (Prasad) not included (client still to answer).

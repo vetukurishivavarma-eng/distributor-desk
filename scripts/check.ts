@@ -501,3 +501,21 @@ console.log('day-book + sales report checks passed');
   assert.equal(c.zeroDays, 1);
   console.log('crate account checks passed');
 }
+
+// ---- Business as on date: the partners' check (client's figures, 20-10 to 26-11 confirmed, estimate to 2-12) ----
+{
+  const { businessCheck } = await import('../src/logic.ts');
+  const base = { opening: 170603.44, topups: 29922, confirmedProfit: 137816.63, confirmedDays: 38, appProfit: 0, appDays: 0,
+    cratesHeld: 243 * 150, expensePerMonth: 46500, investment: 823337, interestPerLakh: 1000 };
+  const conf = businessCheck({ ...base, days: 38, missingDays: 0 });
+  assert.deepEqual([conf.should, conf.balance, conf.exact], [338342.07, 301892.07, true]);
+  const est = businessCheck({ ...base, days: 44, missingDays: 6 });
+  assert.equal(Math.round(est.avgProfit), 3627); assert.equal(Math.round(est.estimate), 21761);
+  assert.equal(Math.round(est.profit), 159577); assert.equal(Math.round(est.should), 360103); assert.equal(Math.round(est.balance), 323653);
+  assert.equal(est.expenses, 68200); assert.equal(Math.round(est.interest), 12076); assert.equal(Math.round(est.afterCosts), 279827);
+  assert.equal(est.exact, false);
+  // bills entered in the app replace the estimate day by day
+  const app = businessCheck({ ...base, days: 44, appProfit: 22000, appDays: 6, missingDays: 0 });
+  assert.equal(app.profit, 159816.63); assert.equal(app.estimate, 0);
+  console.log('business check passed');
+}

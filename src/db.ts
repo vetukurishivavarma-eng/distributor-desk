@@ -2,7 +2,7 @@ import { openDatabaseSync } from './sqlite'; // phone: expo-sqlite; website: sql
 import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION } from './schema';
 import type { Sql } from './syncengine';
 import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct } from './logic';
-import { crateDays, CRATE_RATE, splitDues, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
+import { businessCheck, crateDays, CRATE_RATE, splitDues, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
 export const db = openDatabaseSync('desk2.db');
@@ -770,7 +770,7 @@ export const shelfCountsOn = (day: number, morning = false) => db.getAllSync<{ p
   morning ? 'mcount' : 'count', day, day + DAY);
 
 // ---- GCMMF account: money balance typed by ops/admin + crates from the GCMMF bills ----
-export type GcmmfRow = { k: string; balance: number | null; crates_sent: number | null; crate_closing: number | null; updated_at: number; by_name: string };
+export type GcmmfRow = { k: string; balance: number | null; crates_sent: number | null; crate_closing: number | null; updated_at: number; by_name: string; cash: number | null };
 export const crateRate = () => Number(db.getFirstSync<{ v: string }>("SELECT v FROM settings WHERE k = 'crate_rate'")?.v) || CRATE_RATE;
 export function setCrateRate(r: number) {
   need('admin');
@@ -782,12 +782,13 @@ export const gcmmfRow = (day: number) => db.getFirstSync<GcmmfRow>('SELECT * FRO
 export const purchasesOn = (day: number) => db.getAllSync<{ bill_no: string; total: number; crates_sent: number | null; crate_closing: number | null }>(
   'SELECT bill_no, total, crates_sent, crate_closing FROM purchases WHERE created_at >= ? AND created_at < ? ORDER BY created_at', day, day + DAY);
 /** Ops/admin: the GCMMF balance as on that date, and crate figures when the bills' ones are missing or wrong (null = use the bills). */
-export function saveGcmmf(day: number, x: { balance: number | null; crates_sent: number | null; crate_closing: number | null }) {
+export function saveGcmmf(day: number, x: { balance: number | null; crates_sent: number | null; crate_closing: number | null; cash?: number | null }) {
   need('ops');
+  if (x.cash != null && !Number.isFinite(x.cash)) throw new Error('Cash must be a number.');
   for (const v of [x.crates_sent, x.crate_closing]) if (v != null && !(v >= 0)) throw new Error('Crates must be 0 or more.');
   if (x.balance != null && !Number.isFinite(x.balance)) throw new Error('Balance must be a number.');
-  db.runSync('INSERT OR REPLACE INTO gcmmf(k, balance, crates_sent, crate_closing, updated_at, by_name) VALUES (?,?,?,?,?,?)',
-    dayKey(day), x.balance, x.crates_sent, x.crate_closing, Date.now(), editor);
+  db.runSync('INSERT OR REPLACE INTO gcmmf(k, balance, crates_sent, crate_closing, updated_at, by_name, cash) VALUES (?,?,?,?,?,?,?)',
+    dayKey(day), x.balance, x.crates_sent, x.crate_closing, Date.now(), editor, x.cash ?? null);
   changed();
 }
 /** Every day with a GCMMF bill or a GCMMF entry: crates sent / closing from the bills (milk + curd added), typed values win. */
@@ -809,6 +810,61 @@ export function crateAccount() {
 /** The last GCMMF balance typed on or before `day`. */
 export const gcmmfBalanceAsOf = (day: number) => db.getFirstSync<{ k: string; balance: number }>(
   'SELECT k, balance FROM gcmmf WHERE balance IS NOT NULL AND k <= ? ORDER BY k DESC LIMIT 1', dayKey(day)) ?? null;
+
+/** Last cash in hand typed on or before `day`. */
+export const cashAsOf = (day: number) => db.getFirstSync<{ k: string; cash: number }>(
+  'SELECT k, cash FROM gcmmf WHERE cash IS NOT NULL AND k <= ? ORDER BY k DESC LIMIT 1', dayKey(day)) ?? null;
+
+// ---- Business as on date (partners' check; admin) ----
+export type Topup = { id: number; at: number; amount: number; partner: string; note: string };
+export const topups = () => db.getAllSync<Topup>('SELECT * FROM topups ORDER BY at DESC');
+export function addTopup(at: number, amount: number, partner: string, note: string) {
+  need('admin');
+  if (!(amount !== 0) || !Number.isFinite(amount)) throw new Error('Amount must be a number (minus for money taken out).');
+  db.runSync('INSERT INTO topups(id, at, amount, partner, note) VALUES (?,?,?,?,?)', newId(), dayStart(at) + 12 * 3600e3, round2(amount), partner.trim(), note.trim()); changed();
+}
+export function deleteTopup(id: number) { need('admin'); db.runSync('DELETE FROM topups WHERE id = ?', id); changed(); }
+/** Set-up figures of the partners' check, kept in settings (synced; admin only). */
+export type BizSetup = { start: string; opening: number; confirmedTo: string; confirmedProfit: number; expensePerMonth: number; investment: number; interestPerLakh: number };
+const BIZ_KEYS: Record<keyof BizSetup, string> = { start: 'biz_start', opening: 'biz_opening', confirmedTo: 'biz_confirmed_to', confirmedProfit: 'biz_confirmed_profit',
+  expensePerMonth: 'biz_expense_month', investment: 'biz_investment', interestPerLakh: 'biz_interest_lakh' };
+export function bizSetup(): BizSetup {
+  const m = Object.fromEntries(db.getAllSync<{ k: string; v: string }>("SELECT k, v FROM settings WHERE k LIKE 'biz_%'").map((r) => [r.k, r.v]));
+  const n = (k: string, d: number) => (m[k] != null && m[k] !== '' && Number.isFinite(Number(m[k])) ? Number(m[k]) : d);
+  return { start: m.biz_start ?? '', opening: n('biz_opening', 0), confirmedTo: m.biz_confirmed_to ?? '', confirmedProfit: n('biz_confirmed_profit', 0),
+    expensePerMonth: n('biz_expense_month', 0), investment: n('biz_investment', 0), interestPerLakh: n('biz_interest_lakh', 1000) };
+}
+export function setBizSetup(b: BizSetup) {
+  need('admin');
+  db.withTransactionSync(() => { for (const [f, k] of Object.entries(BIZ_KEYS)) db.runSync('INSERT OR REPLACE INTO settings(k, v) VALUES (?, ?)', k, String(b[f as keyof BizSetup])); });
+  changed();
+}
+const keyDay = (k: string) => { const [y, mo, d] = k.split('-').map(Number); return new Date(y, mo - 1, d).getTime(); };
+/** Everything the "Business as on date" screen shows, for the day starting at `day`. */
+export function businessAsOf(day: number) {
+  const b = bizSetup();
+  if (!b.start) return null;
+  const start = keyDay(b.start), end = day + DAY;
+  const days = Math.max(0, Math.round((end - start) / DAY));
+  const conf = b.confirmedTo ? keyDay(b.confirmedTo) + DAY : start; // the app's own profit counts from the day after the confirmed date
+  const confirmedDays = Math.max(0, Math.round((conf - start) / DAY));
+  let appProfit = 0, appDays = 0, missingDays = 0;
+  for (let t = conf; t < end; t += DAY) {
+    const d0 = dayStart(t + 3600e3); // safe across clock changes
+    const n = db.getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM orders WHERE created_at >= ? AND created_at < ?', d0, d0 + DAY)!.n;
+    if (n) { appProfit += profit(d0, d0 + DAY).profit; appDays++; } else missingDays++;
+  }
+  const crates = crateAccount().days.filter((x) => x.closing != null && x.k <= dayKey(day)).pop() ?? null;
+  const rate = crateRate();
+  const top = db.getFirstSync<{ t: number }>('SELECT COALESCE(SUM(amount), 0) t FROM topups WHERE at < ?', end)!.t;
+  const calc = businessCheck({ days, opening: b.opening, topups: top, confirmedProfit: b.confirmedProfit, confirmedDays, appProfit: round2(appProfit), appDays,
+    missingDays, cratesHeld: (crates?.closing ?? 0) * rate, expensePerMonth: b.expensePerMonth, investment: b.investment, interestPerLakh: b.interestPerLakh });
+  // what is actually there: cash typed, shop dues, GCMMF balance typed, stock at landing price
+  const cash = cashAsOf(day), gb = gcmmfBalanceAsOf(day), pending = duesAsOf(end), stock = stockPointsDay(day).godown.value;
+  const actual = round2((cash?.cash ?? 0) + pending + (gb?.balance ?? 0) + stock);
+  return { setup: b, days, confirmedDays, appProfit: round2(appProfit), appDays, missingDays, topups: round2(top), crates, rate, ...calc,
+    cash, gcmmf: gb, pending, stock, actual, gap: round2(actual - calc.balance) };
+}
 
 // ---- file copy (share sheet). Restoring a file is gone: the server holds the shared data, a restore would fork it. ----
 const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_items', 'payments', 'returns', 'stock_moves', 'crates', 'standing', 'purchases'] as const;

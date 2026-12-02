@@ -15,16 +15,17 @@ const num = (t: string) => (t.trim() === '' ? null : Number(t));
  * from numbers printed on the GCMMF bills: crates credited today = previous day's closing balance + crates sent today - today's
  * closing balance (milk + curd added). Typed crate figures win over the bills' ones (for a misread or missing bill).
  */
-export default function GcmmfAccount() {
+export default function GcmmfAccount({ navigation }: any) {
   const [d] = useData(() => {
     const day = db.workDay(), k = db.dayKey(day);
     const acc = db.crateAccount();
     return { day, k, row: db.gcmmfRow(day), bills: db.purchasesOn(day), prevBal: db.gcmmfBalanceAsOf(day - 1), acc,
       today: acc.days.find((x) => x.k === k) ?? null, rate: db.crateRate() };
   });
-  const [bal, setBal] = useState(''), [sent, setSent] = useState(''), [close, setClose] = useState('');
+  const [bal, setBal] = useState(''), [sent, setSent] = useState(''), [close, setClose] = useState(''), [cash, setCash] = useState('');
   useEffect(() => {
     setBal(d.row?.balance != null ? String(d.row.balance) : '');
+    setCash(d.row?.cash != null ? String(d.row.cash) : '');
     setSent(d.row?.crates_sent != null ? String(d.row.crates_sent) : '');
     setClose(d.row?.crate_closing != null ? String(d.row.crate_closing) : '');
   }, [d.k, d.row?.updated_at]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -33,8 +34,8 @@ export default function GcmmfAccount() {
   const t = d.today, A = d.acc;
   const save = () => {
     try {
-      const x = { balance: num(bal), crates_sent: num(sent), crate_closing: num(close) };
-      if ([x.balance, x.crates_sent, x.crate_closing].some((v) => v != null && !Number.isFinite(v))) return Alert.alert('Check the numbers', 'Only numbers, please.');
+      const x = { balance: num(bal), crates_sent: num(sent), crate_closing: num(close), cash: num(cash) };
+      if ([x.balance, x.crates_sent, x.crate_closing, x.cash].some((v) => v != null && !Number.isFinite(v))) return Alert.alert('Check the numbers', 'Only numbers, please.');
       db.saveGcmmf(d.day, x);
       Alert.alert('Saved', `GCMMF account for ${dmy(d.k)} saved.`);
     } catch (e: any) { Alert.alert('Not saved', e.message); }
@@ -50,6 +51,7 @@ export default function GcmmfAccount() {
           <View style={s.row}><Ionicons name="business-outline" size={20} color={C.blue} /><Text style={s.h2}>GCMMF balance as on {dmy(d.k)}</Text></View>
           <Text style={s.sub}>From GCMMF's statement / portal, after the day is closed.{d.prevBal && d.prevBal.k !== d.k ? ` Last entered: ${inr(d.prevBal.balance)} on ${dmy(d.prevBal.k)}.` : ''}</Text>
           <Field label="GCMMF balance (₹)" value={bal} onChangeText={(v) => setBal(v.replace(/[^0-9.-]/g, ''))} keyboardType="numbers-and-punctuation" placeholder="e.g. 125000" editable={db.isOps()} />
+          <Field label="Cash in hand at day end (₹)" value={cash} onChangeText={(v) => setCash(v.replace(/[^0-9.-]/g, ''))} keyboardType="numbers-and-punctuation" placeholder="counted cash with the business" editable={db.isOps()} />
         </View>
 
         <View style={[s.card, { gap: 6 }]}>
@@ -73,6 +75,7 @@ export default function GcmmfAccount() {
         </View>
 
         {db.isOps() && <Btn icon="checkmark-circle" title="Save GCMMF account" onPress={save} />}
+        {db.isAdmin() && <Btn kind="ghost" icon="briefcase-outline" title="Business as on date ›" onPress={() => navigation.navigate('BusinessAsOf')} />}
 
         <View style={[s.card, { gap: 6 }]}>
           <View style={s.row}><Ionicons name="stats-chart-outline" size={20} color={C.blue} /><Text style={s.h2}>Crate averages</Text></View>

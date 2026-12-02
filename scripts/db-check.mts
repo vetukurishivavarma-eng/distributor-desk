@@ -456,7 +456,30 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   assert.deepEqual({ ...D.gcmmfBalanceAsOf(today + 1000) }, { k: D.dayKey(today), balance: 125000.5 });
   assert.equal(D.purchasesOn(today).filter((x) => x.bill_no.startsWith('CR-')).length, 2);
   D.setRole('ops'); assert.throws(() => D.setCrateRate(160), /Admin only/); D.setRole('admin');
+  // Business as on date: confirmed up to 3 days ago, app bills after that, days without bills estimated
+  const kd = (t: number) => D.dayKey(t);
+  D.setRole('ops');
+  assert.throws(() => D.setBizSetup({ start: kd(today - 9 * 864e5), opening: 1, confirmedTo: '', confirmedProfit: 0, expensePerMonth: 0, investment: 0, interestPerLakh: 1000 }), /Admin only/);
+  assert.throws(() => D.addTopup(today, 100, 'X', ''), /Admin only/);
+  D.saveGcmmf(today, { balance: 125000.5, crates_sent: null, crate_closing: 253, cash: 8000 });
+  D.setRole('admin');
+  D.setBizSetup({ start: kd(L.dayStart(today - 9 * 864e5 + 3600e3)), opening: 170603.44, confirmedTo: kd(L.dayStart(today - 3 * 864e5 + 3600e3)), confirmedProfit: 70000,
+    expensePerMonth: 46500, investment: 823337, interestPerLakh: 1000 });
+  D.addTopup(today - 5 * 864e5, 29922, 'Partner A', 'opening top-ups');
+  const bz = D.businessAsOf(today)!;
+  assert.equal(bz.days, 10); assert.equal(bz.confirmedDays, 7);
+  assert.equal(bz.appDays + bz.missingDays, 3);
+  assert.ok(bz.appDays >= 1, 'today has bills');
+  assert.equal(bz.topups, 29922);
+  assert.equal(bz.crates!.closing, 253); assert.equal(bz.expenses, 15500);
+  assert.equal(bz.should, L.round2(170603.44 + 29922 + bz.profit));
+  assert.equal(bz.balance, L.round2(bz.should - 253 * 150));
+  assert.equal(bz.cash!.cash, 8000); assert.equal(bz.gcmmf!.balance, 125000.5);
+  assert.equal(bz.actual, L.round2(8000 + bz.pending + 125000.5 + bz.stock));
+  assert.equal(bz.gap, L.round2(bz.actual - bz.balance));
   await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
+  same('SELECT * FROM topups ORDER BY id');
+  same("SELECT k, v FROM settings WHERE k LIKE 'biz_%' ORDER BY k");
   same('SELECT * FROM gcmmf ORDER BY k');
   same("SELECT bill_no, crates_sent, crate_closing FROM purchases WHERE bill_no LIKE 'CR-%' ORDER BY bill_no");
 }

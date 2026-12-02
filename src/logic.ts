@@ -867,3 +867,31 @@ export function crateDays(days: CrateDayIn[]) {
     sentDays: withSent.length, creditDays: withCredit.length,
   };
 }
+
+// ---- Business as on date (partners' check) ----
+export type BizIn = {
+  days: number;            // start date to as-on date, both counted
+  opening: number;         // opening stock + crates on the start date
+  topups: number;          // partners' top-ups up to the as-on date
+  confirmedProfit: number; confirmedDays: number; // profit confirmed up to a date (before the app), and its days from the start
+  appProfit: number; appDays: number;             // profit from bills in the app after that date, and the days that have bills
+  missingDays: number;     // days after the confirmed date with no bills in the app: estimated at the average daily profit
+  cratesHeld: number;      // closing crate balance x crate deposit
+  expensePerMonth: number; investment: number; interestPerLakh: number; // per 30 days
+};
+/**
+ * Should be in business = opening + top-ups + cumulative profit; less crates held = what should be in cash, pending, GCMMF balance
+ * and stock. Expenses and interest (outside the profit) are per 30 days and come off "should be in business".
+ */
+export function businessCheck(x: BizIn) {
+  const knownDays = x.confirmedDays + x.appDays;
+  const avgProfit = knownDays ? (x.confirmedProfit + x.appProfit) / knownDays : 0;
+  const estimate = avgProfit * x.missingDays;
+  const profit = x.confirmedProfit + x.appProfit + estimate;
+  const should = x.opening + x.topups + profit;
+  const expenses = x.expensePerMonth * x.days / 30;
+  const interest = (x.investment / 100000) * x.interestPerLakh * x.days / 30;
+  return { avgProfit: round2(avgProfit), estimate: round2(estimate), profit: round2(profit), should: round2(should),
+    balance: round2(should - x.cratesHeld), expenses: round2(expenses), interest: round2(interest),
+    afterCosts: round2(should - expenses - interest), exact: x.missingDays === 0 };
+}

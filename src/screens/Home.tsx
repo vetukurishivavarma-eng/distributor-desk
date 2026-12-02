@@ -110,7 +110,8 @@ export default function Home({ navigation }: any) {
             <Step n={8} icon={d.closed ? 'lock-closed' : 'lock-closed-outline'} title="Close the day" done={d.closed}
               sub={d.closed ? 'Closed. Tap to see the day.' : 'Check stock and cash, then close'} onPress={() => go('DayClose')} />
             <Step n={9} icon="business-outline" title="GCMMF balance & crates" done={d.gcmmf?.balance != null}
-              sub={d.gcmmf?.balance != null ? `Balance ${inr(d.gcmmf.balance)} entered` : 'After closing: enter GCMMF balance, check crates credited'} onPress={() => go('GcmmfAccount')} />
+              sub={d.gcmmf?.balance != null ? `Balance ${inr(d.gcmmf.balance)} entered` : 'After closing: GCMMF balance, cash in hand, crates credited'} onPress={() => go('GcmmfAccount')} />
+            {db.isAdmin() && <Btn kind="ghost" icon="briefcase-outline" title="Business as on date ›" onPress={() => go('BusinessAsOf')} />}
           </>
         ) : null}
 
