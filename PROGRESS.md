@@ -714,4 +714,4 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   JDK 17 — CHECK the gradle exit code (a Windows "file used by another process" on mergeDexRelease = just rerun; once a stale APK was
   nearly published); aapt2 badging + apksigner (signer f1a9c014...d7ec); sh scripts/build-web.sh; commit; git fetch first;
   git push origin master:main; wait for the /web bundle hash; PUBLISH_KEY from ~/distributor-desk-keystore-v2/HANDOFF-laptop.md
-  sh scripts/publish.sh. Cloud sessions: use the CI release path described earlier in this file.
+  sh scripts/publish.sh. Cloud sessions build the APK in the session itself (see 2026-11-24 line ~169 and 2026-11-29 line ~417: JDK 17, signing from the keystore handoff, Maven 429 -> retry); there is NO CI workflow.
