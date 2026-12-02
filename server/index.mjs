@@ -268,7 +268,8 @@ const routes = {
     return rows[0];
   },
   'GET /app/latest': async () => (await pool.query('SELECT version_code, version, length(apk) bytes, at FROM desk_app')).rows[0] ?? { version_code: 0 },
-  'GET /bills': async () => (await pool.query('SELECT id, at, file_name, summary, status, error FROM desk_bills ORDER BY id DESC LIMIT 200')).rows,
+  'GET /bills': async () => (await pool.query('SELECT id, at, file_name, summary, status, error FROM desk_bills ORDER BY id DESC LIMIT 200')).rows
+    .map((r) => (r.summary?.invoices ? { ...r, summary: { ...r.summary, summary: summarize(r.summary) } } : r)), // current wording for old bills too
 };
 
 // ---- the website: the same app built for the browser (scripts/build-web.sh -> server/web), served at /web ----

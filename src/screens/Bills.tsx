@@ -141,7 +141,15 @@ export default function Bills({ navigation }: any) {
                       </View>
                     ))}
                     <Text style={[s.sub, s.num]}>Items {inr(inv.items_sum)}{inv.tax_sum ? ` · GST ${inr(inv.tax_sum)}` : ''} · Bill total {inr(inv.total || 0)}</Text>
-                    {(inv.crates_in_invoice || inv.crate_closing != null) ? <Text style={[s.sub, s.num]}>Crates in this invoice {inv.crates_in_invoice ?? '?'}{inv.crates_in_invoice ? ` (deposit ${inr(inv.crates_in_invoice * db.crateRate())})` : ''} · closing crate balance {inv.crate_closing ?? '?'}</Text> : null}
+                    {(inv.crates_in_invoice || inv.crate_closing != null) ? (() => {
+                      // cross-check: the printed crate count should equal the CRT lines (cartons, CAR, are not crates)
+                      const crt = inv.items.filter((i) => /CRT/i.test(i.qty_unit || '')).reduce((a, i) => a + (i.qty || 0), 0);
+                      const off = inv.crates_in_invoice != null && inv.crates_in_invoice !== crt;
+                      return <>
+                        <Text style={[s.sub, s.num]}>Crates in this invoice {inv.crates_in_invoice ?? '?'}{inv.crates_in_invoice ? ` (deposit ${inr(inv.crates_in_invoice * db.crateRate())})` : ''} · closing crate balance {inv.crate_closing ?? '?'}</Text>
+                        {off && <Text style={{ color: C.red, fontSize: 13 }}>Bill lines add up to {crt} crates (CRT): check "Crate in Current Invoice" on the paper.</Text>}
+                      </>;
+                    })() : null}
                     {!received.has(inv.bill_no) && <Btn small icon="cube-outline" title="Add to stock" onPress={() => setReceiving(inv)} />}
                   </View>
                 ))}

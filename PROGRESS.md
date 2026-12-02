@@ -604,3 +604,9 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   read is typed in the correction boxes. Checked locally: text-layer bill -> 104/200 + 32/43, delivery 403, button fills the screen.
   Scanned (no text layer) bills use the AI path: not testable here without keys, same ask() as bill reading.
 - 2026-12-02 RELEASED 1.18.1 / vc31: main ca6002b (user: "Push"), server live first (/bills/:id/crates -> 401 unauthenticated), APK PUBLISHED.
+
+## 2026-12-02 (cloud) 1.18.2 / vc32 — "105 crates" vs 102
+- Client: bill 1166104366 summary said 105 crates, the GCMMF page used 102. 102 is right: the lines are 102 CRT (crates) + 3 CAR
+  (paneer cartons); GCMMF's "Crate in Current Invoice" counts crates only. The code summary counted CRT + CAR as "crates".
+  Now "102 crates + 3 cartons" (parse.mjs lineCrates/summarize); GET /bills rewrites the sentence for stored bills too.
+  Bill card: red note when the printed crate count differs from the CRT lines. check.mjs covers the wording.

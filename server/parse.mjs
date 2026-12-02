@@ -161,6 +161,11 @@ export function parseRows(text) {
   return { ok: invoices.length > 0 && problems.length === 0, invoices, problems };
 }
 
+/** Crates (CRT) and cartons (CAR) on an invoice's lines. */
+export const lineCrates = (inv) => ({
+  crt: inv.items.filter((i) => /CRT/i.test(i.qty_unit || '')).reduce((a, i) => a + (i.qty || 0), 0),
+  car: inv.items.filter((i) => /CAR/i.test(i.qty_unit || '')).reduce((a, i) => a + (i.qty || 0), 0),
+});
 /** Plain-English summary written by code (never by AI, so it costs nothing and never invents anything). */
 export function summarize(b) {
   const inr = (n) => '₹' + Math.round(n).toLocaleString('en-IN');
@@ -168,8 +173,9 @@ export function summarize(b) {
   const parts = b.invoices.map((inv) => {
     const tax = inv.items.reduce((a, i) => a + (i.tax || 0), 0);
     const units = inv.items.reduce((a, i) => a + (i.qty || 0) * (i.units_per_case || 1), 0);
-    const crates = inv.items.filter((i) => /CRT|CAR/i.test(i.qty_unit || '')).reduce((a, i) => a + (i.qty || 0), 0);
-    return `Bill ${inv.bill_no} (${fmtDate(inv.bill_date)}): ${inv.items.length} items, ${crates} crates, ${units.toLocaleString('en-IN')} packets, ${inr(inv.total)}${tax ? ` incl. GST ${inr(tax)}` : ', no GST'}.`;
+    // CRT = crates (GCMMF's "Crate in Current Invoice" counts only these); CAR = cartons (paneer etc.), not crates
+    const { crt, car } = lineCrates(inv);
+    return `Bill ${inv.bill_no} (${fmtDate(inv.bill_date)}): ${inv.items.length} items, ${crt} crates${car ? ` + ${car} cartons` : ''}, ${units.toLocaleString('en-IN')} packets, ${inr(inv.total)}${tax ? ` incl. GST ${inr(tax)}` : ', no GST'}.`;
   });
   const total = b.invoices.reduce((a, i) => a + (+i.total || 0), 0);
   return `${b.invoices.length} bill${b.invoices.length === 1 ? '' : 's'}, total ${inr(total)}. ` + parts.join(' ');

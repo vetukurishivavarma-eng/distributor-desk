@@ -62,6 +62,9 @@ assert.deepEqual(pr.invoices.map((i) => [i.crates_in_invoice, i.crate_closing]),
 const { parseCrateLines } = await import('./index.mjs');
 assert.deepEqual(parseCrateLines('Here:\nCRATES|1166104370|104|200\n**CRATES | 1167154964 | 32 |  **\nCRATES|12|1|2'),
   { '1166104370': { sent: 104, closing: 200 }, '1167154964': { sent: 32, closing: null } });
+// summary: crates (CRT) and cartons (CAR) apart, as GCMMF's "Crate in Current Invoice" counts only crates (client: 102, not 105)
+const { summarize } = await import('./parse.mjs');
+assert.match(summarize({ invoices: [{ bill_no: '1166104366', bill_date: '2026-12-01', total: 77854, items: [{ qty: 102, qty_unit: 'CRT' }, { qty: 3, qty_unit: 'CAR' }] }] }), /102 crates \+ 3 cartons/);
 console.log('code bill parser checks passed');
 
 await pool.query("DELETE FROM desk_users WHERE username = 'check-admin'");
