@@ -303,7 +303,7 @@ offline-first on SQLite (4) migrate the owner's phone data up as the starting da
   Taaza, Gold, Shakti, Gold Spl, Small milk ... stay unmatched until milk products exist; re-import the retailer file then).
   Open: client to confirm "Not sure" rows (Skykane = Sky Park?, Svs = Venkateswara?, Kanaka = ?) - imported as separate shops with dues as-is.
 
-## RESUME HERE (2026-11-26, cloud session) — current: 1.8.0 / versionCode 13, LIVE + PUBLISHED
+## (superseded, see the LAST "RESUME HERE") RESUME HERE (2026-11-26, cloud session) — current: 1.8.0 / versionCode 13, LIVE + PUBLISHED
 **Before anything: `git fetch origin` and compare with origin/main; ask the server what is published (`/app/latest`, or publish.sh refuses a lower code).
 Two sessions (laptop + cloud) shipped in parallel on 24-25 Nov; the cloud session merged rather than overwrote.**
 - History: 1.4.x logins + shared sync -> 1.5.0 (laptop: order-linked returns, dispatch to delivery logins) -> 1.6.0 (laptop: live GPS on duty)
@@ -697,3 +697,21 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   date from the text else the mail's date) -> same confirm list as WhatsApp; added = done, unticked / no amount = ignored (stop showing).
 - NOT verified against a real mailbox / a real BOI alert email (sender address and wording guessed). check-bankmail.mjs covers the
   store with a fake mailbox + mailparser on an HTML-only alert.
+- 2026-12-03 RELEASED 1.19.2 / vc37: main 9eeb8bf, server deployed first, APK PUBLISHED. Then 689a532 (server only): each mailbox
+  check logs "bank mail: N alert(s) found, M new" or "bank mail: mailbox error: ..." (Render logs, service distributor-desk-cloud).
+- 2026-12-03 user SET the Render env (BANK_IMAP_USER / BANK_IMAP_PASS). VERIFIED from Render logs: IMAP login works,
+  "bank mail: 8 alert(s) found" (the first boot stored them, status 'new'). Real BOI email wording still NOT checked by us.
+
+## RESUME HERE (2026-12-03, laptop -> continue anywhere) — current: 1.19.2 / versionCode 37, LIVE + PUBLISHED, main 689a532
+- Pending with the USER: open Collections vs bank on 1.19.2 (admin/ops) -> "8 new bank emails: review" -> report any missing,
+  wrong amounts, or blank "Sent to". Ask them to forward ONE real BOI alert email (account no. blanked) to tune
+  src/logic.ts parseBankMail / oneTxn (and BANK_MAIL_FROM if BOI's sender lacks "bankofindia"). Add that email as a check in scripts/check.ts.
+- The bank-mail DB table desk_bank_mail lives in the app's own Postgres (NOT on Render; no Render MCP query). Look at it through the app
+  or server logs only. Server tests TRUNCATE: throwaway PG only (see the server-tests rule above), never server/.env.
+- Open client questions (unchanged): cash in/out of the collections-vs-transfers check; "10,669.82 on the starting page"; GCMMF date
+  issue; one rate for a retailer's five shops; GCMMF portal API; a real WhatsApp bank message/screenshot to tune parseBankText.
+- Release recipe (laptop): bump app.json + android/app/build.gradle (versionCode/versionName by hand); gradlew assembleRelease with
+  JDK 17 — CHECK the gradle exit code (a Windows "file used by another process" on mergeDexRelease = just rerun; once a stale APK was
+  nearly published); aapt2 badging + apksigner (signer f1a9c014...d7ec); sh scripts/build-web.sh; commit; git fetch first;
+  git push origin master:main; wait for the /web bundle hash; PUBLISH_KEY from ~/distributor-desk-keystore-v2/HANDOFF-laptop.md
+  sh scripts/publish.sh. Cloud sessions: use the CI release path described earlier in this file.
