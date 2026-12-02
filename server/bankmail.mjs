@@ -51,8 +51,9 @@ export function poll(pool, { force = false, fetcher = null } = {}) {
       for (const m of mails) added += (await pool.query(`INSERT INTO desk_bank_mail(id, at, sender, subject, body) VALUES ($1,$2,$3,$4,$5)
         ON CONFLICT (id) DO NOTHING`, [String(m.id).slice(0, 300), Math.round(m.at), m.sender ?? '', m.subject ?? '', m.body])).rowCount;
       last = Date.now(); lastError = '';
+      if (!fetcher) console.log(`bank mail: ${mails.length} alert(s) found, ${added} new`);
       return { configured: true, added };
-    } catch (e) { lastError = String(e?.message ?? e).slice(0, 200); return { configured: true, added: 0, error: lastError }; }
+    } catch (e) { lastError = String(e?.message ?? e).slice(0, 200); if (!fetcher) console.log('bank mail: mailbox error:', lastError); return { configured: true, added: 0, error: lastError }; }
     finally { running = null; }
   })();
   return running;
