@@ -627,3 +627,11 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Bills: "1 uploads" -> "1 upload".
 - OPEN QUESTION for the client: both invoices print "Crate Account 6000004": if milk and curd share ONE crate account, the day's
   closing is the last invoice's balance, not milk + curd added (as the client described). Code follows the client for now.
+- Same 1.18.3 (before release): **final count = closing** (client: counted 0 yesterday, opening today was not 0). Cause: the final
+  count was saved at the time it was taken; anything entered for that day afterwards (late delivery/unsold back, a bill or return on
+  that working date) moved the closing. Now: the final count is saved at 23:59:59.999 of the working date (db.dayEnd) and stores the
+  counted quantity (new synced column stock_moves.counted); "stock now" views use dayEnd (Home below-zero, ShelfStock).
+  db.finalCountGaps(day) finds products whose closing is not the last final count (older counts: the stock right after the count);
+  db.alignFinalCount(day) adds one correction at the end of that day (ops; closed day admin). Banner FinalCountGap: Close the day
+  ("Closing is not the final count"), Home + morning check for yesterday ("Opening is not yesterday's final count"), with
+  "Make closing of <date> = final count". db-check: client case (count 0, late return 3 -> fix -> opening 0) + old-style count.

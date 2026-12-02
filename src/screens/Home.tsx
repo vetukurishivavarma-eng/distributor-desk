@@ -6,6 +6,8 @@ import * as db from '../db';
 import { C, s, useData, Btn } from '../ui';
 import { inr, MAIN_POINT } from '../logic';
 import DateBar from './DateBar';
+import FinalCountGap from './FinalCountGap';
+import { DAY } from '../logic';
 
 /**
  * The day, in the order it happens (like a day in Tally): GCMMF bill -> sales at the stock point -> van bills -> load the vans ->
@@ -24,7 +26,7 @@ export default function Home({ navigation }: any) {
       assigned: ops ? db.dispatchOrders(day).filter((o) => o.assigned_to > 0).length : 0,
       products: db.productCount(), shops: rs.length,
       counts: ops ? db.shelfCountsOn(day) : [], mcounts: ops ? db.shelfCountsOn(day, true) : [],
-      below: ops ? db.belowZero(db.stamp()) : [], // stock below zero on the working date
+      below: ops ? db.belowZero(db.dayEnd()) : [], // stock below zero on the working date
       gcmmf: ops ? db.gcmmfRow(day) : null,
     };
   });
@@ -51,6 +53,7 @@ export default function Home({ navigation }: any) {
             tone={d.split.today > 0 ? '#8A5A0B' : C.ink} onPress={() => go('Tabs', { screen: 'Retailers' })} />
         </View>
 
+        {d.ops && <FinalCountGap day={d.day - DAY} label="opening" />}
         {d.ops && d.below.length > 0 && (
           <View style={[s.card, { backgroundColor: C.redSoft, borderColor: '#F0C9B8', gap: 8 }]} accessibilityRole="alert">
             <View style={s.row}>

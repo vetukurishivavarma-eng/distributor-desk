@@ -325,13 +325,13 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   const neg = D.products().find((x) => x.id === p2)!;
   D.placeOrder(r1.id, [{ product: neg, qty: neg.stock + 5 }], 'oversold'); // app now at -5
   assert.equal(D.products().find((x) => x.id === p2)!.stock, -5);
-  assert.deepEqual(D.belowZero(D.stamp()).map((x) => [x.id, x.stock]), [[p2, -5]], 'below-zero alert on Home');
+  assert.deepEqual(D.belowZero(D.dayEnd()).map((x) => [x.id, x.stock]), [[p2, -5]], 'below-zero alert on Home');
   // Home split: previous dues + today's dues = every shop's positive due today
   const sp = D.duesSplit(today);
   assert.equal(L.round2(sp.prev + sp.today), L.round2(D.retailers().reduce((x, r) => x + Math.max(0, r.due), 0)));
   assert.ok(sp.today > 0 && sp.prev > 0);
   assert.deepEqual(D.saveShelfCount([{ id: p2, qty: 7 }]), { counted: 1, short: 0, extra: 12 }, 'the +12 the client saw: 7 - (-5)');
-  assert.equal(D.belowZero(D.stamp()).length, 0);
+  assert.equal(D.belowZero(D.dayEnd()).length, 0);
   void Cu;
   await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
   same('SELECT id, counter FROM orders ORDER BY id');
@@ -489,6 +489,42 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   same("SELECT k, v FROM settings WHERE k LIKE 'biz_%' ORDER BY k");
   same('SELECT * FROM gcmmf ORDER BY k');
   same("SELECT bill_no, crates_sent, crate_closing FROM purchases WHERE bill_no LIKE 'CR-%' ORDER BY bill_no");
+}
+
+// ---- final count = closing (client: counted 0 yesterday, next opening was not 0) ----
+{
+  const L = await import('../src/logic.ts');
+  const today = L.dayStart(Date.now()), yd = L.dayStart(today - 43200e3);
+  D.setRole('admin'); // yesterday is closed in this test run
+  const pid = D.saveProduct({ name: 'Gold 6L', code: 'G6', unit: '6 L', category: 'Milk', price: 300, mrp: 320, stock: 0, low_at: 0 });
+  D.setWorkDay(yd);
+  D.receiveBill({ bill_no: 'FC-1', supplier: 'GCMMF', bill_date: '', total: 1 }, [{ productId: pid, units: 10 }]);
+  D.saveShelfCount([{ id: pid, qty: 0 }]); // final count 0 (everything sold or gone)
+  const cm = D.syncSql.all("SELECT created_at, counted FROM stock_moves WHERE kind = 'count' AND product_id = ?", pid)[0];
+  assert.equal(cm.created_at, yd + 864e5 - 1, 'saved as the last entry of the day'); assert.equal(cm.counted, 0);
+  // something entered for yesterday AFTER the count (a late shop return put back in stock) -> closing 3, not 0
+  const shop = D.retailers()[0];
+  D.addReturn({ retailerId: shop.id, product: D.products().find((x) => x.id === pid)!, qty: 3, price: 300, reason: 'late', restock: true });
+  D.setWorkDay(today);
+  assert.equal(D.appStockAt(today).get(pid), 3, 'opening is not the count');
+  assert.deepEqual(D.finalCountGaps(yd).map((g) => [g.id, g.counted, g.closing]), [[pid, 0, 3]]);
+  D.setRole('ops'); assert.throws(() => D.alignFinalCount(yd), /closed/); D.setRole('admin'); // closed day: admin fixes it
+  assert.equal(D.alignFinalCount(yd), 1);
+  assert.equal(D.appStockAt(today).get(pid), 0, "today's opening = yesterday's final count");
+  assert.equal(D.stockReport(yd).find((r) => r.p.id === pid)!.closing, 0);
+  assert.equal(D.finalCountGaps(yd).length, 0);
+  // a count saved the old way (mid-day, no counted value): the gap is still found from the stock right after it
+  const old = D.saveProduct({ name: 'Old way', code: 'OW', unit: '1', category: 'Milk', price: 1, mrp: 1, stock: 0, low_at: 0 });
+  D.syncSql.run("INSERT INTO stock_moves(id, product_id, kind, qty, created_at) VALUES (?,?,'recv',?,?)", 990000000, old, 5, yd + 8 * 3600e3);
+  D.syncSql.run('UPDATE products SET stock = stock + 5 WHERE id = ?', old); // 5 came in at 08:00 yesterday
+  D.syncSql.run("INSERT INTO stock_moves(id, product_id, kind, qty, created_at, counted) VALUES (?,?,'count',?,?,NULL)", 990000001, old, -5, yd + 10 * 3600e3);
+  D.syncSql.run('UPDATE products SET stock = stock - 5 WHERE id = ?', old); // counted 0 at 10:00
+  D.syncSql.run("INSERT INTO stock_moves(id, product_id, kind, qty, created_at) VALUES (?,?,'recv',?,?)", 990000002, old, 2, yd + 20 * 3600e3);
+  D.syncSql.run('UPDATE products SET stock = stock + 2 WHERE id = ?', old); // 2 more entered at 20:00 that day
+  assert.deepEqual(D.finalCountGaps(yd).map((g) => [g.counted, g.closing]), [[0, 2]]);
+  await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
+  same("SELECT id, kind, qty, created_at, counted FROM stock_moves WHERE kind = 'count' ORDER BY id");
+  assert.equal(stockOf(D.syncSql), stockOf(bsql));
 }
 
 // roles in the data layer

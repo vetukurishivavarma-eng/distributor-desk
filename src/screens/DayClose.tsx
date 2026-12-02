@@ -6,6 +6,7 @@ import * as db from '../db';
 import { C, s, Btn, useData } from '../ui';
 import { DAY, inr, MAIN_POINT, round2, splitModes } from '../logic';
 import DateBar from './DateBar';
+import FinalCountGap from './FinalCountGap';
 
 /** Everything that matters for closing one day, computed live from that day's entries. */
 function daySummary(day: number) {
@@ -38,6 +39,7 @@ export default function DayClose({ navigation }: any) {
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <ScrollView contentContainerStyle={s.pad}>
         <DateBar />
+        <FinalCountGap day={d.day} label="closing" />
 
         <Section icon="cube-outline" title="Stock (packets)">
           <Row k="Opening stock" v={`${g.opening}`} />

@@ -101,6 +101,8 @@ export function setWorkDay(d: number) {
   changed();
 }
 /** Time stamp for a new entry: now, or the same time of day on the working date. */
+/** Last moment of the working date: "stock now" on that date includes its final count (saved at this moment). */
+export const dayEnd = () => workDay() + DAY - 1;
 export const stamp = () => (isWorkToday() ? Date.now() : workDay() + (Date.now() - today0()));
 export const dayKey = (ms: number) => { const t = new Date(ms); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; };
 export type DayClose = { k: string; closed_at: number; by_name: string; summary: string };
@@ -152,8 +154,8 @@ export function applyPriceImport(changes: PriceChange[], added: ProductIn[], upd
 }
 
 /** Every stock change that isn't an order or a return is logged here, so the day-wise stock report adds up. */
-const move = (id: number, kind: 'recv' | 'adj' | 'count' | 'mcount', qty: number, at = stamp()) =>
-  db.runSync('INSERT INTO stock_moves(id, product_id, kind, qty, created_at) VALUES (?,?,?,?,?)', newId(), id, kind, qty, at);
+const move = (id: number, kind: 'recv' | 'adj' | 'count' | 'mcount', qty: number, at = stamp(), counted: number | null = null) =>
+  db.runSync('INSERT INTO stock_moves(id, product_id, kind, qty, created_at, counted) VALUES (?,?,?,?,?,?)', newId(), id, kind, qty, at, counted);
 
 /** `stock` = the "stock now" field (changing it on an existing product is a correction: admin only); `received` is added on top. */
 export function saveProduct(p: Pick<Product, 'name' | 'code' | 'unit' | 'category' | 'price' | 'mrp' | 'stock' | 'low_at'> & { id?: number; cost?: number }, received = 0) {
@@ -726,7 +728,8 @@ export type ShelfLine = { id: number; qty: number };
  */
 export function saveShelfCount(lines: ShelfLine[], morning = false) {
   need('ops');
-  const now = stamp();
+  // the final count is the LAST entry of its day (23:59:59.999): that day's closing = the count, whatever time it was taken
+  const now = morning ? stamp() : workDay() + DAY - 1;
   assertOpen(now);
   let short = 0, extra = 0, n = 0;
   // compare with the app's stock ON THE WORKING DATE (up to this time of that day), not today's: a count for a past day must not
@@ -740,13 +743,50 @@ export function saveShelfCount(lines: ShelfLine[], morning = false) {
       if (!app.has(l.id)) continue;
       const diff = Math.round((l.qty - app.get(l.id)!) * 1000) / 1000;
       if (diff) db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', diff, l.id);
-      move(l.id, morning ? 'mcount' : 'count', diff, now);
+      move(l.id, morning ? 'mcount' : 'count', diff, now, l.qty);
       if (diff < 0) short -= diff; else extra += diff;
       n++;
     }
   });
   changed();
   return { counted: n, short: Math.round(short * 1000) / 1000, extra: Math.round(extra * 1000) / 1000 };
+}
+/**
+ * Products whose closing on `day` is not the final shelf count of that day (something was entered for that day after the count).
+ * counted = the quantity counted (stored since 1.18.3; for older counts, the app's stock right after the count).
+ */
+export function finalCountGaps(day: number) {
+  const last = db.getAllSync<{ product_id: number; created_at: number; counted: number | null }>(`SELECT m.product_id, m.created_at, m.counted FROM stock_moves m
+    WHERE m.kind = 'count' AND m.created_at >= ? AND m.created_at < ? AND m.created_at = (SELECT MAX(x.created_at) FROM stock_moves x
+      WHERE x.kind = 'count' AND x.product_id = m.product_id AND x.created_at >= ? AND x.created_at < ?)`, day, day + DAY, day, day + DAY);
+  if (!last.length) return [];
+  const close = new Map(stockReport(day).map((r) => [r.p.id, r]));
+  const out: { id: number; name: string; unit: string; counted: number; closing: number }[] = [];
+  const seen = new Set<number>();
+  for (const m of last) {
+    const r = close.get(m.product_id);
+    if (!r || seen.has(m.product_id)) continue;
+    seen.add(m.product_id);
+    const counted = m.counted ?? appStockAt(m.created_at).get(m.product_id)!;
+    if (Math.abs(r.closing - counted) > 1e-6) out.push({ id: m.product_id, name: r.p.name, unit: r.p.unit, counted, closing: r.closing });
+  }
+  return out;
+}
+/** Make `day`'s closing = its final shelf count again (one correction at the end of that day per product). Ops; a closed day: admin. */
+export function alignFinalCount(day: number) {
+  need('ops');
+  const at = dayStart(day) + DAY - 1;
+  assertOpen(at);
+  const gaps = finalCountGaps(dayStart(day));
+  db.withTransactionSync(() => {
+    for (const g of gaps) {
+      const diff = Math.round((g.counted - g.closing) * 1000) / 1000;
+      db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', diff, g.id);
+      move(g.id, 'count', diff, at, g.counted);
+    }
+  });
+  changed();
+  return gaps.length;
 }
 /** What the app says is in stock at moment `at`, per product: stock now minus everything entered after `at`. */
 export function appStockAt(at: number) {

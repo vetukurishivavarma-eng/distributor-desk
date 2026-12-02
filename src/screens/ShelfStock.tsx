@@ -7,6 +7,7 @@ import { C, s, Btn, Search, Pill, useData, ask } from '../ui';
 import { DAY, groupOf, inr, pointOf, MAIN_POINT, parseShelfSheet, shelfTemplate, ProductGroup } from '../logic';
 import { pickSheet, shareXlsx } from '../files';
 import DateBar from './DateBar';
+import FinalCountGap from './FinalCountGap';
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
@@ -22,7 +23,7 @@ export default function ShelfStock({ route }: any) {
     const day = db.workDay();
     const vanOpen = db.dispatchOrders(day).filter((o) => !o.counter && pointOf(o.route) !== MAIN_POINT && !o.delivered_at).length;
     // "In app" = the app's stock on the working date (a past date shows that day's stock, not today's)
-    const at = morning ? db.morningExpected(db.stamp()) : db.appStockAt(db.stamp());
+    const at = morning ? db.morningExpected(db.stamp()) : db.appStockAt(db.dayEnd());
     // morning: how "expected" is made up, per product: yesterday's closing, + GCMMF bill, - sold so far, ± earlier checks
     const parts = morning ? new Map(db.stockReport(day).map((r) => [r.p.id, r])) : null;
     // products whose closing yesterday was the final shelf count (that count IS yesterday's closing stock)
@@ -92,6 +93,7 @@ export default function ShelfStock({ route }: any) {
         contentContainerStyle={{ padding: 16, gap: 8 }}
         ListHeaderComponent={<View style={{ gap: 10, marginBottom: 4 }}>
           <DateBar />
+          {morning ? <FinalCountGap day={d.day - DAY} label="opening" /> : <FinalCountGap day={d.day} label="closing" />}
           {d.vanOpen > 0 && (
             <View style={[s.row, { backgroundColor: C.redSoft, borderRadius: 12, padding: 10, alignItems: 'flex-start' }]}>
               <Ionicons name="warning-outline" size={20} color={C.red} />
