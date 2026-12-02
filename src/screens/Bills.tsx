@@ -87,7 +87,7 @@ export default function Bills({ navigation }: any) {
           <Text style={s.sub}>Scan the paper bill with the camera (all its pages in one go; the edges are found and straightened for you), or pick a PDF (scanned or sideways is fine; one PDF can hold several bills). It is read in about 30 seconds (up to a minute if the server was asleep); you can leave this screen meanwhile. Then "Add to stock" puts the packets into stock, ready to sell from New order.</Text>
           <Btn icon="scan-outline" kind="butter" title="Scan bill with camera" busy={busy === 'scan' || busy === 'up'} onPress={scan} />
           <Btn icon="document-attach-outline" kind="ghost" title="Choose PDF bill" disabled={busy === 'scan' || busy === 'up'} onPress={upload} />
-          {thisMonth.length > 0 && <Text style={s.sub}>This month: {thisMonth.length} uploads, {inr(thisMonth.reduce((a, b) => a + (b.summary!.total || 0), 0))}</Text>}
+          {thisMonth.length > 0 && <Text style={s.sub}>This month: {thisMonth.length} upload{thisMonth.length === 1 ? '' : 's'}, {inr(thisMonth.reduce((a, b) => a + (b.summary!.total || 0), 0))}</Text>}
         </View>
         {err ? <Text style={{ color: C.red }}>{err}</Text> : null}
         {list.length === 0 && busy !== 'load' && !err && <Empty icon="receipt-outline" title="No bills yet" hint="Uploaded bills and their summaries show here." />}

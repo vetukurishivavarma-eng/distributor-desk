@@ -42,6 +42,7 @@ export default function DayClose({ navigation }: any) {
         <Section icon="cube-outline" title="Stock (packets)">
           <Row k="Opening stock" v={`${g.opening}`} />
           <Row k="+ GCMMF bill (purchase)" v={`${g.received}`} tone={C.green} />
+          {g.adjusted ? <Row k={g.adjusted < 0 ? '− Stock corrections (admin)' : '+ Stock corrections (admin)'} v={`${Math.abs(g.adjusted)}`} tone={g.adjusted < 0 ? C.red : C.green} /> : null}
           {g.morning ? <Row k={g.morning < 0 ? '− Morning check: short on shelf' : '+ Morning check: extra on shelf'} v={`${Math.abs(g.morning)}`} tone={g.morning < 0 ? C.red : C.green} /> : null}
           <Row k="+ Came back (unsold / returns)" v={`${g.back}`} tone={C.green} />
           <Row k="− Sold / sent out" v={`${g.out}`} tone={C.red} />

@@ -109,8 +109,8 @@ export default function Dispatch({ navigation }: any) {
         </View>
 
         <View style={[s.card, { gap: 6 }]}>
-          <Text style={s.h2}>Left in godown</Text>
-          <Text style={s.sub}>Yesterday's closing + today's bill − what went out + what came back unsold. Updates as riders mark deliveries.</Text>
+          <Text style={s.h2}>Left in godown now</Text>
+          <Text style={s.sub}>Stock in the app right now: what went out on bills is off, what came back unsold is in. Updates as riders mark deliveries.</Text>
           {!left.length && <Text style={s.sub}>Nothing left.</Text>}
           {left.map((p) => (
             <View key={p.id} style={[s.row, { justifyContent: 'space-between' }]}>

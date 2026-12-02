@@ -611,3 +611,19 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Now "102 crates + 3 cartons" (parse.mjs lineCrates/summarize); GET /bills rewrites the sentence for stored bills too.
   Bill card: red note when the printed crate count differs from the CRT lines. check.mjs covers the wording.
 - 2026-12-02 RELEASED 1.18.2 / vc32: main 075fd8e (user: "Push"), APK PUBLISHED.
+
+## 2026-12-02 (cloud) 1.18.3 / vc33 — audit of the flows ("check for silly mistakes like 105 vs 102")
+- Crates per SUPPLY date (bill date), not the day added to stock; closing balance = latest bill of each series (1166 milk / 1167
+  curd: first 4 digits) then added, not every bill's closing added (two milk bills on one day doubled it). logic.billDateKey,
+  logic.dayCrates; GCMMF screen lists "Bills with supply date ...".
+- Crates credited only when previous closing, sent AND closing are known (an unknown "sent" counted as 0 claimed "zero credited").
+- "+ GCMMF bill" on Close the day / Stock points / Home step 1 / morning check counted admin stock corrections (adj) as received:
+  now godown.received = bills only, godown.adjusted shown as "± Stock corrections (admin)".
+- Reports -> Sales: product header said "qty" (billed) while its rows show kept: now "billed 38 · 2 came back · kept 36".
+  Stock report formula line includes shelf checks.
+- Standing orders (RouteOrders) chose shops by TODAY's weekday while Today's route uses the working date: now the working date.
+- WhatsApp payment receipt dated today even for a payment on a past working date: now the payment's date.
+- Load the vans: "Left in godown" said "yesterday's closing + today's bill" but shows the stock right now: label fixed.
+  Bills: "1 uploads" -> "1 upload".
+- OPEN QUESTION for the client: both invoices print "Crate Account 6000004": if milk and curd share ONE crate account, the day's
+  closing is the last invoice's balance, not milk + curd added (as the client described). Code follows the client for now.

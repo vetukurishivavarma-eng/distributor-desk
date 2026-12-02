@@ -47,6 +47,7 @@ export default function StockPoints({ navigation }: any) {
           </View>
           <Line k="Opening stock" v={n(g.opening)} />
           <Line k="+ Received (GCMMF bill)" v={n(g.received)} tone={C.green} />
+          {g.adjusted ? <Line k={g.adjusted < 0 ? '− Stock corrections (admin)' : '+ Stock corrections (admin)'} v={n(Math.abs(g.adjusted))} tone={g.adjusted < 0 ? C.red : C.green} /> : null}
           {g.morning ? <Line k={g.morning < 0 ? '− Morning check: short' : '+ Morning check: extra'} v={n(Math.abs(g.morning))} tone={g.morning < 0 ? C.red : C.green} /> : null}
           <Line k="+ Came back from vans / shops" v={n(g.back)} tone={C.green} />
           <Line k="− Went out (vans + counter)" v={n(g.out)} tone={C.red} />

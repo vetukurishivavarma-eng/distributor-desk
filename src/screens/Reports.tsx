@@ -53,7 +53,7 @@ function Stock() {
     <ScrollView contentContainerStyle={s.pad}>
       <DayPicker day={day} setDay={setDay} />
       <View style={[s.row, { justifyContent: 'space-between' }]}>
-        <Text style={s.sub}>Opening + in - out - damaged = closing</Text>
+        <Text style={s.sub}>Opening + in − out − damaged ± shelf checks = closing</Text>
         <Chip on={low} text={`Low (${nLow})`} onPress={() => setLow(!low)} />
       </View>
       {list.length === 0 && <Text style={s.sub}>No products.</Text>}
@@ -227,7 +227,11 @@ function Sales({ nav }: { nav: any }) {
             accessibilityRole="button" accessibilityState={{ expanded: isOpen }}>
             <View style={s.row}>
               <Text style={[s.sub, { width: 22 }]}>{i + 1}</Text>
-              <View style={{ flex: 1 }}><Text style={s.t} numberOfLines={1}>{x.name}</Text><Text style={s.sub}>{[x.unit, `qty ${x.qty}`].filter(Boolean).join(' · ')}</Text></View>
+              <View style={{ flex: 1 }}><Text style={s.t} numberOfLines={1}>{x.name}</Text><Text style={s.sub}>{(() => {
+                // billed vs kept: the rows below show what shops kept (after returns), so say both when they differ
+                const back = round2(linesOf(k).reduce((a, l) => a + l.returned, 0));
+                return [x.unit, `billed ${x.qty}`, back ? `${back} came back · kept ${round2(x.qty - back)}` : ''].filter(Boolean).join(' · ');
+              })()}</Text></View>
               <Text style={[s.t, s.num, { fontWeight: '700' }]}>{inr(x.value)}</Text>
               <Ionicons name={isOpen ? 'chevron-up' : 'chevron-down'} size={18} color={C.sub} />
             </View>

@@ -499,6 +499,8 @@ console.log('day-book + sales report checks passed');
   assert.equal(c.avgCredited, 152);                                      // (273 + 0 + 183) / 3 days with an earlier balance
   assert.equal(c.avgHeld, 326.5);                                        // mean of 380, 243, 383, 300
   assert.equal(c.zeroDays, 1);
+  // closing known but crates sent unknown: nothing credited is claimed
+  assert.equal(crateDays([{ k: '2026-12-01', sent: 136, closing: 243 }, { k: '2026-12-02', sent: null, closing: 243 }]).days[1].credited, null);
   console.log('crate account checks passed');
 }
 
@@ -518,4 +520,19 @@ console.log('day-book + sales report checks passed');
   const app = businessCheck({ ...base, days: 44, appProfit: 22000, appDays: 6, missingDays: 0 });
   assert.equal(app.profit, 159816.63); assert.equal(app.estimate, 0);
   console.log('business check passed');
+}
+
+// ---- crates per SUPPLY date: two milk + two curd bills must not add up four closing balances ----
+{
+  const { dayCrates, billDateKey } = await import('../src/logic.ts');
+  assert.equal(billDateKey('2026-12-01'), '2026-12-01'); assert.equal(billDateKey('1.12.2026'), '2026-12-01'); assert.equal(billDateKey(''), null);
+  const day = dayCrates([
+    { bill_no: '1166104366', crates_sent: 102, crate_closing: 202 },  // milk, first bill
+    { bill_no: '1166104370', crates_sent: 20, crate_closing: 210 },   // milk, later bill: its closing is the milk balance
+    { bill_no: '1167154964', crates_sent: 32, crate_closing: 40 },    // curd
+    { bill_no: '1167154969', crates_sent: 5, crate_closing: null },   // curd, balance not printed: earlier curd balance stands
+  ]);
+  assert.deepEqual(day, { sent: 159, closing: 250 });
+  assert.deepEqual(dayCrates([{ bill_no: '1166', crates_sent: null, crate_closing: null }]), { sent: null, closing: null });
+  console.log('crates per supply date checks passed');
 }

@@ -838,6 +838,30 @@ export function splitDues(shops: { start: number; billed: number; end: number }[
 }
 
 // ---- GCMMF crate account (only numbers printed on the GCMMF bills) ----
+/** The supply date of a GCMMF bill as 'YYYY-MM-DD' (bill_date '2026-12-01' or '01.12.2026'), else null. */
+export function billDateKey(billDate: string): string | null {
+  const s = String(billDate ?? '').trim();
+  let m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  m = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/);
+  return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : null;
+}
+/**
+ * One supply day's crate figures from its GCMMF bills: crates sent = all bills added; closing balance = per bill series (milk
+ * 1166..., curd 1167...: first 4 digits) the LATEST bill's closing balance, then milk + curd added. (Adding every bill's closing
+ * balance double-counted a day with two milk or two curd bills.)
+ */
+export function dayCrates(bills: { bill_no: string; crates_sent: number | null; crate_closing: number | null }[]) {
+  const sentBills = bills.filter((b) => b.crates_sent != null);
+  const last = new Map<string, { no: string; closing: number }>();
+  for (const b of bills) {
+    if (b.crate_closing == null) continue;
+    const series = b.bill_no.slice(0, 4), cur = last.get(series);
+    if (!cur || b.bill_no.localeCompare(cur.no, undefined, { numeric: true }) > 0) last.set(series, { no: b.bill_no, closing: b.crate_closing });
+  }
+  return { sent: sentBills.length ? sentBills.reduce((a, b) => a + b.crates_sent!, 0) : null,
+    closing: last.size ? [...last.values()].reduce((a, x) => a + x.closing, 0) : null };
+}
 export const CRATE_RATE = 150; // ₹ deposit per crate (settings 'crate_rate' overrides)
 export type CrateDayIn = { k: string; sent: number | null; closing: number | null };
 export type CrateDay = CrateDayIn & { prev: number | null; credited: number | null; zero: boolean };
@@ -850,7 +874,8 @@ export function crateDays(days: CrateDayIn[]) {
   const sorted = [...days].sort((a, b) => a.k.localeCompare(b.k));
   let prev: number | null = null;
   const out: CrateDay[] = sorted.map((d) => {
-    const credited = prev != null && d.closing != null ? round2(prev + (d.sent ?? 0) - d.closing) : null;
+    // only with all three numbers: an unknown 'sent' is not 0 (that would invent a 'zero credited' day)
+    const credited = prev != null && d.closing != null && d.sent != null ? round2(prev + d.sent - d.closing) : null;
     const row = { ...d, prev, credited, zero: credited === 0 };
     if (d.closing != null) prev = d.closing;
     return row;

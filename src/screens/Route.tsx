@@ -70,7 +70,7 @@ export default function Route({ navigation, route: nav }: any) {
 export function RouteOrders({ navigation, route: nav }: any) {
   const [d] = useData(() => {
     const done = db.orderedOn(db.workDay()), ps = db.products();
-    const shops = routeToday(db.retailers(), nav.params.route, Date.now()).filter((r) => !done.has(r.id));
+    const shops = routeToday(db.retailers(), nav.params.route, db.workDay() + 12 * 3600e3) // the working date's weekday, like Today's route.filter((r) => !done.has(r.id));
     return { ps, shops: shops.map((r) => ({ r, lines: linesFrom(db.standingOf(r.id), ps) })).filter((x) => x.lines.length) };
   });
   // qty[rid][pid] as typed; off = shops left out of this run

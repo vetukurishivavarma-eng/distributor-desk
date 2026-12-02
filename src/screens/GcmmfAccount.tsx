@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import * as cloud from '../cloud';
 import { C, s, Btn, Field, useData } from '../ui';
-import { inr } from '../logic';
+import { inr, dayCrates } from '../logic';
 import DateBar from './DateBar';
 
 const dmy = (k: string) => k.split('-').reverse().join('-');
@@ -30,8 +30,7 @@ export default function GcmmfAccount({ navigation }: any) {
     setSent(d.row?.crates_sent != null ? String(d.row.crates_sent) : '');
     setClose(d.row?.crate_closing != null ? String(d.row.crate_closing) : '');
   }, [d.k, d.row?.updated_at]); // eslint-disable-line react-hooks/exhaustive-deps
-  const fromBills = { sent: d.bills.some((b) => b.crates_sent != null) ? d.bills.reduce((a, b) => a + (b.crates_sent ?? 0), 0) : null,
-    closing: d.bills.some((b) => b.crate_closing != null) ? d.bills.reduce((a, b) => a + (b.crate_closing ?? 0), 0) : null };
+  const fromBills = dayCrates(d.bills); // milk + curd, latest bill of each series for the closing balance
   const t = d.today, A = d.acc;
   // bills added to stock before 1.18.0 have no crate figures: take them from the bill files on the server
   const missing = d.bills.filter((b) => b.crates_sent == null || b.crate_closing == null);
@@ -85,9 +84,10 @@ export default function GcmmfAccount({ navigation }: any) {
 
         <View style={[s.card, { gap: 6 }]}>
           <View style={s.row}><Ionicons name="file-tray-stacked-outline" size={20} color={C.blue} /><Text style={s.h2}>Crates with GCMMF</Text></View>
+          <Text style={s.sub}>Bills with supply date {dmy(d.k)}:</Text>
           {d.bills.length > 0 ? d.bills.map((b) => (
             <Text key={b.bill_no} style={[s.sub, s.num]}>Bill {b.bill_no}: sent {b.crates_sent ?? '?'} · closing balance {b.crate_closing ?? '?'}</Text>
-          )) : <Text style={s.sub}>No GCMMF bill added to stock on this day.</Text>}
+          )) : <Text style={s.sub}>No GCMMF bill with this supply date in stock.</Text>}
           {missing.length > 0 && db.isOps() && <Btn small kind="butter" icon="download-outline" busy={!!fetching} title="Get crate figures from the bills" onPress={fetchCrates} />}
           {fetching ? <Text style={s.sub}>{fetching}</Text> : fetchMsg ? <Text style={[s.sub, { color: /still|not|Could/.test(fetchMsg) ? '#8A5A0B' : C.green }]}>{fetchMsg}</Text> : null}
           <Row k="Previous day's closing balance" v={t?.prev != null ? `${t.prev}` : '—'} />
@@ -97,6 +97,7 @@ export default function GcmmfAccount({ navigation }: any) {
           {t?.zero && <Text style={[s.sub, { color: '#8A5A0B' }]}>Zero credited: the balance rose by exactly the crates sent, so no empties were credited today.</Text>}
           {t?.credited != null && t.credited < 0 && <Text style={[s.sub, { color: C.red }]}>Below zero: check the crate figures against the bills.</Text>}
           {t?.prev == null && t?.closing != null && <Text style={s.sub}>First day with a crate balance: nothing to compare with yet.</Text>}
+          {t?.prev != null && t.closing != null && t.sent == null && <Text style={[s.sub, { color: '#8A5A0B' }]}>Crates sent today not known: get them from the bills or type them below to see crates credited.</Text>}
           {t?.closing != null && <Row k={`Crates held (${t.closing} × ${inr(d.rate)})`} v={inr(t.closing * d.rate)} />}
           <Text style={[s.label, { marginTop: 6 }]}>Correct the crate figures (only if the bill was misread or missing)</Text>
           <View style={s.row}>

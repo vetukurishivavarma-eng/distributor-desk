@@ -2,7 +2,7 @@ import { openDatabaseSync } from './sqlite'; // phone: expo-sqlite; website: sql
 import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION } from './schema';
 import type { Sql } from './syncengine';
 import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct } from './logic';
-import { businessCheck, crateDays, CRATE_RATE, splitDues, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
+import { billDateKey, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
 export const db = openDatabaseSync('desk2.db');
@@ -635,7 +635,7 @@ export function stockPointsDay(day: number) {
   // the godown itself: opening + bill received + came back - went out - damaged = closing (packets), and what that stock cost
   const st = stockReport(day);
   const sum = (f: (r: (typeof st)[number]) => number) => Math.round(st.reduce((a, r) => a + f(r), 0) * 1000) / 1000;
-  const godown = { opening: sum((r) => r.opening), received: sum((r) => r.recv + r.adj), back: sum((r) => r.ret), out: sum((r) => r.out),
+  const godown = { opening: sum((r) => r.opening), received: sum((r) => r.recv), adjusted: sum((r) => r.adj), back: sum((r) => r.ret), out: sum((r) => r.out),
     damaged: sum((r) => r.dmg), counted: sum((r) => r.cnt), morning: sum((r) => r.mcnt), closing: sum((r) => r.closing),
     morningValue: round2(st.reduce((a, r) => a + r.mcnt * (r.p.cost || 0), 0)),
     countValue: round2(st.reduce((a, r) => a + r.cnt * (r.p.cost || 0), 0)),
@@ -779,8 +779,12 @@ export function setCrateRate(r: number) {
 }
 export const gcmmfRow = (day: number) => db.getFirstSync<GcmmfRow>('SELECT * FROM gcmmf WHERE k = ?', dayKey(day)) ?? null;
 /** GCMMF bills put into stock on a day, with their crate figures. */
-export const purchasesOn = (day: number) => db.getAllSync<{ bill_no: string; total: number; crates_sent: number | null; crate_closing: number | null }>(
-  'SELECT bill_no, total, crates_sent, crate_closing FROM purchases WHERE created_at >= ? AND created_at < ? ORDER BY created_at', day, day + DAY);
+type PurchaseCrates = { bill_no: string; total: number; bill_date: string; created_at: number; crates_sent: number | null; crate_closing: number | null };
+/** Supply date of a received bill: its bill date, else the day it was added to stock. */
+const supplyKey = (p: { bill_date: string; created_at: number }) => billDateKey(p.bill_date) ?? dayKey(p.created_at);
+const allPurchases = () => db.getAllSync<PurchaseCrates>('SELECT bill_no, total, bill_date, created_at, crates_sent, crate_closing FROM purchases ORDER BY bill_no');
+/** GCMMF bills of one SUPPLY date (the bill date), with their crate figures. */
+export const purchasesOn = (day: number) => allPurchases().filter((p) => supplyKey(p) === dayKey(day));
 /** Fill in a received bill's crate figures (read from the bill file later). Only empty figures are filled; typed day totals still win. */
 export function setPurchaseCrates(billNo: string, sent: number | null, closing: number | null) {
   need('ops');
@@ -799,13 +803,9 @@ export function saveGcmmf(day: number, x: { balance: number | null; crates_sent:
 }
 /** Every day with a GCMMF bill or a GCMMF entry: crates sent / closing from the bills (milk + curd added), typed values win. */
 export function crateAccount() {
-  const bills = new Map<string, { sent: number | null; closing: number | null }>();
-  for (const p of db.getAllSync<{ created_at: number; crates_sent: number | null; crate_closing: number | null }>('SELECT created_at, crates_sent, crate_closing FROM purchases')) {
-    const k = dayKey(p.created_at), b = bills.get(k) ?? { sent: null, closing: null };
-    if (p.crates_sent != null) b.sent = (b.sent ?? 0) + p.crates_sent;
-    if (p.crate_closing != null) b.closing = (b.closing ?? 0) + p.crate_closing;
-    bills.set(k, b);
-  }
+  const byDay = new Map<string, PurchaseCrates[]>();
+  for (const p of allPurchases()) { const k = supplyKey(p); byDay.set(k, [...(byDay.get(k) ?? []), p]); }
+  const bills = new Map([...byDay].map(([k, ps]) => [k, dayCrates(ps)]));
   const typed = new Map(db.getAllSync<GcmmfRow>('SELECT * FROM gcmmf').map((r) => [r.k, r]));
   const keys = new Set([...bills.keys(), ...[...typed.values()].filter((r) => r.crates_sent != null || r.crate_closing != null).map((r) => r.k)]);
   return crateDays([...keys].map((k) => {

@@ -444,6 +444,13 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   // today: milk bill 104 crates, curd bill 32 crates; closing balances milk 200 + curd 43 = 243 -> credited 380 + 136 - 243 = 273
   D.receiveBill({ bill_no: 'CR-M', supplier: 'GCMMF', bill_date: '', total: 1, crates_sent: 104, crate_closing: 200 }, [{ productId: T.id, units: 1 }]);
   D.receiveBill({ bill_no: 'CR-C', supplier: 'GCMMF', bill_date: '', total: 1, crates_sent: 32, crate_closing: 43 }, [{ productId: T.id, units: 1 }]);
+  // "received" on the day = GCMMF bills only; admin stock corrections are their own line
+  const g0 = D.stockPointsDay(today).godown;
+  D.setRole('admin'); const Tn = D.products().find((x) => x.id === T.id)!;
+  D.saveProduct({ ...Tn, stock: Tn.stock + 50 }); // a "Stock now" correction of +50
+  const g1 = D.stockPointsDay(today).godown;
+  assert.equal(g1.received, g0.received, 'a correction is not a GCMMF bill'); assert.equal(g1.adjusted, L.round2(g0.adjusted + 50));
+  D.setRole('ops');
   let acc = D.crateAccount(), t = acc.days.find((x) => x.k === D.dayKey(today))!;
   assert.deepEqual([t.prev, t.sent, t.closing, t.credited], [380, 136, 243, 273]);
   assert.equal(D.crateRate(), 150); assert.equal(t.closing! * D.crateRate(), 36450);

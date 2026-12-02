@@ -52,7 +52,7 @@ export default function Retailer({ navigation, route }: any) {
     const left = r.due - a;
     Alert.alert('Payment recorded', `${inr(a)} received. Balance now ${inr(left)}.`, [
       { text: 'Done' },
-      { text: 'Send receipt', onPress: () => wa(`Dear ${r.name},\n\nReceived *${inr(a)}* (${mode}) on ${fmtDate(Date.now())}. Thank you!\nBalance due: *${inr(left)}*\n\n— ${biz.name}`) },
+      { text: 'Send receipt', onPress: () => wa(`Dear ${r.name},\n\nReceived *${inr(a)}* (${mode}) on ${fmtDate(db.stamp())}. Thank you!\nBalance due: *${inr(left)}*\n\n— ${biz.name}`) },
     ]);
   };
   const removePay = (pid: number, amount: number) => Alert.alert('Delete this payment?', `${inr(amount)} will be added back to the due.`, [
