@@ -129,3 +129,43 @@ export async function pickBackup(): Promise<string | null> {
 }
 
 export { fmtDate };
+
+// ---- WhatsApp group files for Collections vs bank ----
+/** UTF-8 bytes to text (no TextDecoder needed on the phone). */
+function utf8(b: ArrayLike<number>): string {
+  let s = '';
+  for (let i = 0; i < b.length;) {
+    const c = b[i++];
+    const cp = c < 0x80 ? c : c < 0xe0 ? ((c & 0x1f) << 6) | (b[i++] & 0x3f) : c < 0xf0 ? ((c & 0x0f) << 12) | ((b[i++] & 0x3f) << 6) | (b[i++] & 0x3f)
+      : ((c & 0x07) << 18) | ((b[i++] & 0x3f) << 12) | ((b[i++] & 0x3f) << 6) | (b[i++] & 0x3f);
+    s += String.fromCodePoint(cp);
+  }
+  return s;
+}
+/** WhatsApp "Export chat" file: the .txt, or the .zip it sometimes comes in (the chat's .txt is read from inside). */
+export async function pickChat(): Promise<{ name: string; text: string } | null> {
+  const res = await DocumentPicker.getDocumentAsync({ type: ['text/plain', 'application/zip', 'application/x-zip-compressed', 'application/octet-stream'], copyToCacheDirectory: true });
+  const a = res.assets?.[0];
+  if (res.canceled || !a) return null;
+  const b64 = await readBase64(a.uri);
+  if (b64.startsWith('UEsD')) { // "PK": a zip
+    const z = XLSX.CFB.read(b64, { type: 'base64' });
+    const i = z.FullPaths.findIndex((p: string) => /\.txt$/i.test(p));
+    if (i < 0) throw new Error('No chat .txt inside this zip.');
+    return { name: a.name, text: utf8(z.FileIndex[i].content as ArrayLike<number>) };
+  }
+  const bin = atob(b64), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return { name: a.name, text: utf8(bytes) };
+}
+/** Screenshots (up to 8) as base64 for the server's reader. */
+export async function pickShots(): Promise<{ mime: string; data: string }[] | null> {
+  const res = await DocumentPicker.getDocumentAsync({ type: ['image/jpeg', 'image/png', 'image/webp'], multiple: true, copyToCacheDirectory: true });
+  if (res.canceled || !res.assets?.length) return null;
+  if (res.assets.length > 8) throw new Error('Pick at most 8 screenshots at a time.');
+  return Promise.all(res.assets.map(async (a) => {
+    const mime = a.mimeType ?? (/\.png$/i.test(a.name) ? 'image/png' : 'image/jpeg');
+    if (!/^image\/(jpeg|png|webp)$/.test(mime)) throw new Error(`${a.name}: only JPEG / PNG screenshots.`);
+    return { mime, data: await readBase64(a.uri) };
+  }));
+}

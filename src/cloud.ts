@@ -76,6 +76,8 @@ export type Invoice = { supplier: string; bill_no: string; bill_date: string; po
 export type Bill = { id: number; at: string; file_name: string; status: 'reading' | 'done' | 'failed'; error: string | null;
   summary: { invoices: Invoice[]; total: number; summary: string; warnings: string[]; engine?: string } | null };
 export const bills = () => call<Bill[]>('GET', '/bills');
+/** Bank screenshots from the WhatsApp group -> the AI's TXN lines (logic.parseBankAi). */
+export const readBankShots = (imgs: { mime: string; data: string }[]) => call<{ text: string }>('POST', '/bills/bank', { imgs });
 export const uploadBill = (name: string, pdf: string) => call<Bill>('POST', '/bills', { name, pdf });
 export const retryBill = (id: number) => call('POST', `/bills/${id}/retry`);
 /** Read just the crate figures of a stored bill again (bills read before 1.18.0 have none); they are kept in its summary. */

@@ -557,6 +557,13 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
   assert.equal(bsql.all('SELECT COUNT(*) n FROM transfers')[0].n, 1, 'delete reaches B');
   assert.equal(D.bankDay(wd).diff, 250);
+  // from the WhatsApp group: a message dated yesterday lands on yesterday; a closed day refuses it
+  const past = L.dayStart(wd - 5 * 864e5); assert.equal(D.dayClosed(past), null);
+  D.addTransfer(900, 'GCMMF', 'UTR WA1', past + 12 * 3600e3);
+  assert.equal(D.bankDay(past).sent, 900); assert.equal(D.bankDay(wd).list.some((t) => t.note === 'UTR WA1'), false);
+  assert.ok(L.sameTransfer({ at: past + 3600e3, amount: 900, utr: 'WA1' }, D.allTransfers().find((t) => t.note === 'UTR WA1')!));
+  const yd = L.dayStart(wd - 864e5 / 2); assert.ok(D.dayClosed(yd), 'fixture: yesterday is closed');
+  assert.throws(() => D.addTransfer(5, 'HDFC', '', yd + 3600e3), /closed/);
 }
 
 // roles in the data layer

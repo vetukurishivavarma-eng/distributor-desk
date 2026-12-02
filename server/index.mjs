@@ -64,7 +64,7 @@ async function ask(engine, input, signal, prompt = PROMPT) {
   if (kind === 'gemini') {
     if (!GEMINI_API_KEY) throw new Error('no GEMINI_API_KEY');
     const parts = input.pdf ? [{ inline_data: { mime_type: 'application/pdf', data: input.pdf } }]
-      : input.imgs.map((d) => ({ inline_data: { mime_type: 'image/jpeg', data: d } }));
+      : input.imgs.map((d, i) => ({ inline_data: { mime_type: input.mimes?.[i] ?? 'image/jpeg', data: d } }));
     const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: 'POST', signal, headers: { 'content-type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY },
       body: JSON.stringify({ contents: [{ parts: [...parts, { text: prompt }] }], generationConfig: { temperature: 0 } }),
@@ -78,7 +78,7 @@ async function ask(engine, input, signal, prompt = PROMPT) {
   const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST', signal, headers: { 'content-type': 'application/json', authorization: `Bearer ${OPENROUTER_API_KEY}` },
     body: JSON.stringify({ model, temperature: 0, reasoning: { enabled: false }, messages: [{ role: 'user', content: [
-      ...input.imgs.map((d) => ({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${d}` } })), { type: 'text', text: prompt }] }] }),
+      ...input.imgs.map((d, i) => ({ type: 'image_url', image_url: { url: `data:${input.mimes?.[i] ?? 'image/jpeg'};base64,${d}` } })), { type: 'text', text: prompt }] }] }),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || j.error) throw new Error(`${r.status} ${j.error?.metadata?.raw ?? j.error?.message ?? ''}`.slice(0, 160));
@@ -197,6 +197,31 @@ async function billCrates(id) {
   return { invoices: sum.invoices.map((i) => ({ bill_no: i.bill_no, crates_in_invoice: i.crates_in_invoice ?? null, crate_closing: i.crate_closing ?? null })) };
 }
 
+// Bank screenshots posted in the client's WhatsApp group (Collections vs bank): the AI copies each transaction as a TXN line;
+// the phone parses it (logic.parseBankAi) and shows every line to confirm. Nothing is stored on the server.
+const BANK_PROMPT = `Screenshots of bank app screens, bank SMS or statements (Indian bank, usually Bank of India).
+For every money transaction you can see output exactly one line, nothing else, no markdown:
+TXN|<date dd-mm-yyyy>|<DEBIT if money went out of the account, CREDIT if it came in>|<amount in rupees, digits only>|<the other party: to whom / from whom>|<UTR / reference / RRN number, empty if none>
+Copy numbers exactly as shown. If there is no transaction, output NONE.`;
+async function readBank(b) {
+  const imgs = Array.isArray(b?.imgs) ? b.imgs : [];
+  if (!imgs.length || imgs.length > 8 || imgs.some((x) => typeof x?.data !== 'string' || !/^image\/(jpeg|png|webp)$/.test(x?.mime ?? ''))) throw httpErr(400, 'Send 1 to 8 images (JPEG/PNG).');
+  const input = { imgs: imgs.map((x) => x.data), mimes: imgs.map((x) => x.mime) };
+  const ac = new AbortController(); const timer = setTimeout(() => ac.abort(), 90_000);
+  const errors = [];
+  try {
+    for (const e of [...FAST, ...BACKUP]) { // one model at a time: the first answer with TXN lines (or a clear NONE) wins
+      if (ac.signal.aborted) break;
+      try {
+        const text = await ask(e, input, ac.signal, BANK_PROMPT);
+        if (/TXN\s*\|/i.test(text) || /^\s*NONE\s*$/i.test(text)) return { text: text.slice(0, 20000), model: e };
+        errors.push(`${e}: no TXN lines`);
+      } catch (x) { errors.push(`${e}: ${x.message}`); }
+    }
+  } finally { clearTimeout(timer); }
+  throw httpErr(502, 'Could not read the screenshots: ' + (errors.slice(-2).join('; ') || 'timed out'));
+}
+
 // Bills are read in the background, one at a time (free models take 1-2 min each and the server is small).
 let queue = Promise.resolve();
 const readLater = (id) => (queue = queue.then(async () => {
@@ -267,6 +292,7 @@ const routes = {
     readLater(rows[0].id);
     return rows[0];
   },
+  'POST /bills/bank': async (req) => readBank(await body(req, 25e6)),
   'GET /app/latest': async () => (await pool.query('SELECT version_code, version, length(apk) bytes, at FROM desk_app')).rows[0] ?? { version_code: 0 },
   'GET /bills': async () => (await pool.query('SELECT id, at, file_name, summary, status, error FROM desk_bills ORDER BY id DESC LIMIT 200')).rows
     .map((r) => (r.summary?.invoices ? { ...r, summary: { ...r.summary, summary: summarize(r.summary) } } : r)), // current wording for old bills too

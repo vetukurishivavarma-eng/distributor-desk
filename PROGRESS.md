@@ -666,3 +666,19 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   deposited into BOI, the gap shows as "not transferred" (ask the client whether cash should be left out or have a "deposited" step).
 - Checked: tsc, npm test, db-check (bankDay math, running total, roles, delete, sync to phone B), sync-check (v6 hidden, v7 sent,
   delivery rejected), check-auth/admin.
+- 2026-12-03 RELEASED 1.19.0 / vc35: main 52b1cfc, server deployed first, APK PUBLISHED.
+
+## 2026-12-03 (laptop) 1.19.1 / vc36 — transfers read from the WhatsApp group
+- User: "we have to get the bank thing from WhatsApp as per the client, they share it in a group" (text or screenshots, not sure which).
+- Collections vs bank -> "Read transfers from WhatsApp" (BankImport): (1) paste copied messages, (2) exported chat .txt or .zip
+  (files.pickChat; zip read with XLSX.CFB, no new dependency; own UTF-8 decoder), (3) screenshots (files.pickShots, up to 8 JPEG/PNG)
+  -> server `POST /bills/bank` (ops/admin; same ask() as bill reading, Gemini first then OpenRouter free; BANK_PROMPT answers
+  `TXN|dd-mm-yyyy|DEBIT/CREDIT|amount|party|UTR`; nothing stored on the server).
+- logic.parseBankText (WhatsApp Android/iPhone headers, multi-line messages, bank SMS: Rs/INR/₹ amount, debit vs credit, UTR/Ref/RRN or a
+  12-digit UPI ref, date from the header else from the SMS text, GCMMF = gcmmf/amul/gujarat co-op/kaira, HDFC), parseBankAi, sameTransfer
+  (same UTR, else same amount same day) -> rows to confirm: money out ticked, money in / already added not ticked; "Sent to" chips required.
+  Saved with the message's date (addTransfer `at`); a closed day refuses (listed in the alert). Typing by hand stays.
+- NOT verified: the AI screenshot path on Render (needs real screenshots + keys); real messages from the client's group (formats guessed
+  from common BOI/UPI SMS). Ask the user for one real message + one screenshot to tune.
+- Checked: npm test (parsers on Android/iPhone chat, bank SMS, AI lines, duplicates), tsc, db-check (dated transfer, closed day refused),
+  sync-check (/bills/bank 400 on bad input, 403 for delivery), real deflated .zip read with XLSX.CFB.

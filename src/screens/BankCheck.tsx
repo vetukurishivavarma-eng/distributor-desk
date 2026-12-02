@@ -3,8 +3,9 @@ import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as db from '../db';
 import { C, s, Btn, Field, Pill, Sheet, ask, useData } from '../ui';
-import { inr } from '../logic';
-import { fmtDate } from '../files';
+import { inr, parseBankText, parseBankAi, sameTransfer, BankTxn } from '../logic';
+import { fmtDate, pickChat, pickShots } from '../files';
+import { readBankShots } from '../cloud';
 import DateBar from './DateBar';
 import { Chip } from './Retailers';
 import { Section, Row } from './DayClose';
@@ -13,7 +14,7 @@ import { Section, Row } from './DayClose';
  * Collections vs bank. Shops pay into the collection account (Bank of India); from there money is transferred to GCMMF and HDFC.
  * For the working date: what was collected from shops against what was transferred out; the gap is money not sent on yet.
  */
-export default function BankCheck() {
+export default function BankCheck({ navigation }: any) {
   const [d] = useData(() => { const day = db.workDay(); return { day, b: db.bankDay(day) }; });
   const [open, setOpen] = useState(false);
   const [amt, setAmt] = useState(''), [to, setTo] = useState<string>('GCMMF'), [other, setOther] = useState(''), [note, setNote] = useState('');
@@ -34,7 +35,8 @@ export default function BankCheck() {
   return (
     <ScrollView style={s.screen} contentContainerStyle={s.pad} keyboardShouldPersistTaps="handled">
       <DateBar />
-      <Text style={s.sub}>Shops pay into Bank of India. Enter every transfer out of it (to GCMMF, HDFC) with its UTR. Collected and transferred should match.</Text>
+      <Text style={s.sub}>Shops pay into Bank of India. Bring in the transfers out of it (to GCMMF, HDFC) from the WhatsApp group. Collected and transferred should match.</Text>
+      {db.isOps() && <Btn icon="logo-whatsapp" kind="wa" title="Read transfers from WhatsApp" onPress={() => navigation.navigate('BankImport')} />}
 
       <Section icon="wallet-outline" title="Collected from shops">
         {b.modes.length ? b.modes.map((m) => <Row key={m.mode} k={m.mode} v={inr(m.t)} />) : <Text style={s.sub}>No payments entered on this day.</Text>}
@@ -56,7 +58,7 @@ export default function BankCheck() {
           </Pressable>
         ))}
         {b.list.length > 0 && <Text style={s.sub}>Long-press a transfer to delete it (only while the day is open).</Text>}
-        <Btn icon="add-circle" kind="butter" title="Add transfer" onPress={() => setOpen(true)} />
+        <Btn icon="add-circle" kind="ghost" title="Type a transfer by hand" onPress={() => setOpen(true)} />
       </Section>
 
       <View style={[s.card, { gap: 6, borderColor: b.diff ? C.red : C.green, borderWidth: 2 }]}>
@@ -80,6 +82,97 @@ export default function BankCheck() {
         <Field label="UTR / note" value={note} onChangeText={setNote} placeholder="UTR or reference no." />
         <Btn icon="checkmark" title="Save transfer" disabled={!(Number(amt) > 0) || !dest.trim()} onPress={add} />
       </Sheet>
+    </ScrollView>
+  );
+}
+
+type Found = BankTxn & { on: boolean; dest: string; dup: boolean };
+/**
+ * Read the bank messages Pujitha posts in the WhatsApp group: paste copied messages, open an exported chat (.txt / .zip), or pick
+ * screenshots (read by the server's AI). Every transaction is listed to confirm; money going out is ticked, money coming in is not.
+ */
+export function BankImport({ navigation }: any) {
+  const [paste, setPaste] = useState<string | null>(null); // null = paste box closed
+  const [busy, setBusy] = useState('');
+  const [rows, setRows] = useState<Found[] | null>(null);
+  const [src, setSrc] = useState('');
+
+  const show = (list: BankTxn[], from: string) => {
+    const have = db.allTransfers(), seen: BankTxn[] = [];
+    setRows(list.map((t) => {
+      const dup = have.some((x) => sameTransfer(t, x)) || seen.some((x) => sameTransfer(t, { at: x.at ?? 0, amount: x.amount, note: x.utr ? 'UTR ' + x.utr : '' }));
+      seen.push(t);
+      return { ...t, dest: t.to, dup, on: t.dir === 'out' && !dup };
+    }));
+    setSrc(from); setPaste(null);
+  };
+  const fromChat = async () => {
+    setBusy('chat');
+    try { const c = await pickChat(); if (c) show(parseBankText(c.text), c.name); }
+    catch (e: any) { Alert.alert('Could not read the chat', e.message ?? String(e)); } finally { setBusy(''); }
+  };
+  const fromShots = async () => {
+    try {
+      const imgs = await pickShots();
+      if (!imgs) return;
+      setBusy('shots');
+      const r = await readBankShots(imgs);
+      show(parseBankAi(r.text), `${imgs.length} screenshot${imgs.length === 1 ? '' : 's'}`);
+    } catch (e: any) { Alert.alert('Could not read the screenshots', e.message ?? String(e)); } finally { setBusy(''); }
+  };
+  const set = (i: number, p: Partial<Found>) => setRows((r) => r!.map((x, j) => (j === i ? { ...x, ...p } : x)));
+  const chosen = (rows ?? []).filter((r) => r.on);
+  const missing = chosen.some((r) => !r.dest);
+  const save = () => {
+    const bad: string[] = [];
+    let n = 0;
+    for (const r of chosen) {
+      try { db.addTransfer(r.amount, r.dest, r.utr ? 'UTR ' + r.utr : 'From WhatsApp', r.at ?? db.stamp()); n++; }
+      catch (e: any) { bad.push(`${inr(r.amount)}: ${e.message}`); }
+    }
+    Alert.alert(`${n} transfer${n === 1 ? '' : 's'} added`, bad.length ? 'Not added:\n' + bad.join('\n') : 'Collections vs bank is updated.');
+    if (!bad.length) navigation.goBack();
+  };
+
+  return (
+    <ScrollView style={s.screen} contentContainerStyle={s.pad} keyboardShouldPersistTaps="handled">
+      <Text style={s.sub}>Bring in the Bank of India transfers posted in the WhatsApp group. Nothing is saved until you tick and tap Add.</Text>
+      <Btn icon="clipboard-outline" kind={paste != null ? 'primary' : 'ghost'} title="Paste messages" onPress={() => setPaste(paste == null ? '' : null)} />
+      {paste != null && <>
+        <Text style={s.sub}>In WhatsApp: long-press the messages, tap Copy, then paste here.</Text>
+        <Field value={paste} onChangeText={setPaste} multiline placeholder="Paste the bank messages" style={{ minHeight: 120, textAlignVertical: 'top' }} />
+        <Btn icon="search-outline" title="Read the messages" disabled={!paste.trim()} onPress={() => show(parseBankText(paste), 'the pasted messages')} />
+      </>}
+      <Btn icon="chatbubbles-outline" kind="ghost" title="Exported chat (.txt / .zip)" busy={busy === 'chat'} onPress={fromChat} />
+      <Text style={s.sub}>WhatsApp → the group → ⋮ → More → Export chat → Without media; save it, then pick it here.</Text>
+      <Btn icon="images-outline" kind="ghost" title="Screenshots (read by AI)" busy={busy === 'shots'} onPress={fromShots} />
+      {busy === 'shots' && <Text style={s.sub}>Reading the screenshots: up to a minute (longer if the server was asleep).</Text>}
+
+      {rows && (
+        <View style={{ gap: 8 }}>
+          <Text style={s.h2}>{rows.length ? `${rows.length} found in ${src}` : `No amounts found in ${src}`}</Text>
+          {rows.map((r, i) => (
+            <View key={i} style={[s.card, { gap: 6, opacity: r.on ? 1 : 0.65, borderColor: r.on && !r.dest ? C.red : C.line }]}>
+              <Pressable onPress={() => set(i, { on: !r.on })} style={s.row} accessibilityRole="checkbox" accessibilityState={{ checked: r.on }}>
+                <Ionicons name={r.on ? 'checkbox' : 'square-outline'} size={24} color={r.on ? C.blue : C.sub} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[s.h2, s.num]}>{inr(r.amount)}</Text>
+                  <Text style={s.sub}>{r.at ? fmtDate(r.at) : 'No date: goes on the working date'}{r.utr ? ` · UTR ${r.utr}` : ''}</Text>
+                </View>
+                {r.dup ? <Pill tone="green" text="Already added" /> : r.dir === 'in' ? <Pill tone="butter" text="Money in" /> : r.dir === '?' ? <Pill tone="butter" text="In or out?" /> : <Pill text="Money out" />}
+              </Pressable>
+              <Text style={s.sub} numberOfLines={2}>{r.text}</Text>
+              {r.on && <View style={[s.row, { flexWrap: 'wrap' }]}>
+                <Text style={[s.sub, !r.dest && { color: C.red }]}>Sent to:</Text>
+                {[...db.TRANSFER_TO, 'Other'].map((a) => <Chip key={a} on={r.dest === a} text={a} onPress={() => set(i, { dest: a })} />)}
+              </View>}
+              {r.on && r.dir === 'in' && <Text style={[s.sub, { color: '#8A5A0B' }]}>This looks like money coming in (a shop paying), not a transfer out.</Text>}
+            </View>
+          ))}
+          {rows.length > 0 && <Btn icon="checkmark-done" title={`Add ${chosen.length} transfer${chosen.length === 1 ? '' : 's'}`} disabled={!chosen.length || missing} onPress={save} />}
+          {missing && <Text style={[s.sub, { color: C.red }]}>Pick where each ticked transfer went.</Text>}
+        </View>
+      )}
     </ScrollView>
   );
 }

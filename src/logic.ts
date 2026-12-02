@@ -920,3 +920,67 @@ export function businessCheck(x: BizIn) {
     balance: round2(should - x.cratesHeld), expenses: round2(expenses), interest: round2(interest),
     afterCosts: round2(should - expenses - interest), exact: x.missingDays === 0 };
 }
+
+// ---- bank messages from the WhatsApp group (Collections vs bank) ----
+// Pujitha posts each Bank of India transfer in a WhatsApp group: a forwarded bank SMS / typed text, or a screenshot. Text is read
+// here (a pasted message, several copied messages, or an exported chat .txt); screenshots go to the server's AI reader, which
+// answers in TXN lines (parseBankAi). Every found transaction is shown to confirm before it is saved.
+export type BankTxn = { at: number | null; dir: 'out' | 'in' | '?'; amount: number; to: string; utr: string; text: string };
+const WA_HEAD = /^\[?(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?,?\s+(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap]\.?\s?m\.?)?\]?\s*(?:-\s*)?(?:[^:\n]{1,40}:\s)?/i;
+const MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+function mkDate(d: number, m: number, y: number | null, now: number) {
+  const yr = y == null ? new Date(now).getFullYear() : y < 100 ? 2000 + y : y;
+  const t = new Date(yr, m - 1, d, 12).getTime(); // noon: inside that day whatever the time zone shifts
+  return d >= 1 && d <= 31 && m >= 1 && m <= 12 && Number.isFinite(t) ? t : null;
+}
+/** Where the money went, from the text: GCMMF (also Amul / Gujarat Co-op / Kaira), HDFC, else ''. */
+export function bankDest(text: string) {
+  if (/gcmmf|gujarat\s*co[\s.-]*op|amul|kaira/i.test(text)) return 'GCMMF';
+  if (/hdfc/i.test(text)) return 'HDFC';
+  return '';
+}
+function oneTxn(text: string, at: number | null, now: number): BankTxn | null {
+  const amt = text.match(/(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)/i) ?? text.match(/(?:amount|amt)\s*(?:of|:)?\s*([\d,]+(?:\.\d{1,2})?)/i);
+  const amount = amt ? Number(amt[1].replace(/,/g, '')) : NaN;
+  if (!(amount > 0)) return null;
+  const dir = /debit|debited|\bdr\b|sent|paid|transferred|withdrawn|neft to|rtgs to|imps to/i.test(text) ? 'out'
+    : /credit|credited|\bcr\b|received|deposited/i.test(text) ? 'in' : '?';
+  const ref = text.match(/(?:utr|ref(?:erence)?|rrn|txn\s*id|transaction\s*id)\s*(?:no\.?|number|#)?\s*[:.\-]?\s*([A-Za-z0-9]{8,22})/i)
+    ?? text.match(/\b(\d{12})\b/); // UPI / IMPS reference
+  if (at == null) { // a date written in the bank text: 03-12-26, 03/12/2026, 03Dec26, 3 Dec 2026
+    const d = text.match(/\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})\b/);
+    const w = text.match(/\b(\d{1,2})[\s-]?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\s-]?(\d{2,4})?\b/i);
+    at = d ? mkDate(+d[1], +d[2], +d[3], now) : w ? mkDate(+w[1], MON.indexOf(w[2].toLowerCase()) + 1, w[3] ? +w[3] : null, now) : null;
+  }
+  return { at, dir, amount: Math.round(amount * 100) / 100, to: bankDest(text), utr: ref?.[1] ?? '', text: text.trim().slice(0, 300) };
+}
+/** Pasted WhatsApp messages or an exported chat: one transaction per message that has an amount. */
+export function parseBankText(raw: string, now = Date.now()): BankTxn[] {
+  const msgs: { at: number | null; text: string }[] = [];
+  for (const line of String(raw ?? '').replace(/\r/g, '').replace(/[‎‏]/g, '').split('\n')) {
+    const h = line.match(WA_HEAD);
+    if (h) msgs.push({ at: mkDate(+h[1], +h[2], h[3] ? +h[3] : null, now), text: line.slice(h[0].length) });
+    else if (!msgs.length || (!line.trim() && msgs[msgs.length - 1].at == null)) msgs.push({ at: null, text: line });
+    else msgs[msgs.length - 1].text += '\n' + line;
+  }
+  return msgs.map((m) => oneTxn(m.text, m.at, now)).filter((t): t is BankTxn => !!t);
+}
+/** The AI reader's answer for screenshots: TXN|dd-mm-yyyy|DEBIT/CREDIT|amount|to or from|UTR */
+export function parseBankAi(text: string, now = Date.now()): BankTxn[] {
+  const out: BankTxn[] = [];
+  for (const m of String(text ?? '').matchAll(/TXN\s*\|([^|\n]*)\|([^|\n]*)\|([^|\n]*)\|([^|\n]*)\|([^|\n]*)/gi)) {
+    const amount = Number(m[3].replace(/[^\d.]/g, ''));
+    if (!(amount > 0)) continue;
+    const d = m[1].match(/(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/);
+    const party = m[4].trim();
+    out.push({ at: d ? mkDate(+d[1], +d[2], +d[3], now) : null, dir: /^d/i.test(m[2].trim()) ? 'out' : /^c/i.test(m[2].trim()) ? 'in' : '?',
+      amount: Math.round(amount * 100) / 100, to: bankDest(party), utr: m[5].trim().replace(/[^A-Za-z0-9]/g, ''), text: party });
+  }
+  return out;
+}
+/** Already entered? Same UTR; else (no UTR on one side) the same amount on the same day. */
+export function sameTransfer(t: { at: number | null; amount: number; utr: string }, x: { at: number; amount: number; note: string }) {
+  if (t.utr && x.note.includes(t.utr)) return true;
+  if (t.utr && /utr/i.test(x.note)) return false; // both have a UTR and they differ
+  return t.at != null && Math.abs(t.amount - x.amount) < 0.005 && dayStart(t.at) === dayStart(x.at);
+}

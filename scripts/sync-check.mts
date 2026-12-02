@@ -199,6 +199,10 @@ assert.equal(new Set([A.id(), B.id(), D.id(), N.id()]).size, 4);
   const rej = await api('POST', '/sync/push', { changes: [{ t: 'transfers', k: '78', ts: Date.now(), d: { id: 78, at: Date.now(), amount: 10, to_acct: 'HDFC', note: '', by_name: '' } }] }, tokens.delivery);
   assert.equal(rej.rejected.length, 1);
   await api('POST', '/sync/push', { changes: [{ t: 'transfers', k: '77', ts: Date.now() + 1, d: null }] }, tokens.ops);
+  // bank screenshots reader: ops/admin only, images only (the AI call itself needs keys: not tested here)
+  await assert.rejects(api('POST', '/bills/bank', { imgs: [] }, tokens.ops), /400/);
+  await assert.rejects(api('POST', '/bills/bank', { imgs: [{ mime: 'application/pdf', data: 'AAAA' }] }, tokens.ops), /400/);
+  await assert.rejects(api('POST', '/bills/bank', { imgs: [{ mime: 'image/png', data: 'AAAA' }] }, tokens.delivery), /403/);
   // live GPS: only delivery logins post; only ops/admin read; junk points dropped
   const t0 = Date.now();
   assert.deepEqual(await api('POST', '/track', { points: [{ at: t0 - 60e3, lat: 17.7, lng: 83.3, acc: 12 }, { at: t0, lat: 17.71, lng: 83.31 },

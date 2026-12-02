@@ -536,3 +536,36 @@ console.log('day-book + sales report checks passed');
   assert.deepEqual(dayCrates([{ bill_no: '1166', crates_sent: null, crate_closing: null }]), { sent: null, closing: null });
   console.log('crates per supply date checks passed');
 }
+
+// ---- bank messages from the WhatsApp group ----
+{
+  const { parseBankText, parseBankAi, sameTransfer, dayStart } = await import('../src/logic.ts');
+  const now = new Date(2026, 11, 3, 15).getTime();
+  // an exported chat (Android): header lines, a two-line message, a non-money message, a credit
+  const chat = [
+    '03/12/2026, 10:15 - Pujitha: Rs.50,000.00 debited from A/c XX1234 on 03-12-26 to GCMMF ANAND. UTR No BKIDN26337123456',
+    '03/12/2026, 10:16 - Pujitha: Transferred to HDFC current a/c',
+    'INR 12000 IMPS Ref 633712345678',
+    '03/12/2026, 10:20 - Ravi: ok madam',
+    '02/12/2026, 18:05 - Pujitha: Your A/c XX1234 is credited with Rs 3,450 by UPI from SRI LAKSHMI STORES',
+  ].join('\n');
+  const t = parseBankText(chat, now);
+  assert.equal(t.length, 3);
+  assert.deepEqual([t[0].dir, t[0].amount, t[0].to, t[0].utr, dayStart(t[0].at!)], ['out', 50000, 'GCMMF', 'BKIDN26337123456', new Date(2026, 11, 3).getTime()]);
+  assert.deepEqual([t[1].dir, t[1].amount, t[1].to, t[1].utr], ['out', 12000, 'HDFC', '633712345678']);
+  assert.deepEqual([t[2].dir, t[2].amount, dayStart(t[2].at!)], ['in', 3450, new Date(2026, 11, 2).getTime()]);
+  // copied messages (iPhone style header) and a bare pasted SMS with its own date
+  const ios = parseBankText('[03/12/26, 9:05:11 AM] Pujitha: ₹ 25,500 sent to Gujarat Co-op Milk Mktg Fed, UTR: 334455667788', now);
+  assert.deepEqual([ios.length, ios[0].to, ios[0].amount, ios[0].utr], [1, 'GCMMF', 25500, '334455667788']);
+  const sms = parseBankText('Rs 8,000.50 debited from your A/c XX99 on 01Dec26 towards NEFT to HDFC BANK. Ref no N335261234', now);
+  assert.deepEqual([sms[0].amount, sms[0].to, sms[0].utr, dayStart(sms[0].at!)], [8000.5, 'HDFC', 'N335261234', new Date(2026, 11, 1).getTime()]);
+  assert.equal(parseBankText('ok madam\nsend tomorrow', now).length, 0);
+  // screenshots: the AI's TXN lines
+  const ai = parseBankAi('TXN|03-12-2026|DEBIT|1,00,000.00|GCMMF ANAND|UTR 4455\nnoise\nTXN|03-12-2026|CREDIT|500|Ram Stores|', now);
+  assert.deepEqual(ai.map((x) => [x.dir, x.amount, x.to, x.utr]), [['out', 100000, 'GCMMF', 'UTR4455'], ['in', 500, '', '']]);
+  // already entered: same UTR, or same amount the same day
+  const e = { at: new Date(2026, 11, 3, 11).getTime(), amount: 50000, note: 'UTR BKIDN26337123456' };
+  assert.ok(sameTransfer(t[0], e)); assert.ok(!sameTransfer(t[1], e));
+  assert.ok(sameTransfer({ at: t[0].at, amount: 50000, utr: '' }, { ...e, note: '' }));
+  console.log('bank message checks passed');
+}

@@ -870,11 +870,11 @@ export const cashAsOf = (day: number) => db.getFirstSync<{ k: string; cash: numb
 // ---- collections vs bank: shops pay into the collection account (Bank of India); from there money goes to GCMMF / HDFC ----
 export const TRANSFER_TO = ['GCMMF', 'HDFC'] as const;
 export type Transfer = { id: number; at: number; amount: number; to_acct: string; note: string; by_name: string };
-export function addTransfer(amount: number, to: string, note: string) {
+/** `at` = when it happened (a WhatsApp message's date); default now on the working date. */
+export function addTransfer(amount: number, to: string, note: string, at = stamp()) {
   need('ops');
   if (!(amount > 0) || !Number.isFinite(amount)) throw new Error('Type the amount transferred.');
   if (!to.trim()) throw new Error('Pick where the money went.');
-  const at = stamp();
   assertOpen(at);
   db.runSync('INSERT INTO transfers(id, at, amount, to_acct, note, by_name) VALUES (?,?,?,?,?,?)', newId(), at, round2(amount), to.trim(), note.trim(), editor);
   changed();
@@ -905,6 +905,7 @@ export function bankDay(day: number) {
   }
   return { modes, list, collected, sent, diff: round2(collected - sent), carried, since };
 }
+export const allTransfers = () => db.getAllSync<Transfer>('SELECT * FROM transfers ORDER BY at');
 /** Sent to GCMMF on `day` (bank transfers), for the GCMMF screen. */
 export const sentToGcmmf = (day: number) => db.getFirstSync<{ t: number }>(`SELECT ROUND(COALESCE(SUM(amount), 0), 2) t FROM transfers WHERE to_acct = 'GCMMF' AND at >= ? AND at < ?`, day, day + DAY)!.t;
 
