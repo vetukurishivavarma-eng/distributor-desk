@@ -17,3 +17,10 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      # bank alert emails for Collections vs bank (optional): the mailbox the Bank of India alerts are forwarded to
+      - key: BANK_IMAP_USER
+        sync: false
+      - key: BANK_IMAP_PASS
+        sync: false
+      - key: BANK_MAIL_FROM
+        sync: false

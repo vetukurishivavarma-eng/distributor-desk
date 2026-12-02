@@ -567,5 +567,12 @@ console.log('day-book + sales report checks passed');
   const e = { at: new Date(2026, 11, 3, 11).getTime(), amount: 50000, note: 'UTR BKIDN26337123456' };
   assert.ok(sameTransfer(t[0], e)); assert.ok(!sameTransfer(t[1], e));
   assert.ok(sameTransfer({ at: t[0].at, amount: 50000, utr: '' }, { ...e, note: '' }));
+  // a bank alert email (subject + body as the server keeps it): one transaction, the email date when the text has none
+  const { parseBankMail } = await import('../src/logic.ts');
+  const mail = parseBankMail('Transaction Alert\nDear Customer,\n\nYour A/c XX1234 is debited for Rs.50,000.00 on 03-12-2026\n\nNEFT to GCMMF ANAND, UTR: BKIDN26337123456\nAvl Bal Rs 1,23,456.00', 0, now)!;
+  assert.deepEqual([mail.dir, mail.amount, mail.to, mail.utr, dayStart(mail.at!)], ['out', 50000, 'GCMMF', 'BKIDN26337123456', new Date(2026, 11, 3).getTime()]);
+  const noDate = parseBankMail('Rs 12,000 transferred to HDFC BANK a/c', new Date(2026, 11, 2, 18).getTime(), now)!;
+  assert.deepEqual([noDate.to, dayStart(noDate.at!)], ['HDFC', new Date(2026, 11, 2).getTime()]);
+  assert.equal(parseBankMail('Your statement for November is ready', 1, now), null);
   console.log('bank message checks passed');
 }

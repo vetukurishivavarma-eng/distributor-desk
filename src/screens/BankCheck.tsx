@@ -1,11 +1,12 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as db from '../db';
 import { C, s, Btn, Field, Pill, Sheet, ask, useData } from '../ui';
-import { inr, parseBankText, parseBankAi, sameTransfer, BankTxn } from '../logic';
+import { inr, parseBankText, parseBankAi, parseBankMail, sameTransfer, BankTxn } from '../logic';
 import { fmtDate, pickChat, pickShots } from '../files';
-import { readBankShots } from '../cloud';
+import { readBankShots, bankMails, markBankMails } from '../cloud';
 import DateBar from './DateBar';
 import { Chip } from './Retailers';
 import { Section, Row } from './DayClose';
@@ -20,6 +21,13 @@ export default function BankCheck({ navigation }: any) {
   const [amt, setAmt] = useState(''), [to, setTo] = useState<string>('GCMMF'), [other, setOther] = useState(''), [note, setNote] = useState('');
   const b = d.b;
   const dest = to === 'Other' ? other : to;
+  const [mail, setMail] = useState<{ n: number; on: boolean } | null>(null); // bank alert emails waiting on the server
+  useFocusEffect(useCallback(() => {
+    if (!db.isOps()) return;
+    let live = true;
+    bankMails().then((r) => live && setMail({ n: r.mails.length, on: r.configured })).catch(() => {});
+    return () => { live = false; };
+  }, []));
 
   const add = () => {
     try { db.addTransfer(Number(amt), dest, note); setOpen(false); setAmt(''); setNote(''); setOther(''); }
@@ -36,7 +44,9 @@ export default function BankCheck({ navigation }: any) {
     <ScrollView style={s.screen} contentContainerStyle={s.pad} keyboardShouldPersistTaps="handled">
       <DateBar />
       <Text style={s.sub}>Shops pay into Bank of India. Bring in the transfers out of it (to GCMMF, HDFC) from the WhatsApp group. Collected and transferred should match.</Text>
-      {db.isOps() && <Btn icon="logo-whatsapp" kind="wa" title="Read transfers from WhatsApp" onPress={() => navigation.navigate('BankImport')} />}
+      {mail?.on && <Btn icon="mail-unread-outline" kind={mail.n ? 'butter' : 'ghost'} onPress={() => navigation.navigate('BankImport', { mail: true })}
+        title={mail.n ? `${mail.n} new bank email${mail.n === 1 ? '' : 's'}: review` : 'Check bank emails'} />}
+      {db.isOps() && <Btn icon="logo-whatsapp" kind="ghost" title="Read transfers from WhatsApp" onPress={() => navigation.navigate('BankImport')} />}
 
       <Section icon="wallet-outline" title="Collected from shops">
         {b.modes.length ? b.modes.map((m) => <Row key={m.mode} k={m.mode} v={inr(m.t)} />) : <Text style={s.sub}>No payments entered on this day.</Text>}
@@ -86,26 +96,40 @@ export default function BankCheck({ navigation }: any) {
   );
 }
 
-type Found = BankTxn & { on: boolean; dest: string; dup: boolean };
+type Found = BankTxn & { on: boolean; dest: string; dup: boolean; mailId?: string };
 /**
  * Read the bank messages Pujitha posts in the WhatsApp group: paste copied messages, open an exported chat (.txt / .zip), or pick
  * screenshots (read by the server's AI). Every transaction is listed to confirm; money going out is ticked, money coming in is not.
  */
-export function BankImport({ navigation }: any) {
+export function BankImport({ navigation, route }: any) {
   const [paste, setPaste] = useState<string | null>(null); // null = paste box closed
   const [busy, setBusy] = useState('');
   const [rows, setRows] = useState<Found[] | null>(null);
   const [src, setSrc] = useState('');
+  const [noAmount, setNoAmount] = useState<string[]>([]); // bank emails with no amount in them
 
-  const show = (list: BankTxn[], from: string) => {
+  const show = (list: BankTxn[], from: string, mailIds?: string[]) => {
     const have = db.allTransfers(), seen: BankTxn[] = [];
-    setRows(list.map((t) => {
+    setRows(list.map((t, i) => {
       const dup = have.some((x) => sameTransfer(t, x)) || seen.some((x) => sameTransfer(t, { at: x.at ?? 0, amount: x.amount, note: x.utr ? 'UTR ' + x.utr : '' }));
       seen.push(t);
-      return { ...t, dest: t.to, dup, on: t.dir === 'out' && !dup };
+      return { ...t, dest: t.to, dup, on: t.dir === 'out' && !dup, mailId: mailIds?.[i] };
     }));
     setSrc(from); setPaste(null);
   };
+  const fromMail = async () => {
+    setBusy('mail');
+    try {
+      const r = await bankMails(true);
+      if (!r.configured) return Alert.alert('Bank emails are not set up', 'The server has no mailbox to read yet (BANK_IMAP_USER / BANK_IMAP_PASS on Render).');
+      if (r.error && !r.mails.length) return Alert.alert('Could not read the mailbox', r.error);
+      const found = r.mails.map((m) => ({ m, t: parseBankMail(m.body, m.at) }));
+      const ok = found.filter((x) => x.t) as { m: typeof r.mails[number]; t: BankTxn }[];
+      setNoAmount(found.filter((x) => !x.t).map((x) => x.m.id));
+      show(ok.map((x) => x.t), `${r.mails.length} new bank email${r.mails.length === 1 ? '' : 's'}`, ok.map((x) => x.m.id));
+    } catch (e: any) { Alert.alert('Could not check the bank emails', e.message ?? String(e)); } finally { setBusy(''); }
+  };
+  useEffect(() => { if (route.params?.mail) fromMail(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const fromChat = async () => {
     setBusy('chat');
     try { const c = await pickChat(); if (c) show(parseBankText(c.text), c.name); }
@@ -123,20 +147,28 @@ export function BankImport({ navigation }: any) {
   const set = (i: number, p: Partial<Found>) => setRows((r) => r!.map((x, j) => (j === i ? { ...x, ...p } : x)));
   const chosen = (rows ?? []).filter((r) => r.on);
   const missing = chosen.some((r) => !r.dest);
-  const save = () => {
-    const bad: string[] = [];
+  const save = async () => {
+    const bad: string[] = [], done: string[] = [];
     let n = 0;
     for (const r of chosen) {
-      try { db.addTransfer(r.amount, r.dest, r.utr ? 'UTR ' + r.utr : 'From WhatsApp', r.at ?? db.stamp()); n++; }
+      try { db.addTransfer(r.amount, r.dest, r.utr ? 'UTR ' + r.utr : r.mailId ? 'From bank email' : 'From WhatsApp', r.at ?? db.stamp()); n++; if (r.mailId) done.push(r.mailId); }
       catch (e: any) { bad.push(`${inr(r.amount)}: ${e.message}`); }
     }
+    // bank emails: added = done; looked at and left unticked (or no amount) = ignored, so they stop showing. Failed ones stay new.
+    const skipped = [...(rows ?? []).filter((r) => !r.on && r.mailId).map((r) => r.mailId!), ...noAmount];
+    try {
+      if (done.length) await markBankMails(done, 'done');
+      if (skipped.length) await markBankMails(skipped, 'ignored');
+      setNoAmount([]);
+    } catch (e: any) { bad.push(`Bank emails not marked as handled (${e.message}): they will show again; the duplicates will be flagged.`); }
     Alert.alert(`${n} transfer${n === 1 ? '' : 's'} added`, bad.length ? 'Not added:\n' + bad.join('\n') : 'Collections vs bank is updated.');
     if (!bad.length) navigation.goBack();
   };
 
   return (
     <ScrollView style={s.screen} contentContainerStyle={s.pad} keyboardShouldPersistTaps="handled">
-      <Text style={s.sub}>Bring in the Bank of India transfers posted in the WhatsApp group. Nothing is saved until you tick and tap Add.</Text>
+      <Text style={s.sub}>Bring in the Bank of India transfers: from the bank's alert emails (automatic), or from the WhatsApp group. Nothing is saved until you tick and tap Add.</Text>
+      <Btn icon="mail-outline" kind="butter" title="Bank emails (Bank of India alerts)" busy={busy === 'mail'} onPress={fromMail} />
       <Btn icon="clipboard-outline" kind={paste != null ? 'primary' : 'ghost'} title="Paste messages" onPress={() => setPaste(paste == null ? '' : null)} />
       {paste != null && <>
         <Text style={s.sub}>In WhatsApp: long-press the messages, tap Copy, then paste here.</Text>
@@ -169,7 +201,9 @@ export function BankImport({ navigation }: any) {
               {r.on && r.dir === 'in' && <Text style={[s.sub, { color: '#8A5A0B' }]}>This looks like money coming in (a shop paying), not a transfer out.</Text>}
             </View>
           ))}
+          {noAmount.length > 0 && <Text style={s.sub}>{noAmount.length} bank email{noAmount.length === 1 ? '' : 's'} had no amount (not a transaction): left out.</Text>}
           {rows.length > 0 && <Btn icon="checkmark-done" title={`Add ${chosen.length} transfer${chosen.length === 1 ? '' : 's'}`} disabled={!chosen.length || missing} onPress={save} />}
+          {rows.length > 0 && !chosen.length && rows.some((r) => r.mailId) && <Btn kind="ghost" icon="eye-off-outline" title="Nothing to add: mark these emails as seen" onPress={save} />}
           {missing && <Text style={[s.sub, { color: C.red }]}>Pick where each ticked transfer went.</Text>}
         </View>
       )}

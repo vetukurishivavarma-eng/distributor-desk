@@ -682,3 +682,18 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   from common BOI/UPI SMS). Ask the user for one real message + one screenshot to tune.
 - Checked: npm test (parsers on Android/iPhone chat, bank SMS, AI lines, duplicates), tsc, db-check (dated transfer, closed day refused),
   sync-check (/bills/bank 400 on bad input, 403 for delivery), real deflated .zip read with XLSX.CFB.
+- 2026-12-03 RELEASED 1.19.1 / vc36: main 799e076, server deployed first, APK PUBLISHED.
+
+## 2026-12-03 (laptop) 1.19.2 / vc37 — transfers from Bank of India alert EMAILS (automatic)
+- User: "build 2 (bank email alerts), because I get a debited message when I transfer".
+- Server `server/bankmail.mjs` (deps imapflow + mailparser): reads ONE mailbox over IMAP, only mails whose sender contains BANK_MAIL_FROM
+  (default "bankofindia"), last 30 days the first time then from the newest kept mail - 2 days; table desk_bank_mail(id = Message-ID,
+  at, sender, subject, body, status new/done/ignored). Polls every 10 min while awake + when the app asks (GET /bank/mail?check=1,
+  at most every 3 min). POST /bank/mail/done {ids, status}. ops/admin only. A wrong password is reported, never crashes.
+- **Render env to set (Distributor Desk service): BANK_IMAP_USER, BANK_IMAP_PASS (Gmail App password, needs 2-step on that Gmail),
+  optional BANK_IMAP_HOST, BANK_MAIL_FROM (part of BOI's sender address once we see a real alert).** Until set, the app hides the button.
+  Suggested set-up: a new Gmail for the business; in the inbox that gets BOI alerts, a Gmail filter "from: bankofindia" -> forward to it.
+- App: Collections vs bank shows "N new bank emails: review" -> BankImport loads them (logic.parseBankMail = whole mail is one txn,
+  date from the text else the mail's date) -> same confirm list as WhatsApp; added = done, unticked / no amount = ignored (stop showing).
+- NOT verified against a real mailbox / a real BOI alert email (sender address and wording guessed). check-bankmail.mjs covers the
+  store with a fake mailbox + mailparser on an HTML-only alert.

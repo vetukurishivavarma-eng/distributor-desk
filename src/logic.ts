@@ -965,6 +965,11 @@ export function parseBankText(raw: string, now = Date.now()): BankTxn[] {
   }
   return msgs.map((m) => oneTxn(m.text, m.at, now)).filter((t): t is BankTxn => !!t);
 }
+/** One bank alert email (subject + body) is one transaction; date from the text, else when the mail came. */
+export function parseBankMail(body: string, mailAt: number, now = Date.now()): BankTxn | null {
+  const t = oneTxn(String(body ?? '').replace(/\s+/g, ' '), null, now);
+  return t && { ...t, at: t.at ?? mailAt };
+}
 /** The AI reader's answer for screenshots: TXN|dd-mm-yyyy|DEBIT/CREDIT|amount|to or from|UTR */
 export function parseBankAi(text: string, now = Date.now()): BankTxn[] {
   const out: BankTxn[] = [];

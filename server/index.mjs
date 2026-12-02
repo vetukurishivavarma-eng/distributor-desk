@@ -9,6 +9,7 @@ import pg from 'pg';
 import * as auth from './auth.mjs';
 import * as sync from './sync.mjs';
 import * as track from './track.mjs';
+import * as bankmail from './bankmail.mjs';
 import * as route from './route.mjs';
 import * as admin from './admin.mjs';
 import { readFileSync, existsSync, statSync } from 'node:fs';
@@ -37,6 +38,8 @@ const pool = new pg.Pool({ connectionString: u.toString(), ssl: ['localhost', '1
 await auth.initAuth(pool);
 await sync.initSync(pool);
 await track.initTrack(pool);
+await bankmail.initBankMail(pool);
+bankmail.startPolling(pool);
 await admin.initAdmin(pool);
 // The admin web page (backups, publish a new app version). Static files; every action on it needs an admin login.
 const PAGE = { '/admin': ['text/html; charset=utf-8', readFileSync(new URL('./public/admin.html', import.meta.url))],
@@ -261,7 +264,7 @@ const okPublish = (k) => { const P = process.env.PUBLISH_KEY; return !!P && P.le
 const okKey = (k) => !!APP_KEY && typeof k === 'string' && k.length === APP_KEY.length && timingSafeEqual(Buffer.from(k), Buffer.from(APP_KEY));
 // Who may call what. The old access key still opens the two update routes (so 1.3.x phones can fetch the login version).
 const ACCESS = { backup: ['admin'], bills: ['admin', 'ops'], users: ['admin'], staff: ['admin', 'ops'], admin: ['admin'], app: ['admin', 'ops', 'delivery'] }; // /sync/*: any role, checked per table
-const area = (path) => path === '/users/delivery' || path === '/track/latest' || path === '/track/today' ? 'staff' : path.startsWith('/bills') ? 'bills' : path.startsWith('/backup') ? 'backup' : path.startsWith('/users') ? 'users' : path.startsWith('/admin/') ? 'admin' : 'app';
+const area = (path) => path === '/users/delivery' || path === '/track/latest' || path === '/track/today' ? 'staff' : path.startsWith('/bills') || path.startsWith('/bank/') ? 'bills' : path.startsWith('/backup') ? 'backup' : path.startsWith('/users') ? 'users' : path.startsWith('/admin/') ? 'admin' : 'app';
 
 async function body(req, limit) {
   const chunks = []; let n = 0;
@@ -333,7 +336,7 @@ const server = http.createServer(async (req, res) => {
       return res.writeHead(200, { 'content-type': PAGE[path][0], 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer',
         'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'" }).end(PAGE[path][1]);
     }
-    const known = fn || del || retry || crates || (req.method === 'GET' && path === '/app/apk') || path.startsWith('/auth/') || path.startsWith('/users') || path.startsWith('/sync/') || path.startsWith('/admin/') || path.startsWith('/track') || path === '/route/trip';
+    const known = fn || del || retry || crates || (req.method === 'GET' && path === '/app/apk') || path.startsWith('/auth/') || path.startsWith('/users') || path.startsWith('/sync/') || path.startsWith('/admin/') || path.startsWith('/track') || path === '/route/trip' || path.startsWith('/bank/');
     if (!known) throw httpErr(404, 'Not found');
     const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress).split(',')[0].trim();
     const authBody = async () => await body(req, 20e3);
@@ -350,6 +353,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (path === '/auth/me') return json(res, 200, me);
     if (path === '/auth/logout' && req.method === 'POST') { await auth.logout(pool, req.headers.authorization); return json(res, 200, { ok: true }); }
+    // bank alert emails (Collections vs bank): ops/admin
+    if (path === '/bank/mail' && req.method === 'GET') return json(res, 200, await bankmail.pending(pool, { force: new URL(req.url, 'http://x').searchParams.get('check') === '1' }));
+    if (path === '/bank/mail/done' && req.method === 'POST') return json(res, 200, await bankmail.mark(pool, me, await body(req, 50e3)));
     if (path === '/track' && req.method === 'POST') return json(res, 200, await track.addPoints(pool, me, await body(req, 100e3)));
     if (path === '/track/latest' && req.method === 'GET') return json(res, 200, await track.latest(pool));
     if (path === '/route/trip' && req.method === 'POST') return json(res, 200, await route.trip(await body(req, 20e3)));

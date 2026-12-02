@@ -78,6 +78,10 @@ export type Bill = { id: number; at: string; file_name: string; status: 'reading
 export const bills = () => call<Bill[]>('GET', '/bills');
 /** Bank screenshots from the WhatsApp group -> the AI's TXN lines (logic.parseBankAi). */
 export const readBankShots = (imgs: { mime: string; data: string }[]) => call<{ text: string }>('POST', '/bills/bank', { imgs });
+/** Bank of India alert emails the server read (not handled yet). check = look in the mailbox now. */
+export type BankMail = { id: string; at: number; sender: string; subject: string; body: string };
+export const bankMails = (check = false) => call<{ configured: boolean; error: string; mails: BankMail[] }>('GET', '/bank/mail' + (check ? '?check=1' : ''));
+export const markBankMails = (ids: string[], status: 'done' | 'ignored') => call<{ updated: number }>('POST', '/bank/mail/done', { ids, status });
 export const uploadBill = (name: string, pdf: string) => call<Bill>('POST', '/bills', { name, pdf });
 export const retryBill = (id: number) => call('POST', `/bills/${id}/retry`);
 /** Read just the crate figures of a stored bill again (bills read before 1.18.0 have none); they are kept in its summary. */
