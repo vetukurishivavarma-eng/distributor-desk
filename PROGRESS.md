@@ -592,3 +592,4 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   ₹ per lakh x days/30, "after expenses and interest" from "should be in business". Client's numbers reproduced exactly in npm test
   (338,342.07 / 301,892.07; estimate to 2-12: 3,627/day, 159,577, 360,103, 323,653; 68,200 + 12,076 = 80,276 -> 279,827).
   Interest on money held by a partner (Prasad) not included (client still to answer).
+- 2026-12-02 RELEASED 1.18.0 / vc30: main 94f9b57 (user: "Push"), Render deployed first, then APK PUBLISHED (signer f1a9c014...).
