@@ -30,6 +30,8 @@ export const SPECS: Spec[] = [
   { t: 'gcmmf', keys: ['k'], cols: ['k', 'balance', 'crates_sent', 'crate_closing', 'updated_at', 'by_name', 'cash'] },
   // partners' top-ups (money put into the business), for "Business as on date" (1.18.0, admin only)
   { t: 'topups', keys: ['id'], cols: ['id', 'at', 'amount', 'partner', 'note'] },
+  // money sent out of the collection account (Bank of India) to GCMMF / HDFC, to match against what was collected from shops (1.19.0)
+  { t: 'transfers', keys: ['id'], cols: ['id', 'at', 'amount', 'to_acct', 'note', 'by_name'] },
   { t: 'rates', keys: ['retailer_id', 'product_id'], cols: ['retailer_id', 'product_id', 'price', 'updated_at', 'by_name'] },
 ];
 
@@ -88,6 +90,8 @@ CREATE TABLE IF NOT EXISTS edits(
   before TEXT NOT NULL DEFAULT '', after TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS ix_edits_ref ON edits(ref);
 CREATE TABLE IF NOT EXISTS gcmmf(k TEXT PRIMARY KEY, balance REAL, crates_sent REAL, crate_closing REAL, updated_at INTEGER NOT NULL, by_name TEXT NOT NULL DEFAULT '', cash REAL);
+CREATE TABLE IF NOT EXISTS transfers(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, amount REAL NOT NULL, to_acct TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '', by_name TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS topups(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, amount REAL NOT NULL, partner TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS rates(
   retailer_id INTEGER NOT NULL REFERENCES retailers(id) ON DELETE CASCADE, product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
@@ -102,7 +106,7 @@ CREATE TABLE IF NOT EXISTS sync_state(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 `;
 
 /** Sent with every pull: the server only sends tables this version knows (2 = deliveries, 1.5.0). */
-export const SCHEMA_VERSION = 6; // 3 = edits (1.9.0), 4 = days (1.11.0), 5 = rates (1.16.0), 6 = gcmmf (1.18.0)
+export const SCHEMA_VERSION = 7; // 3 = edits (1.9.0), 4 = days (1.11.0), 5 = rates (1.16.0), 6 = gcmmf (1.18.0), 7 = transfers (1.19.0)
 
 /** Columns added after 1.4.x: phones that already have desk2.db get them with ALTER TABLE (CREATE TABLE IF NOT EXISTS skips them). */
 export const ADDED_COLUMNS: [table: string, col: string, def: string][] = [

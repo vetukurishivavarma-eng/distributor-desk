@@ -654,3 +654,15 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   (5) one retailer with five shops: one rate for all five? (today a rate is per shop).
 - Checked: npm test, tsc, db-check + sync-check on throwaway PG17 (reason syncs, billsOn), check-auth/admin ok; check.mjs 500 on the
   bill-reading step locally (needs AI keys; server code unchanged).
+
+## 2026-12-03 (laptop) 1.19.0 / vc35 — Collections vs bank transfers (client call 2-12, 22:39)
+- Client: shops pay into Bank of India; from BOI money is transferred to GCMMF and HDFC (Pujitha posts it). Collected should = transferred.
+- New synced table `transfers(id, at, amount, to_acct, note, by_name)`, SCHEMA_VERSION 7, server MIN_V transfers:7 (v6 phones never get
+  the rows); ops/admin write + delete (delete only while the day is open: assertOpen), delivery not.
+- Screen BankCheck ("Collections vs bank"; Home button under step 6 "Collections" shows "₹x not transferred" / "matches ✓"): working date's
+  collections by mode vs transfers (To GCMMF / HDFC / Other + UTR), difference this day, and running "since the first transfer entered:
+  ₹x collected, not yet transferred" (collections before the first transfer are left out). GCMMF screen shows "Transferred to GCMMF this day".
+- NOT linked to the GCMMF balance (that stays typed from GCMMF's statement). Cash collections are counted as collected: if cash is not
+  deposited into BOI, the gap shows as "not transferred" (ask the client whether cash should be left out or have a "deposited" step).
+- Checked: tsc, npm test, db-check (bankDay math, running total, roles, delete, sync to phone B), sync-check (v6 hidden, v7 sent,
+  delivery rejected), check-auth/admin.

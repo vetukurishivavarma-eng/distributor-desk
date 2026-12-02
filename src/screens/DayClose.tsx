@@ -96,7 +96,7 @@ export default function DayClose({ navigation }: any) {
   );
 }
 
-function Section({ icon, title, children }: { icon: keyof typeof Ionicons.glyphMap; title: string; children: React.ReactNode }) {
+export function Section({ icon, title, children }: { icon: keyof typeof Ionicons.glyphMap; title: string; children: React.ReactNode }) {
   return (
     <View style={[s.card, { gap: 6 }]}>
       <View style={s.row}><Ionicons name={icon} size={20} color={C.blue} /><Text style={s.h2}>{title}</Text></View>
@@ -104,7 +104,7 @@ function Section({ icon, title, children }: { icon: keyof typeof Ionicons.glyphM
     </View>
   );
 }
-const Row = ({ k, v, tone, big }: { k: string; v: string; tone?: string; big?: boolean }) => (
+export const Row = ({ k, v, tone, big }: { k: string; v: string; tone?: string; big?: boolean }) => (
   <View style={[s.row, { justifyContent: 'space-between' }]}>
     <Text style={[s.t, big && { fontWeight: '800' }]}>{k}</Text>
     <Text style={[s.t, s.num, { fontWeight: big ? '800' : '600', color: tone ?? C.ink }]}>{v}</Text>

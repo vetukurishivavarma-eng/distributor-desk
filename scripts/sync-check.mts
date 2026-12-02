@@ -192,6 +192,13 @@ assert.equal(new Set([A.id(), B.id(), D.id(), N.id()]).size, 4);
   const old = await all('');
   assert.ok(!old.some((r: any) => r.t === 'deliveries') && old.some((r: any) => r.t === 'returns'));
   assert.ok((await all('&v=2')).some((r: any) => r.t === 'deliveries'));
+  // 1.19.0 transfers: held back from v6 phones (their sync would stop on an unknown table), sent to v7; delivery cannot write them
+  await api('POST', '/sync/push', { changes: [{ t: 'transfers', k: '77', ts: Date.now(), d: { id: 77, at: Date.now(), amount: 10, to_acct: 'GCMMF', note: '', by_name: '' } }] }, tokens.ops);
+  assert.ok(!(await all('&v=6')).some((r: any) => r.t === 'transfers'));
+  assert.ok((await all('&v=7')).some((r: any) => r.t === 'transfers'));
+  const rej = await api('POST', '/sync/push', { changes: [{ t: 'transfers', k: '78', ts: Date.now(), d: { id: 78, at: Date.now(), amount: 10, to_acct: 'HDFC', note: '', by_name: '' } }] }, tokens.delivery);
+  assert.equal(rej.rejected.length, 1);
+  await api('POST', '/sync/push', { changes: [{ t: 'transfers', k: '77', ts: Date.now() + 1, d: null }] }, tokens.ops);
   // live GPS: only delivery logins post; only ops/admin read; junk points dropped
   const t0 = Date.now();
   assert.deepEqual(await api('POST', '/track', { points: [{ at: t0 - 60e3, lat: 17.7, lng: 83.3, acc: 12 }, { at: t0, lat: 17.71, lng: 83.31 },

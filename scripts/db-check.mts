@@ -534,6 +534,31 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   assert.equal(stockOf(D.syncSql), stockOf(bsql));
 }
 
+// 1.19.0 collections vs bank: collected today against transfers out of Bank of India
+{
+  const L = await import('../src/logic.ts');
+  D.setRole('ops');
+  const wd = D.workDay(), b0 = D.bankDay(wd);
+  assert.equal(b0.carried, null, 'no transfer yet: no running check');
+  D.addPayment(r1.id, 700, 'UPI', ''); D.addPayment(r2.id, 300, 'Cash', '');
+  const b1 = D.bankDay(wd);
+  assert.equal(L.round2(b1.collected - b0.collected), 1000);
+  assert.throws(() => D.addTransfer(0, 'GCMMF', ''), /amount/); assert.throws(() => D.addTransfer(5, ' ', ''), /Pick/);
+  D.addTransfer(b1.collected - 250, 'GCMMF', 'UTR 111'); D.addTransfer(50, 'HDFC', '');
+  const b2 = D.bankDay(wd);
+  assert.equal(b2.sent, L.round2(b1.collected - 200)); assert.equal(b2.diff, 200, '200 collected, not transferred');
+  assert.equal(b2.carried, 200); assert.equal(D.sentToGcmmf(wd), L.round2(b1.collected - 250));
+  assert.equal(b2.list[0].to_acct, 'GCMMF'); assert.equal(b2.list[0].note, 'UTR 111');
+  assert.equal(D.bankDay(wd - 864e5).list.length, 0, 'yesterday has no transfers');
+  D.setRole('delivery'); assert.throws(() => D.addTransfer(1, 'HDFC', ''), /cannot do this/); D.setRole('ops');
+  await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
+  same('SELECT id, at, amount, to_acct, note FROM transfers ORDER BY id');
+  D.deleteTransfer(b2.list[1].id);
+  await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
+  assert.equal(bsql.all('SELECT COUNT(*) n FROM transfers')[0].n, 1, 'delete reaches B');
+  assert.equal(D.bankDay(wd).diff, 250);
+}
+
 // roles in the data layer
 D.setRole('delivery');
 assert.throws(() => D.placeOrder(r1.id, [{ product: T, qty: 1 }], ''), /cannot do this/);

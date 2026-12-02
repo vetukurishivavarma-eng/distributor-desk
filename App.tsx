@@ -16,6 +16,7 @@ import ShelfStock from './src/screens/ShelfStock';
 import LiveMap from './src/screens/LiveMap';
 import PickLocation from './src/screens/PickLocation';
 import GcmmfAccount from './src/screens/GcmmfAccount';
+import BankCheck from './src/screens/BankCheck';
 import BusinessAsOf from './src/screens/BusinessAsOf';
 import RoutePlan from './src/screens/RoutePlan';
 import Order from './src/screens/Order';
@@ -99,6 +100,7 @@ export default function App() {
           <Stack.Screen name="Dispatch" component={Dispatch} options={{ title: 'Load the vans' }} />
           <Stack.Screen name="BusinessAsOf" component={BusinessAsOf} options={{ title: 'Business as on date' }} />
           <Stack.Screen name="GcmmfAccount" component={GcmmfAccount} options={{ title: 'GCMMF account' }} />
+          <Stack.Screen name="BankCheck" component={BankCheck} options={{ title: 'Collections vs bank' }} />
           <Stack.Screen name="PickLocation" component={PickLocation} options={{ title: 'Save shop location' }} />
           <Stack.Screen name="RoutePlan" component={RoutePlan} options={({ route }: any) => ({ title: route.params?.route ? `Route map: ${route.params.route}` : 'Route & navigation' })} />
           <Stack.Screen name="ShelfStock" component={ShelfStock} options={({ route }: any) => ({ title: route.params?.morning ? 'Morning stock check' : 'Final stock on shelf' })} />

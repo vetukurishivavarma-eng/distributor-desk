@@ -867,6 +867,47 @@ export const gcmmfBalanceAsOf = (day: number) => db.getFirstSync<{ k: string; ba
 export const cashAsOf = (day: number) => db.getFirstSync<{ k: string; cash: number }>(
   'SELECT k, cash FROM gcmmf WHERE cash IS NOT NULL AND k <= ? ORDER BY k DESC LIMIT 1', dayKey(day)) ?? null;
 
+// ---- collections vs bank: shops pay into the collection account (Bank of India); from there money goes to GCMMF / HDFC ----
+export const TRANSFER_TO = ['GCMMF', 'HDFC'] as const;
+export type Transfer = { id: number; at: number; amount: number; to_acct: string; note: string; by_name: string };
+export function addTransfer(amount: number, to: string, note: string) {
+  need('ops');
+  if (!(amount > 0) || !Number.isFinite(amount)) throw new Error('Type the amount transferred.');
+  if (!to.trim()) throw new Error('Pick where the money went.');
+  const at = stamp();
+  assertOpen(at);
+  db.runSync('INSERT INTO transfers(id, at, amount, to_acct, note, by_name) VALUES (?,?,?,?,?,?)', newId(), at, round2(amount), to.trim(), note.trim(), editor);
+  changed();
+}
+export function deleteTransfer(id: number) {
+  need('ops');
+  const t = db.getFirstSync<{ at: number }>('SELECT at FROM transfers WHERE id = ?', id);
+  if (!t) return;
+  assertOpen(t.at);
+  db.runSync('DELETE FROM transfers WHERE id = ?', id); changed();
+}
+/**
+ * One day: collected from shops (by mode) against transferred out (by account). Carried = collected - transferred over all days from
+ * the first day a transfer was entered up to the end of `day` (collections before that are not part of the check).
+ */
+export function bankDay(day: number) {
+  const end = day + DAY;
+  const modes = db.getAllSync<{ mode: string; t: number }>('SELECT mode, ROUND(SUM(amount), 2) t FROM payments WHERE created_at >= ? AND created_at < ? GROUP BY mode ORDER BY t DESC', day, end);
+  const list = db.getAllSync<Transfer>('SELECT * FROM transfers WHERE at >= ? AND at < ? ORDER BY at', day, end);
+  const collected = round2(modes.reduce((a, m) => a + m.t, 0)), sent = round2(list.reduce((a, t) => a + t.amount, 0));
+  const first = db.getFirstSync<{ at: number | null }>('SELECT MIN(at) at FROM transfers')!.at;
+  let carried: number | null = null, since: number | null = null;
+  if (first != null && first < end) {
+    since = dayStart(first);
+    const c = db.getFirstSync<{ t: number }>('SELECT COALESCE(SUM(amount), 0) t FROM payments WHERE created_at >= ? AND created_at < ?', since, end)!.t;
+    const s = db.getFirstSync<{ t: number }>('SELECT COALESCE(SUM(amount), 0) t FROM transfers WHERE at < ?', end)!.t;
+    carried = round2(c - s);
+  }
+  return { modes, list, collected, sent, diff: round2(collected - sent), carried, since };
+}
+/** Sent to GCMMF on `day` (bank transfers), for the GCMMF screen. */
+export const sentToGcmmf = (day: number) => db.getFirstSync<{ t: number }>(`SELECT ROUND(COALESCE(SUM(amount), 0), 2) t FROM transfers WHERE to_acct = 'GCMMF' AND at >= ? AND at < ?`, day, day + DAY)!.t;
+
 // ---- Business as on date (partners' check; admin) ----
 export type Topup = { id: number; at: number; amount: number; partner: string; note: string };
 export const topups = () => db.getAllSync<Topup>('SELECT * FROM topups ORDER BY at DESC');

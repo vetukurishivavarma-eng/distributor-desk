@@ -20,7 +20,7 @@ export default function Home({ navigation }: any) {
     const ops = db.isOps(), sp = ops ? db.stockPointsDay(day) : null;
     return {
       biz: db.getBiz(), day, book, ops, sp, closed: !!db.dayClosed(day),
-      collected: book.modes.reduce((a, m) => a + m.t, 0),
+      collected: book.modes.reduce((a, m) => a + m.t, 0), bank: ops ? db.bankDay(day) : null,
       outstanding: rs.reduce((a, r) => a + Math.max(r.due, 0), 0),
       split: db.duesSplit(day), // previous dues still pending vs. this day's bills still to collect
       assigned: ops ? db.dispatchOrders(day).filter((o) => o.assigned_to > 0).length : 0,
@@ -107,6 +107,8 @@ export default function Home({ navigation }: any) {
               sub={T.orders ? `${T.delivered}/${T.orders} delivered · ${T.back} packets back` : 'After loading'} onPress={() => go('StockPoints')} />
             <Step n={6} icon="wallet-outline" title="Collections" done={false}
               sub={`${inr(d.collected)} collected · ${inr(d.outstanding)} still to collect`} onPress={() => go('Reports', { tab: 'Day book' })} />
+            <Btn small kind="ghost" icon="swap-horizontal-outline" onPress={() => go('BankCheck')}
+              title={d.bank?.list.length ? `Collections vs bank: ${d.bank.diff ? `${inr(Math.abs(d.bank.diff))} ${d.bank.diff > 0 ? 'not transferred' : 'over'}` : 'matches ✓'}` : 'Collections vs bank transfers ›'} />
             <Step n={7} icon="file-tray-full-outline" title="Final stock on shelf" done={d.counts.length > 0}
               sub={d.counts.length ? `${d.counts.length} products counted${short ? ` · ${-short} short` : ''}${extra ? ` · ${extra} extra` : ''}` : 'Count the shelf after the vans are back'}
               onPress={() => go('ShelfStock')} />
