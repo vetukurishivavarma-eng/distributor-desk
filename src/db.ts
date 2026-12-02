@@ -781,6 +781,12 @@ export const gcmmfRow = (day: number) => db.getFirstSync<GcmmfRow>('SELECT * FRO
 /** GCMMF bills put into stock on a day, with their crate figures. */
 export const purchasesOn = (day: number) => db.getAllSync<{ bill_no: string; total: number; crates_sent: number | null; crate_closing: number | null }>(
   'SELECT bill_no, total, crates_sent, crate_closing FROM purchases WHERE created_at >= ? AND created_at < ? ORDER BY created_at', day, day + DAY);
+/** Fill in a received bill's crate figures (read from the bill file later). Only empty figures are filled; typed day totals still win. */
+export function setPurchaseCrates(billNo: string, sent: number | null, closing: number | null) {
+  need('ops');
+  db.runSync('UPDATE purchases SET crates_sent = COALESCE(crates_sent, ?), crate_closing = COALESCE(crate_closing, ?) WHERE bill_no = ?', sent, closing, billNo);
+  changed();
+}
 /** Ops/admin: the GCMMF balance as on that date, and crate figures when the bills' ones are missing or wrong (null = use the bills). */
 export function saveGcmmf(day: number, x: { balance: number | null; crates_sent: number | null; crate_closing: number | null; cash?: number | null }) {
   need('ops');

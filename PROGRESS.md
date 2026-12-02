@@ -593,3 +593,13 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   (338,342.07 / 301,892.07; estimate to 2-12: 3,627/day, 159,577, 360,103, 323,653; 68,200 + 12,076 = 80,276 -> 279,827).
   Interest on money held by a partner (Prasad) not included (client still to answer).
 - 2026-12-02 RELEASED 1.18.0 / vc30: main 94f9b57 (user: "Push"), Render deployed first, then APK PUBLISHED (signer f1a9c014...).
+
+## 2026-12-02 (cloud) 1.18.1 / vc31 — crate figures for bills read before 1.18.0
+- Client screenshot: 4 bills of 02-12 showed "sent ? · closing balance ?" (added to stock before the reader picked up crates).
+- Server `POST /bills/:id/crates` (ops/admin): reads ONLY the crate figures of the stored bill file: PDF text layer (parseBills),
+  else a short AI question (CRATE_PROMPT: "CRATES|bill no|crate in current invoice|closing crate balance", parseCrateLines) on the raw
+  PDF and the page images, one model at a time until every invoice has both numbers (90 s cap); saved into desk_bills.summary.
+- App GCMMF screen: "Get crate figures from the bills" (when any bill of the day lacks them): takes figures already in the bill
+  summaries, else calls the endpoint per bill file; db.setPurchaseCrates fills only empty figures (synced). Whatever still cannot be
+  read is typed in the correction boxes. Checked locally: text-layer bill -> 104/200 + 32/43, delivery 403, button fills the screen.
+  Scanned (no text layer) bills use the AI path: not testable here without keys, same ask() as bill reading.

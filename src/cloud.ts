@@ -78,6 +78,8 @@ export type Bill = { id: number; at: string; file_name: string; status: 'reading
 export const bills = () => call<Bill[]>('GET', '/bills');
 export const uploadBill = (name: string, pdf: string) => call<Bill>('POST', '/bills', { name, pdf });
 export const retryBill = (id: number) => call('POST', `/bills/${id}/retry`);
+/** Read just the crate figures of a stored bill again (bills read before 1.18.0 have none); they are kept in its summary. */
+export const billCrates = (id: number) => call<{ invoices: { bill_no: string; crates_in_invoice: number | null; crate_closing: number | null }[] }>('POST', `/bills/${id}/crates`);
 export const deleteBill = (id: number) => call('DELETE', `/bills/${id}`);
 
 // ---- delivery logins for assigning orders (ops/admin); cached so Dispatch works offline ----

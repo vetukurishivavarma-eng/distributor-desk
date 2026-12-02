@@ -59,7 +59,7 @@ CRATES|<Crate in Current Invoice>|<Closing Crate Balance>   (leave a field empty
 then one line per item row of that invoice:
 <HSN> - <material code> - <description>|<MRP>|<Unit/Case>|<quantity number>|<quantity unit CRT/CAR/EA>|<Basic Rate>|<Amount>|<CGST amount + SGST amount, 0 if none>`;
 
-async function ask(engine, input, signal) {
+async function ask(engine, input, signal, prompt = PROMPT) {
   const i = engine.indexOf(':'), kind = engine.slice(0, i), model = engine.slice(i + 1);
   if (kind === 'gemini') {
     if (!GEMINI_API_KEY) throw new Error('no GEMINI_API_KEY');
@@ -67,7 +67,7 @@ async function ask(engine, input, signal) {
       : input.imgs.map((d) => ({ inline_data: { mime_type: 'image/jpeg', data: d } }));
     const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: 'POST', signal, headers: { 'content-type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY },
-      body: JSON.stringify({ contents: [{ parts: [...parts, { text: PROMPT }] }], generationConfig: { temperature: 0 } }),
+      body: JSON.stringify({ contents: [{ parts: [...parts, { text: prompt }] }], generationConfig: { temperature: 0 } }),
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(`${r.status} ${j.error?.message ?? ''}`.slice(0, 160));
@@ -78,7 +78,7 @@ async function ask(engine, input, signal) {
   const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST', signal, headers: { 'content-type': 'application/json', authorization: `Bearer ${OPENROUTER_API_KEY}` },
     body: JSON.stringify({ model, temperature: 0, reasoning: { enabled: false }, messages: [{ role: 'user', content: [
-      ...input.imgs.map((d) => ({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${d}` } })), { type: 'text', text: PROMPT }] }] }),
+      ...input.imgs.map((d) => ({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${d}` } })), { type: 'text', text: prompt }] }] }),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || j.error) throw new Error(`${r.status} ${j.error?.metadata?.raw ?? j.error?.message ?? ''}`.slice(0, 160));
@@ -145,6 +145,56 @@ export async function readBill(pdfB64) {
   const best = closest([...a.tried, ...b.tried]);
   if (best) return done(best, best.label);
   throw new Error('Could not read this bill (all free AI models busy). Tap Retry in a minute.');
+}
+
+// ---- crate figures only (bills read before 1.18.0 have none): text layer first, then a short AI question ----
+const CRATE_PROMPT = `Scanned GCMMF (Amul) tax invoices; each page may be a separate invoice with its own Bill No.
+For each invoice output exactly one line, nothing else:
+CRATES|<Bill No. 10 digits>|<Crate in Current Invoice>|<Closing Crate Balance>
+Copy the numbers exactly as printed near "Crate Account". Leave a field empty if it is not printed.`;
+/** "CRATES|bill|sent|closing" lines -> { bill_no: { sent, closing } } (numbers or null). */
+export function parseCrateLines(text) {
+  const out = {};
+  for (const m of String(text ?? '').matchAll(/CRATES\s*\|\s*(\d{10})\s*\|\s*([\d.,]*)\s*\|\s*([\d.,]*)/gi)) {
+    const v = (x) => (x.trim() === '' ? null : Number(x.replace(/,/g, '')));
+    out[m[1]] = { sent: v(m[2]), closing: v(m[3]) };
+  }
+  return out;
+}
+async function readCrates(pdfB64, want) {
+  const pdf = Buffer.from(pdfB64, 'base64');
+  const found = {};
+  const complete = () => want.every((no) => found[no]?.closing != null && found[no]?.sent != null);
+  const text = await pdfText(pdf).catch(() => '');
+  if (text.trim()) for (const inv of parseBills(text).invoices) found[inv.bill_no] = { sent: inv.crates_in_invoice || null, closing: inv.crate_closing ?? null };
+  if (complete()) return found;
+  const pages = pagesForAi(pdf);
+  const tries = [...FAST.map((e) => (s) => ask(e, { pdf: pdfB64 }, s, CRATE_PROMPT)),
+    ...[0, 270, 90].flatMap((a) => [...FAST, ...BACKUP.slice(0, 2)].map((e) => async (s) => ask(e, { imgs: await (await pages).at(a) }, s, CRATE_PROMPT)))];
+  const ac = new AbortController(); const timer = setTimeout(() => ac.abort(), 90_000);
+  try {
+    for (const t of tries) { // one at a time: stop as soon as every invoice has both numbers
+      if (ac.signal.aborted) break;
+      const r = parseCrateLines(await t(ac.signal).catch(() => ''));
+      for (const [no, v] of Object.entries(r)) if (want.includes(no)) found[no] = { sent: v.sent ?? found[no]?.sent ?? null, closing: v.closing ?? found[no]?.closing ?? null };
+      if (complete()) break;
+    }
+  } finally { clearTimeout(timer); }
+  return found;
+}
+/** Ops/admin: read the crate figures of a stored bill and keep them in its summary. */
+async function billCrates(id) {
+  const { rows } = await pool.query("SELECT pdf, summary FROM desk_bills WHERE id = $1 AND status = 'done'", [id]);
+  if (!rows[0]?.summary) throw httpErr(404, 'Bill not found or not read yet.');
+  const sum = rows[0].summary, want = sum.invoices.map((i) => i.bill_no);
+  const f = await readCrates(rows[0].pdf.toString('base64'), want);
+  for (const inv of sum.invoices) {
+    const v = f[inv.bill_no];
+    if (v?.sent != null) inv.crates_in_invoice = v.sent;
+    if (v?.closing != null) inv.crate_closing = v.closing;
+  }
+  await pool.query('UPDATE desk_bills SET summary = $2 WHERE id = $1', [id, sum]);
+  return { invoices: sum.invoices.map((i) => ({ bill_no: i.bill_no, crates_in_invoice: i.crates_in_invoice ?? null, crate_closing: i.crate_closing ?? null })) };
 }
 
 // Bills are read in the background, one at a time (free models take 1-2 min each and the server is small).
@@ -245,6 +295,7 @@ const server = http.createServer(async (req, res) => {
   const path = new URL(req.url, 'http://x').pathname.replace(/\/+$/, '');
   const del = req.method === 'DELETE' && path.match(/^\/bills\/(\d+)$/);
   const retry = req.method === 'POST' && path.match(/^\/bills\/(\d+)\/retry$/);
+  const crates = req.method === 'POST' && path.match(/^\/bills\/(\d+)\/crates$/);
   const fn = routes[`${req.method} ${path}`];
   let status = 200, out, me = null;
   const json = (r, st, o) => r.writeHead(st, { 'content-type': 'application/json' }).end(JSON.stringify(o));
@@ -255,7 +306,7 @@ const server = http.createServer(async (req, res) => {
       return res.writeHead(200, { 'content-type': PAGE[path][0], 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer',
         'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'" }).end(PAGE[path][1]);
     }
-    const known = fn || del || retry || (req.method === 'GET' && path === '/app/apk') || path.startsWith('/auth/') || path.startsWith('/users') || path.startsWith('/sync/') || path.startsWith('/admin/') || path.startsWith('/track') || path === '/route/trip';
+    const known = fn || del || retry || crates || (req.method === 'GET' && path === '/app/apk') || path.startsWith('/auth/') || path.startsWith('/users') || path.startsWith('/sync/') || path.startsWith('/admin/') || path.startsWith('/track') || path === '/route/trip';
     if (!known) throw httpErr(404, 'Not found');
     const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress).split(',')[0].trim();
     const authBody = async () => await body(req, 20e3);
@@ -292,6 +343,7 @@ const server = http.createServer(async (req, res) => {
     if (rst) return json(res, 200, await admin.restore(pool, +rst[1]));
     if (path === '/admin/app' && req.method === 'POST') return json(res, 200, await admin.uploadApk(pool, req));
     if (path === '/admin/clear' && req.method === 'POST') return json(res, 200, await admin.clearAll(pool));
+    if (crates) return json(res, 200, await billCrates(+crates[1]));
     if (!fn && !del && !retry && path !== '/app/apk') throw httpErr(404, 'Not found');
     if (path === '/app/apk') {
       // ponytail: whole APK (~30 MB) loaded in memory per download; fine for a handful of phones.

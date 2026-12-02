@@ -3,6 +3,7 @@ import { Alert, ScrollView, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
+import * as cloud from '../cloud';
 import { C, s, Btn, Field, useData } from '../ui';
 import { inr } from '../logic';
 import DateBar from './DateBar';
@@ -32,6 +33,34 @@ export default function GcmmfAccount({ navigation }: any) {
   const fromBills = { sent: d.bills.some((b) => b.crates_sent != null) ? d.bills.reduce((a, b) => a + (b.crates_sent ?? 0), 0) : null,
     closing: d.bills.some((b) => b.crate_closing != null) ? d.bills.reduce((a, b) => a + (b.crate_closing ?? 0), 0) : null };
   const t = d.today, A = d.acc;
+  // bills added to stock before 1.18.0 have no crate figures: take them from the bill files on the server
+  const missing = d.bills.filter((b) => b.crates_sent == null || b.crate_closing == null);
+  const [fetching, setFetching] = useState(''), [fetchMsg, setFetchMsg] = useState('');
+  const apply = (list: { bill_no: string; crates_in_invoice?: number | null; crate_closing?: number | null }[]) => {
+    let n = 0;
+    for (const i of list) if (missing.some((m) => m.bill_no === i.bill_no) && (i.crates_in_invoice != null || i.crate_closing != null)) {
+      db.setPurchaseCrates(i.bill_no, i.crates_in_invoice ?? null, i.crate_closing ?? null); n++;
+    }
+    return n;
+  };
+  const fetchCrates = async () => {
+    setFetchMsg('');
+    try {
+      setFetching('Looking at the bills…');
+      const files = (await cloud.bills()).filter((b) => b.status === 'done' && b.summary?.invoices.some((i) => missing.some((m) => m.bill_no === i.bill_no)));
+      if (!files.length) return setFetchMsg('These bills are not on the server any more: type the crate figures below.');
+      apply(files.flatMap((f) => f.summary!.invoices));
+      let k = 0;
+      for (const f of files) {
+        const left = db.purchasesOn(d.day).filter((b) => (b.crates_sent == null || b.crate_closing == null) && f.summary!.invoices.some((i) => i.bill_no === b.bill_no));
+        if (!left.length) continue;
+        setFetching(`Reading crates from bill file ${++k} of ${files.length} (up to a minute)…`);
+        apply((await cloud.billCrates(f.id)).invoices);
+      }
+      const still = db.purchasesOn(d.day).filter((b) => b.crates_sent == null || b.crate_closing == null).length;
+      setFetchMsg(still ? `${still} bill${still === 1 ? '' : 's'} still without crate figures (not readable on the scan): type them below from the paper.` : 'Crate figures filled in from the bills.');
+    } catch (e: any) { setFetchMsg(`Could not fetch: ${e.message}`); } finally { setFetching(''); }
+  };
   const save = () => {
     try {
       const x = { balance: num(bal), crates_sent: num(sent), crate_closing: num(close), cash: num(cash) };
@@ -59,6 +88,8 @@ export default function GcmmfAccount({ navigation }: any) {
           {d.bills.length > 0 ? d.bills.map((b) => (
             <Text key={b.bill_no} style={[s.sub, s.num]}>Bill {b.bill_no}: sent {b.crates_sent ?? '?'} · closing balance {b.crate_closing ?? '?'}</Text>
           )) : <Text style={s.sub}>No GCMMF bill added to stock on this day.</Text>}
+          {missing.length > 0 && db.isOps() && <Btn small kind="butter" icon="download-outline" busy={!!fetching} title="Get crate figures from the bills" onPress={fetchCrates} />}
+          {fetching ? <Text style={s.sub}>{fetching}</Text> : fetchMsg ? <Text style={[s.sub, { color: /still|not|Could/.test(fetchMsg) ? '#8A5A0B' : C.green }]}>{fetchMsg}</Text> : null}
           <Row k="Previous day's closing balance" v={t?.prev != null ? `${t.prev}` : '—'} />
           <Row k="+ Crates sent today" v={t?.sent != null ? `${t.sent}` : '—'} />
           <Row k="− Today's closing balance" v={t?.closing != null ? `${t.closing}` : '—'} />
