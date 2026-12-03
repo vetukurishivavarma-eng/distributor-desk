@@ -65,8 +65,9 @@ export default function NewOrder({ navigation, route }: any) {
       if (!(await ask('Over credit limit', msg + '\n\nOverride as admin?', 'Override'))) return;
     }
     const short = lines.filter((l) => l.qty > l.product.stock);
-    if (short.length && !(await ask('Not enough stock',
-      short.map((l) => `${l.product.name}: ordered ${l.qty}, in stock ${l.product.stock}`).join('\n') + '\n\nPlace the order anyway? Stock will go negative.', 'Place anyway'))) return;
+    // stock never goes below 0: bill only what is in stock (add the GCMMF bill to stock first)
+    if (short.length) return Alert.alert('Not enough stock', short.map((l) => `${l.product.name}: on this bill ${l.qty}, in stock ${Math.max(0, l.product.stock)}`).join('\n')
+      + '\n\nAdd the GCMMF bill to stock first, or bill less.');
     setBusy(true);
     try {
       const id = db.placeOrder(shop!.id, lines, note.trim(), { given: Math.max(0, Math.round(Number(cr.given) || 0)), taken: Math.max(0, Math.round(Number(cr.taken) || 0)) },

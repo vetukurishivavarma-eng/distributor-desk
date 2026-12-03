@@ -260,9 +260,17 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   const d2 = L.dayStart(yday - 43200e3);
   const at = (day: number) => D.stockReport(day).find((x) => x.p.id === p1)!;
   const b2 = at(d2), b1 = at(yday), stockBefore = D.products().find((x) => x.id === p1)!.stock;
+  // previous days are FROZEN: ops cannot enter on them until admin unfreezes the day
   D.setRole('ops'); D.setWorkDay(d2);
+  assert.ok(D.isFrozen(d2));
+  assert.throws(() => D.placeOrder(sh.id, [{ product: T, qty: 4 }], 'missed bill'), /frozen/);
+  D.setRole('admin'); D.setDayFrozen(d2, false); D.setRole('ops');
+  assert.equal(D.isFrozen(d2), false);
   D.placeOrder(sh.id, [{ product: T, qty: 4 }], 'missed bill');
-  D.setWorkDay(today); D.setRole('admin');
+  D.setRole('admin'); D.setDayFrozen(d2, true); D.setRole('ops');
+  assert.throws(() => D.addPayment(sh.id, 1, 'Cash', ''), /frozen/, 'frozen again');
+  D.setRole('delivery'); assert.throws(() => D.addPayment(sh.id, 1, 'Cash', ''), /frozen/);
+  D.setRole('admin'); D.setWorkDay(today);
   const a2 = at(d2), a1 = at(yday);
   assert.equal(a2.out, b2.out + 4); assert.equal(a2.opening, b2.opening, 'opening of the missed day unchanged');
   assert.equal(a2.closing, b2.closing - 4, 'closing of the missed day');
@@ -330,7 +338,15 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   assert.equal(D.shelfCountsOn(yd).find((c) => c.product_id === p2)!.diff, 3);
   // stock below zero (billed more than came in): the count brings it to the shelf, diff = shelf - (negative app stock)
   const neg = D.products().find((x) => x.id === p2)!;
-  D.placeOrder(r1.id, [{ product: neg, qty: neg.stock + 5 }], 'oversold'); // app now at -5
+  // never below zero now: a bill for more than is in stock is refused (also a route batch, a write-off, a correction)
+  assert.throws(() => D.placeOrder(r1.id, [{ product: neg, qty: neg.stock + 5 }], 'oversold'), /Not enough stock/);
+  assert.throws(() => D.placeOrders([{ retailerId: r1.id, lines: [{ product: neg, qty: neg.stock }] }, { retailerId: r2.id, lines: [{ product: neg, qty: 1 }] }], 'route'), /Not enough stock/,
+    'two shops together cannot take more than is there');
+  assert.throws(() => D.addReturn({ retailerId: null, product: neg, qty: neg.stock + 1, price: 1, reason: 'damaged', restock: false }), /cannot write off/);
+  assert.equal(D.products().find((x) => x.id === p2)!.stock, neg.stock, 'nothing saved');
+  // stock already below zero from before (older app versions): the shelf count still brings it back
+  D.syncSql.run("INSERT INTO stock_moves(id, product_id, kind, qty, created_at) VALUES (?,?,'adj',?,?)", 990000100, p2, -(neg.stock + 5), D.stamp());
+  D.syncSql.run('UPDATE products SET stock = -5 WHERE id = ?', p2);
   assert.equal(D.products().find((x) => x.id === p2)!.stock, -5);
   assert.deepEqual(D.belowZero(D.dayEnd()).map((x) => [x.id, x.stock]), [[p2, -5]], 'below-zero alert on Home');
   // Home split: previous dues + today's dues = every shop's positive due today
@@ -515,8 +531,13 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   D.setWorkDay(today);
   assert.equal(D.appStockAt(today).get(pid), 3, 'opening is not the count');
   assert.deepEqual(D.finalCountGaps(yd).map((g) => [g.id, g.counted, g.closing]), [[pid, 0, 3]]);
-  D.setRole('ops'); assert.throws(() => D.alignFinalCount(yd), /closed/); D.setRole('admin'); // closed day: admin fixes it
+  // automatic: the app puts the closing back to the count (also on a closed / frozen day: it only restores what was counted)
+  D.setRole('delivery'); assert.equal(D.alignFinalCount(yd), 0, 'not from a delivery phone'); D.setRole('ops');
+  const moves0 = D.syncSql.all("SELECT COUNT(*) n FROM stock_moves WHERE product_id = ?", pid)[0].n;
   assert.equal(D.alignFinalCount(yd), 1);
+  assert.equal(D.syncSql.all("SELECT COUNT(*) n FROM stock_moves WHERE product_id = ?", pid)[0].n, moves0, 'the count entry itself changes: no extra row');
+  assert.equal(D.alignFinalCount(yd), 0, 'again: nothing to do');
+  D.setRole('admin');
   assert.equal(D.appStockAt(today).get(pid), 0, "today's opening = yesterday's final count");
   assert.equal(D.stockReport(yd).find((r) => r.p.id === pid)!.closing, 0);
   assert.equal(D.finalCountGaps(yd).length, 0);
@@ -559,11 +580,42 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   assert.equal(D.bankDay(wd).diff, 250);
   // from the WhatsApp group: a message dated yesterday lands on yesterday; a closed day refuses it
   const past = L.dayStart(wd - 5 * 864e5); assert.equal(D.dayClosed(past), null);
+  assert.throws(() => D.addTransfer(900, 'GCMMF', 'UTR WA1', past + 12 * 3600e3), /frozen/, 'a previous day is frozen for ops');
+  D.setRole('admin'); D.setDayFrozen(past, false); D.setRole('ops');
   D.addTransfer(900, 'GCMMF', 'UTR WA1', past + 12 * 3600e3);
+  D.setRole('admin'); D.setDayFrozen(past, true); D.setRole('ops');
   assert.equal(D.bankDay(past).sent, 900); assert.equal(D.bankDay(wd).list.some((t) => t.note === 'UTR WA1'), false);
   assert.ok(L.sameTransfer({ at: past + 3600e3, amount: 900, utr: 'WA1' }, D.allTransfers().find((t) => t.note === 'UTR WA1')!));
   const yd = L.dayStart(wd - 864e5 / 2); assert.ok(D.dayClosed(yd), 'fixture: yesterday is closed');
   assert.throws(() => D.addTransfer(5, 'HDFC', '', yd + 3600e3), /closed/);
+  // collection -> bank (deposits into BOI / Central Bank) and bank -> out with the bank it left from
+  const cashToday = D.bankDay(wd).cash, sentBefore = D.bankDay(wd).sent;
+  D.addTransfer(300, 'BOI', 'cash deposit', D.stamp(), 'Collection', 'deposit');
+  D.addTransfer(100, 'Central Bank', '', D.stamp(), 'Collection', 'deposit');
+  assert.throws(() => D.addTransfer(50, 'GCMMF', '', D.stamp(), 'Collection', 'deposit'), /BOI or Central Bank/);
+  D.addTransfer(40, 'HDFC', 'UTR CB1', D.stamp(), 'Central Bank', 'out');
+  const bd = D.bankDay(wd);
+  assert.equal(bd.deposited, 400); assert.equal(bd.cashLeft, L.round2(cashToday - 400));
+  assert.equal(bd.deposits.length, 2); assert.ok(bd.list.every((t) => t.kind !== 'deposit'), 'deposits are not transfers out');
+  assert.equal(bd.list.find((t) => t.note === 'UTR CB1')!.from_acct, 'Central Bank');
+  assert.equal(bd.sent, L.round2(sentBefore + 40), 'transferred out does not include deposits');
+  await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
+  same('SELECT id, amount, to_acct, from_acct, kind FROM transfers ORDER BY id');
+}
+
+// ---- previous dues count from the day the shop was added (client: an amount to collect on 27-11, before the app was used) ----
+{
+  const L = await import('../src/logic.ts');
+  const today = L.dayStart(Date.now());
+  D.setRole('ops');
+  D.saveRetailer({ name: 'New Shop', phone: '', area: '', code: '', opening_due: 500, credit_limit: 0, route: '', route_days: 127, route_seq: 0 });
+  const ns = D.retailers().find((x) => x.name === 'New Shop')!;
+  assert.equal(D.duesByShopAsOf(today - 3 * 864e5).get(ns.id), 0, 'nothing owed before it was added');
+  assert.equal(D.duesAsOf(today) + 0, D.duesAsOf(today), 'sanity');
+  const row = D.duesSplitByShop(today).find((x) => x.id === ns.id)!;
+  assert.deepEqual([row.prev, row.today], [500, 0], 'a previous due is an older due, never this day\'s bill');
+  assert.equal(D.duesSplitByShop(today - 3 * 864e5).find((x) => x.id === ns.id), undefined);
+  D.setRole('admin');
 }
 
 // roles in the data layer

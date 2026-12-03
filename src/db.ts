@@ -2,7 +2,7 @@ import { openDatabaseSync } from './sqlite'; // phone: expo-sqlite; website: sql
 import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION } from './schema';
 import type { Sql } from './syncengine';
 import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct } from './logic';
-import { billDateKey, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
+import { splitDue, billDateKey, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
 export const db = openDatabaseSync('desk2.db');
@@ -107,11 +107,24 @@ export const stamp = () => (isWorkToday() ? Date.now() : workDay() + (Date.now()
 export const dayKey = (ms: number) => { const t = new Date(ms); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; };
 export type DayClose = { k: string; closed_at: number; by_name: string; summary: string };
 export const dayClosed = (ms: number) => db.getFirstSync<DayClose>('SELECT * FROM days WHERE k = ?', dayKey(ms)) ?? null;
-/** Entries on a closed day: admin only (corrections). */
+// Every day before today is FROZEN for ops and delivery: no new entries, no changes, until an admin unfreezes that day
+// (settings 'unfreeze:YYYY-MM-DD' = '1'). Admin can always correct. A closed day stays locked even when unfrozen.
+const unfreezeKey = (ms: number) => `unfreeze:${dayKey(ms)}`;
+export const isUnfrozen = (ms: number) => db.getFirstSync<{ v: string }>('SELECT v FROM settings WHERE k = ?', unfreezeKey(ms))?.v === '1';
+export const isFrozen = (ms: number) => dayStart(ms) < today0() && !isUnfrozen(ms);
+export function setDayFrozen(day: number, frozen: boolean) {
+  need('admin');
+  if (frozen) db.runSync('DELETE FROM settings WHERE k = ?', unfreezeKey(day));
+  else db.runSync('INSERT OR REPLACE INTO settings(k, v) VALUES (?, ?)', unfreezeKey(day), '1');
+  changed();
+}
+/** Entries on a past (frozen) or closed day: admin only (corrections). */
 function assertOpen(at: number) {
   if (isAdmin()) return;
+  const dmy = dayKey(at).split('-').reverse().join('-');
   const c = dayClosed(at);
-  if (c) throw new Error(`${dayKey(at).split('-').reverse().join('-')} is closed (by ${c.by_name || 'admin'}). Ask an admin to reopen the day.`);
+  if (c) throw new Error(`${dmy} is closed (by ${c.by_name || 'admin'}). Ask an admin to reopen the day.`);
+  if (isFrozen(at)) throw new Error(`${dmy} is a previous day: it is frozen. Ask an admin to unfreeze it.`);
 }
 export function closeDay(day: number, summary: unknown) {
   need('ops');
@@ -166,6 +179,7 @@ export function saveProduct(p: Pick<Product, 'name' | 'code' | 'unit' | 'categor
   db.withTransactionSync(() => {
     const old = p.id ? db.getFirstSync<{ stock: number }>('SELECT stock FROM products WHERE id = ?', p.id)!.stock : 0;
     if (p.id && p.stock !== old && !isAdmin()) throw new Error('Only admin can correct "Stock now". Use "+ Received" for new stock.');
+    if ((!p.id || p.stock !== old || received) && !(p.stock + received >= 0)) throw new Error('Stock cannot be below 0.');
     if (p.id) db.runSync('UPDATE products SET name=?, code=?, unit=?, category=?, price=?, mrp=?, stock=?, low_at=?, updated_at=?, cost=COALESCE(?, cost) WHERE id=?',
       p.name, p.code, p.unit, p.category, p.price, p.mrp, p.stock + received, p.low_at, now, p.cost ?? null, p.id);
     else {
@@ -365,6 +379,9 @@ function insertOrder(retailerId: number, lines0: BillLine[], note: string, cr: C
   const id = newId();
   db.runSync('INSERT INTO orders(id, retailer_id, total, note, created_at, counter, by_name) VALUES (?,?,?,?,?,?,?)', id, retailerId, total, note, at, counter ? 1 : 0, editor);
   for (const { product: p, qty, rate } of lines) {
+    // stock never goes below 0: a bill (or a route batch, shop after shop) can only take what is there
+    const have = db.getFirstSync<{ stock: number }>('SELECT stock FROM products WHERE id = ?', p.id)?.stock ?? 0;
+    if (qty > have + 1e-9) throw new Error(`Not enough stock: ${p.name} ${p.unit} has ${Math.max(0, Math.round(have * 1000) / 1000)}, this needs ${qty}. Add the GCMMF bill to stock first, or bill less.`);
     db.runSync('INSERT INTO order_items(id, order_id, product_id, name, unit, qty, price, cost) VALUES (?,?,?,?,?,?,?,?)', newId(), id, p.id, p.name, p.unit, qty, rate, p.cost ?? 0);
     db.runSync('UPDATE products SET stock = stock - ? WHERE id = ?', qty, p.id);
   }
@@ -393,6 +410,8 @@ export function placeOrder(retailerId: number, lines: BillLine[], note: string, 
 /** Cancel an order: stock goes back, due drops. */
 export function deleteOrder(id: number) {
   need('ops');
+  const od = db.getFirstSync<{ created_at: number }>('SELECT created_at FROM orders WHERE id = ?', id);
+  if (od) assertOpen(od.created_at); // cancelling a previous day's bill: frozen
   if (db.getFirstSync('SELECT 1 FROM deliveries WHERE order_id = ? UNION ALL SELECT 1 FROM returns WHERE order_id = ?', id, id))
     throw new Error('This order was delivered or has returns: it cannot be cancelled. Record a return instead.');
   db.withTransactionSync(() => {
@@ -460,7 +479,12 @@ export function addPayment(retailerId: number, amount: number, mode: string, not
   db.runSync('INSERT INTO payments(id, retailer_id, amount, mode, note, created_at) VALUES (?,?,?,?,?,?)', newId(), retailerId, round2(amount), mode, note, now);
   changed();
 }
-export function deletePayment(id: number) { need('ops'); db.runSync('DELETE FROM payments WHERE id = ?', id); changed(); }
+export function deletePayment(id: number) {
+  need('ops');
+  const p = db.getFirstSync<{ created_at: number }>('SELECT created_at FROM payments WHERE id = ?', id);
+  if (p) assertOpen(p.created_at); // a previous day's payment: frozen
+  db.runSync('DELETE FROM payments WHERE id = ?', id); changed();
+}
 export const paymentsOf = (rid: number) => db.getAllSync<Payment>('SELECT * FROM payments WHERE retailer_id = ? ORDER BY created_at DESC', rid);
 
 export function ageOf(r: RetailerRow) {
@@ -489,6 +513,8 @@ export function addReturn(x: { retailerId: number | null; product: Product; qty:
     db.runSync('INSERT INTO returns(id, retailer_id, product_id, name, unit, qty, price, reason, restock, created_at, cost) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
       newId(), x.retailerId, x.product.id, x.product.name, x.product.unit, x.qty, round2(x.price), x.reason, x.restock ? 1 : 0, at, x.product.cost ?? 0);
     const d = x.retailerId == null ? -x.qty : x.restock ? x.qty : 0;
+    if (d < 0) { const have = db.getFirstSync<{ stock: number }>('SELECT stock FROM products WHERE id = ?', x.product.id)?.stock ?? 0;
+      if (-d > have + 1e-9) throw new Error(`Only ${Math.max(0, have)} of ${x.product.name} in stock: cannot write off ${-d}.`); }
     if (d) db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', d, x.product.id);
   });
   changed();
@@ -523,6 +549,7 @@ export const UNSOLD = 'Unsold';
 /** Ops: give orders to a delivery login (id 0 = take them back). Delivered orders stay where they are. */
 export function assignOrders(orderIds: number[], userId: number, userName: string) {
   need('ops');
+  for (const id of orderIds) { const o = db.getFirstSync<{ created_at: number }>('SELECT created_at FROM orders WHERE id = ?', id); if (o) assertOpen(o.created_at); }
   db.withTransactionSync(() => {
     for (const id of orderIds) db.runSync(`UPDATE orders SET assigned_to = ?, assigned_name = ? WHERE id = ?
       AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.order_id = orders.id)`, userId, userId ? userName : '', id);
@@ -568,6 +595,8 @@ export function deleteReturn(id: number) {
   if (!x) return;
   db.withTransactionSync(() => {
     const d = x.retailer_id == null ? x.qty : x.restock ? -x.qty : 0;
+    if (d < 0 && x.product_id) { const have = db.getFirstSync<{ stock: number }>('SELECT stock FROM products WHERE id = ?', x.product_id)?.stock ?? 0;
+      if (-d > have + 1e-9) throw new Error(`Undoing this return takes ${-d} ${x.name} out of stock, but only ${Math.max(0, have)} is there.`); }
     if (d && x.product_id) db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', d, x.product_id);
     db.runSync('DELETE FROM returns WHERE id = ?', id);
   });
@@ -762,33 +791,37 @@ export const shortByReason = (day: number) => db.getAllSync<{ reason: string; qt
  * counted = the quantity counted (stored since 1.18.3; for older counts, the app's stock right after the count).
  */
 export function finalCountGaps(day: number) {
-  const last = db.getAllSync<{ product_id: number; created_at: number; counted: number | null }>(`SELECT m.product_id, m.created_at, m.counted FROM stock_moves m
+  const last = db.getAllSync<{ id: number; product_id: number; created_at: number; counted: number | null }>(`SELECT m.id, m.product_id, m.created_at, m.counted FROM stock_moves m
     WHERE m.kind = 'count' AND m.created_at >= ? AND m.created_at < ? AND m.created_at = (SELECT MAX(x.created_at) FROM stock_moves x
       WHERE x.kind = 'count' AND x.product_id = m.product_id AND x.created_at >= ? AND x.created_at < ?)`, day, day + DAY, day, day + DAY);
   if (!last.length) return [];
   const close = new Map(stockReport(day).map((r) => [r.p.id, r]));
-  const out: { id: number; name: string; unit: string; counted: number; closing: number }[] = [];
+  const out: { id: number; name: string; unit: string; counted: number; closing: number; moveId: number }[] = [];
   const seen = new Set<number>();
   for (const m of last) {
     const r = close.get(m.product_id);
     if (!r || seen.has(m.product_id)) continue;
     seen.add(m.product_id);
     const counted = m.counted ?? appStockAt(m.created_at).get(m.product_id)!;
-    if (Math.abs(r.closing - counted) > 1e-6) out.push({ id: m.product_id, name: r.p.name, unit: r.p.unit, counted, closing: r.closing });
+    if (Math.abs(r.closing - counted) > 1e-6) out.push({ id: m.product_id, name: r.p.name, unit: r.p.unit, counted, closing: r.closing, moveId: m.id });
   }
   return out;
 }
-/** Make `day`'s closing = its final shelf count again (one correction at the end of that day per product). Ops; a closed day: admin. */
+/**
+ * The final count IS the closing stock: make `day`'s closing = its final count again (the user said 0 on the shelf -> the next opening
+ * is 0, nothing else shown). Done automatically by the app (Home, Close the day, shelf screens), also on a frozen / closed day: it only
+ * restores what was counted. It changes the count entry itself (qty = what is needed, counted kept), so two phones doing it at once
+ * write the same row with the same value: never a double correction. Ops/admin phones only (the server takes stock entries from them).
+ */
 export function alignFinalCount(day: number) {
-  need('ops');
-  const at = dayStart(day) + DAY - 1;
-  assertOpen(at);
+  if (!isOps()) return 0;
   const gaps = finalCountGaps(dayStart(day));
+  if (!gaps.length) return 0;
   db.withTransactionSync(() => {
     for (const g of gaps) {
       const diff = Math.round((g.counted - g.closing) * 1000) / 1000;
       db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', diff, g.id);
-      move(g.id, 'count', diff, at, g.counted);
+      db.runSync('UPDATE stock_moves SET qty = ROUND(qty + ?, 3), counted = ? WHERE id = ?', diff, g.counted, g.moveId);
     }
   });
   changed();
@@ -840,6 +873,7 @@ export function setPurchaseCrates(billNo: string, sent: number | null, closing: 
 /** Ops/admin: the GCMMF balance as on that date, and crate figures when the bills' ones are missing or wrong (null = use the bills). */
 export function saveGcmmf(day: number, x: { balance: number | null; crates_sent: number | null; crate_closing: number | null; cash?: number | null }) {
   need('ops');
+  assertOpen(dayStart(day) + 12 * 3600e3); // a previous day's GCMMF entry: frozen like everything else
   if (x.cash != null && !Number.isFinite(x.cash)) throw new Error('Cash must be a number.');
   for (const v of [x.crates_sent, x.crate_closing]) if (v != null && !(v >= 0)) throw new Error('Crates must be 0 or more.');
   if (x.balance != null && !Number.isFinite(x.balance)) throw new Error('Balance must be a number.');
@@ -869,14 +903,21 @@ export const cashAsOf = (day: number) => db.getFirstSync<{ k: string; cash: numb
 
 // ---- collections vs bank: shops pay into the collection account (Bank of India); from there money goes to GCMMF / HDFC ----
 export const TRANSFER_TO = ['GCMMF', 'HDFC'] as const;
-export type Transfer = { id: number; at: number; amount: number; to_acct: string; note: string; by_name: string };
-/** `at` = when it happened (a WhatsApp message's date); default now on the working date. */
-export function addTransfer(amount: number, to: string, note: string, at = stamp()) {
+/** The business's own bank accounts: collections are deposited into these, transfers out go from these. */
+export const BANKS = ['BOI', 'Central Bank'] as const;
+export type Transfer = { id: number; at: number; amount: number; to_acct: string; note: string; by_name: string; from_acct: string; kind: string };
+/**
+ * kind 'out' = from a bank (BOI / Central Bank) to GCMMF / HDFC / other; kind 'deposit' = collection money put into BOI / Central Bank
+ * (`to` = the bank). `at` = when it happened (a bank email's / WhatsApp message's date); default now on the working date.
+ */
+export function addTransfer(amount: number, to: string, note: string, at = stamp(), from = 'BOI', kind: 'out' | 'deposit' = 'out') {
   need('ops');
-  if (!(amount > 0) || !Number.isFinite(amount)) throw new Error('Type the amount transferred.');
-  if (!to.trim()) throw new Error('Pick where the money went.');
+  if (!(amount > 0) || !Number.isFinite(amount)) throw new Error('Type the amount.');
+  if (!to.trim()) throw new Error(kind === 'deposit' ? 'Pick the bank it went into.' : 'Pick where the money went.');
+  if (kind === 'deposit' && (TRANSFER_TO as readonly string[]).includes(to.trim())) throw new Error('A collection goes into BOI or Central Bank, not GCMMF / HDFC.');
   assertOpen(at);
-  db.runSync('INSERT INTO transfers(id, at, amount, to_acct, note, by_name) VALUES (?,?,?,?,?,?)', newId(), at, round2(amount), to.trim(), note.trim(), editor);
+  db.runSync('INSERT INTO transfers(id, at, amount, to_acct, note, by_name, from_acct, kind) VALUES (?,?,?,?,?,?,?,?)',
+    newId(), at, round2(amount), to.trim(), note.trim(), editor, kind === 'deposit' ? 'Collection' : from, kind);
   changed();
 }
 export function deleteTransfer(id: number) {
@@ -893,21 +934,34 @@ export function deleteTransfer(id: number) {
 export function bankDay(day: number) {
   const end = day + DAY;
   const modes = db.getAllSync<{ mode: string; t: number }>('SELECT mode, ROUND(SUM(amount), 2) t FROM payments WHERE created_at >= ? AND created_at < ? GROUP BY mode ORDER BY t DESC', day, end);
-  const list = db.getAllSync<Transfer>('SELECT * FROM transfers WHERE at >= ? AND at < ? ORDER BY at', day, end);
+  const all = db.getAllSync<Transfer>('SELECT * FROM transfers WHERE at >= ? AND at < ? ORDER BY at', day, end);
+  const list = all.filter((t) => t.kind !== 'deposit'), deposits = all.filter((t) => t.kind === 'deposit');
   const collected = round2(modes.reduce((a, m) => a + m.t, 0)), sent = round2(list.reduce((a, t) => a + t.amount, 0));
-  const first = db.getFirstSync<{ at: number | null }>('SELECT MIN(at) at FROM transfers')!.at;
+  // collection -> bank: the cash collected should be deposited into BOI / Central Bank (UPI / bank payments are there already)
+  const cash = round2(modes.filter((m) => /cash/i.test(m.mode)).reduce((a, m) => a + m.t, 0));
+  const deposited = round2(deposits.reduce((a, t) => a + t.amount, 0));
+  const firstDep = db.getFirstSync<{ at: number | null }>("SELECT MIN(at) at FROM transfers WHERE kind = 'deposit'")!.at;
+  let depCarried: number | null = null, depSince: number | null = null;
+  if (firstDep != null && firstDep < end) {
+    depSince = dayStart(firstDep);
+    const c = db.getFirstSync<{ t: number }>("SELECT COALESCE(SUM(amount), 0) t FROM payments WHERE created_at >= ? AND created_at < ? AND LOWER(mode) LIKE '%cash%'", depSince, end)!.t;
+    const dsum = db.getFirstSync<{ t: number }>("SELECT COALESCE(SUM(amount), 0) t FROM transfers WHERE kind = 'deposit' AND at < ?", end)!.t;
+    depCarried = round2(c - dsum);
+  }
+  const first = db.getFirstSync<{ at: number | null }>("SELECT MIN(at) at FROM transfers WHERE kind != 'deposit'")!.at;
   let carried: number | null = null, since: number | null = null;
   if (first != null && first < end) {
     since = dayStart(first);
     const c = db.getFirstSync<{ t: number }>('SELECT COALESCE(SUM(amount), 0) t FROM payments WHERE created_at >= ? AND created_at < ?', since, end)!.t;
-    const s = db.getFirstSync<{ t: number }>('SELECT COALESCE(SUM(amount), 0) t FROM transfers WHERE at < ?', end)!.t;
+    const s = db.getFirstSync<{ t: number }>("SELECT COALESCE(SUM(amount), 0) t FROM transfers WHERE kind != 'deposit' AND at < ?", end)!.t;
     carried = round2(c - s);
   }
-  return { modes, list, collected, sent, diff: round2(collected - sent), carried, since };
+  return { modes, list, collected, sent, diff: round2(collected - sent), carried, since,
+    deposits, cash, deposited, cashLeft: round2(cash - deposited), depCarried, depSince };
 }
 export const allTransfers = () => db.getAllSync<Transfer>('SELECT * FROM transfers ORDER BY at');
 /** Sent to GCMMF on `day` (bank transfers), for the GCMMF screen. */
-export const sentToGcmmf = (day: number) => db.getFirstSync<{ t: number }>(`SELECT ROUND(COALESCE(SUM(amount), 0), 2) t FROM transfers WHERE to_acct = 'GCMMF' AND at >= ? AND at < ?`, day, day + DAY)!.t;
+export const sentToGcmmf = (day: number) => db.getFirstSync<{ t: number }>(`SELECT ROUND(COALESCE(SUM(amount), 0), 2) t FROM transfers WHERE to_acct = 'GCMMF' AND kind != 'deposit' AND at >= ? AND at < ?`, day, day + DAY)!.t;
 
 // ---- Business as on date (partners' check; admin) ----
 export type Topup = { id: number; at: number; amount: number; partner: string; note: string };
@@ -1020,8 +1074,14 @@ export function editOrder(id: number, x: { at: number; lines: { itemId: number; 
     const total = round2(lines.reduce((a, l) => a + l.qty * l.price, 0));
     db.runSync('UPDATE orders SET total = ?, created_at = ? WHERE id = ?', total, x.at, id);
     logEdit('order', id, before, after);
+    const ids = cur.map((c) => c.product_id).filter((v): v is number => v != null);
+    const was = new Map(ids.map((pid) => [pid, db.getFirstSync<{ stock: number }>('SELECT stock FROM products WHERE id = ?', pid)?.stock ?? 0]));
     db.runSync('UPDATE syncflag SET on_ = 1'); // the stock figure is derived: recompute it, but this is not a change to sync
     try { db.execSync(RECOMPUTE_STOCK_SQL); } finally { db.runSync('UPDATE syncflag SET on_ = 0'); }
+    for (const pid of ids) { // a correction may not push stock below 0 (if it was already below, it may not go further down)
+      const now = db.getFirstSync<{ stock: number; name: string }>('SELECT stock, name FROM products WHERE id = ?', pid)!;
+      if (now.stock < -1e-9 && now.stock < was.get(pid)! - 1e-9) throw new Error(`Not enough stock of ${now.name} for this correction (would be ${now.stock}).`);
+    }
   });
   changed();
 }
@@ -1071,20 +1131,30 @@ export const crateById = (id: number) => db.getFirstSync<Crate>('SELECT * FROM c
 export const orderedOn = (day: number) => new Set(db.getAllSync<{ id: number }>('SELECT DISTINCT retailer_id id FROM orders WHERE created_at >= ? AND created_at < ?', day, day + DAY).map((r) => r.id));
 /** All shops' dues as they stood at `at` (opening dues + orders - payments - returns up to then). */
 /** Every shop's due at moment `at` (opening + bills - payments - shop returns before it). */
-export const duesByShopAsOf = (at: number) => new Map(db.getAllSync<{ id: number; d: number }>(`SELECT r.id,
-    r.opening_due
+// A shop's previous due (opening due, from before the app) counts from the day the shop was added, not on dates before it.
+// `openingBy`: count the opening due of shops added before this moment (the split counts a shop added that day as an older due).
+export const duesByShopAsOf = (at: number, openingBy = at) => new Map(db.getAllSync<{ id: number; d: number }>(`SELECT r.id,
+    CASE WHEN r.created_at < ? THEN r.opening_due ELSE 0 END
   + COALESCE((SELECT SUM(total) FROM orders o WHERE o.retailer_id = r.id AND o.created_at < ?), 0)
   - COALESCE((SELECT SUM(amount) FROM payments p WHERE p.retailer_id = r.id AND p.created_at < ?), 0)
-  - COALESCE((SELECT SUM(qty * price) FROM returns x WHERE x.retailer_id = r.id AND x.created_at < ?), 0) d FROM retailers r`, at, at, at)
+  - COALESCE((SELECT SUM(qty * price) FROM returns x WHERE x.retailer_id = r.id AND x.created_at < ?), 0) d FROM retailers r`, openingBy, at, at, at)
   .map((r) => [r.id, round2(r.d)]));
+/** Per shop for the day starting at `day`: dues from before it still pending (prev) and that day's own bills still unpaid (today). */
+export function duesSplitByShop(day: number) {
+  const start = duesByShopAsOf(day, day + DAY), end = duesByShopAsOf(day + DAY); // a previous due is never "this day's" bill
+  const billed = new Map(db.getAllSync<{ id: number; t: number }>('SELECT retailer_id id, SUM(total) t FROM orders WHERE created_at >= ? AND created_at < ? GROUP BY retailer_id', day, day + DAY).map((r) => [r.id, r.t]));
+  const rs = new Map(db.getAllSync<{ id: number; name: string; area: string; route: string }>('SELECT id, name, area, route FROM retailers').map((r) => [r.id, r]));
+  return [...end].map(([id, e]) => ({ ...rs.get(id)!, ...splitDue({ start: start.get(id) ?? 0, billed: billed.get(id) ?? 0, end: e }) }))
+    .filter((x) => x.prev > 0 || x.today > 0);
+}
 /** Home: dues still pending from before the working date vs. the working date's own bills still to collect. */
 export function duesSplit(day: number) {
-  const start = duesByShopAsOf(day), end = duesByShopAsOf(day + DAY);
+  const start = duesByShopAsOf(day, day + DAY), end = duesByShopAsOf(day + DAY);
   const billed = new Map(db.getAllSync<{ id: number; t: number }>('SELECT retailer_id id, SUM(total) t FROM orders WHERE created_at >= ? AND created_at < ? GROUP BY retailer_id', day, day + DAY).map((r) => [r.id, r.t]));
   return splitDues([...end].map(([id, e]) => ({ start: start.get(id) ?? 0, billed: billed.get(id) ?? 0, end: e })));
 }
 export const duesAsOf = (at: number) => round2(db.getFirstSync<{ d: number }>(`SELECT
-    COALESCE((SELECT SUM(opening_due) FROM retailers), 0)
+    COALESCE((SELECT SUM(opening_due) FROM retailers WHERE created_at < ?), 0)
   + COALESCE((SELECT SUM(total) FROM orders WHERE created_at < ?), 0)
   - COALESCE((SELECT SUM(amount) FROM payments WHERE created_at < ?), 0)
-  - COALESCE((SELECT SUM(qty * price) FROM returns WHERE retailer_id IS NOT NULL AND created_at < ?), 0) d`, at, at, at)!.d);
+  - COALESCE((SELECT SUM(qty * price) FROM returns WHERE retailer_id IS NOT NULL AND created_at < ?), 0) d`, at, at, at, at)!.d);

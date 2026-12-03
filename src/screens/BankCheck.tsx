@@ -12,13 +12,16 @@ import { Chip } from './Retailers';
 import { Section, Row } from './DayClose';
 
 /**
- * Collections vs bank. Shops pay into the collection account (Bank of India); from there money is transferred to GCMMF and HDFC.
- * For the working date: what was collected from shops against what was transferred out; the gap is money not sent on yet.
+ * Collections vs bank, for the working date. Two kinds of entries:
+ *  - Collection -> bank: money collected from shops (cash) put into BOI / Central Bank (deposits).
+ *  - Bank -> out: transfers from BOI / Central Bank to GCMMF, HDFC or another account.
+ * Shows what was collected against what was deposited and what was transferred out; the gaps are money not moved on yet.
  */
 export default function BankCheck({ navigation }: any) {
   const [d] = useData(() => { const day = db.workDay(); return { day, b: db.bankDay(day) }; });
-  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState<null | 'out' | 'deposit'>(null);
   const [amt, setAmt] = useState(''), [to, setTo] = useState<string>('GCMMF'), [other, setOther] = useState(''), [note, setNote] = useState('');
+  const [from, setFrom] = useState<string>('BOI'), [bank, setBank] = useState<string>('BOI');
   const b = d.b;
   const dest = to === 'Other' ? other : to;
   const [mail, setMail] = useState<{ n: number; on: boolean } | null>(null); // bank alert emails waiting on the server
@@ -30,20 +33,35 @@ export default function BankCheck({ navigation }: any) {
   }, []));
 
   const add = () => {
-    try { db.addTransfer(Number(amt), dest, note); setOpen(false); setAmt(''); setNote(''); setOther(''); }
-    catch (e: any) { Alert.alert('Not saved', e.message); }
+    try {
+      if (form === 'deposit') db.addTransfer(Number(amt), bank, note, db.stamp(), 'Collection', 'deposit');
+      else db.addTransfer(Number(amt), dest, note, db.stamp(), from, 'out');
+      setForm(null); setAmt(''); setNote(''); setOther('');
+    } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
   const remove = async (t: db.Transfer) => {
-    if (!(await ask('Delete this transfer?', `${inr(t.amount)} to ${t.to_acct}${t.note ? ` · ${t.note}` : ''}`, 'Delete'))) return;
+    const what = t.kind === 'deposit' ? `${inr(t.amount)} collection into ${t.to_acct}` : `${inr(t.amount)} from ${t.from_acct || 'BOI'} to ${t.to_acct}`;
+    if (!(await ask('Delete this entry?', `${what}${t.note ? ` · ${t.note}` : ''}`, 'Delete'))) return;
     try { db.deleteTransfer(t.id); } catch (e: any) { Alert.alert('Not deleted', e.message); }
   };
   const byAcct = db.TRANSFER_TO.map((a) => [a, b.list.filter((t) => t.to_acct === a).reduce((x, t) => x + t.amount, 0)] as const);
   const otherSent = b.list.filter((t) => !(db.TRANSFER_TO as readonly string[]).includes(t.to_acct)).reduce((x, t) => x + t.amount, 0);
+  const time = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+  const Entry = ({ t, text, icon }: { t: db.Transfer; text: string; icon: keyof typeof Ionicons.glyphMap }) => (
+    <Pressable onLongPress={() => remove(t)} style={[s.row, { paddingVertical: 7, borderTopWidth: 1, borderTopColor: C.line }]}>
+      <Ionicons name={icon} size={18} color={C.blue} />
+      <View style={{ flex: 1 }}>
+        <Text style={s.t}>{text}{t.note ? ` · ${t.note}` : ''}</Text>
+        <Text style={s.sub}>{time(t.at)}{t.by_name ? ` · ${t.by_name}` : ''}</Text>
+      </View>
+      <Text style={[s.t, s.num, { fontWeight: '700' }]}>{inr(t.amount)}</Text>
+    </Pressable>
+  );
 
   return (
     <ScrollView style={s.screen} contentContainerStyle={s.pad} keyboardShouldPersistTaps="handled">
       <DateBar />
-      <Text style={s.sub}>Shops pay into Bank of India. Bring in the transfers out of it (to GCMMF, HDFC) from the WhatsApp group. Collected and transferred should match.</Text>
+      <Text style={s.sub}>Collections go into BOI / Central Bank; from there money is transferred to GCMMF, HDFC. Bring the bank alerts in from the emails or the WhatsApp group.</Text>
       {mail?.on && <Btn icon="mail-unread-outline" kind={mail.n ? 'butter' : 'ghost'} onPress={() => navigation.navigate('BankImport', { mail: true })}
         title={mail.n ? `${mail.n} new bank email${mail.n === 1 ? '' : 's'}: review` : 'Check bank emails'} />}
       {db.isOps() && <Btn icon="logo-whatsapp" kind="ghost" title="Read transfers from WhatsApp" onPress={() => navigation.navigate('BankImport')} />}
@@ -53,50 +71,60 @@ export default function BankCheck({ navigation }: any) {
         <Row k="Total collected" v={inr(b.collected)} big />
       </Section>
 
-      <Section icon="swap-horizontal-outline" title="Transferred from Bank of India">
+      <Section icon="arrow-down-circle-outline" title="Collection → bank (BOI / Central Bank)">
+        {db.BANKS.map((k) => { const v = b.deposits.filter((t) => t.to_acct === k).reduce((x, t) => x + t.amount, 0); return v ? <Row key={k} k={'Into ' + k} v={inr(v)} /> : null; })}
+        <Row k="Cash collected" v={inr(b.cash)} />
+        <Row k="Deposited into the banks" v={inr(b.deposited)} />
+        <Row k={b.cashLeft >= 0 ? 'Cash not deposited yet' : 'Deposited more than collected'} v={inr(Math.abs(b.cashLeft))} big tone={b.cashLeft ? C.red : C.green} />
+        {b.depCarried != null && <Text style={s.sub}>Since {fmtDate(b.depSince!)} (first deposit entered): {b.depCarried > 0 ? `${inr(b.depCarried)} cash collected, not yet deposited` : b.depCarried < 0 ? `${inr(-b.depCarried)} more deposited than cash collected` : 'all cash deposited'}.</Text>}
+        {b.deposits.map((t) => <Entry key={t.id} t={t} icon="arrow-down-circle-outline" text={`Into ${t.to_acct}`} />)}
+        {db.isOps() && <Btn icon="add-circle" kind="ghost" title="Add collection → bank" onPress={() => setForm('deposit')} />}
+      </Section>
+
+      <Section icon="swap-horizontal-outline" title="Bank → out (from BOI / Central Bank)">
         {byAcct.filter(([, v]) => v).map(([a, v]) => <Row key={a} k={'To ' + a} v={inr(v)} />)}
         {otherSent ? <Row k="To other" v={inr(otherSent)} /> : null}
-        <Row k="Total transferred" v={inr(b.sent)} big />
-        {b.list.map((t) => (
-          <Pressable key={t.id} onLongPress={() => remove(t)} style={[s.row, { paddingVertical: 7, borderTopWidth: 1, borderTopColor: C.line }]}>
-            <Ionicons name="arrow-forward-circle-outline" size={18} color={C.blue} />
-            <View style={{ flex: 1 }}>
-              <Text style={s.t}>To {t.to_acct}{t.note ? ` · ${t.note}` : ''}</Text>
-              <Text style={s.sub}>{new Date(t.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}{t.by_name ? ` · ${t.by_name}` : ''}</Text>
-            </View>
-            <Text style={[s.t, s.num, { fontWeight: '700' }]}>{inr(t.amount)}</Text>
-          </Pressable>
-        ))}
-        {b.list.length > 0 && <Text style={s.sub}>Long-press a transfer to delete it (only while the day is open).</Text>}
-        <Btn icon="add-circle" kind="ghost" title="Type a transfer by hand" onPress={() => setOpen(true)} />
+        <Row k="Total transferred out" v={inr(b.sent)} big />
+        {b.list.map((t) => <Entry key={t.id} t={t} icon="arrow-forward-circle-outline" text={`From ${t.from_acct || 'BOI'} to ${t.to_acct}`} />)}
+        {(b.list.length + b.deposits.length) > 0 && <Text style={s.sub}>Long-press an entry to delete it (only while the day is open).</Text>}
+        {db.isOps() && <Btn icon="add-circle" kind="ghost" title="Add bank → out transfer" onPress={() => setForm('out')} />}
       </Section>
 
       <View style={[s.card, { gap: 6, borderColor: b.diff ? C.red : C.green, borderWidth: 2 }]}>
         <View style={[s.row, { justifyContent: 'space-between' }]}>
-          <Text style={s.h2}>Difference this day</Text>
+          <Text style={s.h2}>Collected vs transferred out</Text>
           {b.diff === 0 ? <Pill tone="green" text="Matches" /> : <Pill tone="red" text={inr(Math.abs(b.diff))} />}
         </View>
         <Text style={[s.t, { color: b.diff ? C.red : C.green }]}>
-          {b.diff > 0 ? `${inr(b.diff)} collected but not transferred yet.` : b.diff < 0 ? `${inr(-b.diff)} more transferred than collected this day (money from an earlier day?).` : 'Everything collected was transferred.'}
+          {b.diff > 0 ? `${inr(b.diff)} collected but not transferred out yet.` : b.diff < 0 ? `${inr(-b.diff)} more transferred than collected this day (money from an earlier day?).` : 'Everything collected was transferred out.'}
         </Text>
         {b.carried != null && (
           <Text style={s.sub}>Since {fmtDate(b.since!)} (first transfer entered): {b.carried > 0 ? `${inr(b.carried)} collected, not yet transferred` : b.carried < 0 ? `${inr(-b.carried)} more transferred than collected` : 'all collections transferred'}.</Text>
         )}
       </View>
 
-      <Sheet visible={open} onClose={() => setOpen(false)} title="Transfer from Bank of India">
+      <Sheet visible={!!form} onClose={() => setForm(null)} title={form === 'deposit' ? 'Collection → bank' : 'Bank → out transfer'}>
         <Field label="Amount (₹)" value={amt} onChangeText={(t) => setAmt(t.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" autoFocus />
-        <Text style={s.label}>Sent to</Text>
-        <View style={[s.row, { flexWrap: 'wrap' }]}>{[...db.TRANSFER_TO, 'Other'].map((a) => <Chip key={a} on={to === a} text={a} onPress={() => setTo(a)} />)}</View>
-        {to === 'Other' && <Field label="Account" value={other} onChangeText={setOther} placeholder="e.g. SBI current account" />}
+        {form === 'deposit' ? <>
+          <Text style={s.label}>Deposited into</Text>
+          <View style={[s.row, { flexWrap: 'wrap' }]}>{db.BANKS.map((a) => <Chip key={a} on={bank === a} text={a} onPress={() => setBank(a)} />)}</View>
+        </> : <>
+          <Text style={s.label}>From</Text>
+          <View style={[s.row, { flexWrap: 'wrap' }]}>{db.BANKS.map((a) => <Chip key={a} on={from === a} text={a} onPress={() => setFrom(a)} />)}</View>
+          <Text style={s.label}>Sent to</Text>
+          <View style={[s.row, { flexWrap: 'wrap' }]}>{[...db.TRANSFER_TO, 'Other'].map((a) => <Chip key={a} on={to === a} text={a} onPress={() => setTo(a)} />)}</View>
+          {to === 'Other' && <Field label="Account" value={other} onChangeText={setOther} placeholder="e.g. SBI current account" />}
+        </>}
         <Field label="UTR / note" value={note} onChangeText={setNote} placeholder="UTR or reference no." />
-        <Btn icon="checkmark" title="Save transfer" disabled={!(Number(amt) > 0) || !dest.trim()} onPress={add} />
+        <Btn icon="checkmark" title="Save" disabled={!(Number(amt) > 0) || (form === 'out' && !dest.trim())} onPress={add} />
       </Sheet>
     </ScrollView>
   );
 }
 
-type Found = BankTxn & { on: boolean; dest: string; dup: boolean; mailId?: string };
+type Found = BankTxn & { on: boolean; dest: string; dup: boolean; mailId?: string; kind: 'out' | 'deposit'; bank: string };
+/** Which of our banks an alert is from: Central Bank if its sender / text says so, else Bank of India. */
+const bankOf = (s: string) => (/central\s*bank|centralbank|\bcbi\b/i.test(s) ? 'Central Bank' : 'BOI');
 /**
  * Read the bank messages Pujitha posts in the WhatsApp group: paste copied messages, open an exported chat (.txt / .zip), or pick
  * screenshots (read by the server's AI). Every transaction is listed to confirm; money going out is ticked, money coming in is not.
@@ -108,13 +136,16 @@ export function BankImport({ navigation, route }: any) {
   const [src, setSrc] = useState('');
   const [noAmount, setNoAmount] = useState<string[]>([]); // bank emails with no amount in them
 
-  const show = (list: BankTxn[], from: string, mailIds?: string[]) => {
+  const show = (list: BankTxn[], from: string, mailIds?: string[], banks?: string[]) => {
     const have = db.allTransfers(), seen: BankTxn[] = [];
-    setRows(list.map((t, i) => {
+    const rows: Found[] = list.map((t, i) => {
       const dup = have.some((x) => sameTransfer(t, x)) || seen.some((x) => sameTransfer(t, { at: x.at ?? 0, amount: x.amount, note: x.utr ? 'UTR ' + x.utr : '' }));
       seen.push(t);
-      return { ...t, dest: t.to, dup, on: t.dir === 'out' && !dup, mailId: mailIds?.[i] };
-    }));
+      // money out of our bank = a transfer out; money in = maybe a collection deposited (not ticked: it may be a shop paying by UPI)
+      return { ...t, dest: t.to, dup, on: t.dir === 'out' && !dup, mailId: mailIds?.[i], kind: t.dir === 'in' ? 'deposit' : 'out', bank: banks?.[i] ?? bankOf(t.text) };
+    });
+    rows.sort((a, b) => (b.at ?? -Infinity) - (a.at ?? -Infinity)); // newest first
+    setRows(rows);
     setSrc(from); setPaste(null);
   };
   const fromMail = async () => {
@@ -126,7 +157,7 @@ export function BankImport({ navigation, route }: any) {
       const found = r.mails.map((m) => ({ m, t: parseBankMail(m.body, m.at) }));
       const ok = found.filter((x) => x.t) as { m: typeof r.mails[number]; t: BankTxn }[];
       setNoAmount(found.filter((x) => !x.t).map((x) => x.m.id));
-      show(ok.map((x) => x.t), `${r.mails.length} new bank email${r.mails.length === 1 ? '' : 's'}`, ok.map((x) => x.m.id));
+      show(ok.map((x) => x.t), `${r.mails.length} new bank email${r.mails.length === 1 ? '' : 's'}`, ok.map((x) => x.m.id), ok.map((x) => bankOf(`${x.m.sender ?? ''} ${x.m.body}`)));
     } catch (e: any) { Alert.alert('Could not check the bank emails', e.message ?? String(e)); } finally { setBusy(''); }
   };
   useEffect(() => { if (route.params?.mail) fromMail(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -146,12 +177,15 @@ export function BankImport({ navigation, route }: any) {
   };
   const set = (i: number, p: Partial<Found>) => setRows((r) => r!.map((x, j) => (j === i ? { ...x, ...p } : x)));
   const chosen = (rows ?? []).filter((r) => r.on);
-  const missing = chosen.some((r) => !r.dest);
+  const missing = chosen.some((r) => r.kind === 'out' && !r.dest);
   const save = async () => {
     const bad: string[] = [], done: string[] = [];
     let n = 0;
     for (const r of chosen) {
-      try { db.addTransfer(r.amount, r.dest, r.utr ? 'UTR ' + r.utr : r.mailId ? 'From bank email' : 'From WhatsApp', r.at ?? db.stamp()); n++; if (r.mailId) done.push(r.mailId); }
+      try {
+        db.addTransfer(r.amount, r.kind === 'deposit' ? r.bank : r.dest, r.utr ? 'UTR ' + r.utr : r.mailId ? `From ${r.bank} email` : 'From WhatsApp', r.at ?? db.stamp(), r.bank, r.kind);
+        n++; if (r.mailId) done.push(r.mailId);
+      }
       catch (e: any) { bad.push(`${inr(r.amount)}: ${e.message}`); }
     }
     // bank emails: added = done; looked at and left unticked (or no amount) = ignored, so they stop showing. Failed ones stay new.
@@ -167,8 +201,8 @@ export function BankImport({ navigation, route }: any) {
 
   return (
     <ScrollView style={s.screen} contentContainerStyle={s.pad} keyboardShouldPersistTaps="handled">
-      <Text style={s.sub}>Bring in the Bank of India transfers: from the bank's alert emails (automatic), or from the WhatsApp group. Nothing is saved until you tick and tap Add.</Text>
-      <Btn icon="mail-outline" kind="butter" title="Bank emails (Bank of India alerts)" busy={busy === 'mail'} onPress={fromMail} />
+      <Text style={s.sub}>Bring in the BOI / Central Bank alerts: from the banks' alert emails (automatic), or from the WhatsApp group. Newest first. Nothing is saved until you tick and tap Add.</Text>
+      <Btn icon="mail-outline" kind="butter" title="Bank emails (BOI / Central Bank alerts)" busy={busy === 'mail'} onPress={fromMail} />
       <Btn icon="clipboard-outline" kind={paste != null ? 'primary' : 'ghost'} title="Paste messages" onPress={() => setPaste(paste == null ? '' : null)} />
       {paste != null && <>
         <Text style={s.sub}>In WhatsApp: long-press the messages, tap Copy, then paste here.</Text>
@@ -189,16 +223,25 @@ export function BankImport({ navigation, route }: any) {
                 <Ionicons name={r.on ? 'checkbox' : 'square-outline'} size={24} color={r.on ? C.blue : C.sub} />
                 <View style={{ flex: 1 }}>
                   <Text style={[s.h2, s.num]}>{inr(r.amount)}</Text>
-                  <Text style={s.sub}>{r.at ? fmtDate(r.at) : 'No date: goes on the working date'}{r.utr ? ` · UTR ${r.utr}` : ''}</Text>
+                  <Text style={s.sub}>{r.bank} · {r.at ? fmtDate(r.at) : 'No date: goes on the working date'}{r.utr ? ` · UTR ${r.utr}` : ''}</Text>
                 </View>
                 {r.dup ? <Pill tone="green" text="Already added" /> : r.dir === 'in' ? <Pill tone="butter" text="Money in" /> : r.dir === '?' ? <Pill tone="butter" text="In or out?" /> : <Pill text="Money out" />}
               </Pressable>
               <Text style={s.sub} numberOfLines={2}>{r.text}</Text>
               {r.on && <View style={[s.row, { flexWrap: 'wrap' }]}>
+                <Chip on={r.kind === 'out'} text="Bank → out" onPress={() => set(i, { kind: 'out' })} />
+                <Chip on={r.kind === 'deposit'} text="Collection → bank" onPress={() => set(i, { kind: 'deposit' })} />
+              </View>}
+              {r.on && <View style={[s.row, { flexWrap: 'wrap' }]}>
+                <Text style={s.sub}>{r.kind === 'deposit' ? 'Into:' : 'From:'}</Text>
+                {db.BANKS.map((a) => <Chip key={a} on={r.bank === a} text={a} onPress={() => set(i, { bank: a })} />)}
+              </View>}
+              {r.on && r.kind === 'out' && <View style={[s.row, { flexWrap: 'wrap' }]}>
                 <Text style={[s.sub, !r.dest && { color: C.red }]}>Sent to:</Text>
                 {[...db.TRANSFER_TO, 'Other'].map((a) => <Chip key={a} on={r.dest === a} text={a} onPress={() => set(i, { dest: a })} />)}
               </View>}
-              {r.on && r.dir === 'in' && <Text style={[s.sub, { color: '#8A5A0B' }]}>This looks like money coming in (a shop paying), not a transfer out.</Text>}
+              {r.on && r.dir === 'in' && r.kind === 'out' && <Text style={[s.sub, { color: '#8A5A0B' }]}>This looks like money coming in, not a transfer out.</Text>}
+              {r.on && r.kind === 'deposit' && <Text style={s.sub}>Only if this is collection cash put into the bank (a shop paying by UPI is already counted as collected).</Text>}
             </View>
           ))}
           {noAmount.length > 0 && <Text style={s.sub}>{noAmount.length} bank email{noAmount.length === 1 ? '' : 's'} had no amount (not a transaction): left out.</Text>}

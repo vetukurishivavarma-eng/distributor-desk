@@ -43,17 +43,15 @@ export default function Home({ navigation }: any) {
         <Text style={[s.h1, { fontSize: 24 }]} numberOfLines={1}>{d.biz.name}</Text>
         <DateBar />
 
+        {/* only this day's figures: older dues have their own screen (Dues) */}
         <View style={s.row}>
           {d.ops && <Big label="Sales" value={inr(d.book.sales)} />}
           <Big label="Collected" value={inr(d.collected)} tone={C.green} />
-        </View>
-        <View style={s.row}>
-          <Big label="Prev dues pending" value={inr(d.split.prev)} tone={d.split.prev > 0 ? C.red : C.ink} onPress={() => go('Tabs', { screen: 'Retailers' })} />
-          <Big label={d.day === db.workDay() && db.isWorkToday() ? 'Today to collect' : 'This day to collect'} value={inr(d.split.today)}
-            tone={d.split.today > 0 ? '#8A5A0B' : C.ink} onPress={() => go('Tabs', { screen: 'Retailers' })} />
+          <Big label="To collect" value={inr(d.split.today)} tone={d.split.today > 0 ? '#8A5A0B' : C.ink} onPress={() => go('Dues', { tab: 'today' })} />
         </View>
 
-        {d.ops && <FinalCountGap day={d.day - DAY} label="opening" />}
+        {d.ops && <FinalCountGap day={d.day - DAY} />}
+        {d.ops && <FinalCountGap day={d.day} />}
         {d.ops && d.below.length > 0 && (
           <View style={[s.card, { backgroundColor: C.redSoft, borderColor: '#F0C9B8', gap: 8 }]} accessibilityRole="alert">
             <View style={s.row}>
@@ -99,14 +97,14 @@ export default function Home({ navigation }: any) {
                 : 'Standing orders by route, or a bill below (choose stock point or van on the bill)'} onPress={() => go('Route')} />
             <View style={s.row}>
               <Btn small kind="butter" icon="add-circle" title="New bill for a shop" onPress={() => go('NewOrder', {})} style={{ flex: 1.3, paddingVertical: 14 }} />
-              <Btn small kind="ghost" icon="wallet-outline" title="Previous dues" onPress={() => go('PrevDues')} style={{ flex: 1 }} />
+              <Btn small kind="ghost" icon="wallet-outline" title="Dues" onPress={() => go('Dues', { tab: 'prev' })} style={{ flex: 1 }} />
             </View>
             <Step n={4} icon="bus-outline" title="Load the vans" done={vanBills > 0 && d.assigned >= vanBills}
               sub={vanBills ? `${d.assigned} of ${vanBills} van bills given to a driver` : 'After the bills'} onPress={() => go('Dispatch')} />
             <Step n={5} icon="checkmark-done-outline" title="Deliveries & returns" done={T.orders > 0 && T.delivered === T.orders}
               sub={T.orders ? `${T.delivered}/${T.orders} delivered · ${T.back} packets back` : 'After loading'} onPress={() => go('StockPoints')} />
             <Step n={6} icon="wallet-outline" title="Collections" done={false}
-              sub={`${inr(d.collected)} collected · ${inr(d.outstanding)} still to collect`} onPress={() => go('Reports', { tab: 'Day book' })} />
+              sub={`${inr(d.collected)} collected · ${inr(d.split.today)} of this day's bills to collect`} onPress={() => go('Reports', { tab: 'Day book' })} />
             <Btn small kind="ghost" icon="swap-horizontal-outline" onPress={() => go('BankCheck')}
               title={d.bank?.list.length ? `Collections vs bank: ${d.bank.diff ? `${inr(Math.abs(d.bank.diff))} ${d.bank.diff > 0 ? 'not transferred' : 'over'}` : 'matches ✓'}` : 'Collections vs bank transfers ›'} />
             <Step n={7} icon="file-tray-full-outline" title="Final stock on shelf" done={d.counts.length > 0}

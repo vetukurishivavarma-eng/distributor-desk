@@ -2,13 +2,13 @@
 // Bank of India alert emails forwarded by a filter), keeps each alert's text, and the app parses and confirms them
 // (src/logic.ts parseBankMail). Only mails whose sender contains BANK_MAIL_FROM are read. Nothing is sent anywhere.
 // Env: BANK_IMAP_USER, BANK_IMAP_PASS (Gmail: an App password), BANK_IMAP_HOST (default imap.gmail.com),
-//      BANK_MAIL_FROM (part of the sender address, default "bankofindia").
+//      BANK_MAIL_FROM (parts of the sender addresses, comma separated; default "bankofindia,centralbank" = BOI + Central Bank).
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
 const env = () => ({ user: process.env.BANK_IMAP_USER, pass: process.env.BANK_IMAP_PASS,
-  host: process.env.BANK_IMAP_HOST || 'imap.gmail.com', from: process.env.BANK_MAIL_FROM || 'bankofindia' });
+  host: process.env.BANK_IMAP_HOST || 'imap.gmail.com', from: process.env.BANK_MAIL_FROM || 'bankofindia,centralbank' });
 export const configured = () => !!(env().user && env().pass);
 
 export async function initBankMail(pool) {
@@ -23,7 +23,9 @@ async function imapFetch(since) {
   await c.connect();
   const lock = await c.getMailboxLock('INBOX');
   try {
-    const uids = (await c.search({ since: new Date(since), from: e.from }, { uid: true })) || [];
+    const froms = e.from.split(',').map((x) => x.trim()).filter(Boolean);
+    const q = froms.length > 1 ? { since: new Date(since), or: froms.map((f) => ({ from: f })) } : { since: new Date(since), from: froms[0] };
+    const uids = (await c.search(q, { uid: true })) || [];
     const out = [];
     if (!uids.length) return out;
     for await (const m of c.fetch(uids.slice(-200), { source: true, uid: true }, { uid: true })) {
@@ -62,7 +64,7 @@ export function poll(pool, { force = false, fetcher = null } = {}) {
 /** For the app: check the mailbox, then every alert not handled yet (oldest first). */
 export async function pending(pool, opts) {
   const r = await poll(pool, opts);
-  const { rows } = await pool.query("SELECT id, at, sender, subject, body FROM desk_bank_mail WHERE status = 'new' ORDER BY at LIMIT 300");
+  const { rows } = await pool.query("SELECT id, at, sender, subject, body FROM desk_bank_mail WHERE status = 'new' ORDER BY at DESC LIMIT 300"); // newest first
   return { configured: r.configured, error: r.error ?? lastError ?? '', mails: rows.map((x) => ({ ...x, at: Number(x.at) })) };
 }
 

@@ -18,6 +18,7 @@ import PickLocation from './src/screens/PickLocation';
 import GcmmfAccount from './src/screens/GcmmfAccount';
 import BankCheck, { BankImport } from './src/screens/BankCheck';
 import BusinessAsOf from './src/screens/BusinessAsOf';
+import Dues from './src/screens/Dues';
 import RoutePlan from './src/screens/RoutePlan';
 import Order from './src/screens/Order';
 import Import from './src/screens/Import';
@@ -98,6 +99,7 @@ export default function App() {
           <Stack.Screen name="Corrections" component={CorrectionsLog} options={{ title: 'Corrections log' }} />
           <Stack.Screen name="StockPoints" component={StockPoints} options={{ title: 'Stock points' }} />
           <Stack.Screen name="Dispatch" component={Dispatch} options={{ title: 'Load the vans' }} />
+          <Stack.Screen name="Dues" component={Dues} options={{ title: 'Dues' }} />
           <Stack.Screen name="BusinessAsOf" component={BusinessAsOf} options={{ title: 'Business as on date' }} />
           <Stack.Screen name="GcmmfAccount" component={GcmmfAccount} options={{ title: 'GCMMF account' }} />
           <Stack.Screen name="BankCheck" component={BankCheck} options={{ title: 'Collections vs bank' }} />

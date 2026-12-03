@@ -20,7 +20,7 @@ const fetcher = async (since) => { calls++; assert.ok(since > 0); return mails; 
 assert.deepEqual(await bm.poll(pool, { force: true, fetcher }), { configured: true, added: 2 });
 assert.deepEqual(await bm.poll(pool, { force: true, fetcher }), { configured: true, added: 0 }, 'same mails again: no duplicates');
 const p = await bm.pending(pool, { force: true, fetcher });
-assert.deepEqual(p.mails.map((m) => m.id), ['<a@boi>', '<b@boi>']); assert.equal(typeof p.mails[0].at, 'number');
+assert.deepEqual(p.mails.map((m) => m.id), ['<b@boi>', '<a@boi>'], 'newest first'); assert.equal(typeof p.mails[0].at, 'number');
 await assert.rejects(bm.mark(pool, { id: 1 }, { ids: ['<a@boi>'], status: 'deleted' }), /done \/ ignored/);
 assert.deepEqual(await bm.mark(pool, { id: 1, name: 'Pujitha' }, { ids: ['<a@boi>'], status: 'done' }), { updated: 1 });
 assert.deepEqual(await bm.mark(pool, { id: 1, name: 'Pujitha' }, { ids: ['<b@boi>'], status: 'ignored' }), { updated: 1 });

@@ -715,3 +715,26 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   nearly published); aapt2 badging + apksigner (signer f1a9c014...d7ec); sh scripts/build-web.sh; commit; git fetch first;
   git push origin master:main; wait for the /web bundle hash; PUBLISH_KEY from ~/distributor-desk-keystore-v2/HANDOFF-laptop.md
   sh scripts/publish.sh. Cloud sessions build the APK in the session itself (see 2026-11-24 line ~169 and 2026-11-29 line ~417: JDK 17, signing from the keystore handoff, Maven 429 -> retry); there is NO CI workflow.
+
+## 2026-12-03 (cloud) 1.20.0 / vc38 — client's 7 points
+1. Collections vs bank: two kinds of entries. `transfers` gets `kind` ('out' | 'deposit') + `from_acct` (ADDED_COLUMNS). **Collection ->
+   bank** = deposit into BOI / Central Bank (db.BANKS; refused for GCMMF/HDFC); **Bank -> out** = from BOI / Central Bank to GCMMF /
+   HDFC / other. bankDay: deposits, cash collected, deposited, cashLeft (+ running since the first deposit); "collected vs transferred
+   out" and sentToGcmmf count only kind 'out'. BankImport rows: Bank -> out / Collection -> bank chips, From/Into bank chips.
+2. **Previous days frozen**: assertOpen refuses ops/delivery on any day before today unless admin unfroze it (settings
+   'unfreeze:YYYY-MM-DD'; db.setDayFrozen, admin). Also on cancel bill, delete payment, assign orders, GCMMF entry. DateBar shows
+   FROZEN / UNFROZEN and the admin button. Client-side rule like closed days. NOTE: next-morning bank alerts dated yesterday need admin.
+3. Bank emails newest first (server ORDER BY at DESC + app sort); BANK_MAIL_FROM default "bankofindia,centralbank" (IMAP OR search);
+   each alert tagged BOI / Central Bank from its sender/text. Central Bank's real sender address NOT verified yet.
+4. Previous (opening) dues count only from the day the shop was added (r.created_at), so 27-11 (before the app) shows nothing; a
+   previous due is always an older due (never "this day's" bill).
+5. Final count -> next opening automatically, nothing shown: alignFinalCount now changes the count entry itself (qty, counted), run
+   silently on Home (yesterday + working day), Close the day and the shelf screens; also on frozen/closed days; ops/admin phones only.
+   Two phones doing it write the same row/value (no double correction). The 1.18.3 banner is gone.
+6. Home shows only the day: Sales | Collected | To collect (this day's bills unpaid). New Dues screen (tabs This day's bills / Older
+   dues, per shop, db.duesSplitByShop; "Set a shop's previous due" -> PrevDues) from the To collect tile and the "Dues" button.
+7. **Stock never below 0**: insertOrder refuses a line above the stock (route batches shop after shop), godown write-off, undoing a
+   return, admin bill corrections that push it lower, "Stock now" < 0. New bill / standing orders block instead of "Place anyway".
+   Stock already negative from older versions: the shelf count brings it back (Home alert stays until then).
+- Tests: npm test, db-check (freeze/unfreeze, ops + delivery refused, deposits/out, no-negative paths, auto final count without an extra
+  row, dues from the shop's added day), check/auth/admin/bankmail (newest first). Web driven in Chromium.

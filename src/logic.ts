@@ -826,14 +826,15 @@ export function trailKm(pts: LatLng[], step = 0.025) {
  * previous pending = what it owed at the start of the day, as far as it still owes it now; today = the rest of what it owes now.
  * `start` / `end` = the shop's due at the start / end of the day (negative = advance), `billed` = the day's bills. prev + today = all positive dues at the end.
  */
+export function splitDue(x: { start: number; billed: number; end: number }) {
+  // what was paid / credited during the day goes against the old dues first
+  const credited = Math.max(0, x.start + x.billed - x.end);
+  const owe = Math.max(0, x.end), old = Math.min(owe, Math.max(0, x.start - credited));
+  return { prev: round2(old), today: round2(owe - old) };
+}
 export function splitDues(shops: { start: number; billed: number; end: number }[]) {
   let prev = 0, today = 0;
-  for (const x of shops) {
-    // what was paid / credited during the day goes against the old dues first
-    const credited = Math.max(0, x.start + x.billed - x.end);
-    const owe = Math.max(0, x.end), old = Math.min(owe, Math.max(0, x.start - credited));
-    prev += old; today += owe - old;
-  }
+  for (const x of shops) { const r = splitDue(x); prev += r.prev; today += r.today; }
   return { prev: round2(prev), today: round2(today) };
 }
 
