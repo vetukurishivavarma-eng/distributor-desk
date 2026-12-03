@@ -738,3 +738,4 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
    Stock already negative from older versions: the shelf count brings it back (Home alert stays until then).
 - Tests: npm test, db-check (freeze/unfreeze, ops + delivery refused, deposits/out, no-negative paths, auto final count without an extra
   row, dues from the shop's added day), check/auth/admin/bankmail (newest first). Web driven in Chromium.
+- 2026-12-03 RELEASED 1.20.0 / vc38: main 6f2e6c8 (user: "Push"), Render deployed (first publish got 502 during the restart, retried after the deploy), APK PUBLISHED. android/app/build.gradle in the cloud checkout now at vc38.
