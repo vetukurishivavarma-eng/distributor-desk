@@ -758,3 +758,4 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   already had a bill that day were offered again (double bills possible). Restored. Checked other edits for the same pattern: none.
 - Tests: npm test (indentQty, indentText), db-check (requests replace, standing fill keeps existing, indent, bill vs indent, frozen day,
   delivery refused, sync). Web: request -> indent (Taaza 30 -> 2 CRT, Curd 8 -> 1 CRT) -> saved.
+- 2026-12-03 RELEASED 1.21.0 / vc39: main f2b66f3 (user: "Push"), Render deployed first, APK PUBLISHED (signer f1a9c014...).
