@@ -576,3 +576,16 @@ console.log('day-book + sales report checks passed');
   assert.equal(parseBankMail('Your statement for November is ready', 1, now), null);
   console.log('bank message checks passed');
 }
+
+// ---- GCMMF indent: whole crates, message ----
+{
+  const { indentQty, indentText } = await import('../src/logic.ts');
+  assert.deepEqual(indentQty(30, 24), { packets: 48, crates: 2 }, '30 packets asked = 2 crates of 24');
+  assert.deepEqual(indentQty(48, 24), { packets: 48, crates: 2 });
+  assert.deepEqual(indentQty(7, 0), { packets: 7, crates: 0 }, 'per crate unknown: packets');
+  assert.deepEqual(indentQty(0, 24), { packets: 0, crates: 0 });
+  const t = indentText('Uttamam Infra', 'Fri, 4 Dec', [{ code: 'FCLCP01', name: 'Amul Gold', unit: '500 ml', per_crate: 24, qty: 48 },
+    { code: '', name: 'Paneer', unit: '200 g', per_crate: 0, qty: 15 }, { code: 'X', name: 'None', unit: '', per_crate: 12, qty: 0 }]);
+  assert.ok(t.includes('*Indent for Fri, 4 Dec*') && t.includes('FCLCP01 Amul Gold 500 ml: 2 CRT') && t.includes('Paneer 200 g: 15 pkts') && t.includes('Total: 2 crates') && !t.includes('None'));
+  console.log('indent checks passed');
+}

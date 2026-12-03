@@ -7,9 +7,9 @@ export type Spec = { t: string; keys: string[]; cols: string[]; update?: string;
 export const SPECS: Spec[] = [
   { t: 'settings', keys: ['k'], cols: ['k', 'v'] },
   { t: 'products', keys: ['id'], cols: ['id', 'code', 'name', 'category', 'unit', 'price', 'mrp', 'low_at', 'updated_at', 'cost', 'per_crate'],
-    update: 'code, name, category, unit, price, mrp, low_at, updated_at, cost, per_crate', children: [['stock_moves', 'product_id'], ['standing', 'product_id'], ['rates', 'product_id']] },
+    update: 'code, name, category, unit, price, mrp, low_at, updated_at, cost, per_crate', children: [['stock_moves', 'product_id'], ['standing', 'product_id'], ['rates', 'product_id'], ['requests', 'product_id'], ['indent', 'product_id']] },
   { t: 'retailers', keys: ['id'], cols: ['id', 'code', 'name', 'phone', 'area', 'opening_due', 'created_at', 'credit_limit', 'route', 'route_days', 'route_seq', 'lat', 'lng', 'loc_acc', 'loc_at', 'loc_by'],
-    children: [['standing', 'retailer_id'], ['rates', 'retailer_id']] },
+    children: [['standing', 'retailer_id'], ['rates', 'retailer_id'], ['requests', 'retailer_id']] },
   { t: 'orders', keys: ['id'], cols: ['id', 'retailer_id', 'total', 'note', 'created_at', 'assigned_to', 'assigned_name', 'counter', 'by_name'],
     children: [['order_items', 'order_id'], ['crates', 'order_id'], ['deliveries', 'order_id']] },
   { t: 'order_items', keys: ['id'], cols: ['id', 'order_id', 'product_id', 'name', 'unit', 'qty', 'price', 'cost'] },
@@ -32,6 +32,9 @@ export const SPECS: Spec[] = [
   { t: 'topups', keys: ['id'], cols: ['id', 'at', 'amount', 'partner', 'note'] },
   // money sent out of the collection account (Bank of India) to GCMMF / HDFC, to match against what was collected from shops (1.19.0)
   { t: 'transfers', keys: ['id'], cols: ['id', 'at', 'amount', 'to_acct', 'note', 'by_name', 'from_acct', 'kind'] },
+  // shops' requests for a delivery date (taken the day before) and the GCMMF indent built from them (1.21.0)
+  { t: 'requests', keys: ['k', 'retailer_id', 'product_id'], cols: ['k', 'retailer_id', 'product_id', 'qty', 'updated_at', 'by_name'] },
+  { t: 'indent', keys: ['k', 'product_id'], cols: ['k', 'product_id', 'qty', 'updated_at', 'by_name'] },
   { t: 'rates', keys: ['retailer_id', 'product_id'], cols: ['retailer_id', 'product_id', 'price', 'updated_at', 'by_name'] },
 ];
 
@@ -93,6 +96,10 @@ CREATE TABLE IF NOT EXISTS gcmmf(k TEXT PRIMARY KEY, balance REAL, crates_sent R
 CREATE TABLE IF NOT EXISTS transfers(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, amount REAL NOT NULL, to_acct TEXT NOT NULL DEFAULT '',
   note TEXT NOT NULL DEFAULT '', by_name TEXT NOT NULL DEFAULT '', from_acct TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'out');
 CREATE TABLE IF NOT EXISTS topups(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, amount REAL NOT NULL, partner TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS requests(k TEXT NOT NULL, retailer_id INTEGER NOT NULL, product_id INTEGER NOT NULL, qty REAL NOT NULL,
+  updated_at INTEGER NOT NULL, by_name TEXT NOT NULL DEFAULT '', PRIMARY KEY(k, retailer_id, product_id));
+CREATE TABLE IF NOT EXISTS indent(k TEXT NOT NULL, product_id INTEGER NOT NULL, qty REAL NOT NULL, updated_at INTEGER NOT NULL,
+  by_name TEXT NOT NULL DEFAULT '', PRIMARY KEY(k, product_id));
 CREATE TABLE IF NOT EXISTS rates(
   retailer_id INTEGER NOT NULL REFERENCES retailers(id) ON DELETE CASCADE, product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
   price REAL NOT NULL, updated_at INTEGER NOT NULL, by_name TEXT NOT NULL DEFAULT '', PRIMARY KEY(retailer_id, product_id));
@@ -106,7 +113,7 @@ CREATE TABLE IF NOT EXISTS sync_state(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 `;
 
 /** Sent with every pull: the server only sends tables this version knows (2 = deliveries, 1.5.0). */
-export const SCHEMA_VERSION = 7; // 3 = edits (1.9.0), 4 = days (1.11.0), 5 = rates (1.16.0), 6 = gcmmf (1.18.0), 7 = transfers (1.19.0)
+export const SCHEMA_VERSION = 8; // 3 = edits (1.9.0), 4 = days (1.11.0), 5 = rates (1.16.0), 6 = gcmmf (1.18.0), 7 = transfers (1.19.0), 8 = requests + indent (1.21.0)
 
 /** Columns added after 1.4.x: phones that already have desk2.db get them with ALTER TABLE (CREATE TABLE IF NOT EXISTS skips them). */
 export const ADDED_COLUMNS: [table: string, col: string, def: string][] = [

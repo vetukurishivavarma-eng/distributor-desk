@@ -2,7 +2,7 @@ import { openDatabaseSync } from './sqlite'; // phone: expo-sqlite; website: sql
 import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION } from './schema';
 import type { Sql } from './syncengine';
 import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct } from './logic';
-import { splitDue, billDateKey, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
+import { onDay, splitDue, billDateKey, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
 export const db = openDatabaseSync('desk2.db');
@@ -203,7 +203,7 @@ export function deleteProduct(id: number) {
   const why = !isAdmin() ? 'Admin only.' : productDeleteBlock(id);
   if (why) throw new Error(why);
   db.withTransactionSync(() => { // children first, so every delete is recorded for sync
-    db.runSync('DELETE FROM stock_moves WHERE product_id = ?', id); db.runSync('DELETE FROM standing WHERE product_id = ?', id); db.runSync('DELETE FROM rates WHERE product_id = ?', id);
+    db.runSync('DELETE FROM stock_moves WHERE product_id = ?', id); db.runSync('DELETE FROM standing WHERE product_id = ?', id); db.runSync('DELETE FROM rates WHERE product_id = ?', id); db.runSync('DELETE FROM requests WHERE product_id = ?', id); db.runSync('DELETE FROM indent WHERE product_id = ?', id);
     db.runSync('DELETE FROM products WHERE id = ?', id);
   });
   changed();
@@ -235,6 +235,69 @@ export function saveRetailer(r: RetailerSave) {
   else db.runSync('INSERT INTO retailers(id, name, phone, area, code, opening_due, credit_limit, route, route_days, route_seq, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)', [newId(), ...v, Date.now()]);
   changed();
 }
+
+// ---- shops' requests (the day before) -> GCMMF indent -> bill vs indent ----
+/** A shop's request for the delivery day starting at `day` (same shape as a standing order). */
+export const requestOf = (rid: number, day: number) => db.getAllSync<Saved>('SELECT product_id, qty FROM requests WHERE k = ? AND retailer_id = ?', dayKey(day), rid);
+/** Replace a shop's request for a delivery day. Ops/admin; a previous (frozen) day is locked like any other entry. */
+export function setRequest(rid: number, day: number, lines: { product: Product; qty: number }[]) {
+  need('ops');
+  assertOpen(dayStart(day) + 12 * 3600e3);
+  const k = dayKey(day), now = Date.now();
+  db.withTransactionSync(() => {
+    db.runSync('DELETE FROM requests WHERE k = ? AND retailer_id = ?', k, rid);
+    for (const l of lines) if (l.qty > 0) db.runSync('INSERT INTO requests(k, retailer_id, product_id, qty, updated_at, by_name) VALUES (?,?,?,?,?,?)', k, rid, l.product.id, l.qty, now, editor);
+  });
+  changed();
+}
+/** Quick start for a delivery day: every shop due that weekday that has a standing order and no request yet gets its standing order
+ *  as its request (then change only the shops that asked for something different). Returns how many shops were filled. */
+export function requestsFromStanding(day: number) {
+  need('ops');
+  assertOpen(dayStart(day) + 12 * 3600e3);
+  const k = dayKey(day), now = Date.now(), noon = dayStart(day) + 12 * 3600e3;
+  const has = new Set(db.getAllSync<{ id: number }>('SELECT DISTINCT retailer_id id FROM requests WHERE k = ?', k).map((r) => r.id));
+  let n = 0;
+  db.withTransactionSync(() => {
+    for (const r of db.getAllSync<{ id: number; route_days: number }>('SELECT id, route_days FROM retailers')) {
+      if (has.has(r.id) || !onDay(r.route_days, noon)) continue;
+      const st = standingOf(r.id);
+      if (!st.length) continue;
+      for (const l of st) db.runSync('INSERT INTO requests(k, retailer_id, product_id, qty, updated_at, by_name) VALUES (?,?,?,?,?,?)', k, r.id, l.product_id, l.qty, now, editor);
+      n++;
+    }
+  });
+  changed();
+  return n;
+}
+/** Shops that asked for something for that delivery day, with how many items / packets. */
+export const requestShops = (day: number) => db.getAllSync<{ id: number; name: string; area: string; route: string; items: number; packets: number }>(
+  `SELECT r.id, r.name, r.area, r.route, COUNT(*) items, SUM(q.qty) packets FROM requests q JOIN retailers r ON r.id = q.retailer_id
+   WHERE q.k = ? GROUP BY r.id ORDER BY r.route, r.route_seq, r.name`, dayKey(day));
+export type IndentRow = { id: number; code: string; name: string; unit: string; per_crate: number; category: string; requested: number; ordered: number | null; received: number };
+/** Per product for that delivery day: packets the shops asked for, the indent sent to GCMMF (null = not saved yet), packets received on bills that day. */
+export function indentDay(day: number): IndentRow[] {
+  const k = dayKey(day);
+  const req = new Map(db.getAllSync<{ id: number; q: number }>('SELECT product_id id, SUM(qty) q FROM requests WHERE k = ? GROUP BY product_id', k).map((r) => [r.id, r.q]));
+  const ind = new Map(db.getAllSync<{ id: number; q: number }>('SELECT product_id id, qty q FROM indent WHERE k = ?', k).map((r) => [r.id, r.q]));
+  const rec = new Map(db.getAllSync<{ id: number; q: number }>("SELECT product_id id, SUM(qty) q FROM stock_moves WHERE kind = 'recv' AND created_at >= ? AND created_at < ? GROUP BY product_id", day, day + DAY).map((r) => [r.id, r.q]));
+  const ids = new Set([...req.keys(), ...ind.keys(), ...rec.keys()]);
+  return products().filter((p) => ids.has(p.id)).map((p) => ({ id: p.id, code: p.code, name: p.name, unit: p.unit, per_crate: p.per_crate, category: p.category,
+    requested: round2(req.get(p.id) ?? 0), ordered: ind.has(p.id) ? ind.get(p.id)! : null, received: round2(rec.get(p.id) ?? 0) }));
+}
+/** Save the GCMMF indent (packets per product) for a delivery day; replaces the day's indent. Ops/admin. */
+export function saveIndent(day: number, lines: { id: number; qty: number }[]) {
+  need('ops');
+  assertOpen(dayStart(day) + 12 * 3600e3);
+  const k = dayKey(day), now = Date.now();
+  db.withTransactionSync(() => {
+    db.runSync('DELETE FROM indent WHERE k = ?', k);
+    for (const l of lines) if (l.qty > 0) db.runSync('INSERT INTO indent(k, product_id, qty, updated_at, by_name) VALUES (?,?,?,?,?)', k, l.id, l.qty, now, editor);
+  });
+  changed();
+}
+/** The indent for a day as product id -> packets (for the bill check). */
+export const indentOf = (day: number) => new Map(db.getAllSync<{ id: number; q: number }>('SELECT product_id id, qty q FROM indent WHERE k = ?', dayKey(day)).map((r) => [r.id, r.q]));
 
 // ---- a shop's own rates ----
 /** product id -> this shop's rate (only products with a special rate). */
@@ -323,7 +386,7 @@ export function retailerDeleteBlock(id: number) {
 export function deleteRetailer(id: number) {
   const why = !isAdmin() ? 'Admin only.' : retailerDeleteBlock(id);
   if (why) throw new Error(why);
-  db.withTransactionSync(() => { db.runSync('DELETE FROM standing WHERE retailer_id = ?', id); db.runSync('DELETE FROM rates WHERE retailer_id = ?', id); db.runSync('DELETE FROM retailers WHERE id = ?', id); });
+  db.withTransactionSync(() => { db.runSync('DELETE FROM standing WHERE retailer_id = ?', id); db.runSync('DELETE FROM rates WHERE retailer_id = ?', id); db.runSync('DELETE FROM requests WHERE retailer_id = ?', id); db.runSync('DELETE FROM retailers WHERE id = ?', id); });
   changed();
 }
 

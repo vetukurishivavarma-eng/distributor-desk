@@ -618,6 +618,42 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   D.setRole('admin');
 }
 
+// ---- 1.21.0: shops' requests (day before) -> GCMMF indent -> bill vs indent; the next day's bill starts from the request ----
+{
+  const L = await import('../src/logic.ts');
+  const today = L.dayStart(Date.now()), tmr = today + 864e5;
+  D.setRole('ops');
+  const P = D.saveProduct({ name: 'Indent Gold', code: 'IG1', unit: '500 ml', category: 'Milk', price: 33, mrp: 34, stock: 0, low_at: 0 });
+  D.syncSql.run('UPDATE products SET per_crate = 24 WHERE id = ?', P);
+  const Pr = D.products().find((x) => x.id === P)!;
+  const [sA, sB] = D.retailers();
+  D.setRequest(sA.id, tmr, [{ product: Pr, qty: 20 }]);
+  D.setRequest(sB.id, tmr, [{ product: Pr, qty: 10 }]);
+  D.setRequest(sB.id, tmr, [{ product: Pr, qty: 12 }]); // changed: replaces, not adds
+  assert.deepEqual(D.requestOf(sB.id, tmr).map((x) => x.qty), [12]);
+  assert.equal(D.requestShops(tmr).length, 2);
+  let row = D.indentDay(tmr).find((r) => r.id === P)!;
+  assert.deepEqual([row.requested, row.ordered, row.received], [32, null, 0]);
+  assert.equal(L.indentQty(row.requested, 24).packets, 48, 'rounded up to 2 crates');
+  D.saveIndent(tmr, [{ id: P, qty: 48 }]);
+  assert.equal(D.indentOf(tmr).get(P), 48);
+  D.setRole('delivery'); assert.throws(() => D.setRequest(sA.id, tmr, [{ product: Pr, qty: 1 }]), /cannot do this/); D.setRole('ops');
+  // a previous day is frozen for requests / indent too
+  assert.throws(() => D.setRequest(sA.id, today - 2 * 864e5, [{ product: Pr, qty: 1 }]), /frozen|closed/);
+  // start from standing orders: shops due that weekday with a standing order and no request
+  const filled = D.requestsFromStanding(tmr);
+  assert.ok(filled >= 0); assert.deepEqual(D.requestOf(sA.id, tmr).map((x) => x.qty), [20], 'an existing request is kept');
+  // the bill for today vs today's indent: received 24 against an indent of 48 -> 24 short
+  D.saveIndent(today, [{ id: P, qty: 48 }]);
+  D.receiveBill({ bill_no: 'IND-1', supplier: 'GCMMF', bill_date: '', total: 1 }, [{ productId: P, units: 24 }]);
+  row = D.indentDay(today).find((r) => r.id === P)!;
+  assert.deepEqual([row.ordered, row.received], [48, 24]);
+  await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
+  same('SELECT * FROM requests ORDER BY k, retailer_id, product_id');
+  same('SELECT * FROM indent ORDER BY k, product_id');
+  D.setRole('admin');
+}
+
 // roles in the data layer
 D.setRole('delivery');
 assert.throws(() => D.placeOrder(r1.id, [{ product: T, qty: 1 }], ''), /cannot do this/);

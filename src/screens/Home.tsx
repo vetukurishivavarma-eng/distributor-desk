@@ -28,6 +28,7 @@ export default function Home({ navigation }: any) {
       counts: ops ? db.shelfCountsOn(day) : [], mcounts: ops ? db.shelfCountsOn(day, true) : [],
       below: ops ? db.belowZero(db.dayEnd()) : [], // stock below zero on the working date
       gcmmf: ops ? db.gcmmfRow(day) : null,
+      reqNext: ops ? db.requestShops(day + DAY).length : 0, indentNext: ops ? db.indentOf(day + DAY).size : 0,
     };
   });
   const go = (screen: string, params?: object) => navigation.navigate(screen, params);
@@ -114,6 +115,9 @@ export default function Home({ navigation }: any) {
               sub={d.closed ? 'Closed. Tap to see the day.' : 'Check stock and cash, then close'} onPress={() => go('DayClose')} />
             <Step n={9} icon="business-outline" title="GCMMF balance & crates" done={d.gcmmf?.balance != null}
               sub={d.gcmmf?.balance != null ? `Balance ${inr(d.gcmmf.balance)} entered` : 'After closing: GCMMF balance, cash in hand, crates credited'} onPress={() => go('GcmmfAccount')} />
+            <Step n={10} icon="calendar-outline" title="Next day: shop requests & GCMMF indent" done={d.indentNext > 0}
+              sub={d.reqNext ? `${d.reqNext} shop${d.reqNext === 1 ? '' : 's'} asked · indent ${d.indentNext ? 'saved' : 'not saved yet'}` : "Take shops' requests, send the indent to GCMMF"}
+              onPress={() => go('Requests', { day: d.day + DAY })} />
             {db.isAdmin() && <Btn kind="ghost" icon="briefcase-outline" title="Business as on date ›" onPress={() => go('BusinessAsOf')} />}
           </>
         ) : null}

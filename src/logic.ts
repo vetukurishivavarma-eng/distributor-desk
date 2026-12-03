@@ -990,3 +990,22 @@ export function sameTransfer(t: { at: number | null; amount: number; utr: string
   if (t.utr && /utr/i.test(x.note)) return false; // both have a UTR and they differ
   return t.at != null && Math.abs(t.amount - x.amount) < 0.005 && dayStart(t.at) === dayStart(x.at);
 }
+
+
+// ---- GCMMF indent ----
+/** Packets -> what to order from GCMMF: whole crates when packets per crate is known (rounded up), else the packets. */
+export function indentQty(packets: number, perCrate: number) {
+  if (!(packets > 0)) return { packets: 0, crates: 0 };
+  if (!(perCrate > 0)) return { packets: Math.ceil(packets), crates: 0 };
+  const crates = Math.ceil(packets / perCrate - 1e-9);
+  return { packets: crates * perCrate, crates };
+}
+/** The indent as a message to send to GCMMF (WhatsApp): one line per product, crates when known. */
+export function indentText(biz: string, dayText: string, rows: { code: string; name: string; unit: string; per_crate: number; qty: number }[]) {
+  const lines = rows.filter((r) => r.qty > 0).map((r) => {
+    const c = r.per_crate > 0 ? r.qty / r.per_crate : 0;
+    return `• ${r.code ? r.code + ' ' : ''}${r.name}${r.unit ? ' ' + r.unit : ''}: ${c && Number.isInteger(c) ? `${c} CRT` : `${r.qty} pkts`}`;
+  });
+  const crates = rows.reduce((a, r) => a + (r.per_crate > 0 && Number.isInteger(r.qty / r.per_crate) ? r.qty / r.per_crate : 0), 0);
+  return [`*Indent for ${dayText}*`, biz, '', ...lines, '', crates ? `Total: ${crates} crates` : ''].filter((x, i, a) => !(x === '' && a[i - 1] === '')).join('\n').trim();
+}

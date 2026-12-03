@@ -739,3 +739,22 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Tests: npm test, db-check (freeze/unfreeze, ops + delivery refused, deposits/out, no-negative paths, auto final count without an extra
   row, dues from the shop's added day), check/auth/admin/bankmail (newest first). Web driven in Chromium.
 - 2026-12-03 RELEASED 1.20.0 / vc38: main 6f2e6c8 (user: "Push"), Render deployed (first publish got 502 during the restart, retried after the deploy), APK PUBLISHED. android/app/build.gradle in the cloud checkout now at vc38.
+
+## 2026-12-03 (cloud) 1.21.0 / vc39 — shops' requests (day before) -> GCMMF indent -> bill vs indent
+- New synced tables `requests(k delivery day, retailer_id, product_id, qty, updated_at, by_name)` and `indent(k, product_id, qty packets,
+  ...)`, SCHEMA_VERSION 8 (server MIN_V 8; ops write/delete). Frozen previous days lock them like any entry.
+- Requests screen (Home step 10 "Next day: shop requests & GCMMF indent"; Today / Tomorrow / Day after): list of shops that asked;
+  "Add / change a shop's request" = New bill in request mode (params.request = day; prefilled from the request, else the standing
+  order; "Save request" = db.setRequest, replaces). "Start from standing orders" (db.requestsFromStanding: shops due that weekday with a
+  standing order and no request).
+- Indent screen: per product the shops' requests added up, default = rounded up to whole crates (logic.indentQty, per_crate), editable,
+  "Save indent" (db.saveIndent replaces the day), "Share indent (WhatsApp)" (logic.indentText: "code name pack: N CRT", total crates).
+  Once the day's GCMMF bill is in stock: bill (recv moves that day) vs indent per product, differences in red.
+- Add to stock (GCMMF bill): each line shows "indent N pkts ✓" or the difference in red; indented products missing from the bill listed
+  (indent of the bill's supply date, else the working date).
+- Next day: New bill starts from the shop's request ("Filled from this shop's request"), else the standing order; route "Make standing
+  orders" uses requests first.
+- BUG FIX (from 1.18.3): RouteOrders' working-date edit had put a comment in front of `.filter((r) => !done.has(r.id))`, so shops that
+  already had a bill that day were offered again (double bills possible). Restored. Checked other edits for the same pattern: none.
+- Tests: npm test (indentQty, indentText), db-check (requests replace, standing fill keeps existing, indent, bill vs indent, frozen day,
+  delivery refused, sync). Web: request -> indent (Taaza 30 -> 2 CRT, Curd 8 -> 1 CRT) -> saved.

@@ -4,7 +4,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import { s, C, Btn, Empty, Pill, Sheet, Search, ask, useData } from '../ui';
-import { inr, matchLine, billUnits, productFromLine, landingCost } from '../logic';
+import { inr, matchLine, billUnits, productFromLine, landingCost, billDateKey } from '../logic';
 import { Bill, Invoice, bills, deleteBill, retryBill, session, uploadBill } from '../cloud';
 import * as db from '../db';
 import { readBase64 } from '../files';
@@ -175,6 +175,9 @@ type Pick = number | 'new' | null; // product id, create a new product, or skip
 function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; onDone: () => void }) {
   const products = useMemo(db.products, []);
   const matched = useMemo<Pick[]>(() => inv.items.map((it) => matchLine(it, products)?.id ?? 'new'), [inv, products]);
+  // the indent sent to GCMMF for this bill's supply date: each line is checked against it (to keep bill and indent close)
+  const indent = useMemo(() => { const k = billDateKey(inv.bill_date); const [y, m, dd] = (k ?? '').split('-').map(Number);
+    return db.indentOf(k ? new Date(y, m - 1, dd).getTime() : db.workDay()); }, [inv]);
   const [pick, setPick] = useState<Pick[]>(matched);
   const [same, setSame] = useState<boolean[]>(() => inv.items.map(() => true));
   const [got, setGot] = useState<string[]>(() => inv.items.map((it) => String(billUnits(it))));
@@ -259,6 +262,10 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
                 <Text style={[s.t, { flex: 1, fontSize: 14 }]}>{it.name}</Text>
                 <Text style={[s.sub, s.num]}>bill: {billUnits(it)} pkts</Text>
               </View>
+              {indent.size > 0 && typeof pick[i] === 'number' && (() => {
+                const want = indent.get(pick[i] as number) ?? 0, got = unitsAt(i);
+                return <Text style={[s.sub, s.num, want !== got && { color: C.red, fontWeight: '700' }]}>{want ? `indent ${want} pkts` : 'not in the indent'}{want !== got ? ` · ${got - want > 0 ? '+' : ''}${Math.round((got - want) * 1000) / 1000} vs indent` : ' ✓'}</Text>;
+              })()}
               <Pressable onPress={() => setChoosing(i)} hitSlop={4}>
                 <Text style={{ fontSize: 13, color: p ? C.green : np ? C.blue : C.red }}>
                   {p ? `→ ${p.name} ${p.unit}` : np ? `→ new: ${np.category}, ${np.unit || 'unit'}, cost ${inr(np.price)}` : '→ skipped'} <Text style={{ color: C.blue }}>change ›</Text>
@@ -305,6 +312,11 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
         {Number(crSent) > 0 && <Text style={[s.sub, s.num]}>Crate deposit (separate from the goods): {crSent} × {inr(rate)} = {inr(Number(crSent) * rate)}</Text>}
         <Text style={s.sub}>Read from the bill: check them against the paper. Empty if not printed.</Text>
       </View>
+      {indent.size > 0 && (() => { // indented products that are not on this bill at all
+        const onBill = new Set(pick.filter((p): p is number => typeof p === 'number'));
+        const missingP = [...indent.keys()].filter((id) => !onBill.has(id)).map((id) => products.find((p) => p.id === id)).filter(Boolean) as db.Product[];
+        return missingP.length ? <Text style={{ color: C.red, fontSize: 13 }}>Indented but not on this bill: {missingP.map((p) => `${p.name} ${p.unit} (${indent.get(p.id)})`).join(', ')} (maybe on the other bill of the day)</Text> : null;
+      })()}
       {changed > 0 && <Text style={{ color: '#8A5A0B', fontWeight: '700' }}>{changed} line{changed === 1 ? '' : 's'} not as billed: stock will follow what really came.</Text>}
       <Btn icon="checkmark" title="Add to stock" onPress={save} />
     </Sheet>
