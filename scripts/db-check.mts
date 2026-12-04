@@ -632,7 +632,13 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   D.setRequest(sB.id, tmr, [{ product: Pr, qty: 10 }]);
   D.setRequest(sB.id, tmr, [{ product: Pr, qty: 12 }]); // changed: replaces, not adds
   assert.deepEqual(D.requestOf(sB.id, tmr).map((x) => x.qty), [12]);
-  assert.equal(D.requestShops(tmr).length, 2);
+  assert.equal(D.requestShops(tmr).filter((x) => x.asked).length, 2, 'two shops changed');
+  // no buttons: every shop due that day with a standing order is in the list with it, and in the indent
+  const withStanding = D.requestShops(tmr).filter((x) => !x.asked);
+  assert.ok(withStanding.length >= 1 && withStanding.every((x) => x.lines.length > 0), 'standing-order shops are there by themselves');
+  const T0 = D.products().find((x) => x.id === p1)!;
+  const stTotal = withStanding.reduce((a, x) => a + x.lines.filter((l) => l.product_id === T0.id).reduce((b, l) => b + l.qty, 0), 0);
+  assert.equal(D.indentDay(tmr).find((r) => r.id === T0.id)?.requested ?? 0, stTotal, 'standing orders count in the indent');
   let row = D.indentDay(tmr).find((r) => r.id === P)!;
   assert.deepEqual([row.requested, row.ordered, row.received], [32, null, 0]);
   assert.equal(L.indentQty(row.requested, 24).packets, 48, 'rounded up to 2 crates');
@@ -642,8 +648,7 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   // a previous day is frozen for requests / indent too
   assert.throws(() => D.setRequest(sA.id, today - 2 * 864e5, [{ product: Pr, qty: 1 }]), /frozen|closed/);
   // start from standing orders: shops due that weekday with a standing order and no request
-  const filled = D.requestsFromStanding(tmr);
-  assert.ok(filled >= 0); assert.deepEqual(D.requestOf(sA.id, tmr).map((x) => x.qty), [20], 'an existing request is kept');
+  assert.deepEqual(D.requestOf(sA.id, tmr).map((x) => x.qty), [20], 'an existing request is kept');
   // the bill for today vs today's indent: received 24 against an indent of 48 -> 24 short
   D.saveIndent(today, [{ id: P, qty: 48 }]);
   D.receiveBill({ bill_no: 'IND-1', supplier: 'GCMMF', bill_date: '', total: 1 }, [{ productId: P, units: 24 }]);
@@ -717,19 +722,37 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   D.receiveBill({ bill_no: 'PHOTO-1', supplier: 'GCMMF', bill_date: '', total: 1 }, [{ productId: P, units: 240 }]);
   const cm = D.syncSql.all("SELECT id FROM stock_moves WHERE kind = 'count' AND product_id = ?", P)[0].id;
   D.syncSql.run('UPDATE stock_moves SET qty = -240 WHERE id = ?', cm); D.syncSql.run('UPDATE products SET stock = 0 WHERE id = ?', P); // absorbed by 1.20.0
-  D.syncSql.run("INSERT INTO stock_moves(id, product_id, kind, qty, created_at, counted) VALUES (?,?,'mcount',0,?,240)", 990000500, P, D.stamp() + 1000); // after the bill
+  D.syncSql.run("UPDATE stock_moves SET saved_at = NULL WHERE id = ?", cm); // a 1.21.x row: no save time
+  D.syncSql.run("INSERT INTO stock_moves(id, product_id, kind, qty, created_at, counted) VALUES (?,?,'mcount',0,?,240)", cm + 900000, P, D.stamp() + 1000); // after the bill, same phone, later
   assert.equal(D.products().find((x) => x.id === P)!.stock, 0, 'Products said 0 while the morning check said 240');
   D.fixTodayCounts();
   assert.equal(D.products().find((x) => x.id === P)!.stock, 240, 'stock = the morning count');
-  assert.equal(D.finalCountsOn(today), 0, "last night's count moved to yesterday");
+  assert.equal(D.syncSql.all("SELECT COUNT(*) n FROM stock_moves WHERE id = ? AND created_at >= ?", cm, today)[0].n, 0, "last night's count moved to yesterday");
   assert.equal(D.fixTodayCounts(), 0, 'again: nothing to do');
+  // in the EVENING too: tonight's real final count (saved after the morning check) stays on today
+  const R = D.saveProduct({ name: 'Taaza tonight', code: '', unit: '500 ml', category: 'Milk', price: 28, mrp: 29, stock: 0, low_at: 0 });
+  D.receiveBill({ bill_no: 'TON-1', supplier: 'GCMMF', bill_date: '', total: 1 }, [{ productId: R, units: 30 }]);
+  D.saveShelfCount([{ id: R, qty: 30 }], true);                       // this morning
+  D.syncSql.run("UPDATE stock_moves SET saved_at = ? WHERE kind = 'mcount' AND product_id = ?", Date.now() - 3600e3, R);
+  D.saveShelfCount([{ id: R, qty: 4 }]);                              // tonight's final count (saved now, after the morning check)
+  D.fixTodayCounts();
+  assert.equal(D.syncSql.all("SELECT COUNT(*) n FROM stock_moves WHERE kind = 'count' AND product_id = ? AND created_at >= ?", R, today)[0].n, 1, "tonight's count is not moved");
+  assert.equal(D.products().find((x) => x.id === R)!.stock, 4);
+  // last night's count saved BEFORE the morning check (by save time) moves at any hour
+  const S = D.saveProduct({ name: 'Taaza last night', code: '', unit: '1 L', category: 'Milk', price: 55, mrp: 56, stock: 0, low_at: 0 });
+  D.saveShelfCount([{ id: S, qty: 2 }]);                              // "last night" (saved first)
+  D.syncSql.run("UPDATE stock_moves SET saved_at = ? WHERE kind = 'count' AND product_id = ?", Date.now() - 20 * 3600e3, S);
+  D.receiveBill({ bill_no: 'LN-1', supplier: 'GCMMF', bill_date: '', total: 1 }, [{ productId: S, units: 10 }]);
+  D.syncSql.run("INSERT INTO stock_moves(id, product_id, kind, qty, created_at, counted, saved_at) VALUES (?,?,'mcount',0,?,12,?)", 990000600, S, D.stamp() + 2000, Date.now() - 10 * 3600e3);
+  D.fixTodayCounts();
+  assert.equal(D.syncSql.all("SELECT COUNT(*) n FROM stock_moves WHERE kind = 'count' AND product_id = ? AND created_at >= ?", S, today)[0].n, 0, "last night's count moved to yesterday");
+  assert.equal(D.products().find((x) => x.id === S)!.stock, 12, 'stock = the morning count (2 + 10)');
   // from now on a morning check moves such a count by itself
   const Q = D.saveProduct({ name: 'Taaza photo 2', code: '', unit: '1 L', category: 'Milk', price: 50, mrp: 50, stock: 0, low_at: 0 });
   D.saveShelfCount([{ id: Q, qty: 3 }]);                     // last night's count of 3 on today
   D.receiveBill({ bill_no: 'PHOTO-2', supplier: 'GCMMF', bill_date: '', total: 1 }, [{ productId: Q, units: 12 }]);
   D.saveShelfCount([{ id: Q, qty: 15 }], true);              // morning: 3 + 12 on the shelf
   assert.equal(D.products().find((x) => x.id === Q)!.stock, 15);
-  assert.equal(D.finalCountsOn(today), 0);
   await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
   assert.equal(stockOf(D.syncSql), stockOf(bsql));
   D.setRole('admin');

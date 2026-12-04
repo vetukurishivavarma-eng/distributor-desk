@@ -170,7 +170,8 @@ export function applyPriceImport(changes: PriceChange[], added: ProductIn[], upd
 
 /** Every stock change that isn't an order or a return is logged here, so the day-wise stock report adds up. */
 const move = (id: number, kind: 'recv' | 'adj' | 'count' | 'mcount', qty: number, at = stamp(), counted: number | null = null, reason = '') =>
-  db.runSync('INSERT INTO stock_moves(id, product_id, kind, qty, created_at, counted, reason) VALUES (?,?,?,?,?,?,?)', newId(), id, kind, qty, at, counted, reason);
+  db.runSync('INSERT INTO stock_moves(id, product_id, kind, qty, created_at, counted, reason, saved_at) VALUES (?,?,?,?,?,?,?,?)', newId(), id, kind, qty, at, counted, reason,
+    kind === 'count' || kind === 'mcount' ? Date.now() : null); // a shelf count remembers when it was really saved
 
 /** `stock` = the "stock now" field (changing it on an existing product is a correction: admin only); `received` is added on top. */
 export function saveProduct(p: Pick<Product, 'name' | 'code' | 'unit' | 'category' | 'price' | 'mrp' | 'stock' | 'low_at'> & { id?: number; cost?: number }, received = 0) {
@@ -287,15 +288,33 @@ export function requestsFromStanding(day: number) {
   changed();
   return n;
 }
-/** Shops that asked for something for that delivery day, with how many items / packets. */
-export const requestShops = (day: number) => db.getAllSync<{ id: number; name: string; area: string; route: string; items: number; packets: number }>(
-  `SELECT r.id, r.name, r.area, r.route, COUNT(*) items, SUM(q.qty) packets FROM requests q JOIN retailers r ON r.id = q.retailer_id
-   WHERE q.k = ? GROUP BY r.id ORDER BY r.route, r.route_seq, r.name`, dayKey(day));
+/**
+ * What each shop takes on a delivery day, with no buttons to press: its own request when one was saved, else its standing order
+ * (every shop due that weekday). `asked` = a request was saved (it asked for something different).
+ */
+export function dayRequests(day: number) {
+  const k = dayKey(day), noon = dayStart(day) + 12 * 3600e3;
+  const req = new Map<number, Saved[]>();
+  for (const r of db.getAllSync<{ rid: number; product_id: number; qty: number }>('SELECT retailer_id rid, product_id, qty FROM requests WHERE k = ?', k))
+    req.set(r.rid, [...(req.get(r.rid) ?? []), { product_id: r.product_id, qty: r.qty }]);
+  const st = new Map<number, Saved[]>();
+  for (const r of db.getAllSync<{ rid: number; product_id: number; qty: number }>('SELECT retailer_id rid, product_id, qty FROM standing'))
+    st.set(r.rid, [...(st.get(r.rid) ?? []), { product_id: r.product_id, qty: r.qty }]);
+  return db.getAllSync<{ id: number; name: string; area: string; route: string; route_days: number }>('SELECT id, name, area, route, route_days FROM retailers ORDER BY route, route_seq, name')
+    .flatMap((r) => {
+      const asked = req.has(r.id), lines = asked ? req.get(r.id)! : onDay(r.route_days, noon) ? st.get(r.id) ?? [] : [];
+      return lines.length ? [{ ...r, asked, lines, items: lines.length, packets: Math.round(lines.reduce((a, l) => a + l.qty, 0) * 1000) / 1000 }] : [];
+    });
+}
+/** Shops that take something on that delivery day (request or standing order), with how many items / packets. */
+export const requestShops = (day: number) => dayRequests(day);
 export type IndentRow = { id: number; code: string; name: string; unit: string; per_crate: number; category: string; requested: number; ordered: number | null; received: number };
 /** Per product for that delivery day: packets the shops asked for, the indent sent to GCMMF (null = not saved yet), packets received on bills that day. */
 export function indentDay(day: number): IndentRow[] {
   const k = dayKey(day);
-  const req = new Map(db.getAllSync<{ id: number; q: number }>('SELECT product_id id, SUM(qty) q FROM requests WHERE k = ? GROUP BY product_id', k).map((r) => [r.id, r.q]));
+  // what the shops take that day: saved requests, else standing orders of the shops due that weekday
+  const req = new Map<number, number>();
+  for (const s of dayRequests(day)) for (const l of s.lines) if (l.product_id != null) req.set(l.product_id, (req.get(l.product_id) ?? 0) + l.qty);
   const ind = new Map(db.getAllSync<{ id: number; q: number }>('SELECT product_id id, qty q FROM indent WHERE k = ?', k).map((r) => [r.id, r.q]));
   const rec = new Map(db.getAllSync<{ id: number; q: number }>("SELECT product_id id, SUM(qty) q FROM stock_moves WHERE kind = 'recv' AND created_at >= ? AND created_at < ? GROUP BY product_id", day, day + DAY).map((r) => [r.id, r.q]));
   const ids = new Set([...req.keys(), ...ind.keys(), ...rec.keys()]);
@@ -929,13 +948,14 @@ export const finalCountsOn = (day: number) => db.getFirstSync<{ n: number }>("SE
  * Then the day before closes on the count, and this day = the count + its own bills and sales. Admin (the day before is frozen); ops
  * only until 06:00. Returns the number of products moved.
  */
-export function moveCountsToPrevDay(day: number, auto = false) {
+export function moveCountsToPrevDay(day: number, auto = false, only?: number[]) {
   need('ops');
   const d0 = dayStart(day), prev = d0 - DAY;
   // auto = done by the app because a morning check exists today (a final count already on today can only be last night's)
   if (!auto && !isAdmin() && !(d0 === today0() && Date.now() < today0() + 6 * 3600e3)) throw new Error('The day before is frozen: ask an admin to move the count.');
   if (!auto && dayClosed(prev) && !isAdmin()) throw new Error('The day before is closed: ask an admin.');
-  const rows = db.getAllSync<{ id: number; product_id: number; qty: number; counted: number | null }>("SELECT id, product_id, qty, counted FROM stock_moves WHERE kind = 'count' AND created_at >= ? AND created_at < ?", d0, d0 + DAY);
+  const rows = db.getAllSync<{ id: number; product_id: number; qty: number; counted: number | null }>("SELECT id, product_id, qty, counted FROM stock_moves WHERE kind = 'count' AND created_at >= ? AND created_at < ?", d0, d0 + DAY)
+    .filter((r) => !only || only.includes(r.id));
   if (!rows.length) return 0;
   db.withTransactionSync(() => {
     for (const r of rows) {
@@ -993,7 +1013,17 @@ export function fixTodayCounts() {
   const hasMorning = db.getFirstSync<{ n: number }>("SELECT COUNT(*) n FROM stock_moves WHERE kind = 'mcount' AND created_at >= ? AND created_at < ?", d0, d0 + DAY)!.n > 0;
   if (!hasMorning) return 0;
   let n = 0;
-  if (finalCountsOn(d0) > 0 && Date.now() < d0 + 14 * 3600e3) n += moveCountsToPrevDay(d0, true); // before 2 pm: last night's count
+  // which final counts on today are LAST NIGHT's: saved before this morning's check (by the time it was saved; older rows without it:
+  // saved earlier on the same phone, or it is still before 2 pm). Tonight's real final count, saved after the morning check, stays.
+  const counts = db.getAllSync<{ id: number; saved_at: number | null }>("SELECT id, saved_at FROM stock_moves WHERE kind = 'count' AND created_at >= ? AND created_at < ?", d0, d0 + DAY);
+  if (counts.length) {
+    const ms = db.getAllSync<{ id: number; saved_at: number | null }>("SELECT id, saved_at FROM stock_moves WHERE kind = 'mcount' AND created_at >= ? AND created_at < ?", d0, d0 + DAY);
+    const firstMorning = Math.min(...ms.map((m) => m.saved_at ?? Infinity));
+    const dev = (id: number) => Math.floor(id / 1e9);
+    const lastNight = counts.filter((c) => (c.saved_at != null && Number.isFinite(firstMorning) ? c.saved_at < firstMorning
+      : ms.some((m) => dev(m.id) === dev(c.id) && m.id > c.id) || Date.now() < d0 + 14 * 3600e3)).map((c) => c.id);
+    if (lastNight.length) n += moveCountsToPrevDay(d0, true, lastNight);
+  }
   n += realignMorningCounts(d0);
   return n;
 }

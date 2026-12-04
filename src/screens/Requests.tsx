@@ -3,7 +3,7 @@ import { Alert, FlatList, Pressable, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
-import { C, s, Btn, useData, ask } from '../ui';
+import { C, s, Btn, useData } from '../ui';
 import { DAY, dayStart } from '../logic';
 import { Chip } from './Retailers';
 
@@ -27,23 +27,19 @@ export function DeliveryDay({ day, setDay }: { day: number; setDay: (d: number) 
 export default function Requests({ navigation, route }: any) {
   const [day, setDay] = useState<number>(route.params?.day ?? dayStart(Date.now()) + DAY);
   const [d] = useData(() => ({ shops: db.requestShops(day) }), [day]);
-  const fromStanding = async () => {
-    if (!(await ask('Start from standing orders?', `Every shop due on ${dayLabel(day)} that has a standing order and no request yet gets its standing order as its request. Then change only the shops that asked for something different.`, 'Fill'))) return;
-    try { const n = db.requestsFromStanding(day); Alert.alert('Done', `${n} shop${n === 1 ? '' : 's'} filled from standing orders.`); }
-    catch (e: any) { Alert.alert('Not done', e.message); }
-  };
   return (
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <FlatList data={d.shops} keyExtractor={(r) => String(r.id)} contentContainerStyle={{ padding: 16, gap: 8 }}
         ListHeaderComponent={<View style={{ gap: 10, marginBottom: 4 }}>
-          <Text style={s.sub}>What shops ask for, for the delivery day. They add up into the GCMMF indent; each shop's bill that day starts from its request.</Text>
+          <Text style={s.sub}>Every shop due that day, with its standing order. A shop asked for something different? Tap it and change it. It all adds up into the GCMMF indent; each shop's bill that day starts from it.</Text>
           <DeliveryDay day={day} setDay={setDay} />
-          {db.isOps() && <Btn icon="add-circle" kind="butter" title="Add / change a shop's request" onPress={() => navigation.navigate('NewOrder', { request: day })} />}
-          {db.isOps() && <Btn small kind="ghost" icon="repeat-outline" title="Start from standing orders" onPress={fromStanding} />}
           <Btn icon="document-text-outline" title={`GCMMF indent for ${dayLabel(day)} ›`} onPress={() => navigation.navigate('Indent', { day })} />
-          <Text style={s.label}>{d.shops.length} shop{d.shops.length === 1 ? '' : 's'} asked</Text>
+          <Text style={s.label}>{d.shops.length} shop{d.shops.length === 1 ? '' : 's'} · {d.shops.filter((x) => x.asked).length} changed</Text>
         </View>}
-        ListEmptyComponent={<Text style={s.sub}>No requests for {dayLabel(day)} yet.</Text>}
+        ListEmptyComponent={<Text style={s.sub}>No shop is due on {dayLabel(day)} with a standing order.</Text>}
+        ListFooterComponent={db.isOps() ? <Pressable onPress={() => navigation.navigate('NewOrder', { request: day })} hitSlop={8} style={{ paddingVertical: 12 }}>
+          <Text style={{ color: C.blue, fontWeight: '700' }}>Another shop (not due that day) ›</Text>
+        </Pressable> : null}
         renderItem={({ item: r }) => (
           <Pressable onPress={() => navigation.navigate('NewOrder', { request: day, retailerId: r.id })} style={[s.card, s.row]}>
             <Ionicons name="storefront-outline" size={20} color={C.blue} />
@@ -51,7 +47,10 @@ export default function Requests({ navigation, route }: any) {
               <Text style={s.t} numberOfLines={1}>{r.name}</Text>
               <Text style={s.sub} numberOfLines={1}>{[r.route, r.area].filter(Boolean).join(' · ')}</Text>
             </View>
-            <Text style={[s.sub, s.num]}>{r.items} item{r.items === 1 ? '' : 's'} · {Math.round(r.packets * 1000) / 1000} pkts</Text>
+            <View style={{ alignItems: 'flex-end' }}>
+              <Text style={[s.sub, s.num]}>{r.items} item{r.items === 1 ? '' : 's'} · {r.packets} pkts</Text>
+              <Text style={{ fontSize: 12, fontWeight: '700', color: r.asked ? '#8A5A0B' : C.sub }}>{r.asked ? 'changed' : 'standing order'}</Text>
+            </View>
           </Pressable>
         )} />
     </SafeAreaView>

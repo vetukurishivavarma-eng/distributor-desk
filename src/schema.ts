@@ -15,7 +15,7 @@ export const SPECS: Spec[] = [
   { t: 'order_items', keys: ['id'], cols: ['id', 'order_id', 'product_id', 'name', 'unit', 'qty', 'price', 'cost'] },
   { t: 'payments', keys: ['id'], cols: ['id', 'retailer_id', 'amount', 'mode', 'note', 'created_at'] },
   { t: 'returns', keys: ['id'], cols: ['id', 'retailer_id', 'product_id', 'name', 'unit', 'qty', 'price', 'reason', 'restock', 'created_at', 'order_id', 'item_id', 'cost'] },
-  { t: 'stock_moves', keys: ['id'], cols: ['id', 'product_id', 'kind', 'qty', 'created_at', 'counted', 'reason'] },
+  { t: 'stock_moves', keys: ['id'], cols: ['id', 'product_id', 'kind', 'qty', 'created_at', 'counted', 'reason', 'saved_at'] },
   { t: 'crates', keys: ['id'], cols: ['id', 'retailer_id', 'order_id', 'given', 'taken', 'created_at'] },
   { t: 'standing', keys: ['retailer_id', 'product_id'], cols: ['retailer_id', 'product_id', 'qty'] },
   { t: 'purchases', keys: ['id'], cols: ['id', 'bill_no', 'supplier', 'bill_date', 'total', 'units', 'created_at', 'crates_sent', 'crate_closing'] },
@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS returns(
   restock INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, order_id INTEGER, item_id INTEGER, cost REAL NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS stock_moves(
   id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL, qty REAL NOT NULL, created_at INTEGER NOT NULL, counted REAL, reason TEXT NOT NULL DEFAULT '');
+  kind TEXT NOT NULL, qty REAL NOT NULL, created_at INTEGER NOT NULL, counted REAL, reason TEXT NOT NULL DEFAULT '', saved_at INTEGER);
 CREATE TABLE IF NOT EXISTS crates(
   id INTEGER PRIMARY KEY, retailer_id INTEGER NOT NULL REFERENCES retailers(id), order_id INTEGER REFERENCES orders(id) ON DELETE CASCADE,
   given INTEGER NOT NULL DEFAULT 0, taken INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
@@ -136,7 +136,8 @@ export const ADDED_COLUMNS: [table: string, col: string, def: string][] = [
   ['retailers', 'loc_by', "TEXT NOT NULL DEFAULT ''"],
   ['orders', 'counter', 'INTEGER NOT NULL DEFAULT 0'],
   ['stock_moves', 'counted', 'REAL'], // shelf counts: the quantity counted (the move's qty is the difference) (1.18.3)
-  ['stock_moves', 'reason', "TEXT NOT NULL DEFAULT ''"], // shelf count short: 'Leak' or 'Not traceable' (1.18.4)
+  ['stock_moves', 'reason', "TEXT NOT NULL DEFAULT ''"],
+  ['stock_moves', 'saved_at', 'INTEGER'], // shelf counts: the real moment it was saved (a final count is dated 23:59:59) (1.21.4) // shelf count short: 'Leak' or 'Not traceable' (1.18.4)
   ['purchases', 'crates_sent', 'REAL'], // "Crate in Current Invoice" on the GCMMF bill (1.18.0)
   ['purchases', 'crate_closing', 'REAL'], // "Closing Crate Balance" on the GCMMF bill
   ['orders', 'by_name', "TEXT NOT NULL DEFAULT ''"], // who made the bill (login name) (1.17.0); older bills filled in by the server // 1 = sold at the stock point (shop collected it there), never goes on a van (1.14.0)

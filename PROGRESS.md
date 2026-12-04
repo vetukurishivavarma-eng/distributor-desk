@@ -808,3 +808,15 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - db-check: the photo case (count 0 on today + bill 240 absorbed + morning 240 -> stock 240) and the prevention (3 + 12 -> 15).
   Web: final count 0 then morning 195 -> Products Stock 195.
 - 2026-12-04 RELEASED 1.21.3 / vc42: main 3e17b7f (user: "Push"), APK PUBLISHED (signer f1a9c014...).
+
+## 2026-12-04 (cloud) 1.21.4 / vc43 — last night's count moved in the evening too; requests without buttons
+- Client (6:21 PM, 1.21.3, admin): Products Taaza 500 ml 7 vs morning check 747 (740 apart, same as before): last night's final count
+  still on today because fixTodayCounts only moved it before 2 pm. Now each shelf count row stores `saved_at` (new synced column,
+  real save time; a final count is dated 23:59:59). fixTodayCounts moves a final count on today when it was saved BEFORE the day's first
+  morning check (saved_at), or - older rows without saved_at - when a morning check row of the same phone has a higher id, or before
+  2 pm. Tonight's count (saved after the morning check) stays. moveCountsToPrevDay(day, auto, only ids).
+- Requests screen: "Add / change a shop's request" and "Start from standing orders" removed. db.dayRequests(day): every shop due that
+  weekday with its standing order, or its saved request ("changed"); tap a shop to change; small "Another shop (not due that day)" link.
+  indentDay adds them up (no button needed).
+- db-check: evening case (last night's count saved before the morning check moves at any hour; tonight's stays), standing orders in
+  the list and the indent.
