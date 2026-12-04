@@ -605,3 +605,61 @@ console.log('day-book + sales report checks passed');
   assert.equal(matchLine(L('FCLCP22', 'Amul Gold Special 24x500 ml Pouch'), [{ id: 9, code: 'FCLCP01', name: 'Amul Gold 24x500 ml Pouch', unit: '500 ml' }]), null);
   console.log('bill name checks passed');
 }
+
+// ---- shops' WhatsApp orders (client's own messages) ----
+{
+  const { parseOrderMessages, matchOrderItem, sizeKey } = await import('../src/logic.ts');
+  assert.equal(sizeKey('Gold 1 Lit'), 'ml1000'); assert.equal(sizeKey('Amul Taaza 2x6 L Pouch'), 'ml6000'); assert.equal(sizeKey('Curd 1kg Bucket'), 'g1000');
+  assert.equal(sizeKey('Amul Masti Curd Pouch 80x140Gm Crate'), 'g140');
+  const msg = `[04/12, 6:23 pm] Mavayyaa: JI📦 MILK ORDER 2-12-2026*
+---------------------------
+👤 *AMD Name:* UTTAMAM INFRA
+S🆔 *Retailer No:* 
+1034045
+---------------------------
+*Items Ordered:*
+▪️ Shakti 500ml: 3
+▪️ Gold Special 500ml: 2
+      Gold spl. 1L.     1
+▪️ Gold 500ml:  21
+▪️ Gold 1 Lit:  7
+▪️ Taaza 500ml:  34
+      Taaza 1L.    1
+▪️ Taaza 6 Lit: 3
+▪️ Taaza 180ml: 4
+▪️ Curd 140g: 4
+▪️ Curd 450g: 18
+▪️ Curd 1kg Pouch:  6
+▪️ Curd 1kg Bucket: 2
+      Curd 10kg bucket. 4
+      Paneer 200g.      3
+[04/12, 6:23 pm] Mavayyaa: Gold 1L.  20 crt
+
+ Taaza 500ml.  1 crt
+
+Gold 500ml.     2 crt
+
+ Taaza 500ml.  1crt
+ Gold 500ml.   1 crt
+ Shakti  500ml. 1 crt this is how i get indent.`;
+  const o = parseOrderMessages(msg);
+  assert.equal(o.length, 2);
+  assert.equal(o[0].retailerNo, '1034045'); assert.equal(new Date(o[0].date!).getDate(), 2);
+  assert.deepEqual(o[0].lines.map((l) => [l.name, l.qty, l.crates]), [
+    ['Shakti 500ml', 3, false], ['Gold Special 500ml', 2, false], ['Gold spl. 1L', 1, false], ['Gold 500ml', 21, false], ['Gold 1 Lit', 7, false],
+    ['Taaza 500ml', 34, false], ['Taaza 1L', 1, false], ['Taaza 6 Lit', 3, false], ['Taaza 180ml', 4, false], ['Curd 140g', 4, false],
+    ['Curd 450g', 18, false], ['Curd 1kg Pouch', 6, false], ['Curd 1kg Bucket', 2, false], ['Curd 10kg bucket', 4, false], ['Paneer 200g', 3, false]]);
+  assert.deepEqual(o[1].lines.map((l) => [l.name, l.qty, l.crates]), [['Gold 1L', 20, true], ['Taaza 500ml', 1, true], ['Gold 500ml', 2, true],
+    ['Taaza 500ml', 1, true], ['Gold 500ml', 1, true], ['Shakti  500ml', 1, true]]);
+  // matching to the client's products (their own names and GCMMF bill names)
+  const ps = [
+    { id: 1, name: 'Shakti 500ml', unit: '500 ml' }, { id: 2, name: 'Amul Gold Special 24x500 ml Pouch', unit: '500 ml' }, { id: 3, name: 'Gold Spl 1L', unit: '1 L' },
+    { id: 4, name: 'Amul Gold 24x500 ml Pouch', unit: '500 ml' }, { id: 5, name: 'Gold 1L', unit: '1 L' }, { id: 6, name: 'Taaza 500ml', unit: '500 ml' },
+    { id: 7, name: 'Taaza 1L', unit: '1 L' }, { id: 8, name: 'Taaza 6L (per litre)', unit: '1 L' }, { id: 9, name: 'Taaza 180ml (small milk)', unit: '180 ml' },
+    { id: 10, name: 'Curd 140g', unit: '140 g' }, { id: 11, name: 'Curd 450g', unit: '450 g' }, { id: 12, name: 'Curd 1kg packet', unit: '1 kg' },
+    { id: 13, name: 'Curd 1kg bucket', unit: '1 kg' }, { id: 14, name: 'Amul Masti Dahi 10 Kg Bucket', unit: '10 kg' }, { id: 15, name: 'Amul Fresh Paneer 15x200 gm Carton', unit: '200 g' },
+  ];
+  assert.deepEqual(o[0].lines.map((l) => matchOrderItem(l.name, ps)?.id ?? null), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+  assert.deepEqual(o[1].lines.map((l) => matchOrderItem(l.name, ps)?.id ?? null), [5, 6, 4, 6, 4, 1]);
+  console.log('whatsapp order checks passed');
+}

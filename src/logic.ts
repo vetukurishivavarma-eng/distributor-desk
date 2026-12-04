@@ -1042,3 +1042,70 @@ export function billNameChanges<P extends { id: number; code: string; name: stri
 
 /** A GCMMF material code: letters then digits (FCLCP01, TONCP46, CUDCP113). The client's own short codes (G5, S001) are not. */
 export const isGcmmfCode = (c: string) => /^[a-z]{4,6}\d{1,4}$/i.test(String(c ?? '').trim());
+
+// ---- shops' orders pasted from WhatsApp ("📦 MILK ORDER 2-12-2026 · Retailer No: 1034045 · ▪️ Gold 500ml: 21 ...") ----
+/** Pack size in base units ("ml1000", "g450"): 500ml, 1L / 1 Lit / 1 Ltr, 6 Lit, 140g, 1kg; "24x500 ml" -> 500 ml. */
+export function sizeKey(s: string): string | null {
+  const t = String(s ?? '').toLowerCase().replace(/(\d+(?:\.\d+)?)\s*x\s*(?=\d)/g, '');
+  const m = t.match(/(\d+(?:\.\d+)?)\s*(ml|litres?|liters?|lit|ltrs?|lt|l|kgs?|gms?|g)(?![a-z])/);
+  if (!m) return null;
+  const n = +m[1], u = m[2];
+  return u === 'ml' ? `ml${n}` : /^l/.test(u) ? `ml${n * 1000}` : /^kg/.test(u) ? `g${n * 1000}` : `g${n}`;
+}
+const ORDER_NOISE = new Set(['amul', 'crate', 'crates', 'carton', 'pack', 'masti', 'ml', 'l', 'lit', 'litre', 'liter', 'ltr', 'lt', 'kg', 'kgs', 'g', 'gm', 'gms', 'x', 'per', 'litres']);
+const SYN: Record<string, string> = { spl: 'special', dahi: 'curd', packet: 'pouch', pkt: 'pouch', ltr: 'l' };
+const orderWords = (s: string) => String(s ?? '').toLowerCase().replace(/\d+(\.\d+)?\s*x\s*\d+(\.\d+)?/g, ' ').replace(/[^a-z]+/g, ' ').split(' ')
+  .map((w) => SYN[w] ?? w).filter((w) => w.length > 1 && !ORDER_NOISE.has(w));
+/**
+ * Best product for an order line: same pack size (when both have one), every word of the line on the product (Gold Special needs
+ * "special"; Curd 1kg Bucket needs "bucket"), fewest extra words ("Gold 500ml" -> Gold, not Gold Special). null = ask.
+ */
+export function matchOrderItem<P extends { id: number; name: string; unit: string }>(name: string, products: P[]): P | null {
+  const ms = sizeKey(name), mw = orderWords(name.replace(/(\d+(?:\.\d+)?)\s*(ml|litres?|liters?|lit|ltrs?|lt|l|kgs?|gms?|g)(?![a-z])/i, ' '));
+  if (!mw.length) return null;
+  let best: P | null = null, bestScore = -Infinity;
+  for (const p of products) {
+    const ps = sizeKey(p.name) ?? sizeKey(p.unit);
+    if (ms && ps && ms !== ps) continue;
+    if (ms && !ps) continue;
+    const pw = new Set(orderWords(p.name));
+    if (!mw.every((w) => pw.has(w))) continue;
+    const extra = [...pw].filter((w) => !mw.includes(w) && w !== 'pouch' && w !== 'small' && w !== 'milk').length;
+    const score = -extra;
+    if (score > bestScore) { best = p; bestScore = score; }
+  }
+  return best;
+}
+export type OrderMsg = { retailerNo: string; date: number | null; lines: { raw: string; name: string; qty: number; crates: boolean }[] };
+/** One or many pasted WhatsApp messages -> orders. Plain numbers = packets, "crt" = crates. */
+export function parseOrderMessages(text: string, now = Date.now()): OrderMsg[] {
+  const out: OrderMsg[] = [];
+  let cur: OrderMsg | null = null;
+  const start = () => { cur = { retailerNo: '', date: null, lines: [] }; out.push(cur); return cur; };
+  const lines = String(text ?? '').split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    let l = lines[i];
+    const head = l.match(/^\s*\[?\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?,?\s+\d{1,2}:\d{2}(?::\d{2})?\s*(?:[ap]\.?\s?m\.?)?\]?\s*(?:-\s*)?[^:]{1,40}:\s*/i);
+    if (head) { start(); l = l.slice(head[0].length); }                      // a new WhatsApp message
+    if (/milk\s*order/i.test(l)) {
+      const c: OrderMsg = cur && !(cur as OrderMsg).lines.length && !(cur as OrderMsg).retailerNo ? cur : start();
+      const d = l.match(/(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})/);
+      if (d) c.date = new Date(+d[3], +d[2] - 1, +d[1], 12).getTime();
+      continue;
+    }
+    if (/retailer\s*no/i.test(l)) {
+      const c = cur ?? start();
+      const no = (l.match(/(\d{4,})/) ?? (lines[i + 1] ?? '').match(/^\s*(\d{4,})\s*$/))?.[1];
+      if (no) { c.retailerNo = no; if (!l.match(/(\d{4,})/)) i++; }
+      continue;
+    }
+    if (/amd\s*name|items\s*ordered|^\s*[-–—=_]{3,}\s*$/i.test(l)) continue;
+    const t = l.replace(/[*_~▪️•●◦▫️🔹🔸📦👤🆔]/gu, ' ').replace(/^[\s\-–]+/, '').trim();
+    const m = t.match(/^(.+?)[\s:.\-=]+(\d+(?:\.\d+)?)(?!\s*(?:ml|l|lit|litre|liter|ltr|lt|kgs?|gms?|g)\b)(?!\d)\s*(crts?|crates?|cr)?(?=[\s.,]|$)/i);
+    if (!m || !/[a-z]/i.test(m[1])) continue;
+    const c = cur ?? start();
+    c.lines.push({ raw: t, name: m[1].replace(/[\s.:]+$/, '').trim(), qty: +m[2], crates: !!m[3] });
+  }
+  void now;
+  return out.filter((o) => o.lines.length);
+}

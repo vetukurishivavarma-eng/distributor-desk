@@ -306,6 +306,12 @@ export function dayRequests(day: number) {
       return lines.length ? [{ ...r, asked, lines, items: lines.length, packets: Math.round(lines.reduce((a, l) => a + l.qty, 0) * 1000) / 1000 }] : [];
     });
 }
+/** Remember a shop's number from its WhatsApp orders (GCMMF "Retailer No") as its code, when it has none. Ops/admin. */
+export function setRetailerNo(id: number, no: string) {
+  need('ops');
+  db.runSync("UPDATE retailers SET code = ? WHERE id = ? AND code = ''", no.trim(), id);
+  changed();
+}
 /** Shops that take something on that delivery day (request or standing order), with how many items / packets. */
 export const requestShops = (day: number) => dayRequests(day);
 export type IndentRow = { id: number; code: string; name: string; unit: string; per_crate: number; category: string; requested: number; ordered: number | null; received: number };

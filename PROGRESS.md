@@ -820,3 +820,13 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   indentDay adds them up (no button needed).
 - db-check: evening case (last night's count saved before the morning check moves at any hour; tonight's stays), standing orders in
   the list and the indent.
+
+## 2026-12-04 (cloud) 1.22.0 / vc44 — shops' orders pasted from WhatsApp
+- Client sends their WhatsApp orders ("📦 MILK ORDER … Retailer No: 1034045 … ▪️ Gold 500ml: 21", and short ones "Gold 1L. 20 crt").
+  Requests screen → "Paste orders from WhatsApp" (ops/admin): paste one or many messages → logic.parseOrderMessages splits them
+  (WhatsApp "[dd/mm, time] Name:" headers or "MILK ORDER"), reads Retailer No + date + lines (plain number = packets, "crt" = crates
+  × per_crate). Shop found by Retailer No (retailers.code, or phone ending); else pick it once and the number is remembered as the
+  shop's code (db.setRetailerNo, only when code is empty). Items: logic.matchOrderItem (same size, all words, fewest extra words), red
+  lines → product picker or leave out. Several messages for one shop add up. Saved via setRequest for the screen's day (→ indent).
+- check.ts: the client's two exact messages parse fully and match their product names (own + GCMMF bill names). Web: paste → pick
+  shop → saved, shop shows "changed" with the packets.

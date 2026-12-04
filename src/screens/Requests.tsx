@@ -33,6 +33,7 @@ export default function Requests({ navigation, route }: any) {
         ListHeaderComponent={<View style={{ gap: 10, marginBottom: 4 }}>
           <Text style={s.sub}>Every shop due that day, with its standing order. A shop asked for something different? Tap it and change it. It all adds up into the GCMMF indent; each shop's bill that day starts from it.</Text>
           <DeliveryDay day={day} setDay={setDay} />
+          {db.isOps() && <Btn icon="logo-whatsapp" kind="wa" title="Paste orders from WhatsApp" onPress={() => navigation.navigate('PasteOrders', { day })} />}
           <Btn icon="document-text-outline" title={`GCMMF indent for ${dayLabel(day)} ›`} onPress={() => navigation.navigate('Indent', { day })} />
           <Text style={s.label}>{d.shops.length} shop{d.shops.length === 1 ? '' : 's'} · {d.shops.filter((x) => x.asked).length} changed</Text>
         </View>}
