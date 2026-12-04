@@ -853,7 +853,9 @@ export function saveShelfCount(lines: ShelfLine[], morning = false) {
   // wipe out the sales and bills entered on the days after it
   // morning: what should be on the shelf = yesterday's closing + the bill, NOT minus the day's bills so far (van bills are made
   // before loading, the packets are still on the shelf); those sales still come off the stock as usual
-  const app = morning ? morningExpected(now) : appStockAt(now);
+  // the count IS the stock (client: "the morning stock check is the actual physical stock, don't do + or -"): compared with the app's
+  // stock right now, so after saving, stock = exactly what was counted; bills made after the check come off as usual
+  const app = appStockAt(now);
   db.withTransactionSync(() => {
     for (const l of lines) {
       if (!(l.qty >= 0) || !Number.isFinite(l.qty)) throw new Error('Shelf stock must be 0 or more.');

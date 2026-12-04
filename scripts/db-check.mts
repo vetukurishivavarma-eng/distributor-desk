@@ -424,15 +424,16 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   const vanShop = D.retailers().find((x) => x.name === 'Ram Stores')!;
   D.placeOrder(vanShop.id, [{ product: D.products().find((x) => x.id === fresh)!, qty: 5 }], 'van bill before the check');
   assert.equal(D.morningExpected(D.stamp()).get(fresh), 19, 'should be on shelf = yesterday + bill, sales not taken off');
-  assert.deepEqual(D.saveShelfCount([{ id: fresh, qty: 19 }], true), { counted: 1, short: 0, extra: 0 }, '7 + 12 = 19 matches');
-  assert.equal(D.products().find((x) => x.id === fresh)!.stock, 14, 'not 31; the van bill of 5 still counts');
+  // the morning count IS the stock (client: "don't do + or -"): 19 counted -> stock 19, even with a bill of 5 made before the check
+  D.saveShelfCount([{ id: fresh, qty: 19 }], true);
+  assert.equal(D.products().find((x) => x.id === fresh)!.stock, 19, 'stock = exactly what was counted (never 31)');
   // one packet missing from the delivery: counted 18 -> 1 short, stock 18
   assert.deepEqual(D.saveShelfCount([{ id: fresh, qty: 18 }], true), { counted: 1, short: 1, extra: 0 });
-  assert.equal(D.products().find((x) => x.id === fresh)!.stock, 13);
+  assert.equal(D.products().find((x) => x.id === fresh)!.stock, 18, 'counted again: stock = the new count');
   const rep = D.stockReport(today).find((x) => x.p.id === fresh)!;
-  assert.deepEqual([rep.opening, rep.recv, rep.out, rep.mcnt, rep.closing], [7, 12, 5, -1, 13]);
-  assert.equal(D.stockPointsDay(today).godown.morning, -1);
-  assert.equal(D.shelfCountsOn(today, true).find((c) => c.product_id === fresh)!.diff, -1);
+  assert.deepEqual([rep.opening, rep.recv, rep.out, rep.mcnt, rep.closing], [7, 12, 5, 4, 18]);
+  assert.equal(D.stockPointsDay(today).godown.morning, 4);
+  assert.equal(D.shelfCountsOn(today, true).find((c) => c.product_id === fresh)!.diff, 4);
   const md = -1;
   // who sold what to whom: every line with shop, where from, billed by, delivered by
   const sl = D.soldLines(today, today + 864e5);

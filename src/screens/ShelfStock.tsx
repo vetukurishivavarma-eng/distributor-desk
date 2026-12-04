@@ -24,13 +24,21 @@ export default function ShelfStock({ route }: any) {
     const day = db.workDay();
     const vanOpen = db.dispatchOrders(day).filter((o) => !o.counter && pointOf(o.route) !== MAIN_POINT && !o.delivered_at).length;
     // "In app" = the app's stock on the working date (a past date shows that day's stock, not today's)
-    const at = morning ? db.morningExpected(db.stamp()) : db.appStockAt(db.dayEnd());
+    // morning: "should be on shelf" = yesterday's closing + today's GCMMF bill, nothing else; once counted, the count is the stock
+    const at = db.appStockAt(morning ? db.stamp() : db.dayEnd());
     // morning: how "expected" is made up, per product: yesterday's closing, + GCMMF bill, - sold so far, ± earlier checks
     const parts = morning ? new Map(db.stockReport(day).map((r) => [r.p.id, r])) : null;
     // products whose closing yesterday was the final shelf count (that count IS yesterday's closing stock)
     const finalYday = morning ? new Set(db.shelfCountsOn(day - DAY).map((c) => c.product_id)) : new Set<number>();
     const billIn = morning ? db.stockPointsDay(day).godown.received : 0;
-    return { day, today: db.isWorkToday(), parts, billIn, finalYday, ps: db.products().map((p) => ({ ...p, stock: at.get(p.id) ?? p.stock })),
+    const mc = morning ? new Set(db.shelfCountsOn(day, true).map((c) => c.product_id)) : new Set<number>();
+    const shelf = (id: number, fallback: number) => {
+      if (!morning) return at.get(id) ?? fallback;
+      if (mc.has(id)) return at.get(id) ?? fallback; // counted this morning: the stock now (= the count, less bills made after it)
+      const r = parts?.get(id);
+      return r ? Math.round((r.opening + r.recv) * 1000) / 1000 : at.get(id) ?? fallback;
+    };
+    return { day, today: db.isWorkToday(), parts, billIn, finalYday, mc, ps: db.products().map((p) => ({ ...p, stock: shelf(p.id, p.stock) })),
       counted: new Map(db.shelfCountsOn(day, morning).map((c) => [c.product_id, c])), vanOpen: morning ? 0 : vanOpen };
   }, [morning]);
   const countWord = morning ? 'Morning check' : 'Shelf count';
@@ -121,7 +129,7 @@ export default function ShelfStock({ route }: any) {
             </View>
           )}
           <Text style={s.sub}>{morning
-            ? 'After the GCMMF bill is added to stock: count the shelf and type it in. It should be yesterday\'s closing + the bill. Do it before any goods leave the stock point (bills already made are fine). Differences are highlighted; the shelf count is taken as correct. Leave a product empty if you did not count it. Or use Excel:'
+            ? 'After the GCMMF bill is added to stock: count the shelf and type it in. It should be yesterday\'s closing + the bill. What you type becomes the stock, exactly. Differences are highlighted; the shelf count is taken as correct. Leave a product empty if you did not count it. Or use Excel:'
             : 'Count what is on the shelf now and type it in. Leave a product empty if you did not count it. Or use Excel:'}</Text>
           <View style={s.row}>
             <Btn small kind="ghost" icon="download-outline" title="Get Excel template" onPress={template} style={{ flex: 1 }} />
@@ -155,14 +163,15 @@ export default function ShelfStock({ route }: any) {
               backgroundColor: has && diff ? C.redSoft : C.card }]}>
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={s.t} numberOfLines={2}>{p.name} <Text style={s.sub}>{p.unit}</Text></Text>
-                <Text style={s.sub}>{morning ? 'Should be on shelf' : `In app${d.today ? '' : ' that day'}`}: <Text style={{ fontWeight: '700', color: p.stock < 0 ? C.red : C.ink }}>{p.stock}</Text></Text>
-                {morning && (() => {
+                {morning && d.mc.has(p.id)
+                  ? <Text style={s.sub}>Counted this morning · stock now: <Text style={{ fontWeight: '700', color: C.ink }}>{p.stock}</Text></Text>
+                  : <Text style={s.sub}>{morning ? 'Should be on shelf' : `In app${d.today ? '' : ' that day'}`}: <Text style={{ fontWeight: '700', color: p.stock < 0 ? C.red : C.ink }}>{p.stock}</Text></Text>}
+                {morning && !d.mc.has(p.id) && (() => {
                   const r = d.parts?.get(p.id);
                   if (!r) return null;
-                  const before = r3(r.mcnt + r.adj + r.cnt - r.dmg);
-                  return <Text style={s.sub}>= {d.finalYday.has(p.id) ? "yesterday's final stock" : 'yesterday closing'} {r.opening}{r.recv ? ` + bill ${r.recv}` : ''}{before ? ` ${before > 0 ? '+' : '−'} ${Math.abs(before)} earlier check/adjust` : ''}</Text>;
+                  return <Text style={s.sub}>= {d.finalYday.has(p.id) ? "yesterday's final stock" : 'yesterday closing'} {r.opening}{r.recv ? ` + bill ${r.recv}` : ''}</Text>;
                 })()}
-                {c ? <Text style={s.sub}>{c.diff ? `${countWord} ${d.today ? 'today' : 'that day'}: app was ${c.diff > 0 ? `${c.diff} short of` : `${-c.diff} over`} the shelf, corrected` : `${countWord} ${d.today ? 'today' : 'that day'}: matched ✓`}</Text> : null}
+                {!morning && c ? <Text style={s.sub}>{c.diff ? `${countWord} ${d.today ? 'today' : 'that day'}: app was ${c.diff > 0 ? `${c.diff} short of` : `${-c.diff} over`} the shelf, corrected` : `${countWord} ${d.today ? 'today' : 'that day'}: matched ✓`}</Text> : null}
                 {p.stock < 0 && !has && <Text style={[s.sub, { color: C.red }]}>Below zero: more was billed than the app knows came in. Is a GCMMF bill not added to stock?</Text>}
                 {has && <Pill tone={diff < 0 ? 'red' : diff > 0 ? 'butter' : 'green'} text={diff < 0 ? `${-diff} short` : diff > 0 ? `${diff} extra` : 'Matches'} />}
                 {has && diff < 0 && <View style={[s.row, { gap: 6, flexWrap: 'wrap' }]}>

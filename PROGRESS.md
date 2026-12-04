@@ -789,3 +789,10 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   4. gps.watchHere(precise=false) for the route map: High every 5 s / 10 m (was best accuracy every 1 s / 2 m); Live map refresh 30 s.
   Checked: tests, web flows (request -> indent, smoke, Home updates after a bill when coming back). NOT measured on a phone.
 - 2026-12-04 RELEASED 1.21.1 / vc40: main 8f14d8d (user: "Push"), APK PUBLISHED (signer f1a9c014...). Includes bill names, wrong-day final count fix, battery.
+
+## 2026-12-04 (cloud) 1.21.2 / vc41 — morning count IS the stock
+- Client: "the stock we keep in the morning stock check is the actual physical stock, that should be the stock, don't do + or -".
+  saveShelfCount(morning) now compares with the app's stock right now (appStockAt(now)), so stock = exactly the count (1.17.1 had
+  compared with yesterday + bill and then took the day's earlier bills off: 19 counted - 5 billed = 14). Bills after the check come off.
+- Morning screen: not yet counted -> "Should be on shelf: X = yesterday closing a + bill b" (no "± earlier check/adjust");
+  counted -> "Counted this morning · stock now: X". db-check updated (19 counted -> stock 19; recount 18 -> 18).
