@@ -8,6 +8,7 @@ import { DAY, groupOf, inr, pointOf, MAIN_POINT, parseShelfSheet, shelfTemplate,
 import { pickSheet, shareXlsx } from '../files';
 import DateBar from './DateBar';
 import FinalCountGap from './FinalCountGap';
+import WrongDayCount from './WrongDayCount';
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
@@ -96,6 +97,14 @@ export default function ShelfStock({ route }: any) {
         ListHeaderComponent={<View style={{ gap: 10, marginBottom: 4 }}>
           <DateBar />
           {morning ? <FinalCountGap day={d.day - DAY} label="opening" /> : <FinalCountGap day={d.day} label="closing" />}
+          <WrongDayCount />
+          {!morning && d.today && Date.now() < d.day + 6 * 3600e3 && (
+            <View style={[s.card, { backgroundColor: C.butterSoft, borderColor: '#F0D9A8', gap: 6 }]}>
+              <Text style={[s.t, { fontWeight: '700', color: '#8A5A0B' }]}>It is after midnight</Text>
+              <Text style={s.sub}>A count saved now is TODAY's closing. Counting last night's stock (yesterday's closing)? Switch to yesterday first (allowed until 6 am).</Text>
+              <Btn small icon="calendar-outline" title="Count for yesterday" onPress={() => { try { db.setWorkDay(d.day - DAY); } catch (e: any) { Alert.alert('Not changed', e.message); } }} />
+            </View>
+          )}
           {d.vanOpen > 0 && (
             <View style={[s.row, { backgroundColor: C.redSoft, borderRadius: 12, padding: 10, alignItems: 'flex-start' }]}>
               <Ionicons name="warning-outline" size={20} color={C.red} />

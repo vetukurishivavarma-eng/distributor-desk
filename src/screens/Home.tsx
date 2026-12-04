@@ -7,6 +7,7 @@ import { C, s, useData, Btn } from '../ui';
 import { inr, MAIN_POINT } from '../logic';
 import DateBar from './DateBar';
 import FinalCountGap from './FinalCountGap';
+import WrongDayCount from './WrongDayCount';
 import { DAY } from '../logic';
 
 /**
@@ -52,7 +53,7 @@ export default function Home({ navigation }: any) {
         </View>
 
         {d.ops && <FinalCountGap day={d.day - DAY} />}
-        {d.ops && <FinalCountGap day={d.day} />}
+        <WrongDayCount />
         {d.ops && d.below.length > 0 && (
           <View style={[s.card, { backgroundColor: C.redSoft, borderColor: '#F0C9B8', gap: 8 }]} accessibilityRole="alert">
             <View style={s.row}>

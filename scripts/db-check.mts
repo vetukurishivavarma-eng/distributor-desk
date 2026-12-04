@@ -677,6 +677,34 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   D.setRole('admin');
 }
 
+// ---- a final count that landed on TODAY (done after midnight) must not cancel today's bill; one tap moves it to yesterday ----
+{
+  const L = await import('../src/logic.ts');
+  const today = L.dayStart(Date.now()), yd = today - 864e5;
+  D.setRole('ops'); D.setWorkDay(today);
+  const P = D.saveProduct({ name: 'Taaza 180 night', code: '', unit: '180 ml', category: 'Milk', price: 10, mrp: 10, stock: 0, low_at: 0 });
+  D.saveShelfCount([{ id: P, qty: 0 }]);                    // last night's count of 0, saved after midnight = today's closing
+  D.receiveBill({ bill_no: 'NIGHT-1', supplier: 'GCMMF', bill_date: '', total: 1 }, [{ productId: P, units: 240 }]);
+  // what the old automatic fix had done to the client: the count entry absorbed the bill
+  const cm = D.syncSql.all("SELECT id FROM stock_moves WHERE kind = 'count' AND product_id = ?", P)[0].id;
+  D.syncSql.run('UPDATE stock_moves SET qty = -240 WHERE id = ?', cm); D.syncSql.run('UPDATE products SET stock = 0 WHERE id = ?', P);
+  assert.equal(D.products().find((x) => x.id === P)!.stock, 0, 'the client: 0 in stock, "not enough stock"');
+  assert.equal(D.alignFinalCount(today), 0, 'today is never pulled back to a count any more');
+  assert.ok(D.finalCountsOn(today) >= 1);
+  const onToday = D.finalCountsOn(today);
+  D.setRole('ops');
+  if (Date.now() >= today + 6 * 3600e3) assert.throws(() => D.moveCountsToPrevDay(today), /admin/, 'after 6 am ops ask an admin');
+  D.setRole('admin');
+  assert.equal(D.moveCountsToPrevDay(today), onToday, 'every count saved on today moves');
+  assert.equal(D.products().find((x) => x.id === P)!.stock, 240, "today's bill is back");
+  assert.equal(D.stockReport(yd).find((r) => r.p.id === P)!.closing, 0, "yesterday closes on last night's count");
+  assert.equal(D.appStockAt(today).get(P), 0, 'opening today = the count');
+  assert.equal(D.finalCountsOn(today), 0);
+  await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
+  same("SELECT id, created_at, qty, counted FROM stock_moves WHERE kind = 'count' ORDER BY id");
+  assert.equal(stockOf(D.syncSql), stockOf(bsql));
+}
+
 // roles in the data layer
 D.setRole('delivery');
 assert.throws(() => D.placeOrder(r1.id, [{ product: T, qty: 1 }], ''), /cannot do this/);

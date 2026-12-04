@@ -771,3 +771,12 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - matchLine: a product carrying ANOTHER GCMMF code is not word-matched (stops a renamed product being matched to a different item);
   the client's own short codes (G5, S001) don't count.
 - Tests: npm test (closest line, code rule), db-check (rename on receive, not on a different item, code handling, delivery refused, sync).
+- Same 1.21.1 (before release): **final count saved on the wrong day** (client screenshot: morning check rows "yesterday 0 + bill 240
+  − 240 earlier check/adjust", standing orders "not enough stock"). Last night's closing count was finished after midnight -> saved as
+  TODAY's closing (23:59:59 today), and 1.20.0's automatic "closing = final count" kept pulling TODAY back to it, cancelling the morning
+  GCMMF bill. Fixes: alignFinalCount only for days that are over (never today); db.moveCountsToPrevDay(day) moves the counts saved on a
+  day to the day before (created_at = that day's 23:59:59.999, counted kept) and re-aligns it (admin; ops until 06:00); banner
+  WrongDayCount on Home / shelf screens before 2 pm when today has final counts ("It was last night's: move it to <yesterday>");
+  Final stock screen after midnight (before 06:00): "Count for yesterday" (saveShelfCount lets a final count go on yesterday until 06:00,
+  db.lateNightCount). finalCountGaps: equal times -> the newest count row wins. db-check: the client's case (count on today, bill 240
+  absorbed -> move -> stock 240, yesterday closes on 0, opening 0).

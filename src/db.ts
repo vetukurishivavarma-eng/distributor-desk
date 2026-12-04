@@ -843,7 +843,9 @@ export function saveShelfCount(lines: ShelfLine[], morning = false) {
   need('ops');
   // the final count is the LAST entry of its day (23:59:59.999): that day's closing = the count, whatever time it was taken
   const now = morning ? stamp() : workDay() + DAY - 1;
-  assertOpen(now);
+  // last night's closing count taken after midnight: yesterday may still take it until 06:00 (it is frozen otherwise)
+  if (!(!morning && lateNightCount(workDay()))) assertOpen(now);
+  else if (dayClosed(now) && !isAdmin()) throw new Error('Yesterday is closed. Ask an admin to reopen it.');
   let short = 0, extra = 0, n = 0;
   // compare with the app's stock ON THE WORKING DATE (up to this time of that day), not today's: a count for a past day must not
   // wipe out the sales and bills entered on the days after it
@@ -874,7 +876,7 @@ export const shortByReason = (day: number) => db.getAllSync<{ reason: string; qt
 export function finalCountGaps(day: number) {
   const last = db.getAllSync<{ id: number; product_id: number; created_at: number; counted: number | null }>(`SELECT m.id, m.product_id, m.created_at, m.counted FROM stock_moves m
     WHERE m.kind = 'count' AND m.created_at >= ? AND m.created_at < ? AND m.created_at = (SELECT MAX(x.created_at) FROM stock_moves x
-      WHERE x.kind = 'count' AND x.product_id = m.product_id AND x.created_at >= ? AND x.created_at < ?)`, day, day + DAY, day, day + DAY);
+      WHERE x.kind = 'count' AND x.product_id = m.product_id AND x.created_at >= ? AND x.created_at < ?) ORDER BY m.id DESC`, day, day + DAY, day, day + DAY); // equal times: the newest count wins
   if (!last.length) return [];
   const close = new Map(stockReport(day).map((r) => [r.p.id, r]));
   const out: { id: number; name: string; unit: string; counted: number; closing: number; moveId: number }[] = [];
@@ -896,6 +898,9 @@ export function finalCountGaps(day: number) {
  */
 export function alignFinalCount(day: number) {
   if (!isOps()) return 0;
+  // only a day that is OVER: today's stock is never pulled back while people work (a count saved on today's date after midnight
+  // would otherwise cancel the morning's GCMMF bill)
+  if (dayStart(day) >= today0()) return 0;
   const gaps = finalCountGaps(dayStart(day));
   if (!gaps.length) return 0;
   db.withTransactionSync(() => {
@@ -907,6 +912,41 @@ export function alignFinalCount(day: number) {
   });
   changed();
   return gaps.length;
+}
+/** Between midnight and 06:00 a final count may still go on yesterday (last night's closing count, finished after midnight). */
+export const lateNightCount = (day: number) => dayStart(day) === today0() - DAY && Date.now() < today0() + 6 * 3600e3;
+/** Final shelf counts saved ON the day starting at `day` (how many products). */
+export const finalCountsOn = (day: number) => db.getFirstSync<{ n: number }>("SELECT COUNT(DISTINCT product_id) n FROM stock_moves WHERE kind = 'count' AND created_at >= ? AND created_at < ?", dayStart(day), dayStart(day) + DAY)!.n;
+/**
+ * A final count saved on the wrong day (done after midnight, so it landed on today): move it to the day before, as that day's closing.
+ * Then the day before closes on the count, and this day = the count + its own bills and sales. Admin (the day before is frozen); ops
+ * only until 06:00. Returns the number of products moved.
+ */
+export function moveCountsToPrevDay(day: number) {
+  need('ops');
+  const d0 = dayStart(day), prev = d0 - DAY;
+  if (!isAdmin() && !(d0 === today0() && Date.now() < today0() + 6 * 3600e3)) throw new Error('The day before is frozen: ask an admin to move the count.');
+  if (dayClosed(prev) && !isAdmin()) throw new Error('The day before is closed: ask an admin.');
+  const rows = db.getAllSync<{ id: number; product_id: number; qty: number; counted: number | null }>("SELECT id, product_id, qty, counted FROM stock_moves WHERE kind = 'count' AND created_at >= ? AND created_at < ?", d0, d0 + DAY);
+  if (!rows.length) return 0;
+  db.withTransactionSync(() => {
+    for (const r of rows) {
+      // keep what was counted: for an older row without it, the stock right after the count as it is now
+      const counted = r.counted ?? appStockAt(d0 + DAY - 1).get(r.product_id) ?? 0;
+      db.runSync('UPDATE stock_moves SET created_at = ?, counted = ? WHERE id = ?', d0 - 1, counted, r.id);
+    }
+  });
+  // the day before now closes on the count (the auto rule fills in the right difference for each product)
+  db.withTransactionSync(() => {
+    const gaps = finalCountGaps(prev);
+    for (const g of gaps) {
+      const diff = Math.round((g.counted - g.closing) * 1000) / 1000;
+      db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', diff, g.id);
+      db.runSync('UPDATE stock_moves SET qty = ROUND(qty + ?, 3) WHERE id = ?', diff, g.moveId);
+    }
+  });
+  changed();
+  return new Set(rows.map((r) => r.product_id)).size;
 }
 /** What the app says is in stock at moment `at`, per product: stock now minus everything entered after `at`. */
 export function appStockAt(at: number) {
