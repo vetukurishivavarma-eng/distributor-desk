@@ -142,7 +142,7 @@ function Big({ label, value, tone = C.ink, onPress }: { label: string; value: st
 }
 
 /** One step of the day: a big tappable card with its number (a tick when done), what it is, and where it stands. */
-function Step({ n, icon, title, sub, done, onPress }: { n: number; icon: keyof typeof Ionicons.glyphMap; title: string; sub: string; done: boolean; onPress: () => void }) {
+export function Step({ n, icon, title, sub, done, onPress }: { n: number; icon: keyof typeof Ionicons.glyphMap; title: string; sub: string; done: boolean; onPress: () => void }) {
   return (
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`Step ${n}: ${title}. ${sub}`}
       style={({ pressed }) => [s.card, s.row, { paddingVertical: 16, gap: 14, opacity: pressed ? 0.75 : 1, borderColor: done ? '#BFE0CB' : C.line }]}>

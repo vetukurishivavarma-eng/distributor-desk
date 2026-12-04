@@ -76,7 +76,7 @@ export default function More({ navigation }: any) {
             {st.lastErr ? `\nLast try failed: ${st.lastErr}` : ''}</Text>
           <Text style={s.sub}>All phones share the same shops, orders and stock through the server. Changes sync by themselves; it works offline and catches up later.</Text>
           <Text style={s.t}>Logged in as {me?.name} ({me?.role})</Text>
-          {me?.role === 'admin' && <Btn kind="ghost" icon="people-outline" title="Users (admin, ops, delivery)" onPress={() => navigation.navigate('Users')} />}
+          {me?.role === 'admin' && <Btn kind="ghost" icon="people-outline" title="Users (admin, ops, delivery, stock point)" onPress={() => navigation.navigate('Users')} />}
           {me?.role === 'admin' && <Btn kind="ghost" icon="create-outline" title="Corrections log (who changed what)" onPress={() => navigation.navigate('Corrections')} />}
           {me?.role === 'admin' && <Btn kind="danger" icon="trash-bin-outline" title="Start fresh: clear all data (admin)" onPress={() => setFresh(true)} />}
           <Btn icon="sync-outline" title="Sync now" busy={st.busy} onPress={() => run('sync', () => syncNow())} />

@@ -17,7 +17,7 @@ export default function WrongDayCount() {
   useFocusEffect(useCallback(() => { try { db.fixTodayCounts(); } catch { /* not ops */ } }, []));
   const [d] = useData(() => {
     const day = db.workDay();
-    const show = db.isOps() && db.isWorkToday() && Date.now() < day + 14 * 3600e3;
+    const show = db.canStock() && db.isWorkToday() && Date.now() < day + 14 * 3600e3;
     return { day, n: show ? db.finalCountsOn(day) : 0 };
   });
   if (!d.n) return null;

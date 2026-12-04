@@ -74,14 +74,19 @@ export function setBiz(b: Biz) {
 
 // ---- roles ----
 // The role comes from the server login (cloud.ts sets it). admin = everything; ops = daily work (orders, catalog, stock, bills,
-// reports); delivery = route, collect payments, returns, crates. This replaces the old local admin PIN.
-export type Role = 'admin' | 'ops' | 'delivery';
+// reports); delivery = route, collect payments, returns, crates; stock = the stock point's shelf counts (physical vs system) only.
+// This replaces the old local admin PIN.
+export type Role = 'admin' | 'ops' | 'delivery' | 'stock';
 let role: Role | null = null;
 export const setRole = (r: Role | null) => { role = r; changed(); };
 export const isAdmin = () => role === 'admin';
 export const isOps = () => role === 'admin' || role === 'ops';
-const need = (level: 'ops' | 'admin') => {
-  if (level === 'admin' ? !isAdmin() : !isOps()) throw new Error(level === 'admin' ? 'Admin only.' : 'Your login cannot do this. Ask an admin or ops user.');
+/** The stock point login (counts only). */
+export const isStockUser = () => role === 'stock';
+/** May count the shelf and fix counts: admin, ops or the stock point login. */
+export const canStock = () => isOps() || role === 'stock';
+const need = (level: 'ops' | 'admin' | 'stock') => {
+  if (level === 'admin' ? !isAdmin() : level === 'stock' ? !canStock() : !isOps()) throw new Error(level === 'admin' ? 'Admin only.' : 'Your login cannot do this. Ask an admin or ops user.');
 };
 
 let editor = '';
@@ -861,7 +866,7 @@ export type ShelfLine = { id: number; qty: number; reason?: string };
  * as 19 gave +12 AND the bill's 12 = 31. Doing the morning check again now corrects that.)
  */
 export function saveShelfCount(lines: ShelfLine[], morning = false) {
-  need('ops');
+  need('stock');
   // the final count is the LAST entry of its day (23:59:59.999): that day's closing = the count, whatever time it was taken
   const now = morning ? stamp() : workDay() + DAY - 1;
   // last night's closing count taken after midnight: yesterday may still take it until 06:00 (it is frozen otherwise)
@@ -923,7 +928,7 @@ export function finalCountGaps(day: number) {
  * write the same row with the same value: never a double correction. Ops/admin phones only (the server takes stock entries from them).
  */
 export function alignFinalCount(day: number) {
-  if (!isOps()) return 0;
+  if (!canStock()) return 0;
   // only a day that is OVER: today's stock is never pulled back while people work (a count saved on today's date after midnight
   // would otherwise cancel the morning's GCMMF bill)
   if (dayStart(day) >= today0()) return 0;
@@ -949,7 +954,7 @@ export const finalCountsOn = (day: number) => db.getFirstSync<{ n: number }>("SE
  * only until 06:00. Returns the number of products moved.
  */
 export function moveCountsToPrevDay(day: number, auto = false, only?: number[]) {
-  need('ops');
+  need('stock');
   const d0 = dayStart(day), prev = d0 - DAY;
   // auto = done by the app because a morning check exists today (a final count already on today can only be last night's)
   if (!auto && !isAdmin() && !(d0 === today0() && Date.now() < today0() + 6 * 3600e3)) throw new Error('The day before is frozen: ask an admin to move the count.');
@@ -978,7 +983,7 @@ export function moveCountsToPrevDay(day: number, auto = false, only?: number[]) 
 }
 /** Each product's latest morning check of the day again equals what was counted (after a count before it was moved / changed). */
 export function realignMorningCounts(day: number) {
-  if (!isOps()) return 0;
+  if (!canStock()) return 0;
   const d0 = dayStart(day);
   const rows = db.getAllSync<{ id: number; product_id: number; qty: number; created_at: number; counted: number | null }>(`SELECT m.id, m.product_id, m.qty, m.created_at, m.counted
     FROM stock_moves m WHERE m.kind = 'mcount' AND m.counted IS NOT NULL AND m.created_at >= ? AND m.created_at < ? AND m.created_at = (SELECT MAX(x.created_at)
@@ -1008,7 +1013,7 @@ export function realignMorningCounts(day: number) {
  * Run when Home / the morning check is opened. Ops/admin phones.
  */
 export function fixTodayCounts() {
-  if (!isOps()) return 0;
+  if (!canStock()) return 0;
   const d0 = today0();
   const hasMorning = db.getFirstSync<{ n: number }>("SELECT COUNT(*) n FROM stock_moves WHERE kind = 'mcount' AND created_at >= ? AND created_at < ?", d0, d0 + DAY)!.n > 0;
   if (!hasMorning) return 0;
@@ -1047,6 +1052,22 @@ export function belowZero(at: number) {
 export const shelfCountsOn = (day: number, morning = false) => db.getAllSync<{ product_id: number; diff: number; at: number }>(
   `SELECT product_id, SUM(qty) diff, MAX(created_at) at FROM stock_moves WHERE kind = ? AND created_at >= ? AND created_at < ? GROUP BY product_id`,
   morning ? 'mcount' : 'count', day, day + DAY);
+
+/**
+ * Shelf counts of a day that did not match the system (for the stock point to check on the shelf): system before the count, what was
+ * counted, the difference and its reason. Morning and final counts, newest first.
+ */
+export const stockMismatch = (day: number) => db.getAllSync<{ id: number; product_id: number; name: string; unit: string; kind: 'count' | 'mcount'; diff: number; counted: number | null; reason: string; at: number }>(
+  `SELECT m.id, m.product_id, p.name, p.unit, m.kind, m.qty diff, m.counted, m.reason, m.created_at at FROM stock_moves m JOIN products p ON p.id = m.product_id
+   WHERE m.kind IN ('count', 'mcount') AND m.created_at >= ? AND m.created_at < ? AND ROUND(m.qty, 3) <> 0 ORDER BY m.created_at DESC, p.name`, dayStart(day), dayStart(day) + DAY);
+/** Each product's last physical count (morning or final): product id -> counted + when. */
+export function lastCounts() {
+  const m = new Map<number, { counted: number; at: number; kind: string }>();
+  for (const r of db.getAllSync<{ product_id: number; counted: number; at: number; kind: string }>(
+    "SELECT product_id, counted, created_at at, kind FROM stock_moves WHERE kind IN ('count', 'mcount') AND counted IS NOT NULL ORDER BY created_at DESC"))
+    if (!m.has(r.product_id)) m.set(r.product_id, r);
+  return m;
+}
 
 // ---- GCMMF account: money balance typed by ops/admin + crates from the GCMMF bills ----
 export type GcmmfRow = { k: string; balance: number | null; crates_sent: number | null; crate_closing: number | null; updated_at: number; by_name: string; cash: number | null };

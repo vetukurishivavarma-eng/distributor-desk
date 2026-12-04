@@ -1,8 +1,8 @@
-// Accounts for Distributor Desk: admin / ops / delivery. Passwords are scrypt-hashed, sessions are random tokens
+// Accounts for Distributor Desk: admin / ops / delivery / stock (the stock point: shelf counts only). Passwords are scrypt-hashed, sessions are random tokens
 // (only their sha256 is stored). The first account ever created becomes admin; after that, only an admin adds users.
 import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
 
-export const ROLES = ['admin', 'ops', 'delivery'];
+export const ROLES = ['admin', 'ops', 'delivery', 'stock'];
 const SESSION_DAYS = 90;
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
@@ -23,19 +23,22 @@ function validate({ username, password, name, role }, needPassword = true) {
   const u = cleanUser(username);
   if (!/^[a-z0-9._-]{3,30}$/.test(u)) throw httpErr(400, 'Username: 3 to 30 letters, digits, dot, dash or underscore.');
   if (needPassword && (typeof password !== 'string' || password.length < 6)) throw httpErr(400, 'Password must be at least 6 characters.');
-  if (role !== undefined && !ROLES.includes(role)) throw httpErr(400, 'Role must be admin, ops or delivery.');
+  if (role !== undefined && !ROLES.includes(role)) throw httpErr(400, 'Role must be admin, ops, delivery or stock.');
   return { username: u, name: String(name ?? '').trim().slice(0, 60) || u };
 }
 
 export async function initAuth(pool) {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS desk_users(id SERIAL PRIMARY KEY, username TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
-      role TEXT NOT NULL CHECK (role IN ('admin','ops','delivery')), pass TEXT NOT NULL, active BOOLEAN NOT NULL DEFAULT true,
+      role TEXT NOT NULL CHECK (role IN ('admin','ops','delivery','stock')), pass TEXT NOT NULL, active BOOLEAN NOT NULL DEFAULT true,
       at TIMESTAMPTZ NOT NULL DEFAULT now());
     CREATE TABLE IF NOT EXISTS desk_sessions(token TEXT PRIMARY KEY, user_id INT NOT NULL REFERENCES desk_users(id) ON DELETE CASCADE,
       at TIMESTAMPTZ NOT NULL DEFAULT now(), expires TIMESTAMPTZ NOT NULL);`);
   // a deleted login keeps its row (so its name stays on everything it entered); it can never log in again
   await pool.query('ALTER TABLE desk_users ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ');
+  // the stock point login (1.23.0): widen the role check on an existing table
+  await pool.query(`ALTER TABLE desk_users DROP CONSTRAINT IF EXISTS desk_users_role_check;
+    ALTER TABLE desk_users ADD CONSTRAINT desk_users_role_check CHECK (role IN ('admin','ops','delivery','stock'))`);
 }
 
 // Slow down password guessing: 8 wrong tries per username+address per 15 minutes.
@@ -117,7 +120,7 @@ export async function updateUser(pool, id, b, me) {
   const { rows } = await pool.query('SELECT id, role, active FROM desk_users WHERE id = $1 AND deleted_at IS NULL', [id]);
   if (!rows[0]) throw httpErr(404, 'No such user');
   const role = b.role ?? rows[0].role, active = b.active ?? rows[0].active;
-  if (!ROLES.includes(role)) throw httpErr(400, 'Role must be admin, ops or delivery.');
+  if (!ROLES.includes(role)) throw httpErr(400, 'Role must be admin, ops, delivery or stock.');
   if (b.password !== undefined && (typeof b.password !== 'string' || b.password.length < 6)) throw httpErr(400, 'Password must be at least 6 characters.');
   if ((role !== 'admin' || !active) && rows[0].role === 'admin' && rows[0].active) {
     const n = (await pool.query("SELECT count(*)::int n FROM desk_users WHERE role = 'admin' AND active AND id <> $1", [id])).rows[0].n;

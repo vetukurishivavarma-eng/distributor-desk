@@ -37,7 +37,8 @@ import Users from './src/screens/Users';
 import Dispatch, { MyDeliveries } from './src/screens/Dispatch';
 import { startDutyWatch } from './src/track'; // also defines the background location task at startup
 import Login from './src/screens/Login';
-import { isOps } from './src/db';
+import { isOps, isStockUser } from './src/db';
+import StockHome from './src/screens/StockHome';
 import { session, onSession } from './src/cloud'; // also starts auto cloud backup
 import { startAutoUpdate } from './src/update';
 import { startSync } from './src/sync';
@@ -63,8 +64,8 @@ function Tabs() {
       tabBarLabelStyle: { fontWeight: '700', fontSize: 13 },
       tabBarIcon: ({ focused, color }) => <Ionicons name={ICONS[route.name][focused ? 0 : 1]} size={25} color={color} />,
     })}>
-      <Tab.Screen name="Home" component={Home} />
-      <Tab.Screen name="Retailers" component={Retailers} />
+      <Tab.Screen name="Home" component={isStockUser() ? StockHome : Home} />
+      {!isStockUser() && <Tab.Screen name="Retailers" component={Retailers} />}
       {isOps() && <Tab.Screen name="Products" component={Products} />}
       <Tab.Screen name="More" component={More} />
     </Tab.Navigator>

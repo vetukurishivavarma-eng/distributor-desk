@@ -8,8 +8,9 @@ export const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_ite
 const MIN_V = { deliveries: 2, edits: 3, days: 4, rates: 5, gcmmf: 6, topups: 6, transfers: 7, requests: 8, indent: 8 };
 // Who may write which table, and which tables they may delete from (a delete is a tombstone row).
 const WRITE = { admin: TABLES, ops: TABLES.filter((t) => t !== 'settings' && t !== 'edits' && t !== 'topups'), // corrections log, partners' money: admin only
-   delivery: ['payments', 'returns', 'crates', 'deliveries'] };
-const DELETE = { admin: TABLES, ops: ['orders', 'order_items', 'crates', 'payments', 'standing', 'rates', 'transfers', 'requests', 'indent'], delivery: [] };
+   delivery: ['payments', 'returns', 'crates', 'deliveries'],
+   stock: ['stock_moves', 'products'] }; // stock point: shelf counts only (checked below)
+const DELETE = { admin: TABLES, ops: ['orders', 'order_items', 'crates', 'payments', 'standing', 'rates', 'transfers', 'requests', 'indent'], delivery: [], stock: [] };
 const MAX_CHANGES = 500;
 
 export async function initSync(pool) {
@@ -83,6 +84,13 @@ const live = async (c, t, k) => (await c.query('SELECT d FROM desk_rows WHERE t 
  * - a return linked to an order line: the line must belong to that order, total returned <= delivered qty, credit at the order's rate.
  */
 async function checkLinked(c, me, t, k, d) {
+  if (me.role === 'stock') {
+    // the stock point login counts the shelf: count rows only; a product row it sends (its phone's stock cache) changes nothing
+    if (t === 'stock_moves') return d.kind === 'count' || d.kind === 'mcount' ? d : 'The stock point login can only save shelf counts.';
+    const p = await live(c, 'products', k);
+    if (!p) return 'The stock point login cannot add products.';
+    return { ...p, updated_at: d.updated_at ?? p.updated_at };
+  }
   if (t === 'deliveries') {
     const o = await live(c, 'orders', d.order_id);
     if (!o) return 'Order not found.';

@@ -833,3 +833,15 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Indent screen: once an indent is saved, a product not in it shows 0 (not the shops' suggested amount).
 - check.ts: the client's two exact messages parse fully and match their product names (own + GCMMF bill names). Web: paste → leave a
   line out → saved → Indent shows Gold 21 + 2 crt = 69, Taaza 34 + 1 crt = 58.
+
+## 2026-12-04 (cloud) 1.23.0 / vc45 — stock point login (role "stock")
+- User: a login for the stock point; they manage stock: physical vs system, mismatches checked offline; admin creates it.
+- New role `stock` (server auth ROLES + desk_users role CHECK widened on start; /sync allowed). Sync rules: may write stock_moves
+  ONLY kind count/mcount (no recv/adj, no deletes); a products row from it is stored unchanged (its phone's stock cache); no money,
+  shops, orders, bills, settings. Users screen: admin picks "stock" (red pill).
+- App: db.canStock() (ops/admin/stock) for saveShelfCount, moveCountsToPrevDay, alignFinalCount, realignMorningCounts,
+  fixTodayCounts, WrongDayCount. Tabs for stock: Home (StockHome) + More only. StockHome: morning check + final count steps, below
+  zero alert, "Did not match today: check on the shelf" (db.stockMismatch: system before the count, shelf count, diff, reason), and
+  every product's SYSTEM stock next to its last physical count (db.lastCounts) with "check" on mismatches.
+- sync-check: stock login saves an mcount; recv, new product, payment and a delete are rejected; product name/price kept.
+  Web: admin adds "shelf1" (stock) → login → stock home → morning check saved → mismatch shown; rows on the server by shelf1.

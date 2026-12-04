@@ -199,6 +199,22 @@ assert.equal(new Set([A.id(), B.id(), D.id(), N.id()]).size, 4);
   const rej = await api('POST', '/sync/push', { changes: [{ t: 'transfers', k: '78', ts: Date.now(), d: { id: 78, at: Date.now(), amount: 10, to_acct: 'HDFC', note: '', by_name: '' } }] }, tokens.delivery);
   assert.equal(rej.rejected.length, 1);
   await api('POST', '/sync/push', { changes: [{ t: 'transfers', k: '77', ts: Date.now() + 1, d: null }] }, tokens.ops);
+  // 1.23.0 stock point login: shelf counts only; a product row from it changes nothing; no money tables
+  await api('POST', '/users', { username: 'shelf', password: 'secret1', role: 'stock' }, admin);
+  const st = await login('shelf'), now = Date.now();
+  const pk = String(P1), before = (await pool.query("SELECT d FROM desk_rows WHERE t = 'products' AND k = $1", [pk])).rows[0].d;
+  const r1 = await api('POST', '/sync/push', { changes: [
+    { t: 'stock_moves', k: '881', ts: now, d: { id: 881, product_id: P1, kind: 'mcount', qty: -2, created_at: now, counted: 88, reason: '', saved_at: now } },
+    { t: 'stock_moves', k: '882', ts: now, d: { id: 882, product_id: P1, kind: 'recv', qty: 50, created_at: now } },
+    { t: 'products', k: pk, ts: now + 5, d: { id: P1, name: 'Hacked', price: 1, updated_at: now + 5 } },
+    { t: 'products', k: '883', ts: now, d: { id: 883, name: 'New', price: 1, updated_at: now } },
+    { t: 'payments', k: '884', ts: now, d: { id: 884, retailer_id: R, amount: 10, created_at: now } },
+    { t: 'stock_moves', k: '881', ts: now + 9, d: null }] }, st);
+  assert.deepEqual(r1.rejected.map((x: any) => x.k).sort(), ['881', '882', '883', '884']); // recv, new product, payment, delete
+  const srv = async (t: string, k: string) => (await pool.query('SELECT d FROM desk_rows WHERE t = $1 AND k = $2', [t, k])).rows[0]?.d;
+  assert.equal((await srv('stock_moves', '881')).counted, 88, 'count saved');
+  assert.equal((await srv('products', pk)).name, before.name, 'name kept');
+  assert.equal((await srv('products', pk)).price, before.price, 'price kept');
   // bank screenshots reader: ops/admin only, images only (the AI call itself needs keys: not tested here)
   await assert.rejects(api('POST', '/bills/bank', { imgs: [] }, tokens.ops), /400/);
   await assert.rejects(api('POST', '/bills/bank', { imgs: [{ mime: 'application/pdf', data: 'AAAA' }] }, tokens.ops), /400/);
