@@ -853,3 +853,4 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   the INSTALLED version code from Android (expo-application nativeBuildVersion; app.json only as fallback); app.json versionCode 46.
   check.ts now fails if app.json version/versionCode differ from android/app/build.gradle. Phones on 1.23.0 install 1.23.1 once more,
   then it stops. Release recipe: bump app.json version AND android.versionCode AND build.gradle.
+- 2026-12-04 RELEASED 1.23.1 / vc46: main 0a4b6ed (user: "Push"), APK PUBLISHED (signer f1a9c014...).
