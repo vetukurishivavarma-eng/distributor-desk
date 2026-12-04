@@ -5,6 +5,7 @@
 // Publish: scripts/publish.sh (see PROGRESS.md). Installs over the old app only if signed with the same key.
 import { AppState, Platform } from 'react-native';
 import Constants from 'expo-constants';
+import * as Application from 'expo-application';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as IntentLauncher from 'expo-intent-launcher';
 import { SERVER_URL, session } from './cloud';
@@ -12,8 +13,10 @@ import { SERVER_URL, session } from './cloud';
 const EVERY_MS = 10 * 60e3;
 let last = 0, busy = false;
 let progress: (s: string) => void = () => {};
-export const appVersion = () => `${Constants.expoConfig?.version ?? '?'} (${Constants.expoConfig?.android?.versionCode ?? '?'})`;
-const mine = () => Constants.expoConfig?.android?.versionCode ?? 0;
+// The INSTALLED app's version code as Android knows it (1.23.0 shipped with app.json still saying 43: comparing that with the server's 45
+// asked to update forever). app.json is only the fallback.
+const mine = () => Number(Application.nativeBuildVersion) || Constants.expoConfig?.android?.versionCode || 0;
+export const appVersion = () => `${Application.nativeApplicationVersion ?? Constants.expoConfig?.version ?? '?'} (${mine() || '?'})`;
 type Latest = { version_code: number; version: string; bytes: number };
 
 /** The APK for this version, downloaded once and reused (a dismissed install does not download 30 MB again). */

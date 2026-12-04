@@ -846,3 +846,10 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - sync-check: stock login saves an mcount; recv, new product, payment and a delete are rejected; product name/price kept.
   Web: admin adds "shelf1" (stock) → login → stock home → morning check saved → mismatch shown; rows on the server by shelf1.
 - 2026-12-04 RELEASED 1.23.0 / vc45 (includes 1.22.0): main 8386256 (user: "Push"), APK PUBLISHED (signer f1a9c014...).
+
+## 2026-12-04 (cloud) 1.23.1 / vc46 — update pop-up kept coming back
+- Client: "Update this app?" over and over after 1.23.0. Cause: since 1.21.4 only app.json "version" was bumped, not
+  expo.android.versionCode (stayed 43); the updater compared app.json's 43 with the server's 45 -> always "newer". Fix: update.ts reads
+  the INSTALLED version code from Android (expo-application nativeBuildVersion; app.json only as fallback); app.json versionCode 46.
+  check.ts now fails if app.json version/versionCode differ from android/app/build.gradle. Phones on 1.23.0 install 1.23.1 once more,
+  then it stops. Release recipe: bump app.json version AND android.versionCode AND build.gradle.

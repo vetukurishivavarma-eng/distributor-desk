@@ -663,3 +663,15 @@ Gold 500ml.     2 crt
   assert.deepEqual(o[1].lines.map((l) => matchOrderItem(l.name, ps)?.id ?? null), [5, 6, 4, 6, 4, 1]);
   console.log('whatsapp order checks passed');
 }
+
+{ // app.json and the Android build must carry the same version: the in-app updater falls back to app.json (1.23.0 asked to update forever)
+  const fs = await import('node:fs');
+  const aj = JSON.parse(String(fs.readFileSync('app.json', 'utf8'))).expo;
+  const gp = 'android/app/build.gradle';
+  if (fs.existsSync(gp)) {
+    const g = String(fs.readFileSync(gp, 'utf8'));
+    assert.equal(Number(/versionCode (\d+)/.exec(g)![1]), aj.android.versionCode, 'app.json versionCode = build.gradle versionCode');
+    assert.equal(/versionName "([^"]+)"/.exec(g)![1], aj.version, 'app.json version = build.gradle versionName');
+  }
+  console.log('version checks passed');
+}
