@@ -882,3 +882,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   works on the new db; pull since 70 -> the 3 newer rows; export 200; bad MIGRATE_FROM_URL with an empty target -> exit 1. check-admin,
   check-auth, sync-check, db-check ok.
 - 2026-12-04 RELEASED 1.24.0 / vc47 + server (APK from memory, full backup, MIGRATE_FROM_URL): main d359fb1 (user: "Push"), APK PUBLISHED (signer f1a9c014...).
+- Server: MOVE_TO_URL (simpler move): DATABASE_URL stays the old Neon, MOVE_TO_URL = the new database; on start the server copies old ->
+  new (only when new is empty) and runs on MOVE_TO_URL. Nobody needs to copy the old address. Tested on local PG (copy, restart no
+  copy, rows/seq equal). New Neon project muddy-sound-79899583 / production (connection string never committed; this container cannot
+  reach Neon's port, Render can).

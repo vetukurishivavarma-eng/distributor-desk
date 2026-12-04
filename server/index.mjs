@@ -32,7 +32,11 @@ const BACKUP = (process.env.AI_BACKUP || [
 const KEEP = 60; // backup history kept, so a wiped phone uploading an empty copy can never erase the good one
 
 // node-pg does not understand Neon's channel_binding / sslmode params: dropped, TLS turned on directly (migrate.poolFor).
-const pool = migrate.poolFor(DATABASE_URL);
+// Moving databases, either way round: MOVE_TO_URL = the NEW one (DATABASE_URL still the old one: nobody has to copy the old address),
+// or DATABASE_URL = the new one and MIGRATE_FROM_URL = the old one. The server runs on the new one; see migrate.mjs.
+const TARGET = process.env.MOVE_TO_URL || DATABASE_URL;
+const SOURCE = process.env.MOVE_TO_URL ? DATABASE_URL : process.env.MIGRATE_FROM_URL;
+const pool = migrate.poolFor(TARGET);
 await auth.initAuth(pool);
 await sync.initSync(pool);
 await track.initTrack(pool);
@@ -54,8 +58,8 @@ CREATE TABLE IF NOT EXISTS desk_app(id INT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
 
 // Moving databases: MIGRATE_FROM_URL = the old one. Copied once into this (empty) database before anything else runs. If the copy
 // fails the server stops: it must never run on an empty database while the data is elsewhere (phones would see nothing).
-if (process.env.MIGRATE_FROM_URL) {
-  const from = migrate.poolFor(process.env.MIGRATE_FROM_URL, 2);
+if (SOURCE && SOURCE !== TARGET) {
+  const from = migrate.poolFor(SOURCE, 2);
   try { await migrate.copyAll(from, pool); } catch (e) { console.error('migrate FAILED, not starting:', e.message); process.exit(1); } finally { await from.end().catch(() => {}); }
 }
 bankmail.startPolling(pool);

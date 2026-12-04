@@ -1,5 +1,5 @@
-// Moving to a new Postgres (e.g. Neon's monthly network transfer used up): set DATABASE_URL to the NEW database and MIGRATE_FROM_URL to
-// the old one, in Render's environment. On start, if the new database is still empty, every table is copied across (ids and the sync
+// Moving to a new Postgres (e.g. Neon's monthly network transfer used up): in Render's environment either add MOVE_TO_URL = the NEW
+// database (DATABASE_URL left as the old one), or set DATABASE_URL to the NEW database and MIGRATE_FROM_URL to the old one. On start, if the new database is still empty, every table is copied across (ids and the sync
 // sequence kept, so phones carry on syncing and stay logged in), then the server runs on the new one. Remove MIGRATE_FROM_URL afterwards.
 // Also: the full export used by "Download full backup" on the admin page.
 import pg from 'pg';
@@ -21,7 +21,7 @@ const jsonCols = async (pool, t) => new Set((await pool.query(`SELECT column_nam
 /** Copy all tables from `from` into `to` (tables already created there by the normal start-up). Only into an empty database. */
 export async function copyAll(from, to, log = console.log) {
   if ((await to.query('SELECT (SELECT count(*) FROM desk_rows) + (SELECT count(*) FROM desk_users) n')).rows[0].n > 0) {
-    log('migrate: the new database already has data, nothing copied (remove MIGRATE_FROM_URL)');
+    log('migrate: the new database already has data, nothing copied');
     return null;
   }
   const done = {};
