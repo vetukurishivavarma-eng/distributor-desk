@@ -3,7 +3,7 @@
 export type Row = Record<string, unknown>;
 
 /** cost = landing price per packet, perCrate = packets in one crate (both optional: only some sheets have them). */
-export type ProductIn = { code: string; name: string; category: string; unit: string; price: number; mrp: number; stock: number | null; cost?: number; perCrate?: number };
+export type ProductIn = { code: string; name: string; category: string; unit: string; price: number; mrp: number; stock: number | null; cost?: number; perCrate?: number; alias?: string };
 /** route/routeSeq/usual come from sheets like the client's "Retailers list" (Route, Retailer, Usual order, Pending). */
 export type RetailerIn = { code: string; name: string; phone: string; area: string; openingDue: number; route?: string; routeSeq?: number; usual?: string };
 
@@ -21,6 +21,7 @@ const PRODUCT_COLS = {
   price: ['oursalepriceperunit', 'oursaleprice', 'saleprice', 'sellingprice', 'ratetoshops', 'distributorprice', 'dbprice', 'retailerprice', 'rlp', 'netrate', 'billingrate', 'price', '=rate', '=dp'],
   mrp: ['mrp', 'maxretailprice'],
   stock: ['stock', 'qty', 'quantity', 'openingstock', 'closingstock'],
+  alias: ['shortname', 'routename', 'shortnameusedonroutelists'], // the client's own short name ("Taaza 500ml")
 } as const;
 
 const RETAILER_COLS = {
@@ -93,7 +94,8 @@ export function parseProducts(grid: unknown[][], group: ProductGroup = 'fresh'):
     const filled = Object.values(r).map(str).filter(Boolean);
     if (!name && filled.length === 1 && !Number.isFinite(num(filled[0]))) { section = sectionName(filled[0]); continue; } // "MILK" row
     if (!name || !(price >= 0)) { if (name || str(r[m.price!])) skipped++; continue; }
-    const perLitre = /\bper\s*lit(re|er)\b/i.test(name); // "Taaza 6L (per litre)": priced and counted in litres
+    // "Taaza 6L (per litre)": priced and counted in litres (said in the name, or in another cell of the row: remarks, short name)
+    const perLitre = /\bper\s*lit(re|er)\b/i.test(name) || Object.values(r).some((v) => /\bper\s*lit(re|er)\b/i.test(str(v)));
     const stock = m.stock ? num(r[m.stock]) : NaN;
     items.push({
       code: m.code ? str(r[m.code]) : '',
@@ -106,6 +108,7 @@ export function parseProducts(grid: unknown[][], group: ProductGroup = 'fresh'):
       stock: Number.isFinite(stock) ? stock : null,
       ...(m.cost && num(r[m.cost]) > 0 ? { cost: round2(num(r[m.cost])) } : {}),
       ...(m.perCrate && num(r[m.perCrate]) > 0 ? { perCrate: Math.round(num(r[m.perCrate])) } : {}),
+      ...(m.alias && str(r[m.alias]) ? { alias: str(r[m.alias]) } : {}),
     });
   }
   return { items, skipped };
@@ -141,12 +144,15 @@ export function parseRetailers(grid: unknown[][]): Parsed<RetailerIn> {
 
 export type Existing = { id: number; code: string; name: string; unit: string; price: number; mrp: number; cost?: number; per_crate?: number };
 export type PriceChange = { id: number; name: string; code: string; oldPrice: number; newPrice: number; oldMrp: number; newMrp: number; stock: number | null;
-  oldCost?: number; newCost?: number; perCrate?: number };
+  oldCost?: number; newCost?: number; perCrate?: number; newName?: string; newUnit?: string; newCode?: string };
 export type PriceDiff = { changed: PriceChange[]; added: ProductIn[]; unchanged: number };
 
 /**
  * Match incoming rows to existing products: by code, else by name + pack, else by name alone when that name is unique
  * (a partial sheet may lack the pack column). Same name in two packs without codes stays two products.
+ * Then, for products still unmatched: the sheet's short name ("Taaza 500ml", the name the app used before), else the same pack with all
+ * the words of the old name ("Gold 500 ml" -> "Amul Gold 24x500 ml Pouch"), one to one only. Such a match - and any code match - takes
+ * the sheet's name (as on the GCMMF bill), pack and code, so the old product keeps its history instead of a duplicate being added.
  */
 export function diffProducts(existing: Existing[], incoming: ProductIn[]): PriceDiff {
   const byCode = new Map<string, Existing>();
@@ -157,24 +163,53 @@ export function diffProducts(existing: Existing[], incoming: ProductIn[]): Price
     byNameUnit.set(norm(e.name) + '|' + norm(e.unit), e);
     byName.set(norm(e.name), [...(byName.get(norm(e.name)) ?? []), e]);
   }
-  const changed: PriceChange[] = [];
-  const added: ProductIn[] = [];
-  const seen = new Set<string>();
-  let unchanged = 0;
+  const pairs: [ProductIn, Existing, boolean][] = []; // incoming, existing, take the sheet's name/pack/code
+  const left: ProductIn[] = [];
+  const seen = new Set<string>(), used = new Set<number>();
   for (const p of incoming) {
     const k = p.code ? 'c:' + norm(p.code) : 'n:' + norm(p.name) + '|' + norm(p.unit);
     if (seen.has(k)) continue; // duplicate row in the sheet: first one wins
     seen.add(k);
     const sameName = byName.get(norm(p.name)) ?? [];
-    const e = (p.code && byCode.get(norm(p.code))) || byNameUnit.get(norm(p.name) + '|' + norm(p.unit))
+    const byC = p.code ? byCode.get(norm(p.code)) : undefined;
+    const e = byC || byNameUnit.get(norm(p.name) + '|' + norm(p.unit))
       || (sameName.length === 1 && (!p.unit || !sameName[0].unit) ? sameName[0] : undefined);
-    if (!e || seen.has('id:' + e.id)) { if (!e) added.push(p); continue; }
-    seen.add('id:' + e.id);
+    if (!e) { left.push(p); continue; }
+    if (used.has(e.id)) continue;
+    used.add(e.id); pairs.push([p, e, !!byC]);
+  }
+  // codes the sheet brings: an old product with another of these codes is not "the same" as an unmatched row
+  const codes = new Set(incoming.map((p) => norm(p.code)).filter(Boolean));
+  const free = () => existing.filter((e) => !used.has(e.id) && (!e.code || !codes.has(norm(e.code))));
+  const added: ProductIn[] = [];
+  const guess = new Map<ProductIn, Existing>();
+  for (const p of left) { // short name column = the old name
+    const hit = p.alias ? free().filter((e) => norm(e.name) === norm(p.alias!)) : [];
+    if (hit.length === 1) { used.add(hit[0].id); guess.set(p, hit[0]); }
+  }
+  const rest = left.filter((p) => !guess.has(p)).map((p, i) => ({ id: i, name: p.name, unit: p.unit, p }));
+  const want = new Map<number, Existing[]>(); // incoming index -> old products whose words + pack point at it
+  for (const e of free()) {
+    const m = matchOrderItem(e.name + (sizeKey(e.name) ? '' : ' ' + e.unit), rest);
+    if (m) want.set(m.id, [...(want.get(m.id) ?? []), e]);
+  }
+  for (const r of rest) {
+    const es = want.get(r.id) ?? [];
+    if (es.length === 1 && !used.has(es[0].id)) { used.add(es[0].id); guess.set(r.p, es[0]); }
+  }
+  for (const p of left) { const e = guess.get(p); if (e) pairs.push([p, e, true]); else added.push(p); }
+
+  const changed: PriceChange[] = [];
+  let unchanged = 0;
+  for (const [p, e, take] of pairs.sort((x, y) => incoming.indexOf(x[0]) - incoming.indexOf(y[0]))) {
     const newMrp = p.mrp || e.mrp;
     const newCost = p.cost ?? e.cost ?? 0, perCrate = p.perCrate ?? e.per_crate ?? 0;
-    if (e.price !== p.price || e.mrp !== newMrp || newCost !== (e.cost ?? 0) || perCrate !== (e.per_crate ?? 0)) {
+    const newName = take && p.name.trim() && p.name.trim() !== e.name ? p.name.trim() : undefined;
+    const newUnit = take && p.unit && norm(p.unit) !== norm(e.unit) ? p.unit : undefined;
+    const newCode = take && p.code && norm(p.code) !== norm(e.code) ? p.code : undefined;
+    if (e.price !== p.price || e.mrp !== newMrp || newCost !== (e.cost ?? 0) || perCrate !== (e.per_crate ?? 0) || newName || newUnit || newCode) {
       changed.push({ id: e.id, name: e.name, code: e.code, oldPrice: e.price, newPrice: p.price, oldMrp: e.mrp, newMrp, stock: p.stock,
-        oldCost: e.cost ?? 0, newCost, perCrate });
+        oldCost: e.cost ?? 0, newCost, perCrate, ...(newName ? { newName } : {}), ...(newUnit ? { newUnit } : {}), ...(newCode ? { newCode } : {}) });
     } else unchanged++;
   }
   return { changed, added, unchanged };
@@ -717,6 +752,35 @@ export function bytesToB64(u: Uint8Array): string {
   let bin = '';
   for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode(...u.subarray(i, i + 0x8000));
   return btoa(bin);
+}
+
+// ---- the price list in the client's own layout ("Uttamam_Price_List_dd-mm-yyyy.xlsx"): download, change, upload back ----
+export const PRICE_LIST_HEAD = ['S.No', 'GCMMF code', 'Product (as on GCMMF bill)', 'Units per crate', 'GCMMF rate per crate (₹)', 'GST %',
+  'Cost per unit (₹)', 'Our sale price per unit (₹)', 'Our sale price per crate (₹)', 'Margin per unit (₹)', 'Margin per crate (₹)', 'Margin %',
+  'MRP (₹)', 'Remarks', 'Short name used on route lists'];
+type PriceListProduct = { code: string; name: string; unit: string; category: string; price: number; mrp: number; cost: number; per_crate: number };
+/** GST on the GCMMF bill: 5% on curd and buttermilk, none on milk and paneer. */
+export const gstOf = (p: { name: string; category: string }) => /curd|dahi|buttermilk|chaas|lassi/i.test(`${p.name} ${p.category}`) ? 5 : 0;
+/**
+ * Rows (array of arrays) for the price list sheet: title, note, header, then a section row per category ("MILK") and its products.
+ * Exactly the layout of the client's list, so it reads back with parseProducts (fresh products only: packaged dairy is GCMMF's own list).
+ */
+export function priceListSheet(biz: string, date: string, products: PriceListProduct[]): unknown[][] {
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const out: unknown[][] = [[`${biz} – Amul price list as on ${date}`], ['Cost = rate per crate ÷ units, + 5% GST on curd and buttermilk. Taaza 6L is priced per litre. Change the prices and upload the file back (Products → Import).'], [], PRICE_LIST_HEAD];
+  // the client's order: milk, then curd & buttermilk, then paneer, then anything else
+  const rank = (c: string) => { const i = ['milk', 'curd', 'buttermilk', 'paneer'].findIndex((w) => c.toLowerCase().startsWith(w)); return i < 0 ? 9 : i; };
+  const cats = [...new Set(products.map((p) => p.category))].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  let n = 0;
+  for (const c of cats) {
+    out.push([c.toUpperCase()]);
+    for (const p of products.filter((x) => x.category === c)) {
+      const per = p.per_crate || 0, gst = gstOf(p), m = r2(p.price - p.cost), perLitre = p.unit === '1 L' && !!packOf(p.name) && packOf(p.name) !== '1 L'; // "2x6 L Pouch" sold by the litre
+      out.push([++n, p.code, p.name, per || '', per && p.cost ? r2((p.cost * per) / (1 + gst / 100)) : '', gst, p.cost || '', p.price, per ? r2(p.price * per) : '',
+        m, per ? r2(m * per) : '', p.cost ? Math.round((m / p.cost) * 10000) / 100 + '%' : '', p.mrp || '', perLitre ? 'Priced per litre' : '', perLitre ? `${p.name} (per litre)` : '']);
+    }
+  }
+  return out;
 }
 
 // ---- final stock on the shelf: the Excel template and reading it back ----

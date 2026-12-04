@@ -155,8 +155,8 @@ export function applyPriceImport(changes: PriceChange[], added: ProductIn[], upd
   const now = stamp();
   db.withTransactionSync(() => {
     for (const c of changes) {
-      db.runSync('UPDATE products SET price = ?, mrp = ?, cost = COALESCE(?, cost), per_crate = COALESCE(?, per_crate), updated_at = ? WHERE id = ?',
-        c.newPrice, c.newMrp, c.newCost ?? null, c.perCrate ?? null, now, c.id);
+      db.runSync('UPDATE products SET price = ?, mrp = ?, cost = COALESCE(?, cost), per_crate = COALESCE(?, per_crate), name = COALESCE(?, name), unit = COALESCE(?, unit), code = COALESCE(?, code), updated_at = ? WHERE id = ?',
+        c.newPrice, c.newMrp, c.newCost ?? null, c.perCrate ?? null, c.newName ?? null, c.newUnit ?? null, c.newCode ?? null, now, c.id);
       if (updateStock && c.stock != null) {
         const old = db.getFirstSync<{ stock: number }>('SELECT stock FROM products WHERE id = ?', c.id)!.stock;
         if (old !== c.stock) { db.runSync('UPDATE products SET stock = ? WHERE id = ?', c.stock, c.id); move(c.id, 'adj', c.stock - old, now); }

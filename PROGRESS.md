@@ -854,3 +854,16 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   check.ts now fails if app.json version/versionCode differ from android/app/build.gradle. Phones on 1.23.0 install 1.23.1 once more,
   then it stops. Release recipe: bump app.json version AND android.versionCode AND build.gradle.
 - 2026-12-04 RELEASED 1.23.1 / vc46: main 0a4b6ed (user: "Push"), APK PUBLISHED (signer f1a9c014...).
+
+## 2026-12-04 (cloud) 1.24.0 / vc47 — the client's price list (Uttamam_Price_List_04-12-2026.xlsx) as THE product template
+- User: "This is the product names, use this as template." 18 products: S.No, GCMMF code, Product (as on GCMMF bill), Units per crate,
+  GCMMF rate per crate, GST %, Cost per unit, Our sale price per unit/crate, Margin, MRP, Remarks, Short name used on route lists;
+  sections MILK / CURD & BUTTERMILK / PANEER.
+- Import (Products → Import → Fresh): names = column C (as on the GCMMF bill). A product matched by GCMMF code takes the sheet's name and
+  pack. Old products without the code (typed names like "Gold", "Taaza 500ml") are matched by the sheet's short-name column, else by
+  same pack + all words of the old name (logic.matchOrderItem), one to one, and get the bill name + pack + GCMMF code (history kept, no
+  duplicate). Taaza 6L "per litre" read from any cell of the row (short name) -> unit 1 L. Preview shows "Renamed from", pack, code.
+- "Download our price list (Excel, to change and upload)": logic.priceListSheet = the same 15-column layout (title, note, sections in
+  the client's order, cost/rate/margin/GST computed), files.shareSheetRows. Upload it back = same products (round trip tested).
+- check.ts: the client's rows parse (per litre, sections), code rename, short-name / words fallback, Curd 400 g untouched, round trip.
+  Web: import of the real file renamed Taaza/Gold (no duplicates), 16 new; download opens in Excel layout.

@@ -4,9 +4,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, Btn, Pill } from '../ui';
-import { diffProducts, inr, parseProducts, parseRetailers, PriceDiff, ProductGroup, RetailerIn } from '../logic';
+import { diffProducts, groupOf, inr, parseProducts, parseRetailers, priceListSheet, PriceDiff, ProductGroup, RetailerIn } from '../logic';
 import { Chip } from './Retailers';
-import { pickSheet } from '../files';
+import { pickSheet, shareSheetRows } from '../files';
 
 const MAX_SHOWN = 150; // preview list cap; the save applies everything
 
@@ -49,7 +49,7 @@ export default function Import({ navigation, route }: any) {
     try {
       if (diff) {
         db.applyPriceImport(diff.changed, addNew ? diff.added : [], useStock);
-        Alert.alert('Price list updated', `${diff.changed.length} price${diff.changed.length === 1 ? '' : 's'} changed${addNew && diff.added.length ? `, ${diff.added.length} new products added` : ''}.`);
+        Alert.alert('Price list updated', `${diff.changed.length} product${diff.changed.length === 1 ? "" : "s"} changed${addNew && diff.added.length ? `, ${diff.added.length} new products added` : ''}.`);
       } else if (rets) {
         const res = db.importRetailers(rets);
         const um = res.unmatched.slice(0, 8).map(([l, n]) => `${l} (${n} shop${n === 1 ? '' : 's'})`).join(', ');
@@ -62,6 +62,17 @@ export default function Import({ navigation, route }: any) {
   };
 
   const nothing = diff && !diff.changed.length && !(addNew && diff.added.length);
+  // the app's milk & curd products in the client's own price list layout: change prices in Excel and upload it back here
+  const download = async () => {
+    try {
+      const ps = db.products().filter((p) => groupOf(p.category) === 'fresh');
+      if (!ps.length) return Alert.alert('No milk & curd products yet', 'Import your price list first.');
+      const date = new Date().toLocaleDateString('en-GB').replace(/\//g, '-');
+      const biz = db.getBiz().name;
+      await shareSheetRows(`${biz.replace(/[^\w]+/g, '_')}_Price_List_${date}.xlsx`, 'Price List', priceListSheet(biz, date, ps), 'Price list',
+        [6, 12, 42, 9, 13, 7, 10, 12, 12, 10, 11, 9, 9, 28, 26]);
+    } catch (e: any) { Alert.alert('Could not make the price list', e.message ?? String(e)); }
+  };
 
   return (
     <SafeAreaView style={s.screen} edges={['bottom']}>
@@ -77,7 +88,7 @@ export default function Import({ navigation, route }: any) {
                 <Chip on={group === 'dairy'} text="Packaged dairy (GCMMF price list)" onPress={() => setGroup('dairy')} />
               </View>
               <Text style={s.sub}>{group === 'fresh'
-                ? 'Your own list: Product, Units per crate, Cost per unit, Our sale price, MRP. Section rows like MILK / CURD / PANEER become the categories.'
+                ? 'Your own list (Uttamam price list layout): GCMMF code, Product (as on GCMMF bill), Units per crate, Cost per unit, Our sale price per unit, MRP. Section rows like MILK / CURD / PANEER become the categories. A product with the same GCMMF code takes the name from the list.'
                 : 'The GCMMF list: Material, Description, Quantity per CRT/CAR, MRP, Retailer Price (= your rate to shops), Price to WD (= your landing price). Items are grouped as Ice cream, Cheese, Ghee, ...'}</Text>
             </>}
             <Text style={s.sub}>
@@ -85,6 +96,7 @@ export default function Import({ navigation, route }: any) {
                 : 'Pick an .xlsx, .xls or .csv with columns like Shop Name, Mobile, Area/Route and Opening Balance. Existing shops (same code or name) get their phone/area updated; their dues are never touched.'}
             </Text>
             <Btn icon="folder-open-outline" title="Choose Excel file" busy={busy} onPress={pick} />
+            {kind === 'products' && group === 'fresh' && <Btn kind="ghost" icon="download-outline" title="Download our price list (Excel, to change and upload)" onPress={download} />}
           </View>
         )}
 
@@ -93,7 +105,7 @@ export default function Import({ navigation, route }: any) {
             <View style={[s.card, { gap: 8 }]}>
               <Text style={s.label}>{file}</Text>
               <View style={[s.row, { flexWrap: 'wrap' }]}>
-                <Pill tone="butter" text={`${diff.changed.length} price changes`} />
+                <Pill tone="butter" text={`${diff.changed.length} changed`} />
                 <Pill tone="blue" text={`${diff.added.length} new`} />
                 <Pill tone="green" text={`${diff.unchanged} unchanged`} />
                 {skipped > 0 && <Pill tone="red" text={`${skipped} rows skipped`} />}
@@ -102,12 +114,15 @@ export default function Import({ navigation, route }: any) {
               {diff.added.length > 0 && <Toggle text={`Add the ${diff.added.length} new products`} value={addNew} onChange={setAddNew} />}
               {hasStock && db.isAdmin() && <Toggle text="Also set stock from the sheet (changed products)" value={useStock} onChange={setUseStock} />}
             </View>
-            {diff.changed.length > 0 && <Text style={s.label}>Price changes</Text>}
+            {diff.changed.length > 0 && <Text style={s.label}>Changes (price, name or pack)</Text>}
             {diff.changed.slice(0, MAX_SHOWN).map((c) => {
               const up = c.newPrice > c.oldPrice;
               return (
                 <View key={c.id} style={[s.card, s.row, { paddingVertical: 10 }]}>
-                  <View style={{ flex: 1 }}><Text style={s.t} numberOfLines={2}>{c.name}</Text>
+                  <View style={{ flex: 1 }}><Text style={s.t} numberOfLines={2}>{c.newName ?? c.name}</Text>
+                    {c.newName && <Text style={s.sub} numberOfLines={2}>Renamed from "{c.name}"</Text>}
+                    {c.newUnit && <Text style={s.sub}>Pack → {c.newUnit}</Text>}
+                    {c.newCode && <Text style={s.sub}>GCMMF code {c.code ? `${c.code} → ` : ""}{c.newCode}</Text>}
                     {c.oldMrp !== c.newMrp && <Text style={s.sub}>MRP {inr(c.oldMrp)} → {inr(c.newMrp)}</Text>}</View>
                   <Text style={[s.sub, { textDecorationLine: 'line-through' }]}>{inr(c.oldPrice)}</Text>
                   <Ionicons name={up ? 'arrow-up' : c.newPrice < c.oldPrice ? 'arrow-down' : 'remove'} size={16} color={up ? C.red : C.green} />

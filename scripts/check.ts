@@ -675,3 +675,44 @@ Gold 500ml.     2 crt
   }
   console.log('version checks passed');
 }
+
+{ // 1.24.0 the client's price list layout (Uttamam_Price_List_04-12-2026.xlsx): names as on the GCMMF bill, rename by code, round trip
+  const { priceListSheet } = await import('../src/logic.ts');
+  const H = ['S.No', 'GCMMF code', 'Product (as on GCMMF bill)', 'Units per crate', 'GCMMF rate per crate (₹)', 'GST %', 'Cost per unit (₹)', 'Our sale price per unit (₹)',
+    'Our sale price per crate (₹)', 'Margin per unit (₹)', 'Margin per crate (₹)', 'Margin %', 'MRP (₹)', 'Remarks', 'Short name used on route lists'];
+  const g = [['Uttamam Infra – Amul price list as on 04-12-2026'], ['GCMMF rates from the latest bills'], [], H, ['MILK'],
+    [1, 'TONCP02', 'Amul Taaza 24x500 ml Pouch', 24, 652.2, 0, 27.175, 28.25, 678, 1.075, 25.8, 0.0395, 30, '', 'Taaza 500ml'],
+    [3, 'TONIP14', 'Amul Taaza 2x6 L Pouch', 12, 616.8, 0, 51.4, 52, 624, 0.6, 7.2, 0.0116, '321 per 6L', '₹624 per crate', 'Taaza 6L (per litre)'],
+    ['CURD & BUTTERMILK'], [11, 'CUDCP99', 'Amul Masti Curd Pouch 24x450 Gm Crate', 24, 654.4, 5, 28.63, 30.66, 735.84, 2.03, 48.72, 0.07, 35, '', 'Curd 450g']];
+  const p = parseProducts(g);
+  assert.deepEqual(p.items.map((i) => [i.code, i.name, i.unit, i.category, i.price, i.cost, i.perCrate, i.mrp]), [
+    ['TONCP02', 'Amul Taaza 24x500 ml Pouch', '500 ml', 'Milk', 28.25, 27.18, 24, 30],
+    ['TONIP14', 'Amul Taaza 2x6 L Pouch', '1 L', 'Milk', 52, 51.4, 12, 0], // per litre (said in the short name)
+    ['CUDCP99', 'Amul Masti Curd Pouch 24x450 Gm Crate', '450 g', 'Curd & buttermilk', 30.66, 28.63, 24, 35]]);
+  // the app's old short names are renamed to the bill names when the GCMMF code matches; the same price still counts as a change
+  const d = diffProducts([
+    { id: 1, code: 'TONCP02', name: 'Taaza 500ml', unit: '500 ml', price: 28.25, mrp: 30, cost: 27.18, per_crate: 24 },
+    { id: 2, code: 'TONIP14', name: 'Taaza 6L (per litre)', unit: '1 L', price: 52, mrp: 0, cost: 51.4, per_crate: 12 },
+    { id: 3, code: '', name: 'Amul Masti Curd Pouch 24x450 Gm Crate', unit: '450 g', price: 30, mrp: 35, cost: 28.63, per_crate: 24 }], p.items);
+  assert.deepEqual(d.changed.map((c) => [c.id, c.newName ?? null, c.newUnit ?? null, c.newPrice]), [
+    [1, 'Amul Taaza 24x500 ml Pouch', null, 28.25], [2, 'Amul Taaza 2x6 L Pouch', null, 52], [3, null, null, 30.66]]);
+  assert.equal(d.added.length, 0);
+  // download -> upload gives the same products back
+  const ps = p.items.map((i) => ({ code: i.code, name: i.name, unit: i.unit, category: i.category, price: i.price, mrp: i.mrp, cost: i.cost!, per_crate: i.perCrate! }));
+  const back = parseProducts(priceListSheet('Uttamam Infra', '04-12-2026', ps));
+  assert.deepEqual(back.items.map((i) => [i.code, i.name, i.unit, i.category, i.price, i.cost, i.perCrate, i.mrp]), p.items.map((i) => [i.code, i.name, i.unit, i.category, i.price, i.cost, i.perCrate, i.mrp]));
+  // old products without codes (typed by hand) are found by the short name column or by pack + words, renamed and given the code
+  const g2 = [...g.slice(0, 7), ['', 'FCLCP01', 'Amul Gold 24x500 ml Pouch', 24, 795, 0, 33.125, 34.25, 822, 1.125, 27, 0.03, 36, '', 'Gold 500ml'],
+    ['', 'FCLCP22', 'Amul Gold Special 24x500 ml Pouch', 24, 799.2, 0, 33.3, 34.5, 828, 1.2, 28.8, 0.036, 37, '', 'Gold Special 500ml']];
+  const p2 = parseProducts(g2);
+  assert.equal(p2.items[1].alias, 'Taaza 6L (per litre)');
+  const d2 = diffProducts([
+    { id: 11, code: '', name: 'Gold', unit: '500 ml', price: 34, mrp: 36, cost: 33, per_crate: 24 },
+    { id: 12, code: '', name: 'Taaza 6L (per litre)', unit: '1 L', price: 52, mrp: 0, cost: 51.4, per_crate: 12 },
+    { id: 13, code: '', name: 'Taaza', unit: '500 ml', price: 28, mrp: 30, cost: 27, per_crate: 24 },
+    { id: 14, code: '', name: 'Curd', unit: '400 g', price: 20, mrp: 22, cost: 18, per_crate: 20 }], p2.items);
+  assert.deepEqual(d2.changed.map((c) => [c.id, c.newName ?? null, c.newCode ?? null]).sort(), [
+    [11, 'Amul Gold 24x500 ml Pouch', 'FCLCP01'], [12, 'Amul Taaza 2x6 L Pouch', 'TONIP14'], [13, 'Amul Taaza 24x500 ml Pouch', 'TONCP02']]);
+  assert.deepEqual(d2.added.map((x) => x.code), ['FCLCP22']); // Gold Special is new; Curd 400 g is not in the sheet: untouched
+  console.log('price list layout checks passed');
+}

@@ -118,6 +118,15 @@ export async function shareXlsx(fileName: string, sheets: Record<string, Record<
   await shareFile(saveFile(fileName, new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' })), mime), mime, title);
 }
 
+/** One sheet laid out row by row (title rows, sections...), with sensible column widths. */
+export async function shareSheetRows(fileName: string, sheetName: string, rows: unknown[][], title: string, widths: number[] = []) {
+  const wb = XLSX.utils.book_new(), ws = XLSX.utils.aoa_to_sheet(rows);
+  if (widths.length) ws['!cols'] = widths.map((wch) => ({ wch }));
+  XLSX.utils.book_append_sheet(wb, ws, sheetName.slice(0, 31));
+  const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  await shareFile(saveFile(fileName, new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' })), mime), mime, title);
+}
+
 export async function writeBackup(json: string) {
   return saveFile(`desk-backup-${new Date().toISOString().slice(0, 10)}.json`, json, 'application/json');
 }
