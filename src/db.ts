@@ -2,7 +2,7 @@ import { openDatabaseSync } from './sqlite'; // phone: expo-sqlite; website: sql
 import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION } from './schema';
 import type { Sql } from './syncengine';
 import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct } from './logic';
-import { onDay, splitDue, billDateKey, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
+import { isGcmmfCode, onDay, splitDue, billDateKey, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
 export const db = openDatabaseSync('desk2.db');
@@ -194,6 +194,21 @@ export function saveProduct(p: Pick<Product, 'name' | 'code' | 'unit' | 'categor
   return id;
 }
 
+/** A product takes the bill's name; and the bill's material code unless it already has a (different) GCMMF code. */
+function setBillName(id: number, name: string, code: string, at: number) {
+  const cur = db.getFirstSync<{ code: string }>('SELECT code FROM products WHERE id = ?', id)?.code ?? '';
+  const keep = isGcmmfCode(cur) || !isGcmmfCode(code) ? (cur || code.trim()) : code.trim();
+  db.runSync('UPDATE products SET name = ?, code = ?, updated_at = ? WHERE id = ?', name.trim(), keep, at, id);
+}
+/** Rename products to their names on the GCMMF bill (and give them the bill's material code if they have none). Ops/admin. */
+export function applyBillNames(list: { id: number; name: string; code: string }[]) {
+  need('ops');
+  const now = stamp();
+  db.withTransactionSync(() => {
+    for (const x of list) if (x.name.trim()) setBillName(x.id, x.name, x.code, now);
+  });
+  changed();
+}
 /** Reason the product can't be deleted, or null. */
 export const productDeleteBlock = (id: number) =>
   deleteBlock('product', { orders: db.getFirstSync<{ n: number }>('SELECT COUNT(DISTINCT order_id) n FROM order_items WHERE product_id = ?', id)!.n });
@@ -778,7 +793,7 @@ export const receivedBillNos = () => new Set(db.getAllSync<{ bill_no: string }>(
 export type NewProduct = { name: string; code: string; unit: string; category: string; price: number; mrp: number };
 /** Lines with productId = null and a newProduct create that product first (stock starts at the bill's packets). */
 export function receiveBill(bill: { bill_no: string; supplier: string; bill_date: string; total: number; crates_sent?: number | null; crate_closing?: number | null },
-  lines: { productId: number | null; newProduct?: NewProduct; units: number; cost?: number }[]) {
+  lines: { productId: number | null; newProduct?: NewProduct; units: number; cost?: number; billName?: string; billCode?: string }[]) {
   need('ops');
   if (!bill.bill_no) throw new Error('This bill has no bill number.');
   const now = stamp();
@@ -796,6 +811,9 @@ export function receiveBill(bill: { bill_no: string; supplier: string; bill_date
         db.runSync('INSERT INTO products(id, name, code, unit, category, price, mrp, stock, low_at, updated_at, cost) VALUES (?,?,?,?,?,?,?,0,5,?,?)',
           id, p.name, p.code, p.unit, p.category, p.price, p.mrp, now, l.cost ?? 0);
       }
+      // product names follow the GCMMF bill exactly (a line received as billed): "Taaza" becomes "Amul Taaza 24x500 ml Pouch"
+      if (l.productId != null && l.billName?.trim())
+        setBillName(id, l.billName, l.billCode ?? '', now);
       // the bill tells us today's landing price: keep the product's cost up to date with it
       if (l.cost && l.cost > 0) db.runSync('UPDATE products SET stock = stock + ?, updated_at = ?, cost = ? WHERE id = ?', l.units, now, l.cost, id);
       else db.runSync('UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?', l.units, now, id);

@@ -3,7 +3,9 @@ import { FlatList, Text, View, Pressable, Alert, ScrollView } from 'react-native
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, useData, Btn, Search, Empty, Sheet, Field, Pill } from '../ui';
-import { inr, round2, groupOf, DAIRY, ProductGroup } from '../logic';
+import { inr, round2, groupOf, DAIRY, ProductGroup, billNameChanges } from '../logic';
+import * as cloud from '../cloud';
+import { Ionicons } from '@expo/vector-icons';
 import { Chip } from './Retailers';
 
 export default function Products({ navigation }: any) {
@@ -55,6 +57,7 @@ export default function Products({ navigation }: any) {
             <Btn small icon="cloud-upload-outline" title="Import" onPress={() => navigation.navigate('Import', { kind: 'products', group: grp })} />
           </View>
         </View>
+        {db.isOps() && <BillNames />}
         {/* Fresh = the daily milk / curd / paneer list; Packaged dairy = the GCMMF price list (ice cream, cheese, ghee, ...) */}
         <View style={[s.row, { gap: 8 }]}>
           {(['fresh', 'dairy'] as const).map((g) => (
@@ -129,4 +132,49 @@ export default function Products({ navigation }: any) {
       </Sheet>
     </SafeAreaView>
   );
+}
+
+/**
+ * Product names as on the GCMMF bill: looks at the bills on the server, matches their lines to products (material code, else pack size
+ * + words) and offers to rename each product to the bill's exact name. Untick a wrong match before renaming.
+ */
+function BillNames() {
+  const [rows, setRows] = useState<(ReturnType<typeof billNameChanges>[number] & { on: boolean })[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const look = async () => {
+    setBusy(true);
+    try {
+      const bills = await cloud.bills();
+      const lines = bills.filter((b) => b.status === 'done' && b.summary).flatMap((b) => b.summary!.invoices.flatMap((i) => i.items)); // newest bill first
+      const ch = billNameChanges(db.products(), lines);
+      if (!ch.length) Alert.alert('Names already match', 'Every product found on the GCMMF bills already has the bill\'s name.');
+      setRows(ch.length ? ch.map((c) => ({ ...c, on: true })) : null);
+    } catch (e: any) { Alert.alert('Could not read the bills', e.message ?? String(e)); } finally { setBusy(false); }
+  };
+  const apply = () => {
+    const on = (rows ?? []).filter((r) => r.on);
+    try { db.applyBillNames(on); Alert.alert('Renamed', `${on.length} product${on.length === 1 ? '' : 's'} now have the GCMMF bill names.`); setRows(null); }
+    catch (e: any) { Alert.alert('Not renamed', e.message); }
+  };
+  return <>
+    <Btn small kind="ghost" icon="text-outline" title="Use GCMMF bill names" busy={busy} onPress={look} />
+    {rows && (
+      <Sheet visible onClose={() => setRows(null)} title={`Rename ${rows.filter((r) => r.on).length} to the bill names`}>
+        <Text style={s.sub}>Each product takes its exact name from the GCMMF bill. Untick any that are matched to the wrong product.</Text>
+        <ScrollView style={{ maxHeight: 380 }}>
+          {rows.map((r, i) => (
+            <Pressable key={r.id} onPress={() => setRows(rows.map((x, j) => (j === i ? { ...x, on: !x.on } : x)))} style={[s.row, { paddingVertical: 7, borderBottomWidth: 1, borderColor: C.line }]}
+              accessibilityRole="checkbox" accessibilityState={{ checked: r.on }}>
+              <Ionicons name={r.on ? 'checkbox' : 'square-outline'} size={22} color={r.on ? C.blue : C.sub} />
+              <View style={{ flex: 1 }}>
+                <Text style={[s.sub, { textDecorationLine: r.on ? 'line-through' : 'none' }]}>{r.old}</Text>
+                <Text style={[s.t, { fontWeight: '700' }]}>{r.name}{r.code ? <Text style={s.sub}>  {r.code}</Text> : null}</Text>
+              </View>
+            </Pressable>
+          ))}
+        </ScrollView>
+        <Btn icon="checkmark-circle" title="Rename" disabled={!rows.some((r) => r.on)} onPress={apply} />
+      </Sheet>
+    )}
+  </>;
 }

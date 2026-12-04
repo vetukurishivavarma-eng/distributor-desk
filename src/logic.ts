@@ -414,6 +414,8 @@ export function matchLine<P extends { id: number; code: string; name: string; un
   let best: P | null = null, bestScore = 0;
   for (const p of products) {
     if (size && sizeOf(`${p.name} ${p.unit}`) !== size) continue;
+    // a product carrying ANOTHER GCMMF material code (letters then digits, e.g. FCLCP01) is another item; own short codes don't count
+    if (code && isGcmmfCode(p.code) && p.code.trim().toLowerCase() !== code) continue;
     const pw = words(p.name);
     if (!pw.length) continue;
     const hit = pw.filter((x) => w.includes(x)).length;
@@ -1009,3 +1011,34 @@ export function indentText(biz: string, dayText: string, rows: { code: string; n
   const crates = rows.reduce((a, r) => a + (r.per_crate > 0 && Number.isInteger(r.qty / r.per_crate) ? r.qty / r.per_crate : 0), 0);
   return [`*Indent for ${dayText}*`, biz, '', ...lines, '', crates ? `Total: ${crates} crates` : ''].filter((x, i, a) => !(x === '' && a[i - 1] === '')).join('\n').trim();
 }
+
+/**
+ * Product name -> its name on the GCMMF bills: for every bill line matched to a product (by material code, else pack size + words),
+ * the bill's exact description. The newest bill wins when a product appears on several. Only products whose name differs.
+ */
+export function billNameChanges<P extends { id: number; code: string; name: string; unit: string }>(products: P[], lines: BillLine[]) {
+  // a product gets the CLOSEST bill line: same material code first, else the fewest extra words ("Gold" -> "Amul Gold 24x500 ml
+  // Pouch", not "Amul Gold Special 24x500 ml Pouch"); among equals the newest bill (lines come newest first)
+  const GENERIC = new Set(['amul', 'pouch', 'crate', 'carton', 'cup', 'tub', 'pack', 'ml', 'l', 'ltr', 'kg', 'gm', 'g', 'x']);
+  const toks = (t: string) => t.toLowerCase().replace(/(\d)\s*x\s*(\d)/g, '$1 $2').split(/[^a-z]+/).filter((w) => w.length > 0 && !GENERIC.has(w));
+  const best = new Map<number, { l: BillLine; score: number }>();
+  for (const l of lines) {
+    const p = matchLine(l, products);
+    if (!p || !l.name.trim()) continue;
+    const codeHit = !!l.code.trim() && l.code.trim().toLowerCase() === p.code.trim().toLowerCase();
+    const mine = new Set(toks(`${p.name} ${p.unit}`));
+    const score = codeHit ? -1 : toks(l.name).filter((w) => !mine.has(w)).length;
+    const cur = best.get(p.id);
+    if (!cur || score < cur.score) best.set(p.id, { l, score });
+  }
+  const out: { id: number; old: string; name: string; code: string }[] = [];
+  for (const p of products) {
+    const b = best.get(p.id);
+    if (!b || p.name.trim() === b.l.name.trim()) continue;
+    out.push({ id: p.id, old: `${p.name}${p.unit ? ' ' + p.unit : ''}`, name: b.l.name.trim(), code: b.l.code.trim() });
+  }
+  return out;
+}
+
+/** A GCMMF material code: letters then digits (FCLCP01, TONCP46, CUDCP113). The client's own short codes (G5, S001) are not. */
+export const isGcmmfCode = (c: string) => /^[a-z]{4,6}\d{1,4}$/i.test(String(c ?? '').trim());

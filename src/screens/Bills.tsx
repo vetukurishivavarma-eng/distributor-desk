@@ -208,9 +208,11 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
           newProduct: pick[i] === 'new' ? productFromLine(it) : undefined,
           units: unitsAt(i),
           cost: swapped && pick[i] !== 'new' ? undefined : landingCost(it), // the bill sets the product's landing price
+          // received as billed: the product takes the bill's exact name (not when a different item came)
+          billName: same[i] ? it.name : undefined, billCode: same[i] ? it.code : undefined,
         }];
       });
-      for (const e of extra) if (Number(e.qty) > 0) lines.push({ productId: e.id, newProduct: undefined, units: Number(e.qty), cost: undefined });
+      for (const e of extra) if (Number(e.qty) > 0) lines.push({ productId: e.id, newProduct: undefined, units: Number(e.qty), cost: undefined, billName: undefined, billCode: undefined });
       const num = (t: string) => (t.trim() === '' ? null : Number(t));
       db.receiveBill({ ...inv, crates_sent: num(crSent), crate_closing: num(crClose) }, lines);
       onClose();

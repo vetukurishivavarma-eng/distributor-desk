@@ -589,3 +589,19 @@ console.log('day-book + sales report checks passed');
   assert.ok(t.includes('*Indent for Fri, 4 Dec*') && t.includes('FCLCP01 Amul Gold 500 ml: 2 CRT') && t.includes('Paneer 200 g: 15 pkts') && t.includes('Total: 2 crates') && !t.includes('None'));
   console.log('indent checks passed');
 }
+
+// ---- product names = GCMMF bill names ----
+{
+  const { billNameChanges } = await import('../src/logic.ts');
+  const ps = [{ id: 1, code: 'TONCP02', name: 'Taaza', unit: '500 ml' }, { id: 2, code: '', name: 'Curd', unit: '400 g' }, { id: 3, code: 'FCLCP01', name: 'Amul Gold 24x500 ml Pouch', unit: '500 ml' }];
+  const L = (code: string, name: string) => ({ code, name, units_per_case: 24, qty: 1, rate: 1, amount: 1 });
+  const ch = billNameChanges(ps, [L('TONCP02', 'Amul Taaza 24x500 ml Pouch'), L('TONCP02', 'Amul Taaza old name'), L('FCLCP01', 'Amul Gold 24x500 ml Pouch')]);
+  assert.deepEqual(ch.map((c) => [c.id, c.old, c.name]), [[1, 'Taaza 500 ml', 'Amul Taaza 24x500 ml Pouch']], 'newest bill wins; same name skipped');
+  // the closest line wins: plain "Gold" is Amul Gold, not Amul Gold Special (even when Special comes first on the bill)
+  const g = billNameChanges([{ id: 9, code: '', name: 'Gold', unit: '500 ml' }], [L('FCLCP22', 'Amul Gold Special 24x500 ml Pouch'), L('FCLCP01', 'Amul Gold 24x500 ml Pouch')]);
+  assert.deepEqual(g.map((c) => [c.name, c.code]), [['Amul Gold 24x500 ml Pouch', 'FCLCP01']]);
+  // once "Gold" carries FCLCP01, the Gold Special line (FCLCP22) is not word-matched to it any more
+  const { matchLine } = await import('../src/logic.ts');
+  assert.equal(matchLine(L('FCLCP22', 'Amul Gold Special 24x500 ml Pouch'), [{ id: 9, code: 'FCLCP01', name: 'Amul Gold 24x500 ml Pouch', unit: '500 ml' }]), null);
+  console.log('bill name checks passed');
+}

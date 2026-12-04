@@ -759,3 +759,15 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Tests: npm test (indentQty, indentText), db-check (requests replace, standing fill keeps existing, indent, bill vs indent, frozen day,
   delivery refused, sync). Web: request -> indent (Taaza 30 -> 2 CRT, Curd 8 -> 1 CRT) -> saved.
 - 2026-12-03 RELEASED 1.21.0 / vc39: main f2b66f3 (user: "Push"), Render deployed first, APK PUBLISHED (signer f1a9c014...).
+
+## 2026-12-04 (cloud) 1.21.1 / vc40 — product names = GCMMF bill names
+- Client: "product names should be same as in the bill, don't put random names". Products from the client's price lists kept their
+  own names ("Taaza", "Curd 1kg bucket"); a bill line matched to them did not rename them (products made FROM a bill already had the
+  bill name).
+- Add to stock: a line ticked "received as billed" renames its product to the bill's exact description (db.setBillName) and gives it
+  the bill's GCMMF material code unless it already has a GCMMF code (logic.isGcmmfCode: letters then digits). Not when another item came.
+- Products -> "Use GCMMF bill names": reads the bills on the server, logic.billNameChanges (closest line per product: same code, else the
+  fewest extra words, so "Gold" -> "Amul Gold 24x500 ml Pouch" not "...Gold Special..."), preview old -> new with ticks, db.applyBillNames.
+- matchLine: a product carrying ANOTHER GCMMF code is not word-matched (stops a renamed product being matched to a different item);
+  the client's own short codes (G5, S001) don't count.
+- Tests: npm test (closest line, code rule), db-check (rename on receive, not on a different item, code handling, delivery refused, sync).

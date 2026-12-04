@@ -654,6 +654,29 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   D.setRole('admin');
 }
 
+// ---- product names follow the GCMMF bill ----
+{
+  D.setRole('ops');
+  const a = D.saveProduct({ name: 'Taaza small', code: '', unit: '180 ml', category: 'Milk', price: 10, mrp: 10, stock: 0, low_at: 0 });
+  const b = D.saveProduct({ name: 'Paneer', code: 'PNR1', unit: '200 g', category: 'Paneer', price: 90, mrp: 95, stock: 0, low_at: 0 });
+  D.receiveBill({ bill_no: 'NM-1', supplier: 'GCMMF', bill_date: '', total: 1 }, [
+    { productId: a, units: 60, billName: 'Amul Taaza 60x180 ml Pouch', billCode: 'TONCP46' }, // received as billed: takes the bill name + code
+    { productId: b, units: 15 },                                                          // a different item came: name kept
+  ]);
+  const pa = D.products().find((x) => x.id === a)!, pb = D.products().find((x) => x.id === b)!;
+  assert.deepEqual([pa.name, pa.code], ['Amul Taaza 60x180 ml Pouch', 'TONCP46']);
+  assert.equal(pb.name, 'Paneer');
+  D.applyBillNames([{ id: b, name: 'Amul Fresh Paneer 15x200 gm Carton', code: 'FPRCP07' }]);
+  const pb2 = D.products().find((x) => x.id === b)!;
+  assert.deepEqual([pb2.name, pb2.code], ['Amul Fresh Paneer 15x200 gm Carton', 'FPRCP07'], "the shop's own short code gives way to the GCMMF code");
+  D.applyBillNames([{ id: b, name: 'Amul Fresh Paneer 15x200 gm Carton', code: 'XYZAB99' }]);
+  assert.equal(D.products().find((x) => x.id === b)!.code, 'FPRCP07', 'a GCMMF code is kept');
+  D.setRole('delivery'); assert.throws(() => D.applyBillNames([{ id: b, name: 'x', code: '' }]), /cannot do this/);
+  await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
+  same('SELECT id, name, code FROM products ORDER BY id');
+  D.setRole('admin');
+}
+
 // roles in the data layer
 D.setRole('delivery');
 assert.throws(() => D.placeOrder(r1.id, [{ product: T, qty: 1 }], ''), /cannot do this/);
