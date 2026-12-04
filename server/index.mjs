@@ -5,13 +5,13 @@
 // download the update; remove it once every phone is on the login version.
 import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
-import pg from 'pg';
 import * as auth from './auth.mjs';
 import * as sync from './sync.mjs';
 import * as track from './track.mjs';
 import * as bankmail from './bankmail.mjs';
 import * as route from './route.mjs';
 import * as admin from './admin.mjs';
+import * as migrate from './migrate.mjs';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { pdfText, ocrPdf, pagesForAi } from './pages.mjs';
@@ -31,15 +31,12 @@ const BACKUP = (process.env.AI_BACKUP || [
 ].join(',')).split(',');
 const KEEP = 60; // backup history kept, so a wiped phone uploading an empty copy can never erase the good one
 
-// node-pg does not understand Neon's channel_binding / sslmode params: drop them and turn TLS on directly.
-const u = new URL(DATABASE_URL);
-u.searchParams.delete('channel_binding'); u.searchParams.delete('sslmode');
-const pool = new pg.Pool({ connectionString: u.toString(), ssl: ['localhost', '127.0.0.1'].includes(u.hostname) ? false : true, max: 3 });
+// node-pg does not understand Neon's channel_binding / sslmode params: dropped, TLS turned on directly (migrate.poolFor).
+const pool = migrate.poolFor(DATABASE_URL);
 await auth.initAuth(pool);
 await sync.initSync(pool);
 await track.initTrack(pool);
 await bankmail.initBankMail(pool);
-bankmail.startPolling(pool);
 await admin.initAdmin(pool);
 // The admin web page (backups, publish a new app version). Static files; every action on it needs an admin login.
 const PAGE = { '/admin': ['text/html; charset=utf-8', readFileSync(new URL('./public/admin.html', import.meta.url))],
@@ -54,6 +51,27 @@ ALTER TABLE desk_bills ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'do
 ALTER TABLE desk_bills ADD COLUMN IF NOT EXISTS error TEXT;
 CREATE TABLE IF NOT EXISTS desk_app(id INT PRIMARY KEY DEFAULT 1 CHECK (id = 1), version_code INT NOT NULL, version TEXT NOT NULL,
   apk BYTEA NOT NULL, at TIMESTAMPTZ NOT NULL DEFAULT now());`);
+
+// Moving databases: MIGRATE_FROM_URL = the old one. Copied once into this (empty) database before anything else runs. If the copy
+// fails the server stops: it must never run on an empty database while the data is elsewhere (phones would see nothing).
+if (process.env.MIGRATE_FROM_URL) {
+  const from = migrate.poolFor(process.env.MIGRATE_FROM_URL, 2);
+  try { await migrate.copyAll(from, pool); } catch (e) { console.error('migrate FAILED, not starting:', e.message); process.exit(1); } finally { await from.end().catch(() => {}); }
+}
+bankmail.startPolling(pool);
+
+// The APK (~33 MB) is read from the database once per version and kept in memory: every phone downloading it straight from Postgres
+// used up the database's monthly network transfer (Neon, 4-Dec-2026).
+let apkCache = null; // { version_code, version, apk }
+async function latestApk() {
+  const cur = (await pool.query('SELECT version_code, version FROM desk_app')).rows[0];
+  if (!cur) return null;
+  if (apkCache?.version_code !== cur.version_code) {
+    const r = (await pool.query('SELECT version_code, version, apk FROM desk_app')).rows[0];
+    apkCache = r ?? null;
+  }
+  return apkCache;
+}
 
 const PROMPT = `Scanned GCMMF (Amul) tax invoices; each page may be a separate invoice with its own Bill No.
 Copy every number exactly as printed. Output ONLY these text lines, no JSON, no commentary, no markdown:
@@ -372,6 +390,12 @@ const server = http.createServer(async (req, res) => {
     if (path === '/sync/pull' && req.method === 'GET') { const q = new URL(req.url, 'http://x').searchParams; return json(res, 200, await sync.pull(pool, q.get('since'), q.get('limit'), q.get('v'))); }
     if (path === '/admin/backups' && req.method === 'GET') return json(res, 200, await admin.listBackups(pool));
     if (path === '/admin/backups' && req.method === 'POST') return json(res, 200, await admin.backupNow(pool, 'manual'));
+    // everything the server keeps, as one file to save (admin page: "Download full backup")
+    if (path === '/admin/export' && req.method === 'GET') {
+      const body = JSON.stringify(await migrate.exportAll(pool));
+      return res.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body),
+        'content-disposition': `attachment; filename="distributor-desk-full-backup-${new Date().toISOString().slice(0, 10)}.json"` }).end(body);
+    }
     const rst = req.method === 'POST' && path.match(/^\/admin\/backups\/(\d+)\/restore$/);
     if (rst) return json(res, 200, await admin.restore(pool, +rst[1]));
     if (path === '/admin/app' && req.method === 'POST') return json(res, 200, await admin.uploadApk(pool, req));
@@ -379,11 +403,10 @@ const server = http.createServer(async (req, res) => {
     if (crates) return json(res, 200, await billCrates(+crates[1]));
     if (!fn && !del && !retry && path !== '/app/apk') throw httpErr(404, 'Not found');
     if (path === '/app/apk') {
-      // ponytail: whole APK (~30 MB) loaded in memory per download; fine for a handful of phones.
-      const { rows } = await pool.query('SELECT version, apk FROM desk_app');
-      if (!rows[0]) throw httpErr(404, 'No app uploaded yet');
-      return res.writeHead(200, { 'content-type': 'application/vnd.android.package-archive', 'content-length': rows[0].apk.length,
-        'content-disposition': `attachment; filename="distributor-desk-${rows[0].version}.apk"` }).end(rows[0].apk);
+      const a = await latestApk(); // from memory after the first download of a version
+      if (!a) throw httpErr(404, 'No app uploaded yet');
+      return res.writeHead(200, { 'content-type': 'application/vnd.android.package-archive', 'content-length': a.apk.length,
+        'content-disposition': `attachment; filename="distributor-desk-${a.version}.apk"` }).end(a.apk);
     }
     if (retry) {
       const { rowCount } = await pool.query("UPDATE desk_bills SET status = 'reading', error = NULL WHERE id = $1 AND status = 'failed'", [retry[1]]);

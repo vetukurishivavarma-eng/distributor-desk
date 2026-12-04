@@ -77,6 +77,18 @@ $('now').onclick = async () => {
   try { const b = await api('POST', '/admin/backups'); msg($('bMsg'), `Backed up ${b.rows} rows.`, true); await loadBackups(); }
   catch (e) { msg($('bMsg'), e.message); } finally { $('now').disabled = false; }
 };
+// everything on the server (logins, all business data, bills, backups) as one .json file kept on this computer
+$('full').onclick = async () => {
+  $('full').disabled = true; msg($('bMsg'), 'Preparing the file…', true);
+  try {
+    const r = await fetch('/admin/export', { headers: { authorization: 'Bearer ' + token } });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Server error ' + r.status);
+    const blob = await r.blob(), a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = `distributor-desk-full-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    msg($('bMsg'), `Saved (${size(blob.size)}). Keep this file safe: it has everything.`, true);
+  } catch (e) { msg($('bMsg'), e.message); } finally { $('full').disabled = false; }
+};
 $('clear').onclick = async () => {
   if (prompt('Delete ALL business data on every phone?\nLogins and business details stay; a backup is made first.\n\nType CLEAR to confirm.') !== 'CLEAR') return;
   $('clear').disabled = true;

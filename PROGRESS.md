@@ -867,3 +867,17 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   the client's order, cost/rate/margin/GST computed), files.shareSheetRows. Upload it back = same products (round trip tested).
 - check.ts: the client's rows parse (per litre, sections), code rename, short-name / words fallback, Curd 400 g untouched, round trip.
   Web: import of the real file renamed Taaza/Gold (no duplicates), 16 new; download opens in Excel layout.
+
+## 2026-12-04 (cloud) server only — Neon network transfer used up: APK out of the DB path, full backup, move to a new database
+- Cause: the APK (~33 MB) lives in Postgres (desk_app) and every phone's update download read it from Neon (5+ releases today x
+  phones). Data itself is small (7,848 rows, daily backup 53 KB). Fix: index.mjs latestApk() keeps the APK in memory per version
+  (one Neon read per version per server start; /app/latest stays a tiny query).
+- Admin page (/admin): "Download full backup (file)" -> GET /admin/export (admin): every table (users with password hashes, sessions,
+  devices, desk_rows, backups, snapshots, bills with PDFs as base64, bank mail, GPS track) as one JSON; the APK left out.
+- Move to a new Postgres (server/migrate.mjs): Render env DATABASE_URL = NEW db, MIGRATE_FROM_URL = old Neon. On start, when the new db
+  is empty (no desk_rows, no desk_users), all tables are copied in one transaction (timestamps exact, SERIAL sequences and
+  desk_row_seq continued, so phones keep syncing from their cursor and stay logged in), then the server runs. Copy fails -> exit(1),
+  never runs on an empty db. Later starts: "already has data, nothing copied". Remove MIGRATE_FROM_URL afterwards.
+- Tested on local PG16 copies of the e2e db: checksums of desk_rows / sessions / users / apk / backups / track identical; old login token
+  works on the new db; pull since 70 -> the 3 newer rows; export 200; bad MIGRATE_FROM_URL with an empty target -> exit 1. check-admin,
+  check-auth, sync-check, db-check ok.
