@@ -807,3 +807,4 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   (one stock calculation per save time). saveShelfCount(morning) moves such a count first, so it cannot happen again.
 - db-check: the photo case (count 0 on today + bill 240 absorbed + morning 240 -> stock 240) and the prevention (3 + 12 -> 15).
   Web: final count 0 then morning 195 -> Products Stock 195.
+- 2026-12-04 RELEASED 1.21.3 / vc42: main 3e17b7f (user: "Push"), APK PUBLISHED (signer f1a9c014...).
