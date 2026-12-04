@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useCallback } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import { Alert, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as db from '../db';
@@ -12,6 +13,8 @@ const dmy = (ms: number) => new Date(ms).toLocaleDateString('en-IN', { weekday: 
  * finished after midnight. Shown on today's morning (before 2 pm); one tap moves it to yesterday as yesterday's closing.
  */
 export default function WrongDayCount() {
+  // a morning check exists today: last night's count goes to yesterday and this morning's counts are the stock (automatic)
+  useFocusEffect(useCallback(() => { try { db.fixTodayCounts(); } catch { /* not ops */ } }, []));
   const [d] = useData(() => {
     const day = db.workDay();
     const show = db.isOps() && db.isWorkToday() && Date.now() < day + 14 * 3600e3;

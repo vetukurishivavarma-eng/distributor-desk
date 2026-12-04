@@ -855,6 +855,9 @@ export function saveShelfCount(lines: ShelfLine[], morning = false) {
   // before loading, the packets are still on the shelf); those sales still come off the stock as usual
   // the count IS the stock (client: "the morning stock check is the actual physical stock, don't do + or -"): compared with the app's
   // stock right now, so after saving, stock = exactly what was counted; bills made after the check come off as usual
+  // a morning check: a final count already saved on today is last night's (finished after midnight): put it on yesterday first,
+  // or it would cancel this count (and the morning's bill) at the end of the day
+  if (morning && dayStart(now) === today0() && finalCountsOn(now) > 0) moveCountsToPrevDay(now, true);
   const app = appStockAt(now);
   db.withTransactionSync(() => {
     for (const l of lines) {
@@ -926,11 +929,12 @@ export const finalCountsOn = (day: number) => db.getFirstSync<{ n: number }>("SE
  * Then the day before closes on the count, and this day = the count + its own bills and sales. Admin (the day before is frozen); ops
  * only until 06:00. Returns the number of products moved.
  */
-export function moveCountsToPrevDay(day: number) {
+export function moveCountsToPrevDay(day: number, auto = false) {
   need('ops');
   const d0 = dayStart(day), prev = d0 - DAY;
-  if (!isAdmin() && !(d0 === today0() && Date.now() < today0() + 6 * 3600e3)) throw new Error('The day before is frozen: ask an admin to move the count.');
-  if (dayClosed(prev) && !isAdmin()) throw new Error('The day before is closed: ask an admin.');
+  // auto = done by the app because a morning check exists today (a final count already on today can only be last night's)
+  if (!auto && !isAdmin() && !(d0 === today0() && Date.now() < today0() + 6 * 3600e3)) throw new Error('The day before is frozen: ask an admin to move the count.');
+  if (!auto && dayClosed(prev) && !isAdmin()) throw new Error('The day before is closed: ask an admin.');
   const rows = db.getAllSync<{ id: number; product_id: number; qty: number; counted: number | null }>("SELECT id, product_id, qty, counted FROM stock_moves WHERE kind = 'count' AND created_at >= ? AND created_at < ?", d0, d0 + DAY);
   if (!rows.length) return 0;
   db.withTransactionSync(() => {
@@ -951,6 +955,47 @@ export function moveCountsToPrevDay(day: number) {
   });
   changed();
   return new Set(rows.map((r) => r.product_id)).size;
+}
+/** Each product's latest morning check of the day again equals what was counted (after a count before it was moved / changed). */
+export function realignMorningCounts(day: number) {
+  if (!isOps()) return 0;
+  const d0 = dayStart(day);
+  const rows = db.getAllSync<{ id: number; product_id: number; qty: number; created_at: number; counted: number | null }>(`SELECT m.id, m.product_id, m.qty, m.created_at, m.counted
+    FROM stock_moves m WHERE m.kind = 'mcount' AND m.counted IS NOT NULL AND m.created_at >= ? AND m.created_at < ? AND m.created_at = (SELECT MAX(x.created_at)
+      FROM stock_moves x WHERE x.kind = 'mcount' AND x.product_id = m.product_id AND x.created_at >= ? AND x.created_at < ?) ORDER BY m.id DESC`, d0, d0 + DAY, d0, d0 + DAY);
+  if (!rows.length) return 0;
+  let n = 0;
+  const seen = new Set<number>(), at = new Map<number, Map<number, number>>(); // one stock calculation per save time, not per product
+  const stockAt = (t: number) => at.get(t) ?? (at.set(t, appStockAt(t)), at.get(t)!);
+  db.withTransactionSync(() => {
+    for (const r of rows) {
+      if (seen.has(r.product_id)) continue;
+      seen.add(r.product_id);
+      const withIt = stockAt(r.created_at).get(r.product_id) ?? 0; // includes this row
+      const delta = Math.round((r.counted! - withIt) * 1000) / 1000;
+      if (!delta) continue;
+      db.runSync('UPDATE stock_moves SET qty = ROUND(qty + ?, 3) WHERE id = ?', delta, r.id);
+      db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', delta, r.product_id);
+      n++;
+    }
+  });
+  if (n) changed();
+  return n;
+}
+/**
+ * Today's data, as the client expects it: when a morning check exists today, a final count saved on today (last night's, after
+ * midnight) goes to yesterday, and every product counted this morning has exactly its counted stock (less the bills after the check).
+ * Run when Home / the morning check is opened. Ops/admin phones.
+ */
+export function fixTodayCounts() {
+  if (!isOps()) return 0;
+  const d0 = today0();
+  const hasMorning = db.getFirstSync<{ n: number }>("SELECT COUNT(*) n FROM stock_moves WHERE kind = 'mcount' AND created_at >= ? AND created_at < ?", d0, d0 + DAY)!.n > 0;
+  if (!hasMorning) return 0;
+  let n = 0;
+  if (finalCountsOn(d0) > 0 && Date.now() < d0 + 14 * 3600e3) n += moveCountsToPrevDay(d0, true); // before 2 pm: last night's count
+  n += realignMorningCounts(d0);
+  return n;
 }
 /** What the app says is in stock at moment `at`, per product: stock now minus everything entered after `at`. */
 export function appStockAt(at: number) {

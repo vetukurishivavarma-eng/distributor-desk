@@ -797,3 +797,13 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Morning screen: not yet counted -> "Should be on shelf: X = yesterday closing a + bill b" (no "± earlier check/adjust");
   counted -> "Counted this morning · stock now: X". db-check updated (19 counted -> stock 19; recount 18 -> 18).
 - 2026-12-04 RELEASED 1.21.2 / vc41: main e88def7 (user: "Push"), APK PUBLISHED (signer f1a9c014...).
+
+## 2026-12-04 (cloud) 1.21.3 / vc42 — morning count applied to the current data
+- Client photos: morning check "Counted this morning · stock now 240 / 12 / 768 / 36" but Products "Stock 0 / 28 / 0": last night's
+  final count was still on TODAY (23:59:59, the "move it" card was not used); the morning screen reads the stock at "now" (without it),
+  Products includes it.
+- db.fixTodayCounts (run on Home / shelf screens open, ops/admin): when today has a morning check, a final count on today (before 2 pm)
+  moves to yesterday (moveCountsToPrevDay auto) and realignMorningCounts sets each product's latest morning check so stock = counted
+  (one stock calculation per save time). saveShelfCount(morning) moves such a count first, so it cannot happen again.
+- db-check: the photo case (count 0 on today + bill 240 absorbed + morning 240 -> stock 240) and the prevention (3 + 12 -> 15).
+  Web: final count 0 then morning 195 -> Products Stock 195.
