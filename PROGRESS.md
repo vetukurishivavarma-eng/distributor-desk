@@ -821,12 +821,15 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - db-check: evening case (last night's count saved before the morning check moves at any hour; tonight's stays), standing orders in
   the list and the indent.
 
-## 2026-12-04 (cloud) 1.22.0 / vc44 — shops' orders pasted from WhatsApp
-- Client sends their WhatsApp orders ("📦 MILK ORDER … Retailer No: 1034045 … ▪️ Gold 500ml: 21", and short ones "Gold 1L. 20 crt").
-  Requests screen → "Paste orders from WhatsApp" (ops/admin): paste one or many messages → logic.parseOrderMessages splits them
-  (WhatsApp "[dd/mm, time] Name:" headers or "MILK ORDER"), reads Retailer No + date + lines (plain number = packets, "crt" = crates
-  × per_crate). Shop found by Retailer No (retailers.code, or phone ending); else pick it once and the number is remembered as the
-  shop's code (db.setRetailerNo, only when code is empty). Items: logic.matchOrderItem (same size, all words, fewest extra words), red
-  lines → product picker or leave out. Several messages for one shop add up. Saved via setRequest for the screen's day (→ indent).
-- check.ts: the client's two exact messages parse fully and match their product names (own + GCMMF bill names). Web: paste → pick
-  shop → saved, shop shows "changed" with the packets.
+- 2026-12-04 RELEASED 1.21.4 / vc43: main 6ee8a27 (user: "Push"), APK PUBLISHED (signer f1a9c014...).
+
+## 2026-12-04 (cloud) 1.22.0 / vc44 — the day's order pasted from WhatsApp → GCMMF indent
+- Client sends the day's order on WhatsApp ("📦 MILK ORDER … ▪️ Gold 500ml: 21", and short ones "Gold 1L. 20 crt"). User: "It is not as
+  per shop, we will give generic order, and then in order we will figure it out." So: Indent screen (and Requests) → "Paste the order
+  from WhatsApp" (ops/admin): paste one or many messages → logic.parseOrderMessages (WhatsApp "[dd/mm, time] Name:" headers or
+  "MILK ORDER"; plain number = packets, "crt" = crates × per_crate) → logic.matchOrderItem (same size, all words, fewest extra
+  words); red lines → product picker or leave out. Totals per product (messages add up) → saveIndent for the day (indent already
+  saved: Add to it / Replace) → opens the Indent screen to change, save and share. No shop matching; shops are decided in the orders.
+- Indent screen: once an indent is saved, a product not in it shows 0 (not the shops' suggested amount).
+- check.ts: the client's two exact messages parse fully and match their product names (own + GCMMF bill names). Web: paste → leave a
+  line out → saved → Indent shows Gold 21 + 2 crt = 69, Taaza 34 + 1 crt = 58.

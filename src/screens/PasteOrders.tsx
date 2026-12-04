@@ -1,120 +1,100 @@
 import React, { useMemo, useState } from 'react';
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import * as db from '../db';
 import { C, s, Btn, Field, Pill, Search, Sheet } from '../ui';
 import { parseOrderMessages, matchOrderItem } from '../logic';
 import { dayLabel } from './Requests';
 
 type Line = { raw: string; name: string; qty: number; crates: boolean; pid: number | null };
-type Ord = { retailerNo: string; date: number | null; rid: number | null; remember: boolean; lines: Line[] };
 
 /**
- * Shops' orders pasted from WhatsApp ("📦 MILK ORDER · Retailer No · ▪️ Gold 500ml: 21", or "Gold 1L. 20 crt"): each becomes the shop's
- * request for the delivery day. The shop is found by its Retailer No (remembered once picked), items are matched to products, crates are
- * turned into packets. Everything is shown to check before saving; orders for the same shop are added together.
+ * The day's generic order pasted from WhatsApp ("▪️ Gold 500ml: 21", "Gold 1L. 20 crt"), not per shop: items are matched to products,
+ * crates turned into packets, everything added up (several messages too) and saved as the GCMMF indent for the delivery day. Which shop
+ * gets what is worked out later in the orders.
  */
 export default function PasteOrders({ navigation, route }: any) {
   const day: number = route.params.day;
-  const products = useMemo(db.products, []), shops = useMemo(db.retailers, []);
+  const products = useMemo(db.products, []);
   const [text, setText] = useState('');
-  const [ords, setOrds] = useState<Ord[] | null>(null);
-  const [pickShop, setPickShop] = useState<number | null>(null);
-  const [pickProd, setPickProd] = useState<[number, number] | null>(null);
+  const [lines, setLines] = useState<Line[] | null>(null);
+  const [pick, setPick] = useState<number | null>(null);
   const [q, setQ] = useState('');
   const pById = (id: number | null) => products.find((p) => p.id === id);
   const packets = (l: Line) => { const p = pById(l.pid); return l.crates ? (p?.per_crate ? l.qty * p.per_crate : null) : l.qty; };
 
   const read = () => {
-    const found = parseOrderMessages(text);
-    if (!found.length) return Alert.alert('No orders found', 'Paste the shops\' WhatsApp order messages (long-press them in WhatsApp, Copy, then paste here).');
-    setOrds(found.map((o) => {
-      const shop = o.retailerNo ? shops.find((r) => r.code.trim() === o.retailerNo || r.phone.endsWith(o.retailerNo)) : undefined;
-      return { ...o, rid: shop?.id ?? null, remember: !!o.retailerNo && !shop, lines: o.lines.map((l) => ({ ...l, pid: matchOrderItem(l.name, products)?.id ?? null })) };
-    }));
+    const found = parseOrderMessages(text).flatMap((o) => o.lines);
+    if (!found.length) return Alert.alert('Nothing found', 'Paste the order message(s) from WhatsApp (long-press the message, Copy, then paste here).');
+    setLines(found.map((l) => ({ ...l, pid: matchOrderItem(l.name, products)?.id ?? null })));
   };
-  const set = (i: number, p: Partial<Ord>) => setOrds((x) => x!.map((o, j) => (j === i ? { ...o, ...p } : o)));
-  const setLine = (i: number, k: number, p: Partial<Line>) => setOrds((x) => x!.map((o, j) => (j === i ? { ...o, lines: o.lines.map((l, m) => (m === k ? { ...l, ...p } : l)) } : o)));
-  const problems = (ords ?? []).reduce((a, o) => a + (o.rid == null ? 1 : 0) + o.lines.filter((l) => l.pid == null || packets(l) == null).length, 0);
+  const setLine = (k: number, p: Partial<Line>) => setLines((x) => x!.map((l, m) => (m === k ? { ...l, ...p } : l)));
+  const kept = (lines ?? []).filter((l) => l.qty > 0);
+  const problems = kept.filter((l) => l.pid == null || packets(l) == null).length;
+  // total packets per product (the same product in two messages adds up)
+  const totals = useMemo(() => {
+    const m = new Map<number, number>();
+    for (const l of kept) { const n = packets(l); if (l.pid != null && n) m.set(l.pid, (m.get(l.pid) ?? 0) + n); }
+    return m;
+  }, [lines]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const save = () => {
-    // orders for the same shop add up (a first message + a "1 crt more" message)
-    const by = new Map<number, Map<number, number>>();
-    for (const o of ords ?? []) {
-      if (o.rid == null) continue;
-      const m = by.get(o.rid) ?? new Map<number, number>();
-      for (const l of o.lines) { const n = packets(l); if (l.pid != null && n) m.set(l.pid, (m.get(l.pid) ?? 0) + n); }
-      by.set(o.rid, m);
-    }
+  const write = (add: boolean) => {
     try {
-      for (const o of ords ?? []) if (o.rid != null && o.remember && o.retailerNo) db.setRetailerNo(o.rid, o.retailerNo);
-      for (const [rid, m] of by) db.setRequest(rid, day, [...m].map(([pid, qty]) => ({ product: pById(pid)!, qty })));
-      Alert.alert('Requests saved', `${by.size} shop${by.size === 1 ? '' : 's'} for ${dayLabel(day)}. They are in the GCMMF indent.`);
-      navigation.goBack();
+      const old = add ? db.indentOf(day) : new Map<number, number>();
+      const all = new Map(old);
+      for (const [id, n] of totals) all.set(id, (all.get(id) ?? 0) + n);
+      db.saveIndent(day, [...all].map(([id, qty]) => ({ id, qty })));
+      navigation.replace('Indent', { day });
     } catch (e: any) { Alert.alert('Not saved', e.message); }
+  };
+  const save = () => {
+    if (db.indentOf(day).size === 0) return write(false);
+    Alert.alert(`An indent for ${dayLabel(day)} is already saved`, 'Add this order to it, or replace it with this order?', [
+      { text: 'Cancel', style: 'cancel' }, { text: 'Replace', onPress: () => write(false) }, { text: 'Add to it', onPress: () => write(true) }]);
   };
 
   const ql = q.trim().toLowerCase();
   return (
     <ScrollView style={s.screen} contentContainerStyle={s.pad} keyboardShouldPersistTaps="handled">
-      <Text style={s.sub}>Paste the shops' order messages from WhatsApp. Each becomes that shop's request for {dayLabel(day)}. Plain numbers are packets; "crt" is crates.</Text>
-      {!ords && <>
-        <Field value={text} onChangeText={setText} multiline placeholder="Paste the order messages here" style={{ minHeight: 160, textAlignVertical: 'top' }} />
-        <Btn icon="search-outline" title="Read the orders" disabled={!text.trim()} onPress={read} />
+      <Text style={s.sub}>Paste the day's order from WhatsApp. It is added up per product and becomes the GCMMF indent for {dayLabel(day)}; which shop gets what is decided in the orders. Plain numbers are packets; "crt" is crates.</Text>
+      {!lines && <>
+        <Field value={text} onChangeText={setText} multiline placeholder="Paste the order message(s) here" style={{ minHeight: 160, textAlignVertical: 'top' }} />
+        <Btn icon="search-outline" title="Read the order" disabled={!text.trim()} onPress={read} />
       </>}
-      {ords && <>
-        {ords.map((o, i) => {
-          const shop = shops.find((r) => r.id === o.rid);
-          return (
-            <View key={i} style={[s.card, { gap: 6, borderColor: o.rid == null ? C.red : C.line }]}>
-              <Pressable onPress={() => { setPickShop(i); setQ(''); }} style={s.row} accessibilityRole="button">
-                <Ionicons name="storefront-outline" size={20} color={o.rid == null ? C.red : C.blue} />
+      {lines && <>
+        <View style={[s.card, { gap: 2 }]}>
+          {lines.map((l, k) => {
+            const p = pById(l.pid), n = packets(l), out = l.qty <= 0;
+            return (
+              <Pressable key={k} onPress={() => { setPick(k); setQ(''); }} style={[s.row, { paddingVertical: 6, borderTopWidth: k ? 1 : 0, borderColor: C.line, opacity: out ? 0.45 : 1 }]}>
                 <View style={{ flex: 1 }}>
-                  <Text style={[s.h2, o.rid == null && { color: C.red }]}>{shop ? shop.name : 'Which shop? Tap to pick'}</Text>
-                  <Text style={s.sub}>{o.retailerNo ? `Retailer No ${o.retailerNo}` : 'No retailer number in the message'}{o.date ? ` · order of ${dayLabel(o.date)}` : ''}</Text>
+                  <Text style={[s.t, { fontSize: 15 }, !p && !out && { color: C.red }]}>{out ? `${l.name}: left out` : p ? `${p.name} ${p.unit}` : `${l.name}: pick the product`}</Text>
+                  <Text style={s.sub}>"{l.raw}"</Text>
                 </View>
-                <Text style={{ color: C.blue, fontWeight: '700' }}>change</Text>
+                {out ? null : n == null ? <Pill tone="red" text={l.crates ? 'per crate?' : '?'} /> : <Text style={[s.t, s.num, { fontWeight: '800' }]}>{n}{l.crates ? ` (${l.qty} crt)` : ''}</Text>}
               </Pressable>
-              {o.remember && shop && <Text style={[s.sub, { color: '#8A5A0B' }]}>Retailer No {o.retailerNo} will be remembered for {shop.name}.</Text>}
-              {o.lines.map((l, k) => {
-                const p = pById(l.pid), n = packets(l);
-                return (
-                  <Pressable key={k} onPress={() => { setPickProd([i, k]); setQ(''); }} style={[s.row, { paddingVertical: 5, borderTopWidth: 1, borderColor: C.line }]}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={[s.t, { fontSize: 15 }, !p && { color: C.red }]}>{p ? `${p.name} ${p.unit}` : `${l.name}: pick the product`}</Text>
-                      <Text style={s.sub}>"{l.raw}"</Text>
-                    </View>
-                    {n == null ? <Pill tone="red" text={l.crates ? 'per crate?' : '?'} /> : <Text style={[s.t, s.num, { fontWeight: '800' }]}>{n}{l.crates ? ` (${l.qty} crt)` : ''}</Text>}
-                  </Pressable>
-                );
-              })}
-            </View>
-          );
-        })}
-        {problems > 0 && <Text style={[s.sub, { color: C.red }]}>{problems} thing{problems === 1 ? '' : 's'} to fix in red (a shop or a product to pick, or a product without packets per crate). Lines left in red are not saved.</Text>}
-        <Btn icon="checkmark-done" title={`Save requests for ${dayLabel(day)}`} disabled={!ords.some((o) => o.rid != null)} onPress={save} />
-        <Btn kind="ghost" title="Paste again" onPress={() => setOrds(null)} />
+            );
+          })}
+        </View>
+        {problems > 0 && <Text style={[s.sub, { color: C.red }]}>{problems} line{problems === 1 ? '' : 's'} in red: tap to pick the product (or set packets per crate on the product). Red lines are not saved.</Text>}
+        <View style={[s.card, { gap: 4 }]}>
+          <Text style={s.h2}>Indent: {totals.size} product{totals.size === 1 ? '' : 's'}</Text>
+          {[...totals].map(([id, n]) => { const p = pById(id)!; return (
+            <View key={id} style={s.row}><Text style={[s.t, { flex: 1, fontSize: 15 }]}>{p.name} <Text style={s.sub}>{p.unit}</Text></Text>
+              <Text style={[s.t, s.num]}>{n}{p.per_crate && Number.isInteger(n / p.per_crate) ? ` · ${n / p.per_crate} crt` : ''}</Text></View>); })}
+        </View>
+        <Btn icon="checkmark-done" title={`Save as GCMMF indent for ${dayLabel(day)}`} disabled={!totals.size} onPress={save} />
+        <Btn kind="ghost" title="Paste again" onPress={() => setLines(null)} />
       </>}
 
-      <Sheet visible={pickShop != null} onClose={() => setPickShop(null)} title="Which shop sent this?">
-        <Search value={q} onChangeText={setQ} placeholder="Shop name, area or phone" />
-        <ScrollView style={{ maxHeight: 360 }} keyboardShouldPersistTaps="handled">
-          {shops.filter((r) => !ql || `${r.name} ${r.area} ${r.phone}`.toLowerCase().includes(ql)).slice(0, 40).map((r) => (
-            <Pressable key={r.id} onPress={() => { set(pickShop!, { rid: r.id, remember: !!ords![pickShop!].retailerNo && !r.code }); setPickShop(null); }} style={{ paddingVertical: 11, borderBottomWidth: 1, borderColor: C.line }}>
-              <Text style={s.t}>{r.name} <Text style={s.sub}>{r.area}</Text></Text>
-            </Pressable>
-          ))}
-        </ScrollView>
-      </Sheet>
-      <Sheet visible={pickProd != null} onClose={() => setPickProd(null)} title="Which product?">
+      <Sheet visible={pick != null} onClose={() => setPick(null)} title="Which product?">
         <Search value={q} onChangeText={setQ} placeholder="Search your products" />
         <ScrollView style={{ maxHeight: 360 }} keyboardShouldPersistTaps="handled">
           {products.filter((p) => !ql || `${p.name} ${p.unit} ${p.code}`.toLowerCase().includes(ql)).slice(0, 40).map((p) => (
-            <Pressable key={p.id} onPress={() => { setLine(pickProd![0], pickProd![1], { pid: p.id }); setPickProd(null); }} style={{ paddingVertical: 11, borderBottomWidth: 1, borderColor: C.line }}>
+            <Pressable key={p.id} onPress={() => { setLine(pick!, { pid: p.id }); setPick(null); }} style={{ paddingVertical: 11, borderBottomWidth: 1, borderColor: C.line }}>
               <Text style={s.t}>{p.name} <Text style={s.sub}>{p.unit}{p.per_crate ? ` · ${p.per_crate}/crate` : ''}</Text></Text>
             </Pressable>
           ))}
-          <Pressable onPress={() => { setLine(pickProd![0], pickProd![1], { pid: null, qty: 0 }); setPickProd(null); }} style={{ paddingVertical: 12 }}>
+          <Pressable onPress={() => { setLine(pick!, { pid: null, qty: 0 }); setPick(null); }} style={{ paddingVertical: 12 }}>
             <Text style={{ color: C.red, fontWeight: '700' }}>Leave this line out</Text>
           </Pressable>
         </ScrollView>

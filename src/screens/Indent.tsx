@@ -13,12 +13,13 @@ const crt = (packets: number, per: number) => (per > 0 && Number.isInteger(r3(pa
  * GCMMF indent for a delivery day: the shops' requests added up per product, rounded up to whole crates, changed where needed (extra
  * for the stock point...), saved and sent to GCMMF. When the GCMMF bill is in stock, each product shows indented vs received.
  */
-export default function Indent({ route }: any) {
+export default function Indent({ route, navigation }: any) {
   const [day, setDay] = useState<number>(route.params?.day ?? dayStart(Date.now()) + DAY);
   const [d] = useData(() => ({ rows: db.indentDay(day), biz: db.getBiz().name }), [day]);
   const [qty, setQty] = useState<Record<number, string>>({});
-  useEffect(() => { // start from the saved indent, else the requests rounded up to whole crates
-    setQty(Object.fromEntries(d.rows.map((r) => [r.id, String(r.ordered ?? indentQty(r.requested, r.per_crate).packets)])));
+  useEffect(() => { // start from the saved indent (a product not in it: 0), else the requests rounded up to whole crates
+    const any = d.rows.some((r) => r.ordered != null);
+    setQty(Object.fromEntries(d.rows.map((r) => [r.id, String(r.ordered ?? (any ? 0 : indentQty(r.requested, r.per_crate).packets))])));
   }, [day, d.rows.map((r) => `${r.id}:${r.ordered}:${r.requested}`).join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
   const n = (id: number) => Math.max(0, Number(qty[id]) || 0);
   const saved = d.rows.some((r) => r.ordered != null);
@@ -37,6 +38,7 @@ export default function Indent({ route }: any) {
       <FlatList data={d.rows} keyExtractor={(r) => String(r.id)} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 8 }}
         ListHeaderComponent={<View style={{ gap: 10, marginBottom: 4 }}>
           <DeliveryDay day={day} setDay={setDay} />
+          {db.isOps() && <Btn icon="logo-whatsapp" kind="wa" title="Paste the order from WhatsApp" onPress={() => navigation.navigate('PasteOrders', { day })} />}
           <Text style={s.sub}>Shops' requests added up, rounded up to whole crates. Change any quantity (e.g. extra for the stock point), save, then share it to GCMMF.</Text>
           {billed && saved && (
             <View style={[s.card, { gap: 4, borderColor: off.length ? C.red : C.green, borderWidth: 2 }]}>
@@ -45,7 +47,7 @@ export default function Indent({ route }: any) {
             </View>
           )}
         </View>}
-        ListEmptyComponent={<Text style={s.sub}>No requests or indent for {dayLabel(day)} yet. Add shops' requests first.</Text>}
+        ListEmptyComponent={<Text style={s.sub}>No requests or indent for {dayLabel(day)} yet. Paste the order from WhatsApp, or add shops' requests.</Text>}
         renderItem={({ item: r }) => {
           const diff = r.ordered != null && billed ? r3(r.received - r.ordered) : 0;
           return (
