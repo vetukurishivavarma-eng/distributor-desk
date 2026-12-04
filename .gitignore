@@ -2,3 +2,9 @@ node_modules/
 android/
 .expo/
 *.keystore
+
+# local secrets (Neon connection strings from `neon deploy`): never commit
+.env
+.env.*
+!.env.example
+.neon
