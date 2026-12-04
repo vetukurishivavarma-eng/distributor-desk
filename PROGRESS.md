@@ -893,3 +893,9 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   old db has 0 users or 0 desk_rows; "empty target" = no desk_rows only; the target is TRUNCATEd before the copy (wipes anything made
   while it ran empty, e.g. an admin created via /auth/setup). Tested locally (wrong address -> exit 1; intruder admin wiped).
   NEXT: user finds the real old connection string (Neon project whose Tables show desk_rows), then push + MIGRATE_FROM_URL + resume.
+- 4-Dec 15:29 RESTORED: real old db = Neon ep-bold-dawn (ap-southeast-1, the project with desk_* tables; the us-east-2 address was
+  another app's "cases" db). Resume briefly ran with the wrong MIGRATE_FROM_URL (empty server ~15:28-15:30, fetched 55 bank mails into
+  the new db: truncated by hand before the copy). Copy at 15:29: new db = old exactly (10 users, 8 sessions, 7 devices, 7,855 rows,
+  md5 of all desk_rows equal, seq 15102, 9 bills, 57 bank mails, 14 backups, 7 track, APK vc47). MIGRATE_FROM_URL set to "" (off).
+  Phones synced during 15:17-15:22 / 15:28-15:30 were signed out: log in again (same passwords). TODO: reset the 3 Neon passwords
+  pasted in chat (update Render DATABASE_URL for the new one); push a8ca196 (wrong-address guard) on the user's "Push".
