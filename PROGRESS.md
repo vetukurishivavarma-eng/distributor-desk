@@ -881,3 +881,4 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Tested on local PG16 copies of the e2e db: checksums of desk_rows / sessions / users / apk / backups / track identical; old login token
   works on the new db; pull since 70 -> the 3 newer rows; export 200; bad MIGRATE_FROM_URL with an empty target -> exit 1. check-admin,
   check-auth, sync-check, db-check ok.
+- 2026-12-04 RELEASED 1.24.0 / vc47 + server (APK from memory, full backup, MIGRATE_FROM_URL): main d359fb1 (user: "Push"), APK PUBLISHED (signer f1a9c014...).
