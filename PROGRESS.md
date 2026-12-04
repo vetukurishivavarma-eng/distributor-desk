@@ -780,3 +780,11 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Final stock screen after midnight (before 06:00): "Count for yesterday" (saveShelfCount lets a final count go on yesterday until 06:00,
   db.lateNightCount). finalCountGaps: equal times -> the newest count row wins. db-check: the client's case (count on today, bill 240
   absorbed -> move -> stock 240, yesterday closes on 0, opening 0).
+- Same 1.21.1 (before release): **battery** (client: the app uses a lot of battery).
+  1. ui.useData: screens refresh on focus, and on DB changes ONLY while focused (stack screens left open no longer redo heavy queries
+     - stock reports over 1,400 products, dues per shop - on every sync); db.changed() coalesces a burst into one notification.
+  2. sync.ts: every 3 min (was 1 min) and only while the app is active (a delivery phone's location service kept the JS alive all day).
+  3. track.ts: Accuracy.Balanced, 60 s / 50 m, deferred 120 s / 100 m (was High 30 s / 25 m from 1.14.0); points posted in batches (20 or
+     ~3 min, not per point); duty only 05:00-21:00; the background task stops itself when off duty. "Delivered" keeps a precise fix.
+  4. gps.watchHere(precise=false) for the route map: High every 5 s / 10 m (was best accuracy every 1 s / 2 m); Live map refresh 30 s.
+  Checked: tests, web flows (request -> indent, smoke, Home updates after a bill when coming back). NOT measured on a phone.

@@ -33,7 +33,9 @@ function newId() {
 // ---- change notification: screens reload when data changes ----
 const listeners = new Set<() => void>();
 export const subscribe = (fn: () => void) => (listeners.add(fn), () => void listeners.delete(fn));
-const changed = () => listeners.forEach((f) => f());
+// a burst of changes (a sync applying rows, a batch save) wakes the screens once, not once per change
+let pending: ReturnType<typeof setTimeout> | null = null;
+const changed = () => { if (pending) return; pending = setTimeout(() => { pending = null; listeners.forEach((f) => f()); }, 0); };
 /** Called by the sync after it applied rows from the server. */
 export const notifyChanged = changed;
 

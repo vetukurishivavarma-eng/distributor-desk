@@ -57,7 +57,7 @@ export default function RoutePlan({ navigation, route }: any) {
   }, [rider, routeName, me?.id]);
   const [fix, setFix] = useState<Fix | null>(null);
   const [gpsErr, setGpsErr] = useState('');
-  useEffect(() => (rider ? watchHere(setFix, setGpsErr) : undefined), [rider]);
+  useEffect(() => (rider ? watchHere(setFix, setGpsErr, false) : undefined), [rider]); // battery: not every second while driving
   const [p, setP] = useState<Plan | null>(null);
   const [busy, setBusy] = useState(false);
   const [mark, setMark] = useState<db.DispatchOrder | null>(null);

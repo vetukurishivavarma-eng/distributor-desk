@@ -12,12 +12,12 @@ import { MapData, MapPin, MapRider } from '../map/html';
 
 const COLORS = ['#1F4E79', '#7B3FA0', '#C0392B', '#16808A', '#8A5A0B', '#2E7350'];
 const STALE = 10 * 60_000; // no point for 10 min while on duty: shown red
-const REFRESH = 15_000;
+const REFRESH = 30_000; // riders send points about every minute: no use asking more often
 const ago = (t: number) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ${m % 60} min ago`; };
 
 /**
  * Live map inside the app (no Google Maps hand-off): every delivery login's position now, the road they took today, and the
- * shops already marked delivered (green dots). Refreshes every 15 s while open. With `spot` it just shows one place
+ * shops already marked delivered (green dots). Refreshes every 30 s while open. With `spot` it just shows one place
  * (e.g. where an order was delivered).
  */
 export default function LiveMap({ route }: any) {
@@ -98,7 +98,7 @@ export default function LiveMap({ route }: any) {
       ) : (
         <ScrollView style={{ maxHeight: 300, backgroundColor: C.card, borderTopWidth: 1, borderColor: C.line }} contentContainerStyle={{ padding: 12, gap: 6 }}>
           <View style={[s.row, { justifyContent: 'space-between' }]}>
-            <Text style={s.sub}>{err ? `Not updated: ${err}` : at ? `Updated ${ago(at)} · every 15 s` : 'Loading…'}</Text>
+            <Text style={s.sub}>{err ? `Not updated: ${err}` : at ? `Updated ${ago(at)} · every 30 s` : 'Loading…'}</Text>
             <Pressable onPress={() => { setFocus(null); setFit((n) => n + 1); }} hitSlop={8}><Text style={{ color: C.blue, fontWeight: '700' }}>Show all</Text></Pressable>
           </View>
           {!riders.length && !err && at > 0 && <Text style={s.sub}>No delivery login has shared location today. It starts by itself when a rider has orders to deliver and has allowed location.</Text>}

@@ -4,7 +4,8 @@ import { Platform } from 'react-native';
 
 export type Fix = { lat: number; lng: number; acc: number | null; at: number };
 /** Calls `cb` with each new fix (GPS, about every second / 2 m). Returns a stop function. `onError` gets a message to show. */
-export function watchHere(cb: (f: Fix) => void, onError: (msg: string) => void) {
+/** `precise`: best GPS every second (saving a shop's location, a short time); else a fix every 5 s / 10 m (route map, kept open while driving). */
+export function watchHere(cb: (f: Fix) => void, onError: (msg: string) => void, precise = true) {
   // website: the browser's own geolocation (expo-location's web watcher crashes when it is stopped)
   if (Platform.OS === 'web') {
     if (typeof navigator === 'undefined' || !navigator.geolocation) { onError('This browser cannot give a location.'); return () => {}; }
@@ -18,7 +19,8 @@ export function watchHere(cb: (f: Fix) => void, onError: (msg: string) => void) 
     try {
       const p = await Location.requestForegroundPermissionsAsync();
       if (!p.granted) return onError('Location is not allowed. Allow location for this app in the phone settings.');
-      const s = await Location.watchPositionAsync({ accuracy: Location.Accuracy.BestForNavigation, timeInterval: 1000, distanceInterval: 2 },
+      const s = await Location.watchPositionAsync(precise ? { accuracy: Location.Accuracy.BestForNavigation, timeInterval: 1000, distanceInterval: 2 }
+        : { accuracy: Location.Accuracy.High, timeInterval: 5000, distanceInterval: 10 },
         (l) => cb({ lat: l.coords.latitude, lng: l.coords.longitude, acc: l.coords.accuracy ?? null, at: l.timestamp }));
       if (stopped) s.remove(); else sub = s;
     } catch (e: any) { onError(e?.message ?? 'Location is off. Turn on location (GPS).'); }

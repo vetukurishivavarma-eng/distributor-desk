@@ -153,7 +153,7 @@ export function MyDeliveries({ navigation }: any) {
         {pending && loc === 'needs-permission' && (
           <View style={[s.card, { gap: 8, backgroundColor: C.butterSoft, borderColor: '#F0D9A8' }]}>
             <Text style={s.h2}>Share your location</Text>
-            <Text style={s.sub}>While you have deliveries today the office sees where you are (live). It stops by itself when all shops are done.</Text>
+            <Text style={s.sub}>While you have deliveries today (5 am – 9 pm) the office sees where you are, about every minute. It stops by itself when all shops are done.</Text>
             <Btn icon="navigate-outline" title="Turn on location sharing" onPress={turnOn} />
           </View>
         )}

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, TextInputProps, View, ViewStyle, ActivityIndicator, Modal, KeyboardAvoidingView, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -26,13 +26,18 @@ export const s = StyleSheet.create({
   num: { fontVariant: ['tabular-nums'] },
 });
 
-/** Re-run `load` on focus and whenever the DB changes. `load` must be stable-free: we keep the latest in a ref. */
+/**
+ * Re-run `load` when the screen comes into view, and on DB changes ONLY while it is in view. Screens left open underneath (the stack
+ * keeps them) do not redo their queries on every sync: they catch up when you come back to them. (Battery: before 1.21.1 every open
+ * screen recomputed on every change, every minute.)
+ */
 export function useData<T>(load: () => T, deps: unknown[] = []): [T, () => void] {
   const fn = useCallback(load, deps); // eslint-disable-line react-hooks/exhaustive-deps
   const [v, setV] = useState<T>(fn);
+  const focused = useRef(false);
   const reload = useCallback(() => setV(fn()), [fn]);
-  useFocusEffect(reload);
-  useEffect(() => subscribe(reload), [reload]);
+  useFocusEffect(useCallback(() => { focused.current = true; reload(); return () => { focused.current = false; }; }, [reload]));
+  useEffect(() => subscribe(() => { if (focused.current) reload(); }), [reload]);
   return [v, reload];
 }
 

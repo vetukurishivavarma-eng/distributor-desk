@@ -22,14 +22,20 @@ function queue(locs: Loc[]) {
 if (!WEB) TaskManager.defineTask(TASK, async ({ data, error }) => {
   if (error) return;
   queue(((data as any)?.locations ?? []) as Loc[]);
-  await flush().catch(() => { /* offline: stays queued */ });
+  // battery: send in batches (every ~3 min or 20 points), not one network call per point
+  const n = db.db.getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM track_queue')!.n;
+  if (n >= 20 || Date.now() - lastFlush > 180_000) await flush().catch(() => { /* offline: stays queued */ });
+  // off duty now (9 pm, or every shop done on another phone): stop the GPS from here, without waiting for the app to be opened
+  if (!onDuty()) { await flush().catch(() => {}); await Location.stopLocationUpdatesAsync(TASK).catch(() => {}); }
 });
+let lastFlush = 0;
 
 let flushing = false;
 /** Send queued points (max 200 per call). */
 export async function flush() {
   if (flushing || session()?.user.role !== 'delivery') return;
   flushing = true;
+  lastFlush = Date.now();
   try {
     for (;;) {
       const pts = db.db.getAllSync<{ at: number; lat: number; lng: number; acc: number | null }>('SELECT * FROM track_queue ORDER BY at LIMIT 200');
@@ -42,6 +48,9 @@ export async function flush() {
 
 /** A delivery login with at least one undelivered order today (or older, still assigned). */
 export function onDuty() {
+  // working hours only (05:00-21:00): a delivery left unmarked does not keep the GPS on all night
+  const h = new Date().getHours();
+  if (h < 5 || h >= 21) return false;
   const u = session()?.user;
   if (!u || u.role !== 'delivery') return false;
   return db.dispatchOrders(dayStart(Date.now()), u.id).some((o) => !o.delivered_at);
@@ -73,8 +82,9 @@ export async function syncTracking() {
     const want = onDuty() && (await Location.getBackgroundPermissionsAsync()).granted;
     if (want && !running) {
       await Location.startLocationUpdatesAsync(TASK, {
-        // GPS (not cell/wifi guesses), a point every 30 s or 25 m while on duty: accurate enough to see which street a van is on
-        accuracy: Location.Accuracy.High, timeInterval: 30_000, distanceInterval: 25, deferredUpdatesInterval: 30_000,
+        // battery first (1.21.1): balanced accuracy (network + GPS when needed), a point every 60 s or 50 m moved, delivered in batches.
+        // (1.14.0 had High / 30 s / 25 m: GPS on all day.) "Delivered" still takes one precise fix (stampPosition).
+        accuracy: Location.Accuracy.Balanced, timeInterval: 60_000, distanceInterval: 50, deferredUpdatesInterval: 120_000, deferredUpdatesDistance: 100,
         pausesUpdatesAutomatically: false, showsBackgroundLocationIndicator: true,
         foregroundService: { notificationTitle: 'Sharing location for deliveries', notificationBody: 'Stops by itself when all your shops are done.', notificationColor: '#1F4E79' },
       });
