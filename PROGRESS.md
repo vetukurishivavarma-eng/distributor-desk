@@ -796,3 +796,4 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   compared with yesterday + bill and then took the day's earlier bills off: 19 counted - 5 billed = 14). Bills after the check come off.
 - Morning screen: not yet counted -> "Should be on shelf: X = yesterday closing a + bill b" (no "± earlier check/adjust");
   counted -> "Counted this morning · stock now: X". db-check updated (19 counted -> stock 19; recount 18 -> 18).
+- 2026-12-04 RELEASED 1.21.2 / vc41: main e88def7 (user: "Push"), APK PUBLISHED (signer f1a9c014...).
