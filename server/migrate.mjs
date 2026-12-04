@@ -18,16 +18,26 @@ const exists = async (pool, t) => (await pool.query('SELECT to_regclass($1) r', 
 // jsonb / json values come back as objects: send them back as JSON text (node-pg would turn a JS array into a Postgres array)
 const jsonCols = async (pool, t) => new Set((await pool.query(`SELECT column_name c FROM information_schema.columns WHERE table_name = $1 AND data_type IN ('json', 'jsonb')`, [t])).rows.map((r) => r.c));
 
-/** Copy all tables from `from` into `to` (tables already created there by the normal start-up). Only into an empty database. */
+/** Copy all tables from `from` into `to` (tables already created there by the normal start-up). Only into a database without business data. */
 export async function copyAll(from, to, log = console.log) {
-  if ((await to.query('SELECT (SELECT count(*) FROM desk_rows) + (SELECT count(*) FROM desk_users) n')).rows[0].n > 0) {
+  // "empty" = no business data: logins alone (an admin someone created while it ran empty) do not count and are wiped by the copy
+  if ((await to.query('SELECT count(*) n FROM desk_rows')).rows[0].n > 0) {
     log('migrate: the new database already has data, nothing copied');
     return null;
   }
+  // the old database must really be Distributor Desk's: a wrong address (another project, an empty database) must stop the server,
+  // never leave it running on an empty one (4-Dec-2026: phones would be logged out and anyone could create the first admin)
+  const users = (await exists(from, 'desk_users')) ? Number((await from.query('SELECT count(*) n FROM desk_users')).rows[0].n) : 0;
+  const rowsN = (await exists(from, 'desk_rows')) ? Number((await from.query('SELECT count(*) n FROM desk_rows')).rows[0].n) : 0;
+  if (!users || !rowsN) throw new Error(`the old database has no Distributor Desk data (${users} users, ${rowsN} rows): wrong address?`);
   const done = {};
   const c = await to.connect();
   try {
     await c.query('BEGIN');
+    // whatever the new database picked up while it ran empty (bank mail checks, an admin created on it): gone, the copy is the truth
+    const here = [];
+    for (const t of ALL) if (await exists(to, t)) here.push(t);
+    if (here.length) await c.query(`TRUNCATE ${here.join(', ')} RESTART IDENTITY CASCADE`);
     for (const t of ALL) {
       if (!(await exists(from, t)) || !(await exists(to, t))) continue;
       const { rows, fields } = await from.query({ text: `SELECT * FROM ${t}`, types: EXACT });

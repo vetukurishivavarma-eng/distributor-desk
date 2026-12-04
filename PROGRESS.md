@@ -886,3 +886,10 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   new (only when new is empty) and runs on MOVE_TO_URL. Nobody needs to copy the old address. Tested on local PG (copy, restart no
   copy, rows/seq equal). New Neon project muddy-sound-79899583 / production (connection string never committed; this container cannot
   reach Neon's port, Render can).
+- 4-Dec 15:16 INCIDENT: DATABASE_URL set to the new Neon (ap-southeast-1) + MIGRATE_FROM_URL to the address the user gave as "current"
+  (us-east-2): that database had NO desk tables -> "migrate: copied " (nothing) and the server ran EMPTY from 15:17 (needsSetup true;
+  phones syncing would get 401 = signed out). Service SUSPENDED ~15:22 via Render (phones see "offline", keep working). Old data
+  untouched wherever it is; Render's old DATABASE_URL value was overwritten (not readable). Fixes: migrate refuses (exit 1) when the
+  old db has 0 users or 0 desk_rows; "empty target" = no desk_rows only; the target is TRUNCATEd before the copy (wipes anything made
+  while it ran empty, e.g. an admin created via /auth/setup). Tested locally (wrong address -> exit 1; intruder admin wiped).
+  NEXT: user finds the real old connection string (Neon project whose Tables show desk_rows), then push + MIGRATE_FROM_URL + resume.
