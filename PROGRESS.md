@@ -788,3 +788,4 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
      ~3 min, not per point); duty only 05:00-21:00; the background task stops itself when off duty. "Delivered" keeps a precise fix.
   4. gps.watchHere(precise=false) for the route map: High every 5 s / 10 m (was best accuracy every 1 s / 2 m); Live map refresh 30 s.
   Checked: tests, web flows (request -> indent, smoke, Home updates after a bill when coming back). NOT measured on a phone.
+- 2026-12-04 RELEASED 1.21.1 / vc40: main 8f14d8d (user: "Push"), APK PUBLISHED (signer f1a9c014...). Includes bill names, wrong-day final count fix, battery.
