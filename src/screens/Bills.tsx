@@ -4,7 +4,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import { s, C, Btn, Empty, Pill, Sheet, Search, ask, useData } from '../ui';
-import { inr, matchLine, billUnits, productFromLine, landingCost, billDateKey } from '../logic';
+import { inr, matchLine, billUnits, productFromLine, landingCost } from '../logic';
 import { Bill, Invoice, bills, deleteBill, retryBill, session, uploadBill } from '../cloud';
 import * as db from '../db';
 import { readBase64 } from '../files';
@@ -116,7 +116,7 @@ export default function Bills({ navigation }: any) {
               <View style={[s.row, { justifyContent: 'space-between' }]}>
                 <View style={{ flex: 1 }}>
                   <Text style={s.h2} numberOfLines={1}>{x.invoices.map((i) => i.bill_no).filter(Boolean).join(', ') || b.file_name}</Text>
-                  <Text style={s.sub}>{x.invoices.length} bill{x.invoices.length === 1 ? '' : 's'} · {x.invoices[0]?.bill_date || new Date(b.at).toLocaleDateString('en-IN')}</Text>
+                  <Text style={s.sub}>{x.invoices.length} bill{x.invoices.length === 1 ? '' : 's'} · scanned {new Date(b.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</Text>
                 </View>
                 <Text style={[s.h2, s.num]}>{inr(x.total || 0)}</Text>
               </View>
@@ -131,7 +131,7 @@ export default function Bills({ navigation }: any) {
                 {x.invoices.map((inv) => (
                   <View key={inv.bill_no} style={{ borderTopWidth: 1, borderColor: C.line, paddingTop: 8, gap: 4 }}>
                     <View style={[s.row, { justifyContent: 'space-between' }]}>
-                      <Text style={[s.t, { fontWeight: '700' }]}>Bill {inv.bill_no} · {inv.bill_date}</Text>
+                      <Text style={[s.t, { fontWeight: '700' }]}>Bill {inv.bill_no}</Text>
                       {received.has(inv.bill_no) ? <Pill tone="green" text="In stock" /> : null}
                     </View>
                     {inv.items.map((it, i) => (
@@ -178,8 +178,7 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
   const products = useMemo(db.products, []);
   const matched = useMemo<Pick[]>(() => inv.items.map((it) => matchLine(it, products)?.id ?? 'new'), [inv, products]);
   // the indent sent to GCMMF for this bill's supply date: each line is checked against it (to keep bill and indent close)
-  const indent = useMemo(() => { const k = billDateKey(inv.bill_date); const [y, m, dd] = (k ?? '').split('-').map(Number);
-    return db.indentOf(k ? new Date(y, m - 1, dd).getTime() : db.workDay()); }, [inv]);
+  const indent = useMemo(() => db.indentOf(db.workDay()), [inv]); // the indent of the day it is added (= the day distributed), not the printed date
   const [pick, setPick] = useState<Pick[]>(matched);
   const [same, setSame] = useState<boolean[]>(() => inv.items.map(() => true));
   const [got, setGot] = useState<string[]>(() => inv.items.map((it) => String(billUnits(it))));
@@ -222,7 +221,7 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
       Alert.alert('Added to stock', (created
         ? `Bill ${inv.bill_no} is in stock and landing prices are updated from it. ${created} new product${created === 1 ? '' : 's'} added at landing price: set the rate to shops in Products before billing.`
         : `Bill ${inv.bill_no} is in stock and landing prices are updated from it. Sell it from New bill.`) + diffs
-        + (db.deliveryStamp(inv.bill_date, Date.now()) > Date.now() ? `\n\nThis bill's goods come tomorrow morning: its stock counts from 5 am tomorrow, so tonight's closing count is not affected.` : ''),
+        + `\n\nAdded on ${new Date(db.workDay()).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}: the stock and crates count on this day.`,
         created ? [{ text: 'Later' }, { text: 'Open Products', onPress: onDone }] : undefined);
     } catch (e: any) { Alert.alert('Could not add', e.message); }
   };
@@ -323,7 +322,8 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
         return missingP.length ? <Text style={{ color: C.red, fontSize: 13 }}>Indented but not on this bill: {missingP.map((p) => `${p.name} ${p.unit} (${indent.get(p.id)})`).join(', ')} (maybe on the other bill of the day)</Text> : null;
       })()}
       {changed > 0 && <Text style={{ color: '#8A5A0B', fontWeight: '700' }}>{changed} line{changed === 1 ? '' : 's'} not as billed: stock will follow what really came.</Text>}
-      <Btn icon="checkmark" title="Add to stock" onPress={save} />
+      <Text style={[s.sub, { color: C.blue, fontWeight: '700' }]}>Adds to stock on {new Date(db.workDay()).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'short' })} (today's working date). The date printed on the bill does not matter.</Text>
+      <Btn icon="checkmark" title={`Add to stock · ${new Date(db.workDay()).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`} onPress={save} />
     </Sheet>
   );
 }

@@ -85,7 +85,7 @@ export default function GcmmfAccount({ navigation }: any) {
 
         <View style={[s.card, { gap: 6 }]}>
           <View style={s.row}><Ionicons name="file-tray-stacked-outline" size={20} color={C.blue} /><Text style={s.h2}>Crates with GCMMF</Text></View>
-          <Text style={s.sub}>GCMMF bills delivered on {dmy(d.k)} (bill dated the day before):</Text>
+          <Text style={s.sub}>GCMMF bills added on {dmy(d.k)}:</Text>
           {d.bills.length > 0 ? d.bills.map((b) => (
             <Text key={b.bill_no} style={[s.sub, s.num]}>Bill {b.bill_no}: sent {b.crates_sent ?? '?'} · closing balance {b.crate_closing ?? '?'}</Text>
           )) : <Text style={s.sub}>No GCMMF bill with this supply date in stock.</Text>}

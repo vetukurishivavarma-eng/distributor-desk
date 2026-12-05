@@ -29,7 +29,9 @@ export default function NewOrder({ navigation, route }: any) {
   const [atPoint, setAtPoint] = useState<boolean>(!!route.params?.counter);
   const van = shop ? pointOf(shop.route) : MAIN_POINT; // MAIN_POINT = shop has no van route: always a stock point sale
   const saved = useMemo(() => rid ? { standing: db.standingOf(rid), last: db.lastOrderOf(rid), request: db.requestOf(rid, reqDay ?? db.workDay()) } : null, [rid]); // eslint-disable-line react-hooks/exhaustive-deps
-  const fill = (from: db.Saved[]) => setQty(Object.fromEntries(linesFrom(from, data.ps).map((l) => [l.product.id, l.qty])));
+  // what is typed in each quantity box, as typed ("1.", "" ...): the number pad only, no + / - buttons (client 5-Dec-2026)
+  const [typed, setTyped] = useState<Record<number, string>>({});
+  const fill = (from: db.Saved[]) => { setTyped({}); setQty(Object.fromEntries(linesFrom(from, data.ps).map((l) => [l.product.id, l.qty]))); };
   useEffect(() => {
     if (reqDay != null) navigation.setOptions({ title: `Request for ${new Date(reqDay).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}` });
     else if (standingMode) navigation.setOptions({ title: 'Standing order' });
@@ -52,6 +54,7 @@ export default function NewOrder({ navigation, route }: any) {
   }, [shop, data, ql, onlyCart, qty, grp, usual]);
 
   const set = (id: number, n: number) => setQty((m) => ({ ...m, [id]: Math.max(0, Math.round(n * 1000) / 1000) }));
+  const typeQty = (id: number, v: string) => { const c = v.replace(/[^0-9.]/g, ''); setTyped((m) => ({ ...m, [id]: c })); set(id, Number(c) || 0); };
 
   const placing = useRef(false); // a fast double tap must not make the same bill twice
   const place = async () => {
@@ -134,7 +137,7 @@ export default function NewOrder({ navigation, route }: any) {
         {!standingMode && prefilled && lines.length > 0 && (
           <View style={[s.row, { backgroundColor: C.butterSoft, borderRadius: 10, padding: 8 }]}>
             <Text style={[s.sub, { flex: 1, color: '#8A5A0B' }]}>Filled from this shop's {prefillFrom === 'request' ? 'request (asked the day before)' : 'standing order'}. Type over any quantity.</Text>
-            <Btn small kind="ghost" title="Clear" onPress={() => { setQty({}); setPrefilled(false); }} />
+            <Btn small kind="ghost" title="Clear" onPress={() => { setQty({}); setTyped({}); setPrefilled(false); }} />
           </View>
         )}
         {!onlyCart && <View style={[s.row, { gap: 8 }]}>
@@ -154,7 +157,7 @@ export default function NewOrder({ navigation, route }: any) {
       </View>
       <FlatList data={list as db.Product[]} keyExtractor={(p) => String(p.id)} keyboardShouldPersistTaps="handled" initialNumToRender={20} windowSize={7}
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16, gap: 8 }}
-        ListEmptyComponent={<Empty icon="pricetags-outline" title={onlyCart ? 'Nothing added yet' : 'No products'} hint={onlyCart ? 'Tap + on a product to add it.' : 'Import the price list from the Products tab.'} />}
+        ListEmptyComponent={<Empty icon="pricetags-outline" title={onlyCart ? 'Nothing added yet' : 'No products'} hint={onlyCart ? 'Type a quantity on a product to add it.' : 'Import the price list from the Products tab.'} />}
         renderItem={({ item: p }) => {
           const n = qty[p.id] || 0;
           return (
@@ -172,13 +175,11 @@ export default function NewOrder({ navigation, route }: any) {
                   })()}
                   {'  '}<Text style={{ color: p.stock <= 0 ? C.red : p.stock <= p.low_at ? '#8A5A0B' : C.sub }}>Stock {p.stock}</Text></Text>
               </View>
-              {n > 0 && <Pressable onPress={() => set(p.id, n - 1)} hitSlop={6} style={stepBtn} accessibilityLabel={'One less ' + p.name}><Ionicons name="remove" size={20} color={C.blue} /></Pressable>}
-              {/* type the quantity straight in (number pad), like Tally's item rows */}
-              <TextInput value={n ? String(n) : ''} placeholder="0" placeholderTextColor="#B8BEC1" keyboardType="decimal-pad" selectTextOnFocus
-                accessibilityLabel={'Quantity of ' + p.name} onChangeText={(t) => set(p.id, Number(t.replace(/[^0-9.]/g, '')) || 0)}
-                style={{ width: 64, textAlign: 'center', fontSize: 19, fontWeight: '800', color: C.ink, paddingVertical: 6, borderWidth: 1.5,
+              {/* type the quantity with the number pad, like the standing orders (no + / - buttons) */}
+              <TextInput value={typed[p.id] ?? (n ? String(n) : '')} placeholder="—" placeholderTextColor="#B8BEC1"
+                keyboardType="decimal-pad" selectTextOnFocus accessibilityLabel={'Quantity of ' + p.name} onChangeText={(v) => typeQty(p.id, v)}
+                style={{ width: 80, textAlign: 'center', fontSize: 20, fontWeight: '800', color: C.ink, paddingVertical: 8, borderWidth: 1.5,
                   borderRadius: 10, borderColor: n ? C.butter : C.line, backgroundColor: n ? C.butterSoft : '#fff' }} />
-              <Pressable onPress={() => set(p.id, n + 1)} hitSlop={6} style={[stepBtn, { backgroundColor: C.blue }]} accessibilityLabel={'Add ' + p.name}><Ionicons name="add" size={20} color="#fff" /></Pressable>
             </View>
           );
         }} />
@@ -238,7 +239,6 @@ function RateSheet({ p, shop, current, own, onBill, onClose }: { p: db.Product; 
 }
 
 const crateIn = { flex: 1, minWidth: 0, fontSize: 15, color: C.ink, paddingVertical: 6, paddingHorizontal: 10, borderWidth: 1, borderColor: C.line, borderRadius: 10, backgroundColor: '#fff' } as const;
-const stepBtn = { width: 36, height: 36, borderRadius: 10, backgroundColor: C.blueSoft, alignItems: 'center', justifyContent: 'center' } as const;
 
 const dayName = (ms: number) => new Date(ms).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
 

@@ -2,7 +2,7 @@ import { openDatabaseSync } from './sqlite'; // phone: expo-sqlite; website: sql
 import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION, deriveCounts } from './schema';
 import type { Sql } from './syncengine';
 import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct } from './logic';
-import { isGcmmfCode, onDay, splitDue, billDateKey, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
+import { isGcmmfCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
 export const db = openDatabaseSync('desk2.db');
@@ -897,10 +897,10 @@ export function receiveBill(bill: { bill_no: string; supplier: string; bill_date
   lines: { productId: number | null; newProduct?: NewProduct; units: number; cost?: number; billName?: string; billCode?: string }[]) {
   need('ops');
   if (!bill.bill_no) throw new Error('This bill has no bill number.');
-  // the GCMMF bill is made the night before (bill date) and the goods come the next morning: added to stock before that morning (e.g.
-  // scanned at night), its stock is dated 5 am on the delivery day, not tonight (it would be in tonight's final count as short) (1.27.0)
-  const now = deliveryStamp(bill.bill_date, stamp());
-  assertOpen(stamp());
+  // the stock is on the day the bill is scanned and added (the working date), never the date printed on the bill: GCMMF prints the
+  // night before or early morning, so that date confuses (client 5-Dec-2026: "we scan on which date is important")
+  const now = stamp();
+  assertOpen(now);
   db.withTransactionSync(() => {
     if (db.getFirstSync('SELECT 1 FROM purchases WHERE bill_no = ?', bill.bill_no)) throw new Error(`Bill ${bill.bill_no} is already in stock.`);
     let units = 0;
@@ -1105,15 +1105,8 @@ export const gcmmfRow = (day: number) => db.getFirstSync<GcmmfRow>('SELECT * FRO
 /** GCMMF bills put into stock on a day, with their crate figures. */
 type PurchaseCrates = { bill_no: string; total: number; bill_date: string; created_at: number; crates_sent: number | null; crate_closing: number | null };
 /** Supply date of a received bill: its bill date, else the day it was added to stock. */
-/** Delivery day of a GCMMF bill: the day after its bill date (made at night, delivered next morning); no date: the day it was added. */
-const supplyKey = (p: { bill_date: string; created_at: number }) => { const k = billDateKey(p.bill_date); return k ? dayKey(keyDay(k) + DAY + 3600e3) : dayKey(p.created_at); };
-/** When a GCMMF bill's stock counts: now, or 5 am on its delivery day if that is still ahead. */
-export function deliveryStamp(billDate: string, now: number) {
-  const k = billDateKey(billDate);
-  if (!k) return now;
-  const morning = dayStart(keyDay(k) + DAY + 3600e3) + 5 * 3600e3;
-  return now < dayStart(morning) ? morning : now;
-}
+/** The day of a GCMMF bill = the day it was scanned and added to stock (= the day the goods are distributed), not its printed date. */
+const supplyKey = (p: { bill_date: string; created_at: number }) => dayKey(p.created_at);
 const allPurchases = () => db.getAllSync<PurchaseCrates>('SELECT bill_no, total, bill_date, created_at, crates_sent, crate_closing FROM purchases ORDER BY bill_no');
 /** GCMMF bills of one SUPPLY date (the bill date), with their crate figures. */
 export const purchasesOn = (day: number) => allPurchases().filter((p) => supplyKey(p) === dayKey(day));

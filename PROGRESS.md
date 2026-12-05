@@ -1030,3 +1030,13 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Server: an older app's GCMMF save keeps bank / expenses / exp_note. Tests: db-check (night bill, expenses, partner, stock point),
   sync-check (partner pulls, cannot write, no /bills); browser-checked partner Home and Stock point today.
 - Not done yet (from the review): driver's end-of-route report and van-level leaks; spare packets loaded without a bill.
+
+## 1.27.1 (5-Dec-2026): New bill = number pad only; GCMMF bill counts on the day it is scanned
+- Client: "users are lay men ... In new orders facing problem with plus or minus. Give it as given in the standing order for key pad
+  typing". New bill: the + / - buttons are gone; each product has one larger box typed with the number pad, keeping exactly what is
+  typed ("1.", "12.5", empty). Prefill (request / standing order) and Clear reset it. Browser-checked key by key.
+- Client: "Bill adding can be night or day. But bill added date will be always the day we distribute ... bill date will be confusing.
+  We scan on which date is important". Reverted 1.27.0's 5 am rule: a GCMMF bill's stock AND crates are on the day it is added (the
+  working date), never the printed date. The Add-to-stock sheet says "Adds to stock on <day>" (button shows the date); the bills list
+  shows when each was scanned instead of the printed date; the bill-vs-indent check uses the indent of the day added. GCMMF screen:
+  "GCMMF bills added on <day>". db.deliveryStamp removed; db-check updated (bill printed yesterday, added today -> today).

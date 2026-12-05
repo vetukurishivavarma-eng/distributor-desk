@@ -690,18 +690,16 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   assert.ok(mine.length >= 5, 'the stock point sales are listed'); assert.ok(sp.retailQty >= 8);
   assert.equal(sp.toVans, Math.round((sp.g.out - sp.retailQty) * 1000) / 1000);
   assert.ok(sp.cash >= 6 && sp.upi >= 0.5, 'cash and UPI taken at the stock point');
-  // 1.27.0 a GCMMF bill made tonight for tomorrow's goods (bill date = today): its stock counts from 5 am tomorrow, not tonight
+  // 1.27.1 a GCMMF bill's day = the day it is scanned and added (the day distributed), whatever date is printed on it
   D.setRole('ops', 9);
   const L0 = await import('../src/logic.ts');
-  const t0 = L0.dayStart(Date.now()), tomorrow5 = L0.dayStart(t0 + 864e5 + 3600e3) + 5 * 3600e3;
-  assert.equal(D.deliveryStamp(D.dayKey(t0), Date.now()), tomorrow5);
-  const nw = Date.now(); assert.equal(D.deliveryStamp(D.dayKey(t0 - 864e5), nw), nw, "yesterday's bill (goods came this morning): now");
-  assert.equal(D.deliveryStamp('', 456), 456);
-  D.receiveBill({ bill_no: 'EVE-1', supplier: 'GCMMF', bill_date: D.dayKey(t0), total: 1 }, [{ productId: pid, units: 5 }]);
+  const t0 = L0.dayStart(Date.now());
+  D.receiveBill({ bill_no: 'EVE-1', supplier: 'GCMMF', bill_date: D.dayKey(t0 - 864e5), total: 1 }, [{ productId: pid, units: 5 }]); // printed yesterday
   const nm = D.syncSql.first("SELECT created_at FROM stock_moves WHERE kind = 'recv' AND product_id = ? ORDER BY created_at DESC LIMIT 1", pid);
-  assert.equal(nm.created_at, tomorrow5, 'stock dated tomorrow 5 am');
-  assert.equal(D.stockReport(t0).find((r) => r.p.id === pid)!.recv, 0, 'not in today\'s stock flow');
-  assert.equal(D.purchasesOn(L0.dayStart(t0 + 864e5 + 3600e3)).filter((b) => b.bill_no === 'EVE-1').length, 1, 'crates on the delivery day');
+  assert.equal(L0.dayStart(nm.created_at), t0, 'stock on the day added');
+  assert.equal(D.stockReport(t0).find((r) => r.p.id === pid)!.recv, 5, "in today's stock flow");
+  assert.equal(D.purchasesOn(t0).filter((b) => b.bill_no === 'EVE-1').length, 1, 'crates on the day added, not the printed date');
+  assert.equal(D.purchasesOn(t0 - 864e5).filter((b) => b.bill_no === 'EVE-1').length, 0);
   D.setRole('admin', 9);
   D.syncSql.run('UPDATE retailers SET route = ? WHERE id = ?', was, sh.id);
 }
