@@ -997,7 +997,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   check kept. db.indentProducts / lastIndent + db-check. The Shops' requests screen is no longer linked (shop bills still start from
   standing orders).
 
-## 1.26.2 (5-Dec-2026): sale at the stock point (admin, ops, stock login); Collections vs bank easier to find
+## 1.26.2 (5-Dec-2026): sale at the stock point (admin, ops, stock login); Collections vs bank easier to find (released 5-Dec-2026)
 - Client: "Collections vs bank transfer should be there for ops". Ops always had it (screen + server), but only as a small link
   between steps 6 and 7. Now a numbered step "6b Collections vs bank transfers" on Home (tick when it matches) and a button in More.
 - Client: "include a new feature to provide sale from stock point ... it should be there in admin and stock user". New screen
