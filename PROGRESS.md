@@ -943,3 +943,8 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Data: the 1000 counts were entered on purpose by the admin (client: "I did it wantedly"); the 50 standing orders are for 4 Dec
   (client chose option 1): kept as they are, today's stock = the 1000 count.
 - Released 5-Dec-2026 ~12:40 IST: main b563beb, Render live, APK 1.25.1 (code 49) published.
+- 5-Dec-2026 ~13:00 IST, client chose "B" (Products = 1000 - the standing orders): the 50 "Standing order" bills made by the admin
+  at 11:53-11:55 and dated 4 Dec (Rs 1,05,254.21; no deliveries / returns / crates) moved to 5 Dec, same time of day (created_at +
+  1 day; first 11:53:20, after the admin's last 1000 count 11:53:07). One Neon transaction under advisory lock 7001: desk_history
+  rows (by_user NULL = done by us, old -> new) + desk_rows updated with new seq so phones pull it. 4 Dec: 2 bills Rs 1,800.55; 5 Dec:
+  96 bills Rs 2,14,382.18. Stock (count rule): Taaza 500ml 182, Gold 500ml 451, Curd 450g 564 ... (1000 - standing orders).
