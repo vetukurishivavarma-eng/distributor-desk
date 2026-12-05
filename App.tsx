@@ -21,6 +21,7 @@ import BusinessAsOf from './src/screens/BusinessAsOf';
 import Dues from './src/screens/Dues';
 import Requests from './src/screens/Requests';
 import Indent from './src/screens/Indent';
+import StockSale from './src/screens/StockSale';
 import PasteOrders from './src/screens/PasteOrders';
 import StockHistory from './src/screens/StockHistory';
 import RoutePlan from './src/screens/RoutePlan';
@@ -107,6 +108,7 @@ export default function App() {
           <Stack.Screen name="Requests" component={Requests} options={{ title: "Shops' requests" }} />
           <Stack.Screen name="PasteOrders" component={PasteOrders} options={{ title: 'Order from WhatsApp' }} />
           <Stack.Screen name="StockHistory" component={StockHistory} options={{ title: 'Stock history' }} />
+          <Stack.Screen name="StockSale" component={StockSale} options={{ title: 'Sale at stock point' }} />
           <Stack.Screen name="Indent" component={Indent} options={{ title: 'Next day GCMMF indent' }} />
           <Stack.Screen name="Dues" component={Dues} options={{ title: 'Dues' }} />
           <Stack.Screen name="BusinessAsOf" component={BusinessAsOf} options={{ title: 'Business as on date' }} />

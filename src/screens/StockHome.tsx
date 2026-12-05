@@ -3,7 +3,7 @@ import { ScrollView, Text, View, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
-import { C, s, useData, Search, Pill } from '../ui';
+import { C, s, Btn, useData, Search, Pill } from '../ui';
 import { DAY } from '../logic';
 import DateBar from './DateBar';
 import FinalCountGap from './FinalCountGap';
@@ -14,7 +14,7 @@ const when = (t: number) => new Date(t).toLocaleString('en-IN', { day: 'numeric'
 
 /**
  * Home of the stock point login: count the shelf (morning check and final count), see where the shelf did not match the system (to check
- * on the shelf), and every product's stock in the system next to its last physical count. No money, shops or bills.
+ * on the shelf), every product's stock in the system next to its last physical count, and sales at the stock point (1.26.2).
  */
 export default function StockHome({ navigation }: any) {
   const [d] = useData(() => {
@@ -45,6 +45,7 @@ export default function StockHome({ navigation }: any) {
         <Step n={2} icon="file-tray-full-outline" title="Final stock on shelf" done={d.counts.length > 0}
           sub={d.counts.length ? `${d.counts.length} counted${fOff ? ` · ${fOff} did not match` : ' · all match'}` : 'After the vans are back: count the shelf'}
           onPress={() => go('ShelfStock')} />
+        <Btn icon="storefront-outline" kind="butter" title="Sale at stock point" onPress={() => go('StockSale')} style={{ paddingVertical: 16 }} />
 
         {d.below.length > 0 && (
           <View style={[s.card, { backgroundColor: C.redSoft, borderColor: '#F0C9B8', gap: 6 }]} accessibilityRole="alert">

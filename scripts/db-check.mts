@@ -647,13 +647,29 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   D.setRole('admin', 9); D.setWorkDay(Date.now());
   const sh = D.retailers()[1], was = D.syncSql.first('SELECT route FROM retailers WHERE id = ?', sh.id).route;
   D.syncSql.run("UPDATE retailers SET route = '' WHERE id = ?", sh.id);
-  const pid = D.saveProduct({ name: 'Counter check', code: 'CC', unit: '1', category: 'Milk', price: 1, mrp: 1, stock: 10, low_at: 0 });
+  const pid = D.saveProduct({ name: 'Counter check', code: 'CC', unit: '1', category: 'Milk', price: 1, mrp: 1, stock: 20, low_at: 0 });
   const o = D.placeOrder(sh.id, [{ product: D.products().find((x) => x.id === pid)!, qty: 1 }], 'counter');
   assert.equal(D.order(o)!.counter, 1, 'no route: counter sale');
   D.syncSql.run("UPDATE retailers SET route = 'Stock point' WHERE id = ?", sh.id);
   assert.equal(D.order(D.placeOrder(sh.id, [{ product: D.products().find((x) => x.id === pid)!, qty: 1 }], 'counter 2'))!.counter, 1, 'route "Stock point": counter sale');
   D.syncSql.run('UPDATE retailers SET route = ? WHERE id = ?', 'North', sh.id);
   assert.equal(D.order(D.placeOrder(sh.id, [{ product: D.products().find((x) => x.id === pid)!, qty: 1 }], 'van'))!.counter, 0, 'a van route: not a counter sale');
+  // 1.26.2 sale at the stock point: admin, ops and the stock login; a counter bill + the money received; delivery cannot
+  const due0 = D.retailers().find((x) => x.id === sh.id)!.due, st0 = D.products().find((x) => x.id === pid)!.stock;
+  const prod = () => D.products().find((x) => x.id === pid)!;
+  for (const r of ['admin', 'ops', 'stock'] as const) {
+    D.setRole(r, 9);
+    const sale = D.stockPointSale(sh.id, [{ product: prod(), qty: 2 }], { mode: 'Cash', amount: 2 });
+    assert.equal(D.order(sale.id)!.counter, 1, `${r}: a counter bill`); assert.equal(sale.total, 2);
+  }
+  D.setRole('stock', 9);
+  D.stockPointSale(sh.id, [{ product: prod(), qty: 1 }], { mode: 'Credit', amount: 0 });       // on credit: due goes up by 1
+  D.stockPointSale(sh.id, [{ product: prod(), qty: 1 }], { mode: 'UPI', amount: 0.5 });        // part paid: 0.5 stays due
+  assert.equal(prod().stock, st0 - 8, 'stock went down by every sale');
+  assert.equal(D.retailers().find((x) => x.id === sh.id)!.due, Math.round((due0 + 1.5) * 100) / 100, 'paid sales add nothing to dues; credit and part-paid do');
+  assert.throws(() => D.stockPointSale(sh.id, [], { mode: 'Cash', amount: 0 }), /at least one/);
+  D.setRole('delivery', 9); assert.throws(() => D.stockPointSale(sh.id, [{ product: prod(), qty: 1 }], { mode: 'Cash', amount: 1 }), /cannot do this/);
+  D.setRole('admin', 9);
   D.syncSql.run('UPDATE retailers SET route = ? WHERE id = ?', was, sh.id);
 }
 

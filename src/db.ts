@@ -539,6 +539,29 @@ export function placeOrder(retailerId: number, lines: BillLine[], note: string, 
   return id;
 }
 
+/** Shops served at the stock point (no van route, e.g. the walk-in counter shop): the default customer of a stock point sale. */
+export const counterShops = () => retailers().filter((r) => pointOf(r.route) === MAIN_POINT);
+/**
+ * Sale at the stock point (admin, ops, stock login; client 5-Dec-2026): a counter bill (never on a van) and, unless on credit, the
+ * money received for it, in one go. Stock goes down at once like any bill.
+ */
+export function stockPointSale(retailerId: number, lines: BillLine[], pay: { mode: 'Cash' | 'UPI' | 'Credit'; amount: number }) {
+  need('stock');
+  if (!lines.length) throw new Error('Add at least one product.');
+  if (lines.some((l) => !(l.qty > 0))) throw new Error('Quantities must be more than 0.');
+  if (pay.mode !== 'Credit' && !(pay.amount >= 0)) throw new Error('Amount received must be 0 or more.');
+  const now = stamp();
+  assertOpen(now);
+  let id = 0;
+  db.withTransactionSync(() => {
+    id = insertOrder(retailerId, lines, 'Sale at stock point', noCrates, now, true);
+    if (pay.mode !== 'Credit' && pay.amount > 0)
+      db.runSync('INSERT INTO payments(id, retailer_id, amount, mode, note, created_at) VALUES (?,?,?,?,?,?)', newId(), retailerId, round2(pay.amount), pay.mode, 'Sale at stock point', now);
+  });
+  changed();
+  return { id, total: db.getFirstSync<{ total: number }>('SELECT total FROM orders WHERE id = ?', id)!.total };
+}
+
 /** Cancel an order: stock goes back, due drops. */
 export function deleteOrder(id: number) {
   need('ops');

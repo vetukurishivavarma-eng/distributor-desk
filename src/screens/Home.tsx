@@ -104,14 +104,16 @@ export default function Home({ navigation }: any) {
               <Btn small kind="butter" icon="add-circle" title="New bill for a shop" onPress={() => go('NewOrder', {})} style={{ flex: 1.3, paddingVertical: 14 }} />
               <Btn small kind="ghost" icon="wallet-outline" title="Dues" onPress={() => go('Dues', { tab: 'prev' })} style={{ flex: 1 }} />
             </View>
+            <Btn kind="ghost" icon="storefront-outline" title="Sale at stock point" onPress={() => go('StockSale')} />
             <Step n={4} icon="bus-outline" title="Load the vans" done={vanBills > 0 && d.assigned >= vanBills}
               sub={vanBills ? `${d.assigned} of ${vanBills} van bills given to a driver` : 'After the bills'} onPress={() => go('Dispatch')} />
             <Step n={5} icon="checkmark-done-outline" title="Deliveries & returns" done={T.orders > 0 && T.delivered === T.orders}
               sub={T.orders ? `${T.delivered}/${T.orders} delivered · ${T.back} packets back` : 'After loading'} onPress={() => go('StockPoints')} />
             <Step n={6} icon="wallet-outline" title="Collections" done={false}
               sub={`${inr(d.collected)} collected · ${inr(d.split.today)} of this day's bills to collect`} onPress={() => go('Reports', { tab: 'Day book' })} />
-            <Btn small kind="ghost" icon="swap-horizontal-outline" onPress={() => go('BankCheck')}
-              title={d.bank?.list.length ? `Collections vs bank: ${d.bank.diff ? `${inr(Math.abs(d.bank.diff))} ${d.bank.diff > 0 ? 'not transferred' : 'over'}` : 'matches ✓'}` : 'Collections vs bank transfers ›'} />
+            <Step n={6.5} label="6b" icon="swap-horizontal-outline" title="Collections vs bank transfers" done={!!d.bank?.list.length && !d.bank.diff}
+              sub={d.bank?.list.length ? (d.bank.diff ? `${inr(Math.abs(d.bank.diff))} ${d.bank.diff > 0 ? 'not transferred yet' : 'more than collected'}` : 'Matches ✓') : 'Collections put in the bank and sent on to GCMMF / HDFC'}
+              onPress={() => go('BankCheck')} />
             <Step n={7} icon="file-tray-full-outline" title="Final stock on shelf" done={d.counts.length > 0}
               sub={d.counts.length ? `${d.counts.length} products counted${short ? ` · ${-short} short` : ''}${extra ? ` · ${extra} extra` : ''}` : 'Count the shelf after the vans are back'}
               onPress={() => go('ShelfStock')} />
@@ -147,12 +149,12 @@ function Big({ label, value, tone = C.ink, onPress }: { label: string; value: st
 }
 
 /** One step of the day: a big tappable card with its number (a tick when done), what it is, and where it stands. */
-export function Step({ n, icon, title, sub, done, onPress }: { n: number; icon: keyof typeof Ionicons.glyphMap; title: string; sub: string; done: boolean; onPress: () => void }) {
+export function Step({ n, label, icon, title, sub, done, onPress }: { n: number; label?: string; icon: keyof typeof Ionicons.glyphMap; title: string; sub: string; done: boolean; onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`Step ${n}: ${title}. ${sub}`}
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`Step ${label ?? n}: ${title}. ${sub}`}
       style={({ pressed }) => [s.card, s.row, { paddingVertical: 16, gap: 14, opacity: pressed ? 0.75 : 1, borderColor: done ? '#BFE0CB' : C.line }]}>
       <View style={{ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: done ? C.greenSoft : C.blueSoft }}>
-        {done ? <Ionicons name="checkmark" size={24} color={C.green} /> : <Text style={{ color: C.blue, fontWeight: '800', fontSize: 18 }}>{n}</Text>}
+        {done ? <Ionicons name="checkmark" size={24} color={C.green} /> : <Text style={{ color: C.blue, fontWeight: '800', fontSize: 18 }}>{label ?? n}</Text>}
       </View>
       <View style={{ flex: 1, gap: 2 }}>
         <View style={s.row}><Ionicons name={icon} size={20} color={C.ink} /><Text style={{ fontSize: 18, fontWeight: '800', color: C.ink }}>{title}</Text></View>

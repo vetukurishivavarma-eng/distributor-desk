@@ -996,3 +996,15 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   quantities no longer pre-filled from shops; "Start from the last indent (date)" copies the previous saved indent. Bill vs indent
   check kept. db.indentProducts / lastIndent + db-check. The Shops' requests screen is no longer linked (shop bills still start from
   standing orders).
+
+## 1.26.2 (5-Dec-2026): sale at the stock point (admin, ops, stock login); Collections vs bank easier to find
+- Client: "Collections vs bank transfer should be there for ops". Ops always had it (screen + server), but only as a small link
+  between steps 6 and 7. Now a numbered step "6b Collections vs bank transfers" on Home (tick when it matches) and a button in More.
+- Client: "include a new feature to provide sale from stock point ... it should be there in admin and stock user". New screen
+  "Sale at stock point" (Home of admin / ops, and of the stock login): customer = the walk-in counter shop (a shop with no route)
+  by default, or any shop; milk & curd listed, search for others; rate (shop's own rate, else product rate) and stock shown; Cash /
+  UPI / Credit, amount received (default the total; less leaves the rest as due). Saves a counter bill (never on a van) + the
+  payment: db.stockPointSale (need 'stock' = admin, ops, stock).
+- Server: the stock login may now push NEW counter bills, their lines and payments (amount > 0, mode/note filled); never a van bill,
+  never changing an existing bill or payment; its push puts bills before lines. Its old rules (counts only in stock_moves, product
+  rows change nothing) stay. sync-check + db-check blocks; browser-checked as the stock login (bill + Cash payment on the server).

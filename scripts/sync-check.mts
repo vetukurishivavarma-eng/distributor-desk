@@ -210,11 +210,24 @@ assert.equal(new Set([A.id(), B.id(), D.id(), N.id()]).size, 4);
     { t: 'products', k: '883', ts: now, d: { id: 883, name: 'New', price: 1, updated_at: now } },
     { t: 'payments', k: '884', ts: now, d: { id: 884, retailer_id: R, amount: 10, created_at: now } },
     { t: 'stock_moves', k: '881', ts: now + 9, d: null }] }, st);
-  assert.deepEqual(r1.rejected.map((x: any) => x.k).sort(), ['881', '882', '883', '884']); // recv, new product, payment, delete
+  assert.deepEqual(r1.rejected.map((x: any) => x.k).sort(), ['881', '882', '883']); // recv, new product, delete (a new payment is a stock point sale's money: 1.26.2)
   const srv = async (t: string, k: string) => (await pool.query('SELECT d FROM desk_rows WHERE t = $1 AND k = $2', [t, k])).rows[0]?.d;
   assert.equal((await srv('stock_moves', '881')).counted, 88, 'count saved');
   assert.equal((await srv('products', pk)).name, before.name, 'name kept');
   assert.equal((await srv('products', pk)).price, before.price, 'price kept');
+  // 1.26.2 sale at the stock point: new counter bills (lines may arrive before the bill), never a van bill, never editing an existing one
+  const n2 = Date.now();
+  const r2 = await api('POST', '/sync/push', { changes: [
+    { t: 'order_items', k: '9902', ts: n2, d: { id: 9902, order_id: 9901, product_id: P1, name: 'x', unit: '', qty: 1, price: 5, cost: 0 } },
+    { t: 'orders', k: '9901', ts: n2, d: { id: 9901, retailer_id: R, total: 5, note: '', created_at: n2, counter: 1, by_name: 'shelf' } },
+    { t: 'orders', k: '9903', ts: n2, d: { id: 9903, retailer_id: R, total: 5, note: '', created_at: n2, counter: 0, by_name: 'shelf' } },
+    { t: 'payments', k: '9904', ts: n2, d: { id: 9904, retailer_id: R, amount: 0, mode: 'Cash', note: '', created_at: n2 } }] }, st);
+  assert.deepEqual(r2.rejected.map((x: any) => x.k).sort(), ['9903', '9904'], 'van bill and a zero payment refused');
+  assert.ok(await srv('order_items', '9902'), 'the line of a counter bill is saved');
+  const r3 = await api('POST', '/sync/push', { changes: [{ t: 'orders', k: '9901', ts: n2 + 9, d: { id: 9901, retailer_id: R, total: 1, note: '', created_at: n2, counter: 1, by_name: 'shelf' } },
+    { t: 'payments', k: '884', ts: now + 9, d: { id: 884, retailer_id: R, amount: 99, created_at: now } }] }, st);
+  assert.deepEqual(r3.rejected.map((x: any) => x.k).sort(), ['884', '9901'], 'an existing bill or payment cannot be changed');
+  assert.equal((await srv('orders', '9901')).total, 5);
   // bank screenshots reader: ops/admin only, images only (the AI call itself needs keys: not tested here)
   await assert.rejects(api('POST', '/bills/bank', { imgs: [] }, tokens.ops), /400/);
   await assert.rejects(api('POST', '/bills/bank', { imgs: [{ mime: 'application/pdf', data: 'AAAA' }] }, tokens.ops), /400/);

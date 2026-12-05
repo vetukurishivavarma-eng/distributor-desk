@@ -9,7 +9,7 @@ const MIN_V = { deliveries: 2, edits: 3, days: 4, rates: 5, gcmmf: 6, topups: 6,
 // Who may write which table, and which tables they may delete from (a delete is a tombstone row).
 const WRITE = { admin: TABLES, ops: TABLES.filter((t) => t !== 'settings' && t !== 'edits' && t !== 'topups'), // corrections log, partners' money: admin only
    delivery: ['payments', 'returns', 'crates', 'deliveries'],
-   stock: ['stock_moves', 'products'] }; // stock point: shelf counts only (checked below)
+   stock: ['stock_moves', 'products', 'orders', 'order_items', 'payments'] }; // stock point: shelf counts + NEW counter sales (checked below)
 const DELETE = { admin: TABLES, ops: ['orders', 'order_items', 'crates', 'payments', 'standing', 'rates', 'transfers', 'requests', 'indent'], delivery: [], stock: [] };
 const MAX_CHANGES = 500;
 
@@ -46,10 +46,12 @@ const same = (v) => JSON.stringify(v, (_, x) => (x && typeof x === 'object' && !
 const rowOut = (r) => ({ t: r.t, k: r.k, d: r.deleted ? null : r.d, ts: Number(r.ts), seq: Number(r.seq) });
 
 export async function push(pool, me, body) {
-  const changes = body?.changes;
+  let changes = body?.changes;
   if (!Array.isArray(changes) || changes.length > MAX_CHANGES) throw httpErr(400, `Send at most ${MAX_CHANGES} changes at a time.`);
   const canWrite = WRITE[me.role] ?? [], canDelete = DELETE[me.role] ?? [];
   const rejected = [], stale = [];
+  // a stock point login's sale: the bill before its lines (rows saved in the same millisecond can come in any order)
+  if (me.role === 'stock' && Array.isArray(changes)) { const rank = { orders: 0, order_items: 1 }; changes = [...changes].sort((a, b) => (rank[a?.t] ?? 2) - (rank[b?.t] ?? 2)); }
   const c = await pool.connect();
   try {
     await c.query('BEGIN');
@@ -100,6 +102,13 @@ async function checkLinked(c, me, t, k, d) {
   if (me.role === 'stock') {
     // the stock point login counts the shelf: count rows only; a product row it sends (its phone's stock cache) changes nothing
     if (t === 'stock_moves') return d.kind === 'count' || d.kind === 'mcount' ? d : 'The stock point login can only save shelf counts.';
+    // sale at the stock point (1.26.2): new counter bills, their lines and the money received; never changing an existing one
+    if (t === 'orders' || t === 'order_items' || t === 'payments') {
+      if (await live(c, t, k)) return 'The stock point login cannot change an existing bill or payment.';
+      if (t === 'orders') return Number(d.counter) === 1 ? { ...d, assigned_to: 0 } : 'The stock point login can only make stock point (counter) sales.';
+      if (t === 'order_items') { const o = await live(c, 'orders', d.order_id); return o && Number(o.counter) === 1 ? d : 'Bill not found.'; }
+      return Number(d.amount) > 0 ? { ...d, mode: String(d.mode || 'Cash'), note: String(d.note ?? '') } : 'Amount must be more than 0.';
+    }
     const p = await live(c, 'products', k);
     if (!p) return 'The stock point login cannot add products.';
     return { ...p, updated_at: d.updated_at ?? p.updated_at };
