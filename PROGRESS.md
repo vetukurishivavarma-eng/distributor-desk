@@ -970,7 +970,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   and 1167155256 both 348 = 201 + 111 + 36). dayCrates used to add the series' balances (696, credited -348). Now one balance: per
   series the latest bill, then the bill added last (else the larger). Crates sent still added (147). check.ts updated.
 
-## 1.26.0 (5-Dec-2026): Close the day = money, stock, crates
+## 1.26.0 (5-Dec-2026): Close the day = money, stock, crates (released 5-Dec-2026)
 - Client: "In close of the day I need to know 1. Cash: what is my balance and where is my cash lying after profit or loss (GCMMF
   balance + cash in hand + in bank account + with retailers + crate balance or any other) 2. stock 3. crates".
 - Close the day now has three numbered sections:
