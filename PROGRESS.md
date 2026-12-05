@@ -1009,7 +1009,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   never changing an existing bill or payment; its push puts bills before lines. Its old rules (counts only in stock_moves, product
   rows change nothing) stay. sync-check + db-check blocks; browser-checked as the stock login (bill + Cash payment on the server).
 
-## 1.27.0 (5-Dec-2026): aligned with the client's business model (9 steps)
+## 1.27.0 (5-Dec-2026): aligned with the client's business model (9 steps) (released with 1.27.1)
 - Client explained the day: GCMMF bill made the night before -> scanned (Ajay / ops / admin) -> goods in the morning -> morning check
   -> bills, vans -> delivery + leaks -> unsold back to the stock point (also a retail point) -> evening tally, profit / loss ->
   where the money is, shown to admin and the investor. Answers: investor sees Business as on date with totals only; tallying never
@@ -1031,7 +1031,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   sync-check (partner pulls, cannot write, no /bills); browser-checked partner Home and Stock point today.
 - Not done yet (from the review): driver's end-of-route report and van-level leaks; spare packets loaded without a bill.
 
-## 1.27.1 (5-Dec-2026): New bill = number pad only; GCMMF bill counts on the day it is scanned
+## 1.27.1 (5-Dec-2026): New bill = number pad only; GCMMF bill counts on the day it is scanned (released 5-Dec-2026)
 - Client: "users are lay men ... In new orders facing problem with plus or minus. Give it as given in the standing order for key pad
   typing". New bill: the + / - buttons are gone; each product has one larger box typed with the number pad, keeping exactly what is
   typed ("1.", "12.5", empty). Prefill (request / standing order) and Clear reset it. Browser-checked key by key.
