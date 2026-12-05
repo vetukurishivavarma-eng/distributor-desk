@@ -608,6 +608,26 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   assert.ok(D.ordersOf(sb.id).some((o) => o.id === ob), 'ops sees every bill');
 }
 
+// 5-Dec-2026: yesterday's missing bills entered today were blocked by TODAY's stock (admin typed 1000 as a morning check to get round it)
+{
+  const L = await import('../src/logic.ts');
+  const today = L.dayStart(Date.now()), yd = L.dayStart(today - 43200e3);
+  D.setRole('admin', 9);
+  const pid = D.saveProduct({ name: 'Back-dated check', code: 'BD', unit: '500 ml', category: 'Milk', price: 25, mrp: 26, stock: 0, low_at: 0 });
+  const P = () => D.products().find((x) => x.id === pid)!;
+  const shop = D.retailers()[0];
+  assert.throws(() => D.placeOrder(shop.id, [{ product: P(), qty: 5 }], 'today, nothing in stock'), /Not enough stock/, "today's bill still needs stock");
+  D.setWorkDay(yd); if (D.isFrozen(yd)) D.setDayFrozen(yd, false);
+  const o = D.placeOrders([{ retailerId: shop.id, lines: [{ product: P(), qty: 5 }] }], 'Standing order'); // yesterday's bills, entered late
+  assert.equal(P().stock, -5, 'allowed; the stock that day shows the shortage');
+  D.setWorkDay(today);
+  D.saveShelfCount([{ id: pid, qty: 12 }], true); // this morning's physical count
+  assert.equal(P().stock, 12, "today = the morning count, yesterday's late bills do not come off it");
+  D.setWorkDay(yd); D.placeOrders([{ retailerId: shop.id, lines: [{ product: P(), qty: 3 }] }], 'one more for yesterday'); D.setWorkDay(today);
+  assert.equal(P().stock, 12, 'still the count');
+  void o;
+}
+
 // 1.19.0 collections vs bank: collected today against transfers out of Bank of India
 {
   const L = await import('../src/logic.ts');

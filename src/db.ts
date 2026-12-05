@@ -494,8 +494,10 @@ function insertOrder(retailerId: number, lines0: BillLine[], note: string, cr: C
   db.runSync('INSERT INTO orders(id, retailer_id, total, note, created_at, counter, by_name) VALUES (?,?,?,?,?,?,?)', id, retailerId, total, note, at, counter ? 1 : 0, editor);
   for (const { product: p, qty, rate } of lines) {
     // stock never goes below 0: a bill (or a route batch, shop after shop) can only take what is there
+    // only for today's bills: a bill entered later for a PAST day (the goods already went out) is never blocked by today's stock;
+    // the next morning check (physical) is the stock (5-Dec-2026: back-entering 4 Dec's bills was blocked by 5 Dec's stock)
     const have = db.getFirstSync<{ stock: number }>('SELECT stock FROM products WHERE id = ?', p.id)?.stock ?? 0;
-    if (qty > have + 1e-9) throw new Error(`Not enough stock: ${p.name} ${p.unit} has ${Math.max(0, Math.round(have * 1000) / 1000)}, this needs ${qty}. Add the GCMMF bill to stock first, or bill less.`);
+    if (dayStart(at) === today0() && qty > have + 1e-9) throw new Error(`Not enough stock: ${p.name} ${p.unit} has ${Math.max(0, Math.round(have * 1000) / 1000)}, this needs ${qty}. Add the GCMMF bill to stock first, or bill less.`);
     db.runSync('INSERT INTO order_items(id, order_id, product_id, name, unit, qty, price, cost) VALUES (?,?,?,?,?,?,?,?)', newId(), id, p.id, p.name, p.unit, qty, rate, p.cost ?? 0);
     db.runSync('UPDATE products SET stock = stock - ? WHERE id = ?', qty, p.id);
   }

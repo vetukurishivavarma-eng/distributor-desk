@@ -69,7 +69,7 @@ export default function NewOrder({ navigation, route }: any) {
       if (!db.isAdmin()) return Alert.alert('Over credit limit', msg + '\n\nCollect a payment first, or ask an admin to place the order.');
       if (!(await ask('Over credit limit', msg + '\n\nOverride as admin?', 'Override'))) return;
     }
-    const short = lines.filter((l) => l.qty > l.product.stock);
+    const short = db.isWorkToday() ? lines.filter((l) => l.qty > l.product.stock) : []; // a past day's bill: never blocked by today's stock
     // stock never goes below 0: bill only what is in stock (add the GCMMF bill to stock first)
     if (short.length) return Alert.alert('Not enough stock', short.map((l) => `${l.product.name}: on this bill ${l.qty}, in stock ${Math.max(0, l.product.stock)}`).join('\n')
       + '\n\nAdd the GCMMF bill to stock first, or bill less.');

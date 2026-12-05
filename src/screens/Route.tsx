@@ -115,7 +115,7 @@ export function RouteOrders({ navigation, route: nav }: any) {
     }
     const need = new Map<number, { p: db.Product; q: number }>();
     for (const b of go) for (const l of b.lines) need.set(l.product.id, { p: l.product, q: (need.get(l.product.id)?.q ?? 0) + l.qty });
-    const short = [...need.values()].filter((n) => n.q > n.p.stock);
+    const short = db.isWorkToday() ? [...need.values()].filter((n) => n.q > n.p.stock) : []; // a past day's bills: never blocked by today's stock
     // stock never goes below 0: the standing orders together can only take what is in stock
     if (short.length) return Alert.alert('Not enough stock', short.map((n) => `${n.p.name}: these bills need ${n.q}, in stock ${Math.max(0, n.p.stock)}`).join('\n')
       + '\n\nAdd the GCMMF bill to stock first, or lower the quantities / switch shops off.');

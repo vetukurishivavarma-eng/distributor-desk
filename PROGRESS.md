@@ -933,3 +933,11 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   delivered today"; Dues and Today's route list only the shops / routes on the driver's orders.
 - Tests: db-check "delivery login" block; the frozen-day test now checks a delivery login is on today. Browser check: owner moved
   the phone to 4 Dec, logged out; ajay logged in -> TODAY 5 Dec, Rs 500 (his bill only), My deliveries = his one shop.
+- Also in 1.25.1: "after making standing orders, stock is not updated in Products for admin". Traced with desk_history: admin
+  (Srinivasa varma), working date 4 Dec, saved morning checks of 1000 for all 23 products dated 4 Dec (11:35-11:38) and again dated
+  today (11:50-11:53), then made 50 standing orders dated 4 Dec (Rs 1,05,254: the missing 4 Dec bills). Cause of the workaround: a
+  bill for a PAST day was checked against TODAY's stock ("Not enough stock"). Under the count rule the 1000 count of today IS today's
+  stock, so the 4 Dec bills did not change it (a phone still on 1.24 subtracts them: that is why the stock login looked "updated").
+  Fix: insertOrder / New bill / Route standing orders check stock only for today's bills; a past day's bills are never blocked (that
+  day may show a shortage; the next morning check is the stock). db-check "back-dated bills" block.
+  Data: the 46 fake 1000 counts are still on the server (cleanup proposed to the client, not done).
