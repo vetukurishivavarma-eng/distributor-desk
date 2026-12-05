@@ -81,7 +81,7 @@ export function setBiz(b: Biz) {
 // The role comes from the server login (cloud.ts sets it). admin = everything; ops = daily work (orders, catalog, stock, bills,
 // reports); delivery = route, collect payments, returns, crates; stock = the stock point's shelf counts (physical vs system) only.
 // This replaces the old local admin PIN.
-export type Role = 'admin' | 'ops' | 'delivery' | 'stock';
+export type Role = 'admin' | 'ops' | 'delivery' | 'stock' | 'partner';
 let role: Role | null = null;
 let me = 0; // the logged-in user's id (a delivery login sees only the orders given to it)
 /** Set on login / logout. A new login starts on today (the working date of the previous login on this phone does not carry over). */
@@ -92,6 +92,8 @@ export const isAdmin = () => role === 'admin';
 export const isOps = () => role === 'admin' || role === 'ops';
 /** The stock point login (counts only). */
 export const isStockUser = () => role === 'stock';
+/** Investor login: sees Business as on date (totals) only, enters nothing (1.27.0). */
+export const isPartner = () => role === 'partner';
 /** May count the shelf and fix counts: admin, ops or the stock point login. */
 export const canStock = () => isOps() || role === 'stock';
 const need = (level: 'ops' | 'admin' | 'stock') => {
@@ -108,10 +110,10 @@ export const setEditor = (name: string) => { editor = name; };
 let work = 0; // 0 = today
 const today0 = () => dayStart(Date.now());
 // delivery and stock point logins always work on today (only ops/admin can pick another working date)
-export const workDay = () => (isOps() && work && work !== today0() ? work : today0());
+export const workDay = () => ((isOps() || isPartner()) && work && work !== today0() ? work : today0());
 export const isWorkToday = () => workDay() === today0();
 export function setWorkDay(d: number) {
-  if (!isOps()) throw new Error('Only ops or admin can change the working date.');
+  if (!isOps() && !isPartner()) throw new Error('Only ops or admin can change the working date.');
   const day = dayStart(d);
   if (day > today0()) throw new Error('The working date cannot be in the future.');
   work = day === today0() ? 0 : day;
@@ -539,6 +541,25 @@ export function placeOrder(retailerId: number, lines: BillLine[], note: string, 
   return id;
 }
 
+/**
+ * The stock point's day (client 5-Dec-2026: "stock point is also a retail point and a distribution point ... it needs to be shown
+ * separately"): opening + GCMMF bill +- checks + back from vans - given to vans - sold here (retail) - damaged = closing, and the
+ * retail sales made here (counter bills) with the money taken for them.
+ */
+export function stockPointStatement(day: number) {
+  const to = day + DAY, g = stockPointsDay(day).godown;
+  const retail = db.getAllSync<{ id: number; shop: string; total: number; at: number; by_name: string; qty: number }>(`SELECT o.id, r.name shop, o.total, o.created_at at, o.by_name,
+      (SELECT COALESCE(SUM(qty), 0) FROM order_items WHERE order_id = o.id) qty FROM orders o JOIN retailers r ON r.id = o.retailer_id
+    WHERE o.counter = 1 AND o.created_at >= ? AND o.created_at < ? ORDER BY o.created_at DESC`, day, to);
+  const retailQty = Math.round(retail.reduce((a, x) => a + x.qty, 0) * 1000) / 1000;
+  const paid = db.getAllSync<{ mode: string; t: number }>(`SELECT mode, SUM(amount) t FROM payments WHERE note = 'Sale at stock point' AND created_at >= ? AND created_at < ? GROUP BY mode`, day, to);
+  const sales = round2(retail.reduce((a, x) => a + x.total, 0)), got = round2(paid.reduce((a, x) => a + x.t, 0));
+  return { g, toVans: Math.round((g.out - retailQty) * 1000) / 1000, retailQty, retail, sales, cash: round2(paid.find((p) => p.mode === 'Cash')?.t ?? 0),
+    upi: round2(paid.find((p) => p.mode === 'UPI')?.t ?? 0), credit: round2(Math.max(0, sales - got)) };
+}
+/** Van bills before today's morning check: a warning only, never a block (client 5-Dec-2026: "tallying should not block any process"). */
+export const morningCheckPending = () => isWorkToday() && db.getFirstSync<{ n: number }>("SELECT COUNT(*) n FROM stock_moves WHERE kind = 'mcount' AND created_at >= ?", today0())!.n === 0;
+export const MORNING_WARN = 'The morning stock check is not saved yet. Bills made now use the stock the app expects, not the counted shelf. Count the shelf first if you can.';
 /** Shops served at the stock point (no van route, e.g. the walk-in counter shop): the default customer of a stock point sale. */
 export const counterShops = () => retailers().filter((r) => pointOf(r.route) === MAIN_POINT);
 /**
@@ -876,8 +897,10 @@ export function receiveBill(bill: { bill_no: string; supplier: string; bill_date
   lines: { productId: number | null; newProduct?: NewProduct; units: number; cost?: number; billName?: string; billCode?: string }[]) {
   need('ops');
   if (!bill.bill_no) throw new Error('This bill has no bill number.');
-  const now = stamp();
-  assertOpen(now);
+  // the GCMMF bill is made the night before (bill date) and the goods come the next morning: added to stock before that morning (e.g.
+  // scanned at night), its stock is dated 5 am on the delivery day, not tonight (it would be in tonight's final count as short) (1.27.0)
+  const now = deliveryStamp(bill.bill_date, stamp());
+  assertOpen(stamp());
   db.withTransactionSync(() => {
     if (db.getFirstSync('SELECT 1 FROM purchases WHERE bill_no = ?', bill.bill_no)) throw new Error(`Bill ${bill.bill_no} is already in stock.`);
     let units = 0;
@@ -1071,7 +1094,7 @@ export function lastCounts() {
 }
 
 // ---- GCMMF account: money balance typed by ops/admin + crates from the GCMMF bills ----
-export type GcmmfRow = { k: string; balance: number | null; crates_sent: number | null; crate_closing: number | null; updated_at: number; by_name: string; cash: number | null; bank: number | null };
+export type GcmmfRow = { k: string; balance: number | null; crates_sent: number | null; crate_closing: number | null; updated_at: number; by_name: string; cash: number | null; bank: number | null; expenses: number | null; exp_note: string };
 export const crateRate = () => Number(db.getFirstSync<{ v: string }>("SELECT v FROM settings WHERE k = 'crate_rate'")?.v) || CRATE_RATE;
 export function setCrateRate(r: number) {
   need('admin');
@@ -1082,7 +1105,15 @@ export const gcmmfRow = (day: number) => db.getFirstSync<GcmmfRow>('SELECT * FRO
 /** GCMMF bills put into stock on a day, with their crate figures. */
 type PurchaseCrates = { bill_no: string; total: number; bill_date: string; created_at: number; crates_sent: number | null; crate_closing: number | null };
 /** Supply date of a received bill: its bill date, else the day it was added to stock. */
-const supplyKey = (p: { bill_date: string; created_at: number }) => billDateKey(p.bill_date) ?? dayKey(p.created_at);
+/** Delivery day of a GCMMF bill: the day after its bill date (made at night, delivered next morning); no date: the day it was added. */
+const supplyKey = (p: { bill_date: string; created_at: number }) => { const k = billDateKey(p.bill_date); return k ? dayKey(keyDay(k) + DAY + 3600e3) : dayKey(p.created_at); };
+/** When a GCMMF bill's stock counts: now, or 5 am on its delivery day if that is still ahead. */
+export function deliveryStamp(billDate: string, now: number) {
+  const k = billDateKey(billDate);
+  if (!k) return now;
+  const morning = dayStart(keyDay(k) + DAY + 3600e3) + 5 * 3600e3;
+  return now < dayStart(morning) ? morning : now;
+}
 const allPurchases = () => db.getAllSync<PurchaseCrates>('SELECT bill_no, total, bill_date, created_at, crates_sent, crate_closing FROM purchases ORDER BY bill_no');
 /** GCMMF bills of one SUPPLY date (the bill date), with their crate figures. */
 export const purchasesOn = (day: number) => allPurchases().filter((p) => supplyKey(p) === dayKey(day));
@@ -1093,20 +1124,22 @@ export function setPurchaseCrates(billNo: string, sent: number | null, closing: 
   changed();
 }
 /** Ops/admin: the GCMMF balance as on that date, and crate figures when the bills' ones are missing or wrong (null = use the bills). */
-export function saveGcmmf(day: number, x0: { balance?: number | null; crates_sent?: number | null; crate_closing?: number | null; cash?: number | null; bank?: number | null }) {
+export function saveGcmmf(day: number, x0: { balance?: number | null; crates_sent?: number | null; crate_closing?: number | null; cash?: number | null; bank?: number | null; expenses?: number | null; exp_note?: string }) {
   // a field not given keeps what is saved (Close the day saves the money figures, the GCMMF screen the crate figures)
   const old = gcmmfRow(day);
   const x = { balance: x0.balance !== undefined ? x0.balance : old?.balance ?? null, crates_sent: x0.crates_sent !== undefined ? x0.crates_sent : old?.crates_sent ?? null,
     crate_closing: x0.crate_closing !== undefined ? x0.crate_closing : old?.crate_closing ?? null, cash: x0.cash !== undefined ? x0.cash : old?.cash ?? null,
-    bank: x0.bank !== undefined ? x0.bank : old?.bank ?? null };
+    bank: x0.bank !== undefined ? x0.bank : old?.bank ?? null, expenses: x0.expenses !== undefined ? x0.expenses : old?.expenses ?? null,
+    exp_note: x0.exp_note !== undefined ? x0.exp_note.trim() : old?.exp_note ?? '' };
+  if (x.expenses != null && !(x.expenses >= 0)) throw new Error('Expenses must be 0 or more.');
   need('ops');
   assertOpen(dayStart(day) + 12 * 3600e3); // a previous day's GCMMF entry: frozen like everything else
   if (x.cash != null && !Number.isFinite(x.cash)) throw new Error('Cash must be a number.');
   if (x.bank != null && !Number.isFinite(x.bank)) throw new Error('Bank balance must be a number.');
   for (const v of [x.crates_sent, x.crate_closing]) if (v != null && !(v >= 0)) throw new Error('Crates must be 0 or more.');
   if (x.balance != null && !Number.isFinite(x.balance)) throw new Error('Balance must be a number.');
-  db.runSync('INSERT OR REPLACE INTO gcmmf(k, balance, crates_sent, crate_closing, updated_at, by_name, cash, bank) VALUES (?,?,?,?,?,?,?,?)',
-    dayKey(day), x.balance, x.crates_sent, x.crate_closing, Date.now(), editor, x.cash, x.bank);
+  db.runSync('INSERT OR REPLACE INTO gcmmf(k, balance, crates_sent, crate_closing, updated_at, by_name, cash, bank, expenses, exp_note) VALUES (?,?,?,?,?,?,?,?,?,?)',
+    dayKey(day), x.balance, x.crates_sent, x.crate_closing, Date.now(), editor, x.cash, x.bank, x.expenses, x.exp_note);
   changed();
 }
 /** Every day with a GCMMF bill or a GCMMF entry: crates sent (added) / closing (one balance, the latest bill's) from the bills, typed values win. */
@@ -1153,11 +1186,26 @@ export function dayPosition(day: number) {
       crateBal: crates?.closing ?? null, crateDay: crates && crates.k === k ? crates : null, shopCrates, rate, stockQty: g.closing };
   };
   const today = at(day), prev = at(day - DAY);
-  const pr = profit(day, day + DAY).profit;
+  const pr = round2(profit(day, day + DAY).profit), row = gcmmfRow(day), expenses = round2(row?.expenses ?? 0), net = round2(pr - expenses);
   const top = db.getFirstSync<{ t: number }>('SELECT COALESCE(SUM(amount), 0) t FROM topups WHERE at >= ? AND at < ?', day, day + DAY)!.t;
   const change = round2(today.total - prev.total);
-  return { today, prev, profit: round2(pr), topups: round2(top), change, unexplained: round2(change - pr - top), row: gcmmfRow(day), shopMoves: cratesBetween(day, day + DAY) };
+  // what the money did today, explained: + net profit (sales profit - expenses paid) + partners' top-ups; the rest is "not explained"
+  return { today, prev, profit: pr, expenses, net, topups: round2(top), change, unexplained: round2(change - net - top), checked: today.typed && prev.typed,
+    row, shopMoves: cratesBetween(day, day + DAY) };
 }
+
+/** The last `n` days' money, newest first: total in the business, profit, expenses, net, not explained (Business as on date). */
+export function moneyDays(day: number, n = 7) {
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const d0 = dayStart(day - i * DAY + 3600e3), p = dayPosition(d0);
+    out.push({ k: dayKey(d0), total: p.today.total, profit: p.profit, expenses: p.expenses, net: p.net, change: p.change, unexplained: p.checked ? p.unexplained : null });
+  }
+  return out;
+}
+/** Expenses typed day by day (Close the day) from a date on: the total and the first day typed. */
+export const expensesFrom = (fromKey: string, toKey: string) => db.getFirstSync<{ t: number; first: string | null }>(
+  'SELECT COALESCE(SUM(expenses), 0) t, MIN(k) first FROM gcmmf WHERE expenses IS NOT NULL AND k >= ? AND k <= ?', fromKey, toKey)!;
 
 // ---- collections vs bank: shops pay into the collection account (Bank of India); from there money goes to GCMMF / HDFC ----
 export const TRANSFER_TO = ['GCMMF', 'HDFC'] as const;
@@ -1265,11 +1313,16 @@ export function businessAsOf(day: number) {
   const top = db.getFirstSync<{ t: number }>('SELECT COALESCE(SUM(amount), 0) t FROM topups WHERE at < ?', end)!.t;
   const calc = businessCheck({ days, opening: b.opening, topups: top, confirmedProfit: b.confirmedProfit, confirmedDays, appProfit: round2(appProfit), appDays,
     missingDays, cratesHeld: (crates?.closing ?? 0) * rate, expensePerMonth: b.expensePerMonth, investment: b.investment, interestPerLakh: b.interestPerLakh });
-  // what is actually there: cash typed, shop dues, GCMMF balance typed, stock at landing price
-  const cash = cashAsOf(day), gb = gcmmfBalanceAsOf(day), pending = duesAsOf(end), stock = stockPointsDay(day).godown.value;
-  const actual = round2((cash?.cash ?? 0) + pending + (gb?.balance ?? 0) + stock);
+  // what is actually there: cash typed, bank typed (1.27.0), shop dues, GCMMF balance typed, stock at landing price
+  const cash = cashAsOf(day), bank = bankAsOf(day), gb = gcmmfBalanceAsOf(day), pending = duesAsOf(end), stock = stockPointsDay(day).godown.value;
+  const actual = round2((cash?.cash ?? 0) + (bank?.bank ?? 0) + pending + (gb?.balance ?? 0) + stock);
+  // expenses: the ones typed at Close the day from the first day typed; before that the monthly figure from the set-up
+  const ex = expensesFrom(b.start, dayKey(day));
+  const estDays = ex.first ? Math.max(0, Math.round((keyDay(ex.first) - start) / DAY)) : days;
+  const expEst = round2(b.expensePerMonth * estDays / 30), expenses = round2(expEst + ex.t);
   return { setup: b, days, confirmedDays, appProfit: round2(appProfit), appDays, missingDays, topups: round2(top), crates, rate, ...calc,
-    cash, gcmmf: gb, pending, stock, actual, gap: round2(actual - calc.balance) };
+    expenses, expEst, estDays, expTyped: round2(ex.t), expFirst: ex.first, afterCosts: round2(calc.should - expenses - calc.interest),
+    cash, bank, gcmmf: gb, pending, stock, actual, gap: round2(actual - calc.balance) };
 }
 
 // ---- file copy (share sheet). Restoring a file is gone: the server holds the shared data, a restore would fork it. ----

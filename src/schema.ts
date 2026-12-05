@@ -27,7 +27,7 @@ export const SPECS: Spec[] = [
   { t: 'days', keys: ['k'], cols: ['k', 'closed_at', 'by_name', 'summary'] },
   // a shop's own selling rate for a product (overrides the product's rate on that shop's bills) (1.16.0)
   // GCMMF account per day ('YYYY-MM-DD'): the money balance typed by ops/admin, and crate figures typed over the bills' ones (1.18.0)
-  { t: 'gcmmf', keys: ['k'], cols: ['k', 'balance', 'crates_sent', 'crate_closing', 'updated_at', 'by_name', 'cash', 'bank'] },
+  { t: 'gcmmf', keys: ['k'], cols: ['k', 'balance', 'crates_sent', 'crate_closing', 'updated_at', 'by_name', 'cash', 'bank', 'expenses', 'exp_note'] },
   // partners' top-ups (money put into the business), for "Business as on date" (1.18.0, admin only)
   { t: 'topups', keys: ['id'], cols: ['id', 'at', 'amount', 'partner', 'note'] },
   // money sent out of the collection account (Bank of India) to GCMMF / HDFC, to match against what was collected from shops (1.19.0)
@@ -92,7 +92,7 @@ CREATE TABLE IF NOT EXISTS edits(
   id INTEGER PRIMARY KEY, at INTEGER NOT NULL, by_name TEXT NOT NULL DEFAULT '', what TEXT NOT NULL, ref INTEGER NOT NULL,
   before TEXT NOT NULL DEFAULT '', after TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS ix_edits_ref ON edits(ref);
-CREATE TABLE IF NOT EXISTS gcmmf(k TEXT PRIMARY KEY, balance REAL, crates_sent REAL, crate_closing REAL, updated_at INTEGER NOT NULL, by_name TEXT NOT NULL DEFAULT '', cash REAL, bank REAL);
+CREATE TABLE IF NOT EXISTS gcmmf(k TEXT PRIMARY KEY, balance REAL, crates_sent REAL, crate_closing REAL, updated_at INTEGER NOT NULL, by_name TEXT NOT NULL DEFAULT '', cash REAL, bank REAL, expenses REAL, exp_note TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS transfers(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, amount REAL NOT NULL, to_acct TEXT NOT NULL DEFAULT '',
   note TEXT NOT NULL DEFAULT '', by_name TEXT NOT NULL DEFAULT '', from_acct TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'out');
 CREATE TABLE IF NOT EXISTS topups(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, amount REAL NOT NULL, partner TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '');
@@ -138,7 +138,9 @@ export const ADDED_COLUMNS: [table: string, col: string, def: string][] = [
   ['stock_moves', 'counted', 'REAL'], // shelf counts: the quantity counted (the move's qty is the difference) (1.18.3)
   ['stock_moves', 'reason', "TEXT NOT NULL DEFAULT ''"],
   ['stock_moves', 'saved_at', 'INTEGER'], // shelf counts: the real moment it was saved (a final count is dated 23:59:59) (1.21.4) // shelf count short: 'Leak' or 'Not traceable' (1.18.4)
-  ['gcmmf', 'bank', 'REAL'], // money in the business's bank accounts at day end, typed at Close the day (1.26.0)
+  ['gcmmf', 'bank', 'REAL'],
+  ['gcmmf', 'expenses', 'REAL'], // the day's expenses paid (diesel, salaries, rent...), typed at Close the day (1.27.0)
+  ['gcmmf', 'exp_note', "TEXT NOT NULL DEFAULT ''"], // money in the business's bank accounts at day end, typed at Close the day (1.26.0)
   ['purchases', 'crates_sent', 'REAL'], // "Crate in Current Invoice" on the GCMMF bill (1.18.0)
   ['purchases', 'crate_closing', 'REAL'], // "Closing Crate Balance" on the GCMMF bill
   ['orders', 'by_name', "TEXT NOT NULL DEFAULT ''"], // who made the bill (login name) (1.17.0); older bills filled in by the server // 1 = sold at the stock point (shop collected it there), never goes on a van (1.14.0)

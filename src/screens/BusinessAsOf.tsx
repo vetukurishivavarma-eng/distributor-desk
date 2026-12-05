@@ -16,25 +16,27 @@ const toKey = (text: string) => { const t = parseDay(text, Date.now()); return t
  * GCMMF balance typed, stock at landing price). Expenses and interest (outside the profit) shown below. Admin only.
  */
 export default function BusinessAsOf({ navigation }: any) {
-  const [d] = useData(() => { const day = db.workDay(); return { day, b: db.businessAsOf(day), setup: db.bizSetup(), tops: db.topups() }; });
+  const [d] = useData(() => { const day = db.workDay(); return { day, b: db.businessAsOf(day), setup: db.bizSetup(), tops: db.topups(), days: db.moneyDays(day, 7), biz: db.getBiz().name }; });
+  const admin = db.isAdmin(), partner = db.isPartner();
   const [setup, setSetup] = useState(false);
   const [top, setTop] = useState(false);
   const x = d.b;
 
   return (
-    <SafeAreaView style={s.screen} edges={['bottom']}>
+    <SafeAreaView style={s.screen} edges={partner ? ['top'] : ['bottom']}>
       <ScrollView contentContainerStyle={s.pad}>
+        {partner && <><Text style={[s.h1, { fontSize: 24 }]} numberOfLines={1}>{d.biz}</Text><Text style={s.sub}>Business as on date · totals</Text></>}
         <DateBar />
         {!x ? (
           <View style={[s.card, { gap: 8 }]}>
-            <Text style={s.h2}>Set up the business check</Text>
-            <Text style={s.sub}>Start date, opening stock + crates on that day, profit confirmed so far, monthly expenses and investment.</Text>
-            <Btn icon="settings-outline" title="Set up" onPress={() => setSetup(true)} />
+            <Text style={s.h2}>{admin ? 'Set up the business check' : 'Not set up yet'}</Text>
+            <Text style={s.sub}>{admin ? 'Start date, opening stock + crates on that day, profit confirmed so far, monthly expenses and investment.' : 'The admin sets up the starting figures first.'}</Text>
+            {admin && <Btn icon="settings-outline" title="Set up" onPress={() => setSetup(true)} />}
           </View>
         ) : <>
           <Section icon="briefcase-outline" title={`Should be in business · ${x.days} days`}>
             <Row k={`Opening stock + crates (${dmy(x.setup.start)})`} v={inr(x.setup.opening)} />
-            <Row k="+ Partners' top-ups" v={inr(x.topups)} onPress={() => setTop(true)} />
+            <Row k="+ Partners' top-ups" v={inr(x.topups)} onPress={admin ? () => setTop(true) : undefined} />
             {x.setup.confirmedTo ? <Row k={`+ Profit confirmed to ${dmy(x.setup.confirmedTo)}`} v={inr(x.setup.confirmedProfit)} /> : null}
             {x.appDays > 0 && <Row k={`+ Profit from bills in the app (${x.appDays} day${x.appDays === 1 ? '' : 's'})`} v={inr(x.appProfit)} />}
             {x.missingDays > 0 && <Row k={`+ Estimate: ${x.missingDays} day${x.missingDays === 1 ? '' : 's'} with no bills × ${inr(x.avgProfit)}`} v={`≈ ${inr(x.estimate)}`} tone="#8A5A0B" />}
@@ -47,28 +49,45 @@ export default function BusinessAsOf({ navigation }: any) {
 
           <Section icon="wallet-outline" title="What is there">
             <Row k={`Cash in hand${x.cash ? ` (${dmy(x.cash.k)})` : ' (not entered)'}`} v={inr(x.cash?.cash ?? 0)} tone={x.cash ? C.ink : C.red} />
+            <Row k={`In bank, all accounts${x.bank ? ` (${dmy(x.bank.k)})` : ' (not entered)'}`} v={inr(x.bank?.bank ?? 0)} tone={x.bank ? C.ink : C.red} />
             <Row k="Pending from shops (dues)" v={inr(x.pending)} />
             <Row k={`GCMMF balance${x.gcmmf ? ` (${dmy(x.gcmmf.k)})` : ' (not entered)'}`} v={inr(x.gcmmf?.balance ?? 0)} tone={x.gcmmf ? C.ink : C.red} />
             <Row k="Stock (landing price)" v={inr(x.stock)} />
             <Row k="= Total" v={inr(x.actual)} big />
             <Row k={x.gap < 0 ? 'Short of what should be there' : 'More than what should be there'} v={inr(Math.abs(x.gap))} big tone={x.gap < 0 ? C.red : C.green} />
-            <Text style={s.sub}>Cash in hand and GCMMF balance are typed on the GCMMF screen after closing the day; the latest entry is used.</Text>
-            <Btn small kind="ghost" icon="business-outline" title="Enter cash / GCMMF balance" onPress={() => navigation.navigate('GcmmfAccount')} />
+            <Text style={s.sub}>Cash, bank and GCMMF balance are typed at Close the day; the latest entry is used. Crates are on the other side (taken off "should be").</Text>
+            {db.isOps() && <Btn small kind="ghost" icon="create-outline" title="Enter cash, bank, GCMMF balance" onPress={() => navigation.navigate('DayClose')} />}
           </Section>
 
           <Section icon="receipt-outline" title="Outside the report: expenses and interest">
-            <Row k={`Expenses (${inr(x.setup.expensePerMonth)} a month × ${x.days}/30)`} v={inr(x.expenses)} />
+            {x.estDays > 0 && <Row k={`Expenses estimate (${inr(x.setup.expensePerMonth)} a month × ${x.estDays}/30)`} v={inr(x.expEst)} />}
+            {x.expFirst && <Row k={`Expenses entered day by day (from ${dmy(x.expFirst)})`} v={inr(x.expTyped)} />}
             <Row k={`Interest (${inr(x.setup.investment)} at ${inr(x.setup.interestPerLakh)} per lakh a month)`} v={inr(x.interest)} />
             <Row k="Total" v={inr(x.expenses + x.interest)} />
             <Row k="After expenses and interest" v={`${x.exact ? '' : '≈ '}${inr(x.afterCosts)}`} big />
             <Text style={s.sub}>From "should be in business". Interest on money held by a partner is not included.</Text>
           </Section>
 
-          <View style={s.row}>
+
+          {admin && <View style={s.row}>
             <Btn small kind="ghost" icon="people-outline" title="Top-ups" onPress={() => setTop(true)} style={{ flex: 1 }} />
             <Btn small kind="ghost" icon="settings-outline" title="Set-up figures" onPress={() => setSetup(true)} style={{ flex: 1 }} />
-          </View>
+          </View>}
         </>}
+        <Section icon="calendar-outline" title="Day by day">
+          <View style={[s.row, { justifyContent: 'space-between' }]}>
+            {['Date', 'Net profit', 'In business', 'Not expl.'].map((h, i) => <Text key={h} style={[s.label, { flex: i ? 1.2 : 0.8, textAlign: i ? 'right' : 'left' }]}>{h}</Text>)}
+          </View>
+          {d.days.map((r) => (
+            <View key={r.k} style={[s.row, { justifyContent: 'space-between', borderTopWidth: 1, borderColor: C.line, paddingVertical: 4 }]}>
+              <Text style={[s.t, { flex: 0.8, fontSize: 14 }]}>{dmy(r.k).slice(0, 5)}</Text>
+              <Text style={[s.t, s.num, { flex: 1.2, fontSize: 14, textAlign: 'right', color: r.net < 0 ? C.red : C.green }]}>{inr(r.net)}</Text>
+              <Text style={[s.t, s.num, { flex: 1.2, fontSize: 14, textAlign: 'right' }]}>{inr(r.total)}</Text>
+              <Text style={[s.t, s.num, { flex: 1.2, fontSize: 14, textAlign: 'right', color: r.unexplained == null ? C.sub : Math.abs(r.unexplained) < 1 ? C.green : C.red }]}>{r.unexplained == null ? '—' : inr(r.unexplained)}</Text>
+            </View>
+          ))}
+          <Text style={s.sub}>Net profit = profit on sales − expenses paid. In business = cash + bank + GCMMF balance + shop dues + crates + stock at day end; it carries forward to the next day. Not explained = the change in the money not covered by the net profit (— until cash, bank and GCMMF balance are typed for both days).</Text>
+        </Section>
       </ScrollView>
       {setup && <SetupSheet b={d.setup} onClose={() => setSetup(false)} />}
       {top && <TopupSheet tops={d.tops} onClose={() => setTop(false)} />}

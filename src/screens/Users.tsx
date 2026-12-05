@@ -9,7 +9,8 @@ const ROLE_HELP: Record<Role, string> = {
   admin: 'Everything, including users and deleting',
   ops: 'Orders, payments, stock, bills, reports',
   delivery: 'Route, collections, returns, crates',
-  stock: 'Stock point: morning and final shelf counts, physical vs system stock, mismatches to check',
+  stock: 'Stock point: morning and final shelf counts, retail sales at the stock point, mismatches to check',
+  partner: 'Investor: sees Business as on date only (totals: invested, profit, where the money is). Cannot enter or change anything.',
 };
 
 export default function Users() {
@@ -49,7 +50,7 @@ export default function Users() {
             <Text style={s.h2}>{u.name}{u.id === me?.id ? ' (you)' : ''}</Text>
             <Text style={s.sub}>{u.username}{u.active ? '' : ' · switched off'}{u.can_bills && u.role !== 'admin' && u.role !== 'ops' ? ' · uploads GCMMF bills' : ''}</Text>
           </View>
-          <Pill text={u.role} tone={u.role === 'admin' ? 'butter' : u.role === 'ops' ? 'blue' : u.role === 'stock' ? 'red' : 'green'} />
+          <Pill text={u.role} tone={u.role === 'admin' || u.role === 'partner' ? 'butter' : u.role === 'ops' ? 'blue' : u.role === 'stock' ? 'red' : 'green'} />
           <Btn small kind="ghost" title="Edit" onPress={() => open(u)} />
         </View>
       ))}
@@ -59,7 +60,7 @@ export default function Users() {
         <Field label={sheet === 'new' ? 'Password (min 6)' : 'New password (leave empty to keep)'} value={f.password} onChangeText={(t) => setF({ ...f, password: t })} autoCapitalize="none" />
         <Text style={s.label}>Role</Text>
         <View style={[s.row, { flexWrap: 'wrap' }]}>
-          {(['admin', 'ops', 'delivery', 'stock'] as Role[]).map((r) => <Btn key={r} small kind={f.role === r ? 'primary' : 'ghost'} title={r} onPress={() => setF({ ...f, role: r })} />)}
+          {(['admin', 'ops', 'delivery', 'stock', 'partner'] as Role[]).map((r) => <Btn key={r} small kind={f.role === r ? 'primary' : 'ghost'} title={r} onPress={() => setF({ ...f, role: r })} />)}
         </View>
         <Text style={s.sub}>{ROLE_HELP[f.role]}</Text>
         {(f.role === 'delivery' || f.role === 'stock') && (

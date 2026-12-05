@@ -31,7 +31,7 @@ export default function DayClose({ navigation }: any) {
   const changed = !!snap && (snap.sales !== x.sales || snap.collected !== x.collected);
   const close = () => Alert.alert('Close this day?', `Sales ${inr(x.sales)}, collected ${inr(x.collected)} (cash ${inr(x.cash)}). After closing, only an admin can change this day.`, [
     { text: 'Not yet', style: 'cancel' },
-    { text: 'Close day', onPress: () => { try { const { stock, points, ...rest } = x; db.closeDay(d.day, { ...rest, closing: stock.closing, stockValue: stock.value, counted: stock.counted, money: { cash: T.cash, bank: T.bank, gcmmf: T.gcmmf, dues: T.dues, crates: T.crates, stock: T.stock, total: T.total } }); } catch (e: any) { Alert.alert('Not closed', e.message); } } },
+    { text: 'Close day', onPress: () => { try { const { stock, points, ...rest } = x; db.closeDay(d.day, { ...rest, closing: stock.closing, stockValue: stock.value, counted: stock.counted, money: { cash: T.cash, bank: T.bank, gcmmf: T.gcmmf, dues: T.dues, crates: T.crates, stock: T.stock, total: T.total, expenses: P.expenses, net: P.net } }); } catch (e: any) { Alert.alert('Not closed', e.message); } } },
   ]);
   const reopen = () => Alert.alert('Reopen this day?', 'Ops and delivery logins can then add or change entries on it again.', [
     { text: 'Keep closed', style: 'cancel' }, { text: 'Reopen', onPress: () => { try { db.reopenDay(d.day); } catch (e: any) { Alert.alert('Not reopened', e.message); } } },
@@ -54,16 +54,18 @@ export default function DayClose({ navigation }: any) {
           <View style={{ borderTopWidth: 1, borderColor: C.line, marginTop: 4, paddingTop: 6, gap: 4 }}>
             <Row k="Total at the end of the day before" v={inr(P.prev.total)} />
             <Row k="Change today" v={(P.change >= 0 ? '+' : '−') + inr(Math.abs(P.change))} tone={P.change < 0 ? C.red : C.green} />
-            <Row k={P.profit < 0 ? 'Loss today (costed sales)' : 'Profit today (costed sales)'} v={inr(P.profit)} tone={P.profit < 0 ? C.red : C.green} />
+            <Row k="Profit on sales (costed)" v={inr(P.profit)} tone={P.profit < 0 ? C.red : C.green} />
+            <Row k={`− Expenses paid today${P.row?.exp_note ? ` (${P.row.exp_note})` : P.row?.expenses == null ? ' (not entered)' : ''}`} v={inr(P.expenses)} tone={P.row?.expenses == null ? '#8A5A0B' : C.red} />
+            <Row k={P.net < 0 ? '= Net loss today' : '= Net profit today'} v={inr(P.net)} big tone={P.net < 0 ? C.red : C.green} />
             {P.topups ? <Row k="Partners' top-ups today" v={inr(P.topups)} /> : null}
-            {P.prev.typed && T.typed ? <Row k="Not explained by profit" v={inr(P.unexplained)} big tone={Math.abs(P.unexplained) < 1 ? C.green : C.red} /> : null}
-            <Text style={s.sub}>{!(P.prev.typed && T.typed)
+            {P.checked ? <Row k="Not explained by net profit" v={inr(P.unexplained)} big tone={Math.abs(P.unexplained) < 1 ? C.green : C.red} /> : null}
+            <Text style={s.sub}>{!P.checked
               ? 'Cash, bank and GCMMF balance are needed for both days to check the change against the profit: type them at every day end.'
               : Math.abs(P.unexplained) < 1
-              ? 'The money moved exactly by the day\'s profit.'
-              : 'Change today should equal the profit. A difference means expenses paid, cash missing, stock short on the shelf, a figure not typed for today, or an entry not made (a payment, a GCMMF bill, a transfer).'}</Text>
+              ? 'The money moved exactly by the day\'s net profit.'
+              : 'Change today should equal the net profit. A difference means cash missing, stock short on the shelf, an expense not entered, a figure not typed for today, or an entry not made (a payment, a GCMMF bill, a transfer).'}</Text>
           </View>
-          {db.isOps() && <Btn small kind="ghost" icon="create-outline" title="Enter cash, bank and GCMMF balance" onPress={() => setEnter(true)} />}
+          {db.isOps() && <Btn small kind="ghost" icon="create-outline" title="Enter cash, bank, GCMMF balance, expenses" onPress={() => setEnter(true)} />}
         </Section>
 
         <Section icon="cube-outline" title="2. Stock (packets)">
@@ -162,19 +164,24 @@ function Pos({ k, v, from, k0 }: { k: string; v: number; from: string | null; k0
 function EnterMoney({ day, row, onClose }: { day: number; row: db.GcmmfRow | null; onClose: () => void }) {
   const str = (v: number | null | undefined) => (v != null ? String(v) : '');
   const [cash, setCash] = useState(str(row?.cash)), [bank, setBank] = useState(str(row?.bank)), [bal, setBal] = useState(str(row?.balance));
+  const [exp, setExp] = useState(str(row?.expenses)), [note, setNote] = useState(row?.exp_note ?? '');
   const num = (t: string) => (t.trim() === '' ? null : Number(t.replace(/,/g, '')));
   const clean = (v: string) => v.replace(/[^0-9.,-]/g, '');
   const save = () => {
-    const x = { cash: num(cash), bank: num(bank), balance: num(bal) };
+    const x = { cash: num(cash), bank: num(bank), balance: num(bal), expenses: num(exp) };
     if (Object.values(x).some((v) => v != null && !Number.isFinite(v))) return Alert.alert('Check the numbers', 'Only numbers, please.');
-    try { db.saveGcmmf(day, x); onClose(); } catch (e: any) { Alert.alert('Not saved', e.message); }
+    try { db.saveGcmmf(day, { ...x, exp_note: note }); onClose(); } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
   return (
     <Sheet visible onClose={onClose} title="Day-end money">
+      <ScrollView style={{ maxHeight: 460 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8 }}>
       <Field label="Cash in hand (₹)" value={cash} onChangeText={(v) => setCash(clean(v))} keyboardType="numbers-and-punctuation" placeholder="counted cash with the business" />
       <Field label="In bank, all accounts (₹)" value={bank} onChangeText={(v) => setBank(clean(v))} keyboardType="numbers-and-punctuation" placeholder="e.g. BOI + Central Bank + HDFC" />
       <Field label="GCMMF balance (₹)" value={bal} onChangeText={(v) => setBal(clean(v))} keyboardType="numbers-and-punctuation" placeholder="from GCMMF statement; minus if we owe" />
-      <Text style={s.sub}>Leave a box empty if you do not know it: the last figure typed is used.</Text>
+      <Field label="Expenses paid today (₹)" value={exp} onChangeText={(v) => setExp(clean(v))} keyboardType="numbers-and-punctuation" placeholder="diesel, salaries, rent, others" />
+      <Field label="Expenses: what for" value={note} onChangeText={setNote} placeholder="e.g. diesel 1200, helper 500" />
+      <Text style={s.sub}>Leave cash, bank or GCMMF empty if you do not know it: the last figure typed is used. Expenses are for this day only.</Text>
+      </ScrollView>
       <Btn icon="checkmark-circle" title="Save" onPress={save} />
     </Sheet>
   );

@@ -221,7 +221,8 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
       const diffs = changed ? `\n${changed} line${changed === 1 ? '' : 's'} received differently from the bill: stock follows what really came. Take it up with GCMMF.` : '';
       Alert.alert('Added to stock', (created
         ? `Bill ${inv.bill_no} is in stock and landing prices are updated from it. ${created} new product${created === 1 ? '' : 's'} added at landing price: set the rate to shops in Products before billing.`
-        : `Bill ${inv.bill_no} is in stock and landing prices are updated from it. Sell it from New bill.`) + diffs,
+        : `Bill ${inv.bill_no} is in stock and landing prices are updated from it. Sell it from New bill.`) + diffs
+        + (db.deliveryStamp(inv.bill_date, Date.now()) > Date.now() ? `\n\nThis bill's goods come tomorrow morning: its stock counts from 5 am tomorrow, so tonight's closing count is not affected.` : ''),
         created ? [{ text: 'Later' }, { text: 'Open Products', onPress: onDone }] : undefined);
     } catch (e: any) { Alert.alert('Could not add', e.message); }
   };

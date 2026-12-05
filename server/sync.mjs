@@ -9,8 +9,8 @@ const MIN_V = { deliveries: 2, edits: 3, days: 4, rates: 5, gcmmf: 6, topups: 6,
 // Who may write which table, and which tables they may delete from (a delete is a tombstone row).
 const WRITE = { admin: TABLES, ops: TABLES.filter((t) => t !== 'settings' && t !== 'edits' && t !== 'topups'), // corrections log, partners' money: admin only
    delivery: ['payments', 'returns', 'crates', 'deliveries'],
-   stock: ['stock_moves', 'products', 'orders', 'order_items', 'payments'] }; // stock point: shelf counts + NEW counter sales (checked below)
-const DELETE = { admin: TABLES, ops: ['orders', 'order_items', 'crates', 'payments', 'standing', 'rates', 'transfers', 'requests', 'indent'], delivery: [], stock: [] };
+   stock: ['stock_moves', 'products', 'orders', 'order_items', 'payments'], partner: [] }; // partner (investor): reads only // stock point: shelf counts + NEW counter sales (checked below)
+const DELETE = { admin: TABLES, ops: ['orders', 'order_items', 'crates', 'payments', 'standing', 'rates', 'transfers', 'requests', 'indent'], delivery: [], stock: [], partner: [] };
 const MAX_CHANGES = 500;
 
 export async function initSync(pool) {
@@ -77,8 +77,8 @@ export async function push(pool, me, body) {
       // A shop's saved location: ops may fill it in once; moving or clearing it is admin only.
       if (!del && ch.t === 'retailers' && me.role !== 'admin' && cur && !cur.deleted && cur.d.lat != null && cur.d.lng != null)
         d = { ...d, lat: cur.d.lat, lng: cur.d.lng, loc_acc: cur.d.loc_acc ?? null, loc_at: cur.d.loc_at ?? null, loc_by: cur.d.loc_by ?? '' };
-      // an older app saves the GCMMF day without the bank balance (1.26.0): keep it
-      if (!del && ch.t === 'gcmmf' && cur && !cur.deleted && !('bank' in d) && cur.d.bank != null) d = { ...d, bank: cur.d.bank };
+      // an older app saves the GCMMF day without the bank balance / expenses (1.26.0, 1.27.0): keep them
+      if (!del && ch.t === 'gcmmf' && cur && !cur.deleted) for (const f of ['bank', 'expenses', 'exp_note']) if (!(f in d) && cur.d[f] != null) d = { ...d, [f]: cur.d[f] };
       const newD = del ? null : d, oldD = cur && !cur.deleted ? cur.d : null;
       if (same(newD) !== same(oldD)) // the history: only real changes (a phone re-sending the same row is not one)
         await c.query('INSERT INTO desk_history(t, k, by_user, old_d, new_d, old_by, ts) VALUES ($1, $2, $3, $4, $5, $6, $7)',

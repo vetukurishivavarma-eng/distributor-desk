@@ -11,7 +11,7 @@ const long = (ms: number) => new Date(ms).toLocaleDateString('en-IN', { weekday:
 export default function DateBar() {
   const [d] = useData(() => ({ day: db.workDay(), today: db.isWorkToday(), closed: db.dayClosed(db.workDay()), frozen: db.isFrozen(db.workDay()), past: !db.isWorkToday() }));
   const [open, setOpen] = useState(false);
-  const can = db.isOps();
+  const can = db.isOps() || db.isPartner(); // a partner picks a date to look at, never enters
   const go = (ms: number) => { try { db.setWorkDay(ms); } catch { /* future / not allowed */ } };
   const bg = d.closed ? C.redSoft : d.today ? C.blueSoft : C.butterSoft;
   const fg = d.closed ? C.red : d.today ? C.blue : '#8A5A0B';

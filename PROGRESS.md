@@ -1008,3 +1008,25 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Server: the stock login may now push NEW counter bills, their lines and payments (amount > 0, mode/note filled); never a van bill,
   never changing an existing bill or payment; its push puts bills before lines. Its old rules (counts only in stock_moves, product
   rows change nothing) stay. sync-check + db-check blocks; browser-checked as the stock login (bill + Cash payment on the server).
+
+## 1.27.0 (5-Dec-2026): aligned with the client's business model (9 steps)
+- Client explained the day: GCMMF bill made the night before -> scanned (Ajay / ops / admin) -> goods in the morning -> morning check
+  -> bills, vans -> delivery + leaks -> unsold back to the stock point (also a retail point) -> evening tally, profit / loss ->
+  where the money is, shown to admin and the investor. Answers: investor sees Business as on date with totals only; tallying never
+  blocks, only warns; day business, balances carry forward; ops sees operations; retail sales for stock id, ops, admin.
+- **Bill stock dated to the delivery morning**: a GCMMF bill's date is the night before delivery. Added to stock before the delivery
+  morning (scanned at night), its stock is dated 5 am on the delivery day (db.deliveryStamp), so that night's closing count is not hit.
+  Crates of a bill now sit on its delivery day (bill date + 1); no GCMMF day rows existed on the live data, so nothing to move.
+- **Partner login (investor)**: new role 'partner' (server ROLES + role check constraint, ACCESS app only, sync writes none). Its Home
+  is Business as on date (totals) + day by day; can pick a date; no shops, products, set-up or entries. Users screen offers it.
+- **Daily expenses + net profit**: gcmmf.expenses / exp_note (typed with cash, bank, GCMMF balance at Close the day). Close the day:
+  profit on sales - expenses = net profit; "not explained" against the net profit. Business as on date: bank balance in "what is
+  there" (matches Close the day), expenses = typed from the first day typed + the monthly estimate before it; day-by-day table
+  (net profit, total in business, not explained) for admin and partner, shown even before the set-up.
+- **Stock point today** (stock login, ops, admin): opening + GCMMF bill +- checks - given to vans + back from vans - sold here (retail)
+  - damaged = closing; retail sales list with cash / UPI / credit. db.stockPointStatement.
+- **Warnings, never blocks**: a van bill (New bill / Today's route) before today's morning check asks "Bill anyway". Bills screen
+  tells when a bill added at night counts from 5 am tomorrow.
+- Server: an older app's GCMMF save keeps bank / expenses / exp_note. Tests: db-check (night bill, expenses, partner, stock point),
+  sync-check (partner pulls, cannot write, no /bills); browser-checked partner Home and Stock point today.
+- Not done yet (from the review): driver's end-of-route report and van-level leaks; spare packets loaded without a bill.

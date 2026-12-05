@@ -86,13 +86,13 @@ export default function More({ navigation }: any) {
           {Platform.OS !== 'web' && <Btn kind="ghost" icon="arrow-up-circle-outline" title={`Check for updates (this is ${appVersion()})`} busy={busy === 'update'} onPress={updateNow} />} {/* the website always loads the newest version */}
         </View>
 
-        <View style={[s.card, { gap: 10 }]}>
+        {!db.isPartner() && <View style={[s.card, { gap: 10 }]}>
           <Text style={s.h2}>Reports & backup</Text>
           <Text style={s.sub}>Your data lives on the server, so a lost phone loses nothing. A file copy is an extra you can keep in Google Drive or WhatsApp.</Text>
           {db.isOps() && <Btn icon="bar-chart-outline" title="Open reports" onPress={() => navigation.navigate('Reports')} />}
           {db.isOps() && <Btn kind="ghost" icon="list-outline" title="Share dues list (CSV)" busy={busy === 'csv'} onPress={duesCsv} />}
           {db.isAdmin() && <Btn icon="cloud-download-outline" title="Save a file copy" busy={busy === 'backup'} onPress={backup} />}
-        </View>
+        </View>}
       </ScrollView>
       <Sheet visible={fresh} onClose={() => { setFresh(false); setTyped(''); }} title="Start fresh">
         <Text style={s.t}>This deletes ALL shops, products, orders, payments, returns, crates, stock and uploaded bills, on every phone.</Text>

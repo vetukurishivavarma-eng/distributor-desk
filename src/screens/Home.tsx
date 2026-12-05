@@ -104,7 +104,10 @@ export default function Home({ navigation }: any) {
               <Btn small kind="butter" icon="add-circle" title="New bill for a shop" onPress={() => go('NewOrder', {})} style={{ flex: 1.3, paddingVertical: 14 }} />
               <Btn small kind="ghost" icon="wallet-outline" title="Dues" onPress={() => go('Dues', { tab: 'prev' })} style={{ flex: 1 }} />
             </View>
-            <Btn kind="ghost" icon="storefront-outline" title="Sale at stock point" onPress={() => go('StockSale')} />
+            <View style={s.row}>
+              <Btn small kind="ghost" icon="storefront-outline" title="Sale at stock point" onPress={() => go('StockSale')} style={{ flex: 1 }} />
+              <Btn small kind="ghost" icon="cube-outline" title="Stock point today" onPress={() => go('StockPointDay')} style={{ flex: 1 }} />
+            </View>
             <Step n={4} icon="bus-outline" title="Load the vans" done={vanBills > 0 && d.assigned >= vanBills}
               sub={vanBills ? `${d.assigned} of ${vanBills} van bills given to a driver` : 'After the bills'} onPress={() => go('Dispatch')} />
             <Step n={5} icon="checkmark-done-outline" title="Deliveries & returns" done={T.orders > 0 && T.delivered === T.orders}

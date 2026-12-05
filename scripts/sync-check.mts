@@ -228,6 +228,13 @@ assert.equal(new Set([A.id(), B.id(), D.id(), N.id()]).size, 4);
     { t: 'payments', k: '884', ts: now + 9, d: { id: 884, retailer_id: R, amount: 99, created_at: now } }] }, st);
   assert.deepEqual(r3.rejected.map((x: any) => x.k).sort(), ['884', '9901'], 'an existing bill or payment cannot be changed');
   assert.equal((await srv('orders', '9901')).total, 5);
+  // 1.27.0 partner (investor) login: reads everything it needs (pull), writes nothing
+  await api('POST', '/users', { username: 'investor', password: 'secret1', role: 'partner' }, admin);
+  const inv = await login('investor');
+  assert.ok((await api('GET', '/sync/pull?since=0&limit=50&v=8', undefined, inv)).rows.length > 0, 'a partner phone pulls the data');
+  const ip = await api('POST', '/sync/push', { changes: [{ t: 'gcmmf', k: '2099-02-02', ts: Date.now(), d: { k: '2099-02-02', balance: 1, updated_at: 1, by_name: 'x' } }] }, inv);
+  assert.equal(ip.rejected.length, 1, 'a partner cannot write');
+  await assert.rejects(api('GET', '/bills', undefined, inv), /403/);
   // bank screenshots reader: ops/admin only, images only (the AI call itself needs keys: not tested here)
   await assert.rejects(api('POST', '/bills/bank', { imgs: [] }, tokens.ops), /400/);
   await assert.rejects(api('POST', '/bills/bank', { imgs: [{ mime: 'application/pdf', data: 'AAAA' }] }, tokens.ops), /400/);

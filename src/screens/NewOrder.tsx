@@ -60,6 +60,7 @@ export default function NewOrder({ navigation, route }: any) {
     try { await placeOnce(); } finally { placing.current = false; }
   };
   const placeOnce = async () => {
+    if (!atPoint && van !== MAIN_POINT && db.morningCheckPending() && !(await ask('Morning check not done', db.MORNING_WARN, 'Bill anyway'))) return;
     // the shop's standing order may already have been billed (Today's route -> standing orders): don't make a second bill by mistake
     const prev = db.billsOn(shop!.id, db.workDay());
     if (prev.length && !(await ask(`${shop!.name} already has a bill`, `${prev.map((o) => `Bill #${o.id} · ${inr(o.total)}`).join('\n')}\n\non this day. Make another bill?`, 'Make another'))) return;

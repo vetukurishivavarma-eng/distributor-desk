@@ -104,6 +104,7 @@ export function RouteOrders({ navigation, route: nav }: any) {
     try { await saveOnce(); } finally { saving.current = false; }
   };
   const saveOnce = async () => {
+    if (db.morningCheckPending() && !(await ask('Morning check not done', db.MORNING_WARN, 'Bill anyway'))) return;
     let go = chosen;
     const over = go.filter((b) => creditOver(b.r.due, b.total, b.r.credit_limit) > 0);
     if (over.length) {

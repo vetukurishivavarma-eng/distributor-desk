@@ -520,8 +520,22 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   assert.equal(bz.should, L.round2(170603.44 + 29922 + bz.profit));
   assert.equal(bz.balance, L.round2(bz.should - 253 * 150));
   assert.equal(bz.cash!.cash, 8000); assert.equal(bz.gcmmf!.balance, 125000.5);
-  assert.equal(bz.actual, L.round2(8000 + bz.pending + 125000.5 + bz.stock));
+  assert.equal(bz.actual, L.round2(8000 + 40000.25 + bz.pending + 125000.5 + bz.stock), 'cash + bank + dues + GCMMF + stock (1.27.0: bank too)');
   assert.equal(bz.gap, L.round2(bz.actual - bz.balance));
+  // 1.27.0 expenses typed at Close the day: net profit for the day, and in Business as on date from the first day typed (estimate before)
+  D.setRole('ops'); D.saveGcmmf(today, { expenses: 700, exp_note: 'diesel' }); D.setRole('admin');
+  assert.deepEqual([D.gcmmfRow(today)!.bank, D.gcmmfRow(today)!.cash], [40000.25, 8000], 'saving expenses keeps the money figures');
+  const dp = D.dayPosition(today);
+  assert.equal(dp.expenses, 700); assert.equal(dp.net, L.round2(dp.profit - 700)); assert.equal(dp.unexplained, L.round2(dp.change - dp.net - dp.topups));
+  const bz2 = D.businessAsOf(today)!;
+  assert.equal(bz2.expTyped, 700); assert.equal(bz2.estDays, 9); assert.equal(bz2.expenses, L.round2(46500 * 9 / 30 + 700));
+  assert.equal(bz2.afterCosts, L.round2(bz2.should - bz2.expenses - bz2.interest));
+  assert.equal(D.moneyDays(today, 3).length, 3); assert.equal(D.moneyDays(today, 3)[0].net, dp.net);
+  // a partner (investor) login: looks at any date, enters nothing
+  D.setRole('partner'); assert.throws(() => D.saveGcmmf(today, { expenses: 1 }), /cannot do this/);
+  D.setWorkDay(today - 864e5); assert.equal(D.workDay(), L.dayStart(today - 864e5)); D.setWorkDay(today);
+  assert.throws(() => D.stockPointSale(1, [], { mode: 'Cash', amount: 0 }), /cannot do this/);
+  D.setRole('admin');
   await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
   same('SELECT * FROM topups ORDER BY id');
   same("SELECT k, v FROM settings WHERE k LIKE 'biz_%' ORDER BY k");
@@ -669,6 +683,25 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   assert.equal(D.retailers().find((x) => x.id === sh.id)!.due, Math.round((due0 + 1.5) * 100) / 100, 'paid sales add nothing to dues; credit and part-paid do');
   assert.throws(() => D.stockPointSale(sh.id, [], { mode: 'Cash', amount: 0 }), /at least one/);
   D.setRole('delivery', 9); assert.throws(() => D.stockPointSale(sh.id, [{ product: prod(), qty: 1 }], { mode: 'Cash', amount: 1 }), /cannot do this/);
+  // 1.27.0 the stock point's own day: given to vans vs sold here (retail), the retail money
+  D.setRole('stock', 9);
+  const sp = D.stockPointStatement(D.workDay());
+  const mine = sp.retail.filter((r) => r.shop === sh.name);
+  assert.ok(mine.length >= 5, 'the stock point sales are listed'); assert.ok(sp.retailQty >= 8);
+  assert.equal(sp.toVans, Math.round((sp.g.out - sp.retailQty) * 1000) / 1000);
+  assert.ok(sp.cash >= 6 && sp.upi >= 0.5, 'cash and UPI taken at the stock point');
+  // 1.27.0 a GCMMF bill made tonight for tomorrow's goods (bill date = today): its stock counts from 5 am tomorrow, not tonight
+  D.setRole('ops', 9);
+  const L0 = await import('../src/logic.ts');
+  const t0 = L0.dayStart(Date.now()), tomorrow5 = L0.dayStart(t0 + 864e5 + 3600e3) + 5 * 3600e3;
+  assert.equal(D.deliveryStamp(D.dayKey(t0), Date.now()), tomorrow5);
+  const nw = Date.now(); assert.equal(D.deliveryStamp(D.dayKey(t0 - 864e5), nw), nw, "yesterday's bill (goods came this morning): now");
+  assert.equal(D.deliveryStamp('', 456), 456);
+  D.receiveBill({ bill_no: 'EVE-1', supplier: 'GCMMF', bill_date: D.dayKey(t0), total: 1 }, [{ productId: pid, units: 5 }]);
+  const nm = D.syncSql.first("SELECT created_at FROM stock_moves WHERE kind = 'recv' AND product_id = ? ORDER BY created_at DESC LIMIT 1", pid);
+  assert.equal(nm.created_at, tomorrow5, 'stock dated tomorrow 5 am');
+  assert.equal(D.stockReport(t0).find((r) => r.p.id === pid)!.recv, 0, 'not in today\'s stock flow');
+  assert.equal(D.purchasesOn(L0.dayStart(t0 + 864e5 + 3600e3)).filter((b) => b.bill_no === 'EVE-1').length, 1, 'crates on the delivery day');
   D.setRole('admin', 9);
   D.syncSql.run('UPDATE retailers SET route = ? WHERE id = ?', was, sh.id);
 }

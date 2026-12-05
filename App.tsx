@@ -22,6 +22,7 @@ import Dues from './src/screens/Dues';
 import Requests from './src/screens/Requests';
 import Indent from './src/screens/Indent';
 import StockSale from './src/screens/StockSale';
+import StockPointDay from './src/screens/StockPointDay';
 import PasteOrders from './src/screens/PasteOrders';
 import StockHistory from './src/screens/StockHistory';
 import RoutePlan from './src/screens/RoutePlan';
@@ -39,7 +40,7 @@ import Users from './src/screens/Users';
 import Dispatch, { MyDeliveries } from './src/screens/Dispatch';
 import { startDutyWatch } from './src/track'; // also defines the background location task at startup
 import Login from './src/screens/Login';
-import { isOps, isStockUser } from './src/db';
+import { isOps, isStockUser, isPartner } from './src/db';
 import StockHome from './src/screens/StockHome';
 import { session, onSession } from './src/cloud'; // also starts auto cloud backup
 import { startAutoUpdate } from './src/update';
@@ -66,8 +67,8 @@ function Tabs() {
       tabBarLabelStyle: { fontWeight: '700', fontSize: 13 },
       tabBarIcon: ({ focused, color }) => <Ionicons name={ICONS[route.name][focused ? 0 : 1]} size={25} color={color} />,
     })}>
-      <Tab.Screen name="Home" component={isStockUser() ? StockHome : Home} />
-      {!isStockUser() && <Tab.Screen name="Retailers" component={Retailers} />}
+      <Tab.Screen name="Home" component={isStockUser() ? StockHome : isPartner() ? BusinessAsOf : Home} options={isPartner() ? { title: 'Business' } : undefined} />
+      {!isStockUser() && !isPartner() && <Tab.Screen name="Retailers" component={Retailers} />}
       {isOps() && <Tab.Screen name="Products" component={Products} />}
       <Tab.Screen name="More" component={More} />
     </Tab.Navigator>
@@ -109,6 +110,7 @@ export default function App() {
           <Stack.Screen name="PasteOrders" component={PasteOrders} options={{ title: 'Order from WhatsApp' }} />
           <Stack.Screen name="StockHistory" component={StockHistory} options={{ title: 'Stock history' }} />
           <Stack.Screen name="StockSale" component={StockSale} options={{ title: 'Sale at stock point' }} />
+          <Stack.Screen name="StockPointDay" component={StockPointDay} options={{ title: 'Stock point today' }} />
           <Stack.Screen name="Indent" component={Indent} options={{ title: 'Next day GCMMF indent' }} />
           <Stack.Screen name="Dues" component={Dues} options={{ title: 'Dues' }} />
           <Stack.Screen name="BusinessAsOf" component={BusinessAsOf} options={{ title: 'Business as on date' }} />

@@ -45,7 +45,10 @@ export default function StockHome({ navigation }: any) {
         <Step n={2} icon="file-tray-full-outline" title="Final stock on shelf" done={d.counts.length > 0}
           sub={d.counts.length ? `${d.counts.length} counted${fOff ? ` · ${fOff} did not match` : ' · all match'}` : 'After the vans are back: count the shelf'}
           onPress={() => go('ShelfStock')} />
-        <Btn icon="storefront-outline" kind="butter" title="Sale at stock point" onPress={() => go('StockSale')} style={{ paddingVertical: 16 }} />
+        <View style={s.row}>
+          <Btn icon="storefront-outline" kind="butter" title="Sale at stock point" onPress={() => go('StockSale')} style={{ flex: 1, paddingVertical: 16 }} />
+          <Btn icon="cube-outline" kind="ghost" title="Stock point today" onPress={() => go('StockPointDay')} style={{ flex: 1, paddingVertical: 16 }} />
+        </View>
 
         {d.below.length > 0 && (
           <View style={[s.card, { backgroundColor: C.redSoft, borderColor: '#F0C9B8', gap: 6 }]} accessibilityRole="alert">
