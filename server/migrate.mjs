@@ -5,7 +5,7 @@
 import pg from 'pg';
 
 /** Every table the server keeps, parents first. desk_app (the APK) last: the biggest. */
-export const ALL = ['desk_users', 'desk_sessions', 'desk_devices', 'desk_rows', 'desk_backups', 'desk_snapshots', 'desk_bills', 'desk_bank_mail', 'desk_track', 'desk_app'];
+export const ALL = ['desk_users', 'desk_sessions', 'desk_devices', 'desk_rows', 'desk_backups', 'desk_snapshots', 'desk_bills', 'desk_bank_mail', 'desk_track', 'desk_history', 'desk_app'];
 
 export function poolFor(url, max = 3) {
   const u = new URL(url);

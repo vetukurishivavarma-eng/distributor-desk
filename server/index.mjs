@@ -12,6 +12,7 @@ import * as bankmail from './bankmail.mjs';
 import * as route from './route.mjs';
 import * as admin from './admin.mjs';
 import * as migrate from './migrate.mjs';
+import { stockHistory } from './history.mjs';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { pdfText, ocrPdf, pagesForAi } from './pages.mjs';
@@ -285,8 +286,8 @@ const httpErr = (status, message) => Object.assign(new Error(message), { status 
 const okPublish = (k) => { const P = process.env.PUBLISH_KEY; return !!P && P.length >= 32 && typeof k === 'string' && k.length === P.length && timingSafeEqual(Buffer.from(k), Buffer.from(P)); };
 const okKey = (k) => !!APP_KEY && typeof k === 'string' && k.length === APP_KEY.length && timingSafeEqual(Buffer.from(k), Buffer.from(APP_KEY));
 // Who may call what. The old access key still opens the two update routes (so 1.3.x phones can fetch the login version).
-const ACCESS = { backup: ['admin'], bills: ['admin', 'ops'], users: ['admin'], staff: ['admin', 'ops'], admin: ['admin'], app: ['admin', 'ops', 'delivery', 'stock'] }; // /sync/*: any role, checked per table
-const area = (path) => path === '/users/delivery' || path === '/track/latest' || path === '/track/today' ? 'staff' : path.startsWith('/bills') || path.startsWith('/bank/') ? 'bills' : path.startsWith('/backup') ? 'backup' : path.startsWith('/users') ? 'users' : path.startsWith('/admin/') ? 'admin' : 'app';
+const ACCESS = { backup: ['admin'], bills: ['admin', 'ops'], users: ['admin'], staff: ['admin', 'ops'], admin: ['admin'], app: ['admin', 'ops', 'delivery', 'stock'], history: ['admin', 'ops', 'stock'] }; // /sync/*: any role, checked per table
+const area = (path) => path === '/users/delivery' || path === '/track/latest' || path === '/track/today' ? 'staff' : path.startsWith('/bills') || path.startsWith('/bank/') ? 'bills' : path.startsWith('/backup') ? 'backup' : path.startsWith('/users') ? 'users' : path.startsWith('/admin/') ? 'admin' : path.startsWith('/history/') ? 'history' : 'app';
 
 async function body(req, limit) {
   const chunks = []; let n = 0;
@@ -392,6 +393,8 @@ const server = http.createServer(async (req, res) => {
     if (path === '/sync/device' && req.method === 'POST') return json(res, 200, await sync.newDevice(pool, me));
     if (path === '/sync/push' && req.method === 'POST') return json(res, 200, await sync.push(pool, me, await body(req, 10e6)));
     if (path === '/sync/pull' && req.method === 'GET') { const q = new URL(req.url, 'http://x').searchParams; return json(res, 200, await sync.pull(pool, q.get('since'), q.get('limit'), q.get('v'))); }
+    if (path === '/history/stock' && req.method === 'GET') { const q = new URL(req.url, 'http://x').searchParams;
+      return json(res, 200, await stockHistory(pool, q.get('product'), Math.min(60, Math.max(1, Number(q.get('days')) || 7)))); }
     if (path === '/admin/backups' && req.method === 'GET') return json(res, 200, await admin.listBackups(pool));
     if (path === '/admin/backups' && req.method === 'POST') return json(res, 200, await admin.backupNow(pool, 'manual'));
     // everything the server keeps, as one file to save (admin page: "Download full backup")

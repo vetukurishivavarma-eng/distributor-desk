@@ -19,7 +19,12 @@ export async function initSync(pool) {
     CREATE TABLE IF NOT EXISTS desk_rows(t TEXT NOT NULL, k TEXT NOT NULL, d JSONB, ts BIGINT NOT NULL, deleted BOOLEAN NOT NULL DEFAULT false,
       seq BIGINT NOT NULL, by_user INT, PRIMARY KEY(t, k));
     CREATE INDEX IF NOT EXISTS ix_desk_rows_seq ON desk_rows(seq);
-    CREATE TABLE IF NOT EXISTS desk_devices(n SERIAL PRIMARY KEY, user_id INT, at TIMESTAMPTZ NOT NULL DEFAULT now());`);
+    CREATE TABLE IF NOT EXISTS desk_devices(n SERIAL PRIMARY KEY, user_id INT, at TIMESTAMPTZ NOT NULL DEFAULT now());
+    -- every change any phone sends, kept for good (never pulled by phones): who changed what, from what to what, when (5-Dec-2026)
+    CREATE TABLE IF NOT EXISTS desk_history(id BIGSERIAL PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT now(), t TEXT NOT NULL, k TEXT NOT NULL,
+      by_user INT, old_d JSONB, new_d JSONB, old_by INT, ts BIGINT);
+    CREATE INDEX IF NOT EXISTS ix_desk_history_tk ON desk_history(t, k);
+    CREATE INDEX IF NOT EXISTS ix_desk_history_at ON desk_history(at);`);
   // 1.17.0: bills made before the app recorded who made them get the name of the login that sent them to the server (by_user).
   // Only bills with no by_name at all; seq moves on so phones pull the name. Safe to run on every start.
   const c = await pool.connect();
@@ -36,6 +41,8 @@ export async function newDevice(pool, me) {
   return { n: (await pool.query('INSERT INTO desk_devices(user_id) VALUES ($1) RETURNING n', [me.id])).rows[0].n };
 }
 
+// the same row whatever the key order (Postgres jsonb stores keys in its own order)
+const same = (v) => JSON.stringify(v, (_, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x));
 const rowOut = (r) => ({ t: r.t, k: r.k, d: r.deleted ? null : r.d, ts: Number(r.ts), seq: Number(r.seq) });
 
 export async function push(pool, me, body) {
@@ -52,7 +59,7 @@ export async function push(pool, me, body) {
       if (!TABLES.includes(ch?.t) || typeof ch.k !== 'string' || ch.k.length > 100 || !Number.isFinite(ch.ts)) throw httpErr(400, 'Bad change.');
       const del = ch.d === null;
       if (!del && (typeof ch.d !== 'object' || Array.isArray(ch.d))) throw httpErr(400, 'Bad change.');
-      const cur = (await c.query('SELECT t, k, d, ts, deleted, seq FROM desk_rows WHERE t = $1 AND k = $2', [ch.t, ch.k])).rows[0];
+      const cur = (await c.query('SELECT t, k, d, ts, deleted, seq, by_user FROM desk_rows WHERE t = $1 AND k = $2', [ch.t, ch.k])).rows[0];
       if (!(del ? canDelete : canWrite).includes(ch.t)) { rejected.push({ ...ch, cur: cur ? rowOut(cur) : null }); continue; }
       const ts = Math.min(ch.ts, now + 60_000); // a phone with a wrong clock cannot win forever
       // older than what the server has: ignored, and the phone gets the server's version back (its pull may already be past it)
@@ -68,6 +75,10 @@ export async function push(pool, me, body) {
       // A shop's saved location: ops may fill it in once; moving or clearing it is admin only.
       if (!del && ch.t === 'retailers' && me.role !== 'admin' && cur && !cur.deleted && cur.d.lat != null && cur.d.lng != null)
         d = { ...d, lat: cur.d.lat, lng: cur.d.lng, loc_acc: cur.d.loc_acc ?? null, loc_at: cur.d.loc_at ?? null, loc_by: cur.d.loc_by ?? '' };
+      const newD = del ? null : d, oldD = cur && !cur.deleted ? cur.d : null;
+      if (same(newD) !== same(oldD)) // the history: only real changes (a phone re-sending the same row is not one)
+        await c.query('INSERT INTO desk_history(t, k, by_user, old_d, new_d, old_by, ts) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+          [ch.t, ch.k, me.id, oldD == null ? null : JSON.stringify(oldD), newD == null ? null : JSON.stringify(newD), cur?.by_user ?? null, ts]);
       await c.query(`INSERT INTO desk_rows(t, k, d, ts, deleted, seq, by_user) VALUES ($1, $2, $3, $4, $5, nextval('desk_row_seq'), $6)
         ON CONFLICT (t, k) DO UPDATE SET d = EXCLUDED.d, ts = EXCLUDED.ts, deleted = EXCLUDED.deleted, seq = EXCLUDED.seq, by_user = EXCLUDED.by_user`,
         [ch.t, ch.k, del ? null : JSON.stringify(d), ts, del, me.id]);
