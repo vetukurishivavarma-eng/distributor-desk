@@ -6,6 +6,7 @@ import * as db from '../db';
 import { C, s, Btn, useData, Search, Pill } from '../ui';
 import { DAY, packTag, pname } from '../logic';
 import DateBar from './DateBar';
+import { Dashboard } from './Dashboard';
 import FinalCountGap from './FinalCountGap';
 import WrongDayCount from './WrongDayCount';
 import { Step } from './Home';
@@ -36,6 +37,7 @@ export default function StockHome({ navigation }: any) {
         <Text style={[s.h1, { fontSize: 24 }]} numberOfLines={1}>{d.biz.name}</Text>
         <Text style={s.sub}>Stock point</Text>
         <DateBar />
+        <Dashboard navigation={navigation} />
         <FinalCountGap day={d.day - DAY} />
         <WrongDayCount />
 

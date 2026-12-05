@@ -1041,7 +1041,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   shows when each was scanned instead of the printed date; the bill-vs-indent check uses the indent of the day added. GCMMF screen:
   "GCMMF bills added on <day>". db.deliveryStamp removed; db-check updated (bill printed yesterday, added today -> today).
 
-## 1.28.0 (5-Dec-2026): product names as on the bill, no duplicates; morning check = bill vs physical in crates + packets
+## 1.28.0 (5-Dec-2026): product names as on the bill, no duplicates; morning check = bill vs physical in crates + packets (released with 1.29.0)
 - Client: "Use product names as per bill in all the places without duplication" and "product name, GCMMF bill and physical side by
   side, with crates and also packets; only these". Answers: compare with bill + yesterday's stock, keep the short mark, merge.
 - **Live merge of duplicate products** (scratchpad merge.mjs, JSON backup of all 383 affected rows first, one transaction, every
@@ -1065,3 +1065,20 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   "Should be on shelf" and "yesterday closing" lines are gone. Single-unit items (buckets) have only the packets box. The closing
   shelf count uses the same crates + packets boxes. Excel upload splits the number into crates + packets.
 - Tests: check.ts (alias codes, misread bill name, pack tag), db-check (a new GCMMF code is added, the old kept). All checks pass.
+
+## 1.29.0 (5-Dec-2026): dashboard with stock point stock and the day's money; closing stock = next day's opening
+- Client: "show the closing stock and use it as next day's opening. Stock point stock = opening + morning physical - all routes +
+  returns + leaked packets. Show it on the dashboard with all products, and sales, collected, pending (old + today), bank, crate
+  balance, GCMMF balance, cash in hand." Answers: the morning count already holds the opening (not added twice); leaked packets
+  in their own column; counter sales are taken off too; dashboard for admin, ops, investor and the stock point.
+- db.stockPointBoard(day), per product: opening (last night's closing), morning count (no check yet: opening + GCMMF bill,
+  marked "not checked"), - routes (van bills), - counter sales, + returned (good packets back, less damaged at the stock point),
+  + leaked (shop returns marked Leaked, not restocked), = stock point (sellable + leaked). Only bills / returns from the morning
+  check on count (earlier ones are already in the count) and before the final count. Closing = final shelf count when saved,
+  else the sellable stock; the next day's opening is that closing (checked in db-check).
+- db.dashMoney(day): sales, collected, pending older + this day's (duesSplit), and bank, cash in hand, GCMMF balance, crate balance as
+  last typed in Close the day ("as on dd-mm" when from an earlier day, "Not typed" when never), crates with shops.
+- Dashboard (screens/Dashboard.tsx) at the top of Home (admin, ops; replaces the 3 tiles), StockHome (stock login) and Business
+  (investor): 8 money tiles + Stock point stock of every milk & curd product (packets, crates, leaked) with total and value.
+  "Full table" opens Stock point stock: Opening | Morning count | - Routes | - Counter sale | + Returned | + Leaked | = Stock point |
+  Closing -> next day opening, with totals.

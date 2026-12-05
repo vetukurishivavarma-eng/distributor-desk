@@ -546,6 +546,55 @@ export function placeOrder(retailerId: number, lines: BillLine[], note: string, 
  * separately"): opening + GCMMF bill +- checks + back from vans - given to vans - sold here (retail) - damaged = closing, and the
  * retail sales made here (counter bills) with the money taken for them.
  */
+/**
+ * Stock point stock per product for a day (client 5-Dec-2026):
+ *   stock point = morning physical count - loaded on all routes - counter sales + returned + leaked packets brought back.
+ * The morning count already holds yesterday's closing (opening) and the GCMMF bill, so the opening is shown, not added again.
+ * Bills and returns made BEFORE that product's morning check are already in the count, so only those after it are taken.
+ * No morning check yet: opening + GCMMF bill stands in for it (checked = false). Leaked packets are kept apart (not sellable).
+ * Closing = the final shelf count when saved, else the sellable stock; it is the next day's opening.
+ */
+export function stockPointBoard(day: number) {
+  const to = day + DAY, r3 = (n: number) => Math.round(n * 1000) / 1000;
+  const rep = new Map(stockReport(day).map((r) => [r.p.id, r]));
+  const lastBy = (kind: string) => new Map(db.getAllSync<{ p: number; counted: number; at: number }>(
+    'SELECT product_id p, counted, created_at at FROM stock_moves WHERE kind = ? AND counted IS NOT NULL AND created_at >= ? AND created_at < ? ORDER BY created_at, id', kind, day, to).map((x) => [x.p, x]));
+  const mc = lastBy('mcount'), fc = lastBy('count');
+  const items = db.getAllSync<{ p: number; counter: number; qty: number; at: number }>(`SELECT i.product_id p, o.counter, i.qty, o.created_at at FROM order_items i
+    JOIN orders o ON o.id = i.order_id WHERE i.product_id IS NOT NULL AND o.created_at >= ? AND o.created_at < ?`, day, to);
+  const rets = db.getAllSync<{ p: number; qty: number; restock: number; reason: string; at: number; shop: number | null }>(`SELECT product_id p, qty, restock, reason, created_at at,
+    retailer_id shop FROM returns WHERE product_id IS NOT NULL AND created_at >= ? AND created_at < ?`, day, to);
+  const rows = products().map((p) => {
+    const r = rep.get(p.id), m = mc.get(p.id), f = fc.get(p.id), from = m?.at ?? -1, until = f?.at ?? Infinity;
+    const live = (t: number) => t >= from && t < until; // after the morning check, before the final count
+    const sum = (xs: { qty: number }[]) => r3(xs.reduce((a, x) => a + x.qty, 0));
+    const mine = items.filter((x) => x.p === p.id && live(x.at)), back = rets.filter((x) => x.p === p.id && live(x.at));
+    const opening = r?.opening ?? 0, recv = r?.recv ?? 0;
+    const morning = m ? m.counted : r3(opening + recv);
+    const routes = sum(mine.filter((x) => !x.counter)), counter = sum(mine.filter((x) => x.counter));
+    const returned = r3(sum(back.filter((x) => x.shop != null && x.restock)) - sum(back.filter((x) => x.shop == null))); // less damaged at the stock point
+    const leaked = sum(back.filter((x) => x.shop != null && !x.restock && /leak/i.test(x.reason)));
+    const sellable = r3(morning - routes - counter + returned);
+    return { id: p.id, name: p.name, unit: p.unit, per_crate: p.per_crate, cost: p.cost ?? 0, category: p.category, opening, recv, checked: !!m, morning,
+      routes, counter, returned, leaked, sellable, total: r3(sellable + leaked), closing: f ? f.counted : sellable, finalCounted: !!f };
+  });
+  const active = rows.filter((x) => [x.opening, x.morning, x.routes, x.counter, x.returned, x.leaked, x.sellable, x.closing].some((v) => v !== 0));
+  const add = (k: 'opening' | 'morning' | 'routes' | 'counter' | 'returned' | 'leaked' | 'sellable' | 'total' | 'closing') => r3(active.reduce((a, x) => a + x[k], 0));
+  return { rows: active, value: round2(active.reduce((a, x) => a + x.sellable * x.cost, 0)),
+    totals: { opening: add('opening'), morning: add('morning'), routes: add('routes'), counter: add('counter'), returned: add('returned'), leaked: add('leaked'),
+      sellable: add('sellable'), total: add('total'), closing: add('closing') }, checked: active.some((x) => x.checked) };
+}
+/** The dashboard's money for a day: sales, collected, pending (older + this day's), and the balances last typed in Close the day. */
+export function dashMoney(day: number) {
+  const to = day + DAY;
+  const sales = round2(db.getFirstSync<{ t: number }>('SELECT COALESCE(SUM(total), 0) t FROM orders WHERE created_at >= ? AND created_at < ?', day, to)!.t);
+  const collected = round2(db.getFirstSync<{ t: number }>('SELECT COALESCE(SUM(amount), 0) t FROM payments WHERE created_at >= ? AND created_at < ?', day, to)!.t);
+  const split = duesSplit(day), cash = cashAsOf(day), bank = bankAsOf(day), gb = gcmmfBalanceAsOf(day);
+  const crates = crateAccount().days.filter((x) => x.closing != null && x.k <= dayKey(day)).pop() ?? null;
+  return { sales, collected, pendingOld: round2(split.prev), pendingToday: round2(split.today), pending: round2(split.prev + split.today),
+    bank: bank?.bank ?? null, bankDay: bank?.k ?? null, cash: cash?.cash ?? null, cashDay: cash?.k ?? null, gcmmf: gb?.balance ?? null, gcmmfDay: gb?.k ?? null,
+    crates: crates?.closing ?? null, cratesDay: crates?.k ?? null, shopCrates: cratesWithShops(to) };
+}
 export function stockPointStatement(day: number) {
   const to = day + DAY, g = stockPointsDay(day).godown;
   const retail = db.getAllSync<{ id: number; shop: string; total: number; at: number; by_name: string; qty: number }>(`SELECT o.id, r.name shop, o.total, o.created_at at, o.by_name,

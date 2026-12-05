@@ -7,6 +7,7 @@ import { canUploadBills } from '../cloud';
 import { C, s, useData, Btn } from '../ui';
 import { inr, MAIN_POINT, packTag } from '../logic';
 import DateBar from './DateBar';
+import { Dashboard } from './Dashboard';
 import FinalCountGap from './FinalCountGap';
 import WrongDayCount from './WrongDayCount';
 import { DAY } from '../logic';
@@ -48,12 +49,12 @@ export default function Home({ navigation }: any) {
         <DateBar />
 
         {/* only this day's figures: older dues have their own screen (Dues) */}
-        <View style={s.row}>
-          {d.ops && <Big label="Sales" value={inr(d.book.sales)} />}
+        {d.ops && <Dashboard navigation={navigation} />}
+        {!d.ops && <View style={s.row}>
           <Big label={d.mine ? 'Collected (my shops)' : 'Collected'} value={inr(d.mine ? d.mine.collected : d.collected)} tone={C.green} />
           {(() => { const due = d.mine ? d.mine.toCollect : d.split.today; return (
             <Big label={d.mine ? 'My bills to collect' : 'To collect'} value={inr(due)} tone={due > 0 ? '#8A5A0B' : C.ink} onPress={() => go('Dues', { tab: 'today' })} />); })()}
-        </View>
+        </View>}
 
         {d.ops && <FinalCountGap day={d.day - DAY} />}
         <WrongDayCount />

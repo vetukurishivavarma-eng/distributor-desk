@@ -918,6 +918,38 @@ assert.throws(() => D.placeOrder(r1.id, [{ product: T, qty: 1 }], ''), /cannot d
 D.addPayment(r1.id, 1, 'Cash', ''); // delivery may collect
 D.setRole('ops');
 assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi: '' }), /Admin only/);
+// 1.28.1 stock point stock = morning count - routes - counter sales + returned + leaked; closing = final count, else that
+{
+  D.setRole('admin', 9); D.setWorkDay(Date.now());
+  const day = D.workDay();
+  const van = D.retailers().find((r) => D.syncSql.first('SELECT route FROM retailers WHERE id = ?', r.id).route === 'North') ?? D.retailers()[0];
+  D.syncSql.run("UPDATE retailers SET route = 'North' WHERE id = ?", van.id);
+  const desk = D.retailers().find((r) => r.id !== van.id)!; D.syncSql.run("UPDATE retailers SET route = '' WHERE id = ?", desk.id);
+  const pid = D.saveProduct({ name: 'Board milk 24x500 ml Pouch', code: 'BRDCP01', unit: '500 ml', category: 'Milk', price: 1, mrp: 1, stock: 0, low_at: 0 });
+  const P = () => D.products().find((x) => x.id === pid)!;
+  D.setRole('ops', 9);
+  D.receiveBill({ bill_no: 'BRD-1', supplier: 'GCMMF', bill_date: D.dayKey(day), total: 1 }, [{ productId: pid, units: 48 }]);
+  let b = D.stockPointBoard(day).rows.find((x) => x.id === pid)!;
+  assert.deepEqual([b.checked, b.morning, b.total], [false, 48, 48], 'no morning check yet: opening + bill');
+  D.saveShelfCount([{ id: pid, qty: 46 }], true); // 2 short on the shelf
+  const o = D.placeOrder(van.id, [{ product: P(), qty: 30 }], 'van bill');
+  D.placeOrder(desk.id, [{ product: P(), qty: 4 }], 'counter');
+  const line = D.orderItems(o)[0];
+  D.addOrderReturn(o, { [line.id]: 3 }, 'Returned good', true);
+  D.addOrderReturn(o, { [line.id]: 2 }, 'Leaked', false);
+  b = D.stockPointBoard(day).rows.find((x) => x.id === pid)!;
+  assert.deepEqual([b.morning, b.routes, b.counter, b.returned, b.leaked], [46, 30, 4, 3, 2]);
+  assert.equal(b.sellable, 46 - 30 - 4 + 3); assert.equal(b.total, b.sellable + 2, 'leaked packets kept apart, added to the total');
+  assert.equal(b.closing, b.sellable, 'no final count: closing = sellable stock');
+  assert.equal(P().stock, b.sellable, "the app's stock agrees");
+  D.setRole('stock', 9); D.saveShelfCount([{ id: pid, qty: 14 }], false); // tonight's final count
+  b = D.stockPointBoard(day).rows.find((x) => x.id === pid)!;
+  assert.deepEqual([b.closing, b.finalCounted], [14, true], 'closing = the final count');
+  D.setRole('partner', 9);
+  const m = D.dashMoney(day);
+  assert.equal(m.pending, Math.round((m.pendingOld + m.pendingToday) * 100) / 100); assert.ok(m.sales >= 34);
+  assert.equal(D.stockPointBoard(day + 864e5).rows.find((x) => x.id === pid)!.opening, 14, "next day's opening = this closing");
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);

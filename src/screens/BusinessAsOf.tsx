@@ -6,6 +6,7 @@ import * as db from '../db';
 import { C, s, Btn, Field, Sheet, useData } from '../ui';
 import { inr, parseDay, dayText } from '../logic';
 import DateBar from './DateBar';
+import { Dashboard } from './Dashboard';
 
 const dmy = (k: string) => k.split('-').reverse().join('-');
 const toKey = (text: string) => { const t = parseDay(text, Date.now()); return t ? db.dayKey(t) : null; };
@@ -27,6 +28,7 @@ export default function BusinessAsOf({ navigation }: any) {
       <ScrollView contentContainerStyle={s.pad}>
         {partner && <><Text style={[s.h1, { fontSize: 24 }]} numberOfLines={1}>{d.biz}</Text><Text style={s.sub}>Business as on date · totals</Text></>}
         <DateBar />
+        {partner && <Dashboard navigation={navigation} />}
         {!x ? (
           <View style={[s.card, { gap: 8 }]}>
             <Text style={s.h2}>{admin ? 'Set up the business check' : 'Not set up yet'}</Text>
