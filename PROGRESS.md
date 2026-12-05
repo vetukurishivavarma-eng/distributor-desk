@@ -965,6 +965,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   so the switch works without logging out.
 - **Morning stock check made clearer**: each product shows "Today's GCMMF bill: +N" (or "Not in today's GCMMF bill"), a column
   header "Physical stock count" above the inputs and a "Physical count" label on each box; shorter instructions.
+- Released 5-Dec-2026 (server deploy + APK published); can_bills switched on for the live login ajay (id 5).
 - **Crate closing balance taken once**: milk and curd bills of the same supply day print the SAME running balance (4-Dec: 1166104659
   and 1167155256 both 348 = 201 + 111 + 36). dayCrates used to add the series' balances (696, credited -348). Now one balance: per
   series the latest bill, then the bill added last (else the larger). Crates sent still added (147). check.ts updated.
