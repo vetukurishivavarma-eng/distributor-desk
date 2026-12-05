@@ -466,9 +466,9 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   D.setRole('admin'); D.setWorkDay(yd); // yesterday's bill: closing balance 380 (yesterday is closed in this test: admin)
   D.receiveBill({ bill_no: 'CR-Y', supplier: 'GCMMF', bill_date: '', total: 1, crates_sent: 130, crate_closing: 380 }, [{ productId: T.id, units: 1 }]);
   D.setWorkDay(today); D.setRole('ops');
-  // today: milk bill 104 crates, curd bill 32 crates; closing balances milk 200 + curd 43 = 243 -> credited 380 + 136 - 243 = 273
-  D.receiveBill({ bill_no: 'CR-M', supplier: 'GCMMF', bill_date: '', total: 1, crates_sent: 104, crate_closing: 200 }, [{ productId: T.id, units: 1 }]);
-  D.receiveBill({ bill_no: 'CR-C', supplier: 'GCMMF', bill_date: '', total: 1, crates_sent: 32, crate_closing: 43 }, [{ productId: T.id, units: 1 }]);
+  // today: milk bill 104 crates, curd bill 32 crates; both print the same running balance 243 (one account, taken once) -> credited 380 + 136 - 243 = 273
+  D.receiveBill({ bill_no: 'CR-M', supplier: 'GCMMF', bill_date: '', total: 1, crates_sent: 104, crate_closing: 243 }, [{ productId: T.id, units: 1 }]);
+  D.receiveBill({ bill_no: 'CR-C', supplier: 'GCMMF', bill_date: '', total: 1, crates_sent: 32, crate_closing: 243 }, [{ productId: T.id, units: 1 }]);
   // "received" on the day = GCMMF bills only; admin stock corrections are their own line
   const g0 = D.stockPointsDay(today).godown;
   D.setRole('admin'); const Tn = D.products().find((x) => x.id === T.id)!;
@@ -494,6 +494,19 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   assert.throws(() => D.setBizSetup({ start: kd(today - 9 * 864e5), opening: 1, confirmedTo: '', confirmedProfit: 0, expensePerMonth: 0, investment: 0, interestPerLakh: 1000 }), /Admin only/);
   assert.throws(() => D.addTopup(today, 100, 'X', ''), /Admin only/);
   D.saveGcmmf(today, { balance: 125000.5, crates_sent: null, crate_closing: 253, cash: 8000 });
+  // Close of the day (1.26.0): bank balance typed alone keeps the crate / balance figures; where the money is, and whether profit explains the change
+  D.saveGcmmf(today, { bank: 40000.25 });
+  const gr = D.gcmmfRow(today)!; assert.deepEqual([gr.balance, gr.crate_closing, gr.cash, gr.bank], [125000.5, 253, 8000, 40000.25], 'a field not given keeps what was saved');
+  D.saveGcmmf(today, { balance: 125000.5, crates_sent: null, crate_closing: 253, cash: 8000 }); // the GCMMF screen's save does not wipe the bank
+  assert.equal(D.gcmmfRow(today)!.bank, 40000.25);
+  const pos = D.dayPosition(today), PT = pos.today;
+  assert.deepEqual([PT.cash, PT.bank, PT.gcmmf, PT.crates], [8000, 40000.25, 125000.5, 253 * 150]);
+  assert.equal(PT.total, Math.round((PT.cash + PT.bank + PT.gcmmf + PT.dues + PT.crates + PT.stock) * 100) / 100);
+  assert.equal(PT.from.bank, D.dayKey(today));
+  assert.equal(pos.change, Math.round((PT.total - pos.prev.total) * 100) / 100);
+  assert.equal(pos.unexplained, Math.round((pos.change - pos.profit - pos.topups) * 100) / 100);
+  assert.equal(PT.crateBal, 253); assert.equal(PT.shopCrates, D.cratesWithShops(today + 864e5));
+  assert.deepEqual({ ...D.bankAsOf(today + 2 * 864e5) }, { k: D.dayKey(today), bank: 40000.25 }, 'a later day without its own entry uses the last one');
   D.setRole('admin');
   D.setBizSetup({ start: kd(L.dayStart(today - 9 * 864e5 + 3600e3)), opening: 170603.44, confirmedTo: kd(L.dayStart(today - 3 * 864e5 + 3600e3)), confirmedProfit: 70000,
     expensePerMonth: 46500, investment: 823337, interestPerLakh: 1000 });

@@ -1,9 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Alert, ScrollView, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
-import { C, s, Btn, useData } from '../ui';
+import { C, s, Btn, Field, Sheet, useData } from '../ui';
 import { DAY, inr, MAIN_POINT, round2, splitModes } from '../logic';
 import DateBar from './DateBar';
 import FinalCountGap from './FinalCountGap';
@@ -23,13 +23,15 @@ type Summary = ReturnType<typeof daySummary>;
 /** Like closing the books in Tally: check the day's stock and money, then close it. A closed day is locked (admin can still fix/reopen). */
 export default function DayClose({ navigation }: any) {
   const go = () => navigation.navigate('ShelfStock');
-  const [d] = useData(() => { const day = db.workDay(); return { day, s: daySummary(day), closed: db.dayClosed(day) }; });
+  const [d] = useData(() => { const day = db.workDay(); return { day, s: daySummary(day), pos: db.dayPosition(day), closed: db.dayClosed(day) }; });
+  const [enter, setEnter] = useState(false);
+  const P = d.pos, T = P.today;
   const x = d.s, g = x.stock;
   const snap: Partial<Summary> | null = d.closed ? (() => { try { return JSON.parse(d.closed!.summary); } catch { return null; } })() : null;
   const changed = !!snap && (snap.sales !== x.sales || snap.collected !== x.collected);
   const close = () => Alert.alert('Close this day?', `Sales ${inr(x.sales)}, collected ${inr(x.collected)} (cash ${inr(x.cash)}). After closing, only an admin can change this day.`, [
     { text: 'Not yet', style: 'cancel' },
-    { text: 'Close day', onPress: () => { try { const { stock, points, ...rest } = x; db.closeDay(d.day, { ...rest, closing: stock.closing, stockValue: stock.value, counted: stock.counted }); } catch (e: any) { Alert.alert('Not closed', e.message); } } },
+    { text: 'Close day', onPress: () => { try { const { stock, points, ...rest } = x; db.closeDay(d.day, { ...rest, closing: stock.closing, stockValue: stock.value, counted: stock.counted, money: { cash: T.cash, bank: T.bank, gcmmf: T.gcmmf, dues: T.dues, crates: T.crates, stock: T.stock, total: T.total } }); } catch (e: any) { Alert.alert('Not closed', e.message); } } },
   ]);
   const reopen = () => Alert.alert('Reopen this day?', 'Ops and delivery logins can then add or change entries on it again.', [
     { text: 'Keep closed', style: 'cancel' }, { text: 'Reopen', onPress: () => { try { db.reopenDay(d.day); } catch (e: any) { Alert.alert('Not reopened', e.message); } } },
@@ -41,7 +43,30 @@ export default function DayClose({ navigation }: any) {
         <DateBar />
         <FinalCountGap day={d.day} label="closing" />
 
-        <Section icon="cube-outline" title="Stock (packets)">
+        <Section icon="wallet-outline" title="1. Money: where it is at day end">
+          <Pos k="Cash in hand" v={T.cash} from={T.from.cash} k0={T.k} />
+          <Pos k="In bank (all accounts)" v={T.bank} from={T.from.bank} k0={T.k} />
+          <Pos k="GCMMF balance" v={T.gcmmf} from={T.from.gcmmf} k0={T.k} />
+          <Row k="With shops (dues)" v={inr(T.dues)} />
+          <Row k={`Crates with GCMMF (${T.crateBal ?? 0} × ${inr(T.rate)})`} v={inr(T.crates)} />
+          <Row k="Stock (landing price)" v={inr(T.stock)} />
+          <Row k="= Total in the business" v={inr(T.total)} big />
+          <View style={{ borderTopWidth: 1, borderColor: C.line, marginTop: 4, paddingTop: 6, gap: 4 }}>
+            <Row k="Total at the end of the day before" v={inr(P.prev.total)} />
+            <Row k="Change today" v={(P.change >= 0 ? '+' : '−') + inr(Math.abs(P.change))} tone={P.change < 0 ? C.red : C.green} />
+            <Row k={P.profit < 0 ? 'Loss today (costed sales)' : 'Profit today (costed sales)'} v={inr(P.profit)} tone={P.profit < 0 ? C.red : C.green} />
+            {P.topups ? <Row k="Partners' top-ups today" v={inr(P.topups)} /> : null}
+            {P.prev.typed && T.typed ? <Row k="Not explained by profit" v={inr(P.unexplained)} big tone={Math.abs(P.unexplained) < 1 ? C.green : C.red} /> : null}
+            <Text style={s.sub}>{!(P.prev.typed && T.typed)
+              ? 'Cash, bank and GCMMF balance are needed for both days to check the change against the profit: type them at every day end.'
+              : Math.abs(P.unexplained) < 1
+              ? 'The money moved exactly by the day\'s profit.'
+              : 'Change today should equal the profit. A difference means expenses paid, cash missing, stock short on the shelf, a figure not typed for today, or an entry not made (a payment, a GCMMF bill, a transfer).'}</Text>
+          </View>
+          {db.isOps() && <Btn small kind="ghost" icon="create-outline" title="Enter cash, bank and GCMMF balance" onPress={() => setEnter(true)} />}
+        </Section>
+
+        <Section icon="cube-outline" title="2. Stock (packets)">
           <Row k="Opening stock" v={`${g.opening}`} />
           <Row k="+ GCMMF bill (purchase)" v={`${g.received}`} tone={C.green} />
           {g.adjusted ? <Row k={g.adjusted < 0 ? '− Stock corrections (admin)' : '+ Stock corrections (admin)'} v={`${Math.abs(g.adjusted)}`} tone={g.adjusted < 0 ? C.red : C.green} /> : null}
@@ -57,7 +82,22 @@ export default function DayClose({ navigation }: any) {
           {!x.shelf && <Text style={[s.sub, { color: '#8A5A0B' }]} onPress={go}>Shelf not counted today. Count it first: Final stock on shelf ›</Text>}
         </Section>
 
-        <Section icon="cash-outline" title="Money">
+        <Section icon="file-tray-stacked-outline" title="3. Crates">
+          <Text style={s.label}>With GCMMF (from the bills)</Text>
+          {T.crateDay ? <>
+            <Row k="Balance the day before" v={T.crateDay.prev != null ? `${T.crateDay.prev}` : '—'} />
+            <Row k="+ Sent with today's bills" v={T.crateDay.sent != null ? `${T.crateDay.sent}` : '—'} />
+            <Row k="− Credited back (empties returned)" v={T.crateDay.credited != null ? `${T.crateDay.credited}` : '—'} tone={T.crateDay.credited != null && T.crateDay.credited < 0 ? C.red : undefined} />
+          </> : <Text style={s.sub}>No GCMMF bill with crate figures for this day{T.from.crates ? `: last balance from ${T.from.crates.split('-').reverse().join('-')}` : ''}.</Text>}
+          <Row k="= Crates we hold (GCMMF balance)" v={T.crateBal != null ? `${T.crateBal}` : '—'} big />
+          <Text style={[s.label, { marginTop: 6 }]}>Where they are</Text>
+          <Row k={`With shops (given ${P.shopMoves.given}, back ${P.shopMoves.taken} today)`} v={`${T.shopCrates}`} />
+          {T.crateBal != null && <Row k="In godown / vans / at GCMMF to return" v={`${T.crateBal - T.shopCrates}`} tone={T.crateBal - T.shopCrates < 0 ? C.red : undefined} />}
+          {T.crateBal != null && T.crateBal - T.shopCrates < 0 && <Text style={[s.sub, { color: C.red }]}>More crates with shops than GCMMF says we hold: check crate entries at the shops.</Text>}
+          <Row k={`Deposit value (× ${inr(T.rate)})`} v={inr(T.crates)} />
+        </Section>
+
+        <Section icon="cash-outline" title="Today's sales and collections">
           <Row k={`Sales (${x.orders} bill${x.orders === 1 ? "" : "s"})`} v={inr(x.sales)} />
           {x.returns ? <Row k="− Returns credited" v={inr(x.returns)} tone={C.red} /> : null}
           <Row k="Collected: Cash" v={inr(x.cash)} tone={C.green} />
@@ -80,7 +120,8 @@ export default function DayClose({ navigation }: any) {
           </Section>
         )}
 
-        <Btn kind="ghost" icon="business-outline" title="GCMMF balance & crates ›" onPress={() => navigation.navigate('GcmmfAccount')} />
+        <Btn kind="ghost" icon="business-outline" title="GCMMF account & crate details ›" onPress={() => navigation.navigate('GcmmfAccount')} />
+        {enter && <EnterMoney day={d.day} row={P.row} onClose={() => setEnter(false)} />}
         {d.closed ? (
           <View style={[s.card, { backgroundColor: C.greenSoft, borderColor: '#BFE0CB', gap: 6 }]}>
             <View style={s.row}><Ionicons name="lock-closed" size={20} color={C.green} /><Text style={[s.h2, { color: C.green }]}>Day closed</Text></View>
@@ -110,3 +151,31 @@ export const Row = ({ k, v, tone, big }: { k: string; v: string; tone?: string; 
     <Text style={[s.t, s.num, { fontWeight: big ? '800' : '600', color: tone ?? C.ink }]}>{v}</Text>
   </View>
 );
+
+/** A typed day-end figure: shows when it is not today's own entry. */
+function Pos({ k, v, from, k0 }: { k: string; v: number; from: string | null; k0: string }) {
+  const note = from == null ? ' (not entered)' : from !== k0 ? ` (from ${from.split('-').reverse().join('-').slice(0, 5)})` : '';
+  return <Row k={k + note} v={inr(v)} tone={from == null || from !== k0 ? '#8A5A0B' : undefined} />;
+}
+
+/** Cash in hand, bank balance and GCMMF balance at the end of the day (saved with that day's GCMMF entry). */
+function EnterMoney({ day, row, onClose }: { day: number; row: db.GcmmfRow | null; onClose: () => void }) {
+  const str = (v: number | null | undefined) => (v != null ? String(v) : '');
+  const [cash, setCash] = useState(str(row?.cash)), [bank, setBank] = useState(str(row?.bank)), [bal, setBal] = useState(str(row?.balance));
+  const num = (t: string) => (t.trim() === '' ? null : Number(t.replace(/,/g, '')));
+  const clean = (v: string) => v.replace(/[^0-9.,-]/g, '');
+  const save = () => {
+    const x = { cash: num(cash), bank: num(bank), balance: num(bal) };
+    if (Object.values(x).some((v) => v != null && !Number.isFinite(v))) return Alert.alert('Check the numbers', 'Only numbers, please.');
+    try { db.saveGcmmf(day, x); onClose(); } catch (e: any) { Alert.alert('Not saved', e.message); }
+  };
+  return (
+    <Sheet visible onClose={onClose} title="Day-end money">
+      <Field label="Cash in hand (₹)" value={cash} onChangeText={(v) => setCash(clean(v))} keyboardType="numbers-and-punctuation" placeholder="counted cash with the business" />
+      <Field label="In bank, all accounts (₹)" value={bank} onChangeText={(v) => setBank(clean(v))} keyboardType="numbers-and-punctuation" placeholder="e.g. BOI + Central Bank + HDFC" />
+      <Field label="GCMMF balance (₹)" value={bal} onChangeText={(v) => setBal(clean(v))} keyboardType="numbers-and-punctuation" placeholder="from GCMMF statement; minus if we owe" />
+      <Text style={s.sub}>Leave a box empty if you do not know it: the last figure typed is used.</Text>
+      <Btn icon="checkmark-circle" title="Save" onPress={save} />
+    </Sheet>
+  );
+}

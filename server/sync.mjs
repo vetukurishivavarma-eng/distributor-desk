@@ -75,6 +75,8 @@ export async function push(pool, me, body) {
       // A shop's saved location: ops may fill it in once; moving or clearing it is admin only.
       if (!del && ch.t === 'retailers' && me.role !== 'admin' && cur && !cur.deleted && cur.d.lat != null && cur.d.lng != null)
         d = { ...d, lat: cur.d.lat, lng: cur.d.lng, loc_acc: cur.d.loc_acc ?? null, loc_at: cur.d.loc_at ?? null, loc_by: cur.d.loc_by ?? '' };
+      // an older app saves the GCMMF day without the bank balance (1.26.0): keep it
+      if (!del && ch.t === 'gcmmf' && cur && !cur.deleted && !('bank' in d) && cur.d.bank != null) d = { ...d, bank: cur.d.bank };
       const newD = del ? null : d, oldD = cur && !cur.deleted ? cur.d : null;
       if (same(newD) !== same(oldD)) // the history: only real changes (a phone re-sending the same row is not one)
         await c.query('INSERT INTO desk_history(t, k, by_user, old_d, new_d, old_by, ts) VALUES ($1, $2, $3, $4, $5, $6, $7)',

@@ -969,3 +969,21 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - **Crate closing balance taken once**: milk and curd bills of the same supply day print the SAME running balance (4-Dec: 1166104659
   and 1167155256 both 348 = 201 + 111 + 36). dayCrates used to add the series' balances (696, credited -348). Now one balance: per
   series the latest bill, then the bill added last (else the larger). Crates sent still added (147). check.ts updated.
+
+## 1.26.0 (5-Dec-2026): Close the day = money, stock, crates
+- Client: "In close of the day I need to know 1. Cash: what is my balance and where is my cash lying after profit or loss (GCMMF
+  balance + cash in hand + in bank account + with retailers + crate balance or any other) 2. stock 3. crates".
+- Close the day now has three numbered sections:
+  1. **Money: where it is at day end**: cash in hand, in bank (all accounts), GCMMF balance (typed per day; a day without its own
+     entry uses the last one, shown in amber "(from dd-mm)"), with shops (dues), crates with GCMMF (closing balance x crate rate),
+     stock at landing price = total in the business. Then total the day before, change today, profit today (+ partners' top-ups),
+     "Not explained by profit" (green when under Rs 1; shown only when cash, bank and GCMMF balance exist for both days).
+     "Enter cash, bank and GCMMF balance" sheet (ops/admin).
+  2. **Stock** (unchanged packet flow + value).
+  3. **Crates**: GCMMF side (balance the day before + sent - credited = held), where they are (with shops, given / back today;
+     the rest in godown / vans / to return), deposit value.
+  The day's sales and collections follow; the closing snapshot also keeps the money figures.
+- New synced column gcmmf.bank (local ADDED_COLUMNS + CREATE TABLE). db.saveGcmmf: a field not given keeps the saved value (the
+  GCMMF screen and Close the day each save their own figures). Server push: a gcmmf row from an older app (no `bank` key) keeps the
+  stored bank balance (tested on e2e). db.dayPosition / bankAsOf / cratesWithShops; db-check block.
+- db-check's 1.18.0 crate test changed to the one-balance rule from 1.25.2 (both bills print the same 243).

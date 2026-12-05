@@ -1035,7 +1035,7 @@ export function lastCounts() {
 }
 
 // ---- GCMMF account: money balance typed by ops/admin + crates from the GCMMF bills ----
-export type GcmmfRow = { k: string; balance: number | null; crates_sent: number | null; crate_closing: number | null; updated_at: number; by_name: string; cash: number | null };
+export type GcmmfRow = { k: string; balance: number | null; crates_sent: number | null; crate_closing: number | null; updated_at: number; by_name: string; cash: number | null; bank: number | null };
 export const crateRate = () => Number(db.getFirstSync<{ v: string }>("SELECT v FROM settings WHERE k = 'crate_rate'")?.v) || CRATE_RATE;
 export function setCrateRate(r: number) {
   need('admin');
@@ -1057,14 +1057,20 @@ export function setPurchaseCrates(billNo: string, sent: number | null, closing: 
   changed();
 }
 /** Ops/admin: the GCMMF balance as on that date, and crate figures when the bills' ones are missing or wrong (null = use the bills). */
-export function saveGcmmf(day: number, x: { balance: number | null; crates_sent: number | null; crate_closing: number | null; cash?: number | null }) {
+export function saveGcmmf(day: number, x0: { balance?: number | null; crates_sent?: number | null; crate_closing?: number | null; cash?: number | null; bank?: number | null }) {
+  // a field not given keeps what is saved (Close the day saves the money figures, the GCMMF screen the crate figures)
+  const old = gcmmfRow(day);
+  const x = { balance: x0.balance !== undefined ? x0.balance : old?.balance ?? null, crates_sent: x0.crates_sent !== undefined ? x0.crates_sent : old?.crates_sent ?? null,
+    crate_closing: x0.crate_closing !== undefined ? x0.crate_closing : old?.crate_closing ?? null, cash: x0.cash !== undefined ? x0.cash : old?.cash ?? null,
+    bank: x0.bank !== undefined ? x0.bank : old?.bank ?? null };
   need('ops');
   assertOpen(dayStart(day) + 12 * 3600e3); // a previous day's GCMMF entry: frozen like everything else
   if (x.cash != null && !Number.isFinite(x.cash)) throw new Error('Cash must be a number.');
+  if (x.bank != null && !Number.isFinite(x.bank)) throw new Error('Bank balance must be a number.');
   for (const v of [x.crates_sent, x.crate_closing]) if (v != null && !(v >= 0)) throw new Error('Crates must be 0 or more.');
   if (x.balance != null && !Number.isFinite(x.balance)) throw new Error('Balance must be a number.');
-  db.runSync('INSERT OR REPLACE INTO gcmmf(k, balance, crates_sent, crate_closing, updated_at, by_name, cash) VALUES (?,?,?,?,?,?,?)',
-    dayKey(day), x.balance, x.crates_sent, x.crate_closing, Date.now(), editor, x.cash ?? null);
+  db.runSync('INSERT OR REPLACE INTO gcmmf(k, balance, crates_sent, crate_closing, updated_at, by_name, cash, bank) VALUES (?,?,?,?,?,?,?,?)',
+    dayKey(day), x.balance, x.crates_sent, x.crate_closing, Date.now(), editor, x.cash, x.bank);
   changed();
 }
 /** Every day with a GCMMF bill or a GCMMF entry: crates sent (added) / closing (one balance, the latest bill's) from the bills, typed values win. */
@@ -1086,6 +1092,36 @@ export const gcmmfBalanceAsOf = (day: number) => db.getFirstSync<{ k: string; ba
 /** Last cash in hand typed on or before `day`. */
 export const cashAsOf = (day: number) => db.getFirstSync<{ k: string; cash: number }>(
   'SELECT k, cash FROM gcmmf WHERE cash IS NOT NULL AND k <= ? ORDER BY k DESC LIMIT 1', dayKey(day)) ?? null;
+
+/** Last bank balance (all accounts) typed on or before `day`. */
+export const bankAsOf = (day: number) => db.getFirstSync<{ k: string; bank: number }>(
+  'SELECT k, bank FROM gcmmf WHERE bank IS NOT NULL AND k <= ? ORDER BY k DESC LIMIT 1', dayKey(day)) ?? null;
+/** Crates with shops at a moment: given out less taken back, all shops. */
+export const cratesWithShops = (at: number) => db.getFirstSync<{ n: number }>('SELECT COALESCE(SUM(given - taken), 0) n FROM crates WHERE created_at < ?', at)!.n;
+
+/**
+ * Close of the day, client 5-Dec-2026: "what is my balance and where is my cash lying after profit or loss (GCMMF balance + cash in
+ * hand + bank + with retailers + crate balance or any other), stock, crates". Where the business's money is at the end of `day`, the
+ * same at the end of the day before, and whether the change is explained by the day's profit (+ partners' top-ups).
+ * Cash / bank / GCMMF balance are typed per day; a day without its own entry uses the last one typed (`old` = from an earlier day).
+ */
+export function dayPosition(day: number) {
+  const at = (d: number) => {
+    const k = dayKey(d), cash = cashAsOf(d), bank = bankAsOf(d), gb = gcmmfBalanceAsOf(d);
+    const crates = crateAccount().days.filter((x) => x.closing != null && x.k <= k).pop() ?? null;
+    const rate = crateRate(), shopCrates = cratesWithShops(d + DAY), g = stockPointsDay(d).godown;
+    const parts = { cash: cash?.cash ?? 0, bank: bank?.bank ?? 0, gcmmf: gb?.balance ?? 0, dues: duesAsOf(d + DAY),
+      crates: round2((crates?.closing ?? 0) * rate), stock: round2(g.value) };
+    return { k, ...parts, total: round2(Object.values(parts).reduce((a, v) => a + v, 0)), typed: cash != null && bank != null && gb != null,
+      from: { cash: cash?.k ?? null, bank: bank?.k ?? null, gcmmf: gb?.k ?? null, crates: crates?.k ?? null },
+      crateBal: crates?.closing ?? null, crateDay: crates && crates.k === k ? crates : null, shopCrates, rate, stockQty: g.closing };
+  };
+  const today = at(day), prev = at(day - DAY);
+  const pr = profit(day, day + DAY).profit;
+  const top = db.getFirstSync<{ t: number }>('SELECT COALESCE(SUM(amount), 0) t FROM topups WHERE at >= ? AND at < ?', day, day + DAY)!.t;
+  const change = round2(today.total - prev.total);
+  return { today, prev, profit: round2(pr), topups: round2(top), change, unexplained: round2(change - pr - top), row: gcmmfRow(day), shopMoves: cratesBetween(day, day + DAY) };
+}
 
 // ---- collections vs bank: shops pay into the collection account (Bank of India); from there money goes to GCMMF / HDFC ----
 export const TRANSFER_TO = ['GCMMF', 'HDFC'] as const;
