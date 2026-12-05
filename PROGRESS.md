@@ -948,3 +948,5 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   1 day; first 11:53:20, after the admin's last 1000 count 11:53:07). One Neon transaction under advisory lock 7001: desk_history
   rows (by_user NULL = done by us, old -> new) + desk_rows updated with new seq so phones pull it. 4 Dec: 2 bills Rs 1,800.55; 5 Dec:
   96 bills Rs 2,14,382.18. Stock (count rule): Taaza 500ml 182, Gold 500ml 451, Curd 450g 564 ... (1000 - standing orders).
+- Client: "No, that standing order is 4 Dec only": the same 50 bills moved back to 4 Dec (created_at - 1 day, new seq, desk_history
+  rows). 4 Dec: 52 bills Rs 1,07,054.76; 5 Dec: 46 bills Rs 1,09,127.97 (as before). Today's stock = the admin's 1000 count again.
