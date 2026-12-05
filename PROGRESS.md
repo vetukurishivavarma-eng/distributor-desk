@@ -921,3 +921,4 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - App: "Stock history" screen (Products -> a product -> "Stock history: who changed what"; stock point login: tap a product).
 - Tests: db-check "physical stock is final" block (bill after the check adds nothing; late bill from another phone dated before a
   final count leaves the count; both phones agree); old "gap / correction" tests rewritten to the new rule.
+- Released 5-Dec-2026 ~11:15 IST: main 40a1908, Render deploy live, APK 1.25.0 (code 48) published; desk_history created on the live DB.
