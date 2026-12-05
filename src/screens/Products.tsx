@@ -125,6 +125,8 @@ export default function Products({ navigation }: any) {
           <View style={{ flex: 1 }}><Field label="+ Received" value={f.add} onChangeText={(t) => setF({ ...f, add: t })} keyboardType="decimal-pad" placeholder="0" /></View>
           {edit?.id ? <View style={{ flex: 1 }}><Field label="- Damaged (godown)" value={f.dmg} onChangeText={(t) => setF({ ...f, dmg: t })} keyboardType="decimal-pad" placeholder="0" /></View> : null}
         </View>
+        {edit?.id ? <Btn kind="ghost" icon="time-outline" title="Stock history: who changed what"
+          onPress={() => { const p = edit; setEdit(null); navigation.navigate('StockHistory', { id: p.id, name: p.name }); }} /> : null}
         <View style={s.row}>
           {edit?.id && admin ? <Btn kind="danger" icon="trash-outline" title="Delete" onPress={remove} /> : null}
           <Btn style={{ flex: 1 }} icon="checkmark" title="Save" onPress={save} />

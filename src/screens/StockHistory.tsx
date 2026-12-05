@@ -1,0 +1,94 @@
+import React, { useCallback, useState } from 'react';
+import { ScrollView, Text, View, ActivityIndicator } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
+import * as cloud from '../cloud';
+import { C, s, Btn } from '../ui';
+import { Chip } from './Retailers';
+
+/**
+ * Every entry that moved one product's stock, from the server (so it is everyone's entries, not only this phone's): GCMMF bills,
+ * morning checks, final counts, bills to shops, returns, corrections, with who entered each one and the stock after it. Below: every
+ * change made to those entries later (edited or deleted, by whom, what it was). Client 5-Dec-2026: "what is changing and who is
+ * changing, everything should be recorded".
+ */
+type Entry = { at: number; type: string; qty: number; counted?: number | null; reason?: string; by: string; last_by?: string; shop?: string;
+  after: number; entered_at?: number; note?: string; id: string };
+type Change = { at: number; id: string; by: string; action: 'added' | 'changed' | 'deleted'; old: any; new: any };
+type History = { product: { id: string; name: string; unit: string }; stock: number; opening: number; entries: Entry[]; changes: Change[] };
+
+const time = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+const date = (t: number) => new Date(t).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+const sign = (v: number) => (v > 0 ? `+${v}` : `${v}`);
+const KIND: Record<string, string> = { recv: 'GCMMF bill (stock in)', mcount: 'Morning check', count: 'Final count', adj: 'Stock corrected', bill: 'Bill',
+  return: 'Return from shop', damage: 'Damaged (godown)' };
+const what = (d: any) => (d ? `${KIND[d.kind] ?? d.kind}${d.counted != null ? ` · counted ${d.counted}` : ` · ${sign(Number(d.qty))}`}` : '');
+
+export default function StockHistory({ route }: any) {
+  const { id, name } = route.params as { id: number; name: string };
+  const [days, setDays] = useState(3);
+  const [h, setH] = useState<History | null>(null);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async (n = days) => {
+    setBusy(true); setErr('');
+    try { setH(await cloud.call<History>('GET', `/history/stock?product=${id}&days=${n}`)); }
+    catch (e: any) { setErr(e.message ?? String(e)); } finally { setBusy(false); }
+  }, [id, days]);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+  const list = h ? [...h.entries].reverse() : [];
+  let lastDay = '';
+  return (
+    <SafeAreaView style={s.screen} edges={['bottom']}>
+      <ScrollView contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: 40 }}>
+        <View style={s.card}>
+          <Text style={s.h2}>{h?.product.name ?? name} <Text style={s.sub}>{h?.product.unit ?? ''}</Text></Text>
+          {h && <Text style={s.t}>Stock now (all phones): <Text style={{ fontWeight: '800', color: h.stock < 0 ? C.red : C.ink }}>{h.stock}</Text></Text>}
+          <Text style={s.sub}>A count is the stock: after a morning check or final count, the stock is exactly what was counted. Only entries after it change it.</Text>
+        </View>
+        <View style={[s.row, { flexWrap: 'wrap', gap: 6 }]}>
+          {[1, 3, 7, 30].map((n) => <Chip key={n} on={days === n} text={n === 1 ? 'Today' : `${n} days`} onPress={() => { setDays(n); load(n); }} />)}
+        </View>
+        {busy && <ActivityIndicator color={C.blue} />}
+        {err ? <View style={s.card}><Text style={{ color: C.red }}>{err}</Text><Text style={s.sub}>Needs internet: the history is kept on the server.</Text><Btn small title="Try again" icon="refresh" onPress={() => load()} /></View> : null}
+        {h && !list.length && !busy && <Text style={s.sub}>Nothing entered for this product in this time.</Text>}
+        {list.map((e, i) => {
+          const day = date(e.at), head = day !== lastDay ? (lastDay = day) : null;
+          const count = e.type === 'count' || e.type === 'mcount';
+          return (
+            <View key={`${e.type}-${e.id}-${i}`}>
+              {head && <Text style={[s.label, { marginTop: 6 }]}>{head}</Text>}
+              <View style={[s.card, s.row, { paddingVertical: 9 }]}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[s.t, { fontSize: 15 }]}>{KIND[e.type] ?? e.type}{e.shop ? `: ${e.shop}` : ''}</Text>
+                  <Text style={s.sub}>{time(e.entered_at ?? e.at)}{e.by ? ` · ${e.by}` : ''}{e.last_by && e.last_by !== e.by ? ` · last changed by ${e.last_by}` : ''}{e.reason ? ` · ${e.reason}` : ''}</Text>
+                  {count && e.counted != null && <Text style={s.sub}>Counted {e.counted}{e.qty ? ` · system was ${Math.round((e.counted - e.qty) * 1000) / 1000} (${e.qty > 0 ? `${e.qty} extra` : `${-e.qty} short`})` : ' · matched'}</Text>}
+                  {e.note && <Text style={[s.sub, { color: '#8A5A0B' }]}>{e.note}{e.type === 'recv' ? ` (${sign(e.qty)})` : ''}</Text>}
+                </View>
+                <View style={{ alignItems: 'flex-end', minWidth: 70 }}>
+                  {!count && !e.note && <Text style={[s.t, s.num, { fontWeight: '700', color: e.qty < 0 ? C.red : C.green }]}>{sign(e.qty)}</Text>}
+                  {count && <Text style={[s.t, s.num, { fontWeight: '700' }]}>= {e.counted ?? e.after}</Text>}
+                  <Text style={[s.sub, s.num]}>stock {e.after}</Text>
+                </View>
+              </View>
+            </View>
+          );
+        })}
+        {h && list.length > 0 && <Text style={s.sub}>Opening stock {days === 1 ? 'today' : `${days} days ago`}: {h.opening}</Text>}
+        {h && h.changes.length > 0 && (
+          <View style={[s.card, { gap: 6 }]}>
+            <Text style={s.h2}>Changes to stock entries</Text>
+            <Text style={s.sub}>Every time an entry was added, edited or deleted, from any phone.</Text>
+            {[...h.changes].reverse().map((c, i) => (
+              <View key={i} style={{ borderTopWidth: 1, borderColor: C.line, paddingTop: 6 }}>
+                <Text style={s.t}>{c.action === 'added' ? 'Added' : c.action === 'deleted' ? 'Deleted' : 'Changed'} by {c.by || 'unknown'} · <Text style={s.sub}>{date(c.at)} {time(c.at)}</Text></Text>
+                {c.action !== 'added' && <Text style={s.sub}>Was: {what(c.old)}</Text>}
+                {c.action !== 'deleted' && <Text style={s.sub}>{c.action === 'added' ? '' : 'Now: '}{what(c.new)}</Text>}
+              </View>
+            ))}
+          </View>
+        )}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}

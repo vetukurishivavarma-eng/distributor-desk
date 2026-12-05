@@ -79,7 +79,7 @@ export default function StockHome({ navigation }: any) {
         {list.map((p) => {
           const lc = d.last.get(p.id), gap = lc ? Math.round((p.stock - lc.counted) * 1000) / 1000 : 0;
           return (
-            <View key={p.id} style={[s.card, s.row, { paddingVertical: 10 }]}>
+            <Pressable key={p.id} onPress={() => navigation.navigate('StockHistory', { id: p.id, name: p.name })} style={[s.card, s.row, { paddingVertical: 10 }]}>
               <View style={{ flex: 1 }}>
                 <Text style={[s.t, { fontSize: 15 }]} numberOfLines={2}>{p.name} <Text style={s.sub}>{p.unit}</Text></Text>
                 <Text style={s.sub}>{lc ? `Last count ${lc.counted} · ${lc.kind === 'mcount' ? 'morning' : 'final'} · ${when(lc.at)}` : 'Not counted yet'}{lc && gap ? ` · moved ${gap > 0 ? '+' : ''}${gap} since (bills, sales)` : ''}</Text>
@@ -89,7 +89,8 @@ export default function StockHome({ navigation }: any) {
                 <Text style={[s.t, s.num, { fontWeight: '800', fontSize: 18, color: p.stock < 0 ? C.red : C.ink }]}>{p.stock}</Text>
               </View>
               {offIds.has(p.id) && <Pill tone="butter" text="check" />}
-            </View>
+              <Ionicons name="chevron-forward" size={16} color={C.sub} />
+            </Pressable>
           );
         })}
       </ScrollView>

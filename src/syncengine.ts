@@ -1,6 +1,6 @@
 // Sync engine: push the dirty rows (outbox), pull what changed on the server, apply it. No Expo imports: the phone and the Node tests
 // plug in their own SQLite (Sql) and server connection (Transport).
-import { SPECS, RECOMPUTE_STOCK_SQL, Spec } from './schema';
+import { SPECS, RECOMPUTE_STOCK_SQL, Spec, deriveCounts } from './schema';
 
 export interface Sql {
   all<T = any>(sql: string, ...p: any[]): T[];
@@ -52,6 +52,7 @@ export function applyRows(d: Sql, rows: ServerRow[], force = false): number {
         }
         n++;
       }
+      deriveCounts(d); // counts = what was counted, whatever order the rows arrived in
       d.run(RECOMPUTE_STOCK_SQL);
     });
   } finally {

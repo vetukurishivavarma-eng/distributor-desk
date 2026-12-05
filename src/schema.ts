@@ -162,6 +162,40 @@ export const TRIGGERS_SQL = SPECS.map((s) => {
   return [mk('i', 'INSERT', 'NEW'), mk('u', `UPDATE${s.update ? ' OF ' + s.update : ''}`, 'NEW'), mk('d', 'DELETE', 'OLD')].join('\n');
 }).join('\n');
 
+/**
+ * A physical count IS the stock (client, 5-Dec-2026: "finally physical stock is to be taken"). A count row keeps what was counted
+ * (`counted`); its `qty` (the difference from the app) is worked out again here from all entries in time order, on every phone the
+ * same way, so a bill or GCMMF bill that reached this phone late can never move the stock off what was counted, and nothing has to
+ * "correct" a count afterwards. The GCMMF bill is what Amul says it sent: the morning check verifies it against the shelf. So a
+ * GCMMF bill entered AFTER that product's morning check of the same day counts as before it (checked, already in the count).
+ * Local writes only (the caller turns sync off): each phone works the same numbers out from the same rows.
+ */
+export function deriveCounts(q: { all<T = any>(sql: string, ...p: any[]): T[]; run(sql: string, ...p: any[]): void }, dayOf = (t: number) => new Date(t).setHours(0, 0, 0, 0)) {
+  type E = { p: number; at: number; id: number; q: number; kind: string; counted: number | null; ord: number };
+  const ev: E[] = [];
+  for (const m of q.all<{ id: number; p: number; kind: string; qty: number; counted: number | null; at: number }>('SELECT id, product_id p, kind, qty, counted, created_at at FROM stock_moves'))
+    ev.push({ p: m.p, at: m.at, id: m.id, q: m.qty, kind: m.kind, counted: m.counted, ord: 1 });
+  for (const i of q.all<{ id: number; p: number; qty: number; at: number }>('SELECT i.id, i.product_id p, i.qty, o.created_at at FROM order_items i JOIN orders o ON o.id = i.order_id WHERE i.product_id IS NOT NULL'))
+    ev.push({ p: i.p, at: i.at, id: i.id, q: -i.qty, kind: 'bill', counted: null, ord: 1 });
+  for (const r of q.all<{ id: number; p: number; qty: number; at: number; shop: number | null; restock: number }>('SELECT id, product_id p, qty, created_at at, retailer_id shop, restock FROM returns WHERE product_id IS NOT NULL'))
+    ev.push({ p: r.p, at: r.at, id: r.id, q: r.shop == null ? -r.qty : r.restock ? r.qty : 0, kind: 'ret', counted: null, ord: 1 });
+  // first morning check per product per day: a GCMMF bill entered later that day belongs before it
+  const firstM = new Map<string, number>();
+  for (const e of ev) if (e.kind === 'mcount' && e.counted != null) { const k = `${e.p}|${dayOf(e.at)}`; if (!(firstM.get(k)! <= e.at)) firstM.set(k, e.at); }
+  for (const e of ev) if (e.kind === 'recv') { const m = firstM.get(`${e.p}|${dayOf(e.at)}`); if (m != null && e.at >= m) { e.at = m; e.ord = 0; } }
+  ev.sort((a, b) => a.p - b.p || a.at - b.at || a.ord - b.ord || a.id - b.id);
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  let cur = NaN, s = 0, n = 0;
+  for (const e of ev) {
+    if (e.p !== cur) { cur = e.p; s = 0; }
+    if ((e.kind === 'count' || e.kind === 'mcount') && e.counted != null) {
+      const d = r3(e.counted - s);
+      if (Math.abs(d - e.q) > 1e-9) { q.run('UPDATE stock_moves SET qty = ? WHERE id = ?', d, e.id); n++; }
+      s = e.counted;
+    } else s = r3(s + e.q);
+  }
+  return n;
+}
 /** products.stock = stock moves - delivered + shop returns put back - godown damage. Derived, so two phones can never disagree. */
 export const RECOMPUTE_STOCK_SQL = `UPDATE products SET stock = ROUND(
     COALESCE((SELECT SUM(qty) FROM stock_moves m WHERE m.product_id = products.id), 0)

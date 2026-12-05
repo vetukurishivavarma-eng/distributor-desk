@@ -899,3 +899,25 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   md5 of all desk_rows equal, seq 15102, 9 bills, 57 bank mails, 14 backups, 7 track, APK vc47). MIGRATE_FROM_URL set to "" (off).
   Phones synced during 15:17-15:22 / 15:28-15:30 were signed out: log in again (same passwords). TODO: reset the 3 Neon passwords
   pasted in chat (update Render DATABASE_URL for the new one); push a8ca196 (wrong-address guard) on the user's "Push".
+
+## 1.25.0 (5-Dec-2026): physical stock is final + stock history (who changed what)
+- Client: Taaza 500ml was 747 yesterday, 24 today: who changed it? Traced from the server: nobody overwrote it. 4 Dec 18-19h bill
+  -21 (Shyam) -> 747, bill -12 (Prasad) -> 735; 5 Dec 06:34 morning check counted 792 (Prasad); 38 bills 06:00-09:30 = -768 -> 24.
+  Found: 4 Dec has only 2 bills on the server (Rs 1,800; other days ~50 bills, Rs 1 lakh), no deliveries, no payments; the server
+  worked all day and the 19:00 backup (before the DB move) has the same: not entered in the app (or stuck on a phone). Asked client.
+- Client: "GCMMF bill is the stock sent by Amul, verified against the physical stock in the morning check; finally physical stock is
+  to be taken." Before: a count was saved as a DIFFERENCE computed on the phone that saved it, a GCMMF bill entered after the
+  morning check added on top, and "automatic corrections" (alignFinalCount, realignMorningCounts, moveCountsToPrevDay's gap fix)
+  rewrote count rows from other phones (and took over their by_user on the server).
+- Now (src/schema.ts deriveCounts, run after every local change and every pull, sync off): a count row keeps `counted`; its qty is
+  worked out again from all entries in time order on every phone the same way, so stock right after a count = what was counted and
+  only later entries change it. A GCMMF bill entered after that product's morning check of the same day counts as before it (checked
+  in the count, adds nothing; still shown as received to compare). The corrections are gone (alignFinalCount / realignMorningCounts
+  return 0). Checked on the live data: every product's stock is the same as before under the new rule (no jumps on update).
+- Server: desk_history (every pushed change: table, row, who, old -> new, when; only real changes; never pulled by phones; in the
+  full export and migration). GET /history/stock?product=&days= (admin, ops, stock): the product's timeline (GCMMF bills, morning
+  checks, final counts, bills with shop and who made them, returns) with the stock after each step, same rule as the phones, plus
+  every change to its stock entries.
+- App: "Stock history" screen (Products -> a product -> "Stock history: who changed what"; stock point login: tap a product).
+- Tests: db-check "physical stock is final" block (bill after the check adds nothing; late bill from another phone dated before a
+  final count leaves the count; both phones agree); old "gap / correction" tests rewritten to the new rule.

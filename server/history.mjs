@@ -27,9 +27,23 @@ export async function stockHistory(pool, productKey, days = 7) {
     const d = r.d, q = d.retailer_id == null ? -n(d.qty) : d.restock ? n(d.qty) : 0;
     ev.push({ at: n(d.created_at), type: d.retailer_id == null ? 'damage' : 'return', qty: q, by: '', id: String(d.id) });
   }
-  ev.sort((a, b) => a.at - b.at || String(a.id).localeCompare(String(b.id)));
+  // the same rule as the phones (src/schema.ts deriveCounts): a count IS the stock; a GCMMF bill entered after that product's morning
+  // check of the same day belongs before it (the check verified it)
+  const dayOf = (t) => Math.floor((t + IST) / DAY);
+  const firstM = new Map();
+  for (const e of ev) if (e.type === 'mcount' && e.counted != null) { const key = dayOf(e.at); if (!(firstM.get(key) <= e.at)) firstM.set(key, e.at); }
+  for (const e of ev) {
+    e.ord = 1;
+    const m = e.type === 'recv' ? firstM.get(dayOf(e.at)) : null;
+    if (m != null && e.at >= m) { e.entered_at = e.at; e.at = m; e.ord = 0; e.note = 'GCMMF bill entered after the morning check: checked in that count, adds nothing'; }
+  }
+  ev.sort((a, b) => a.at - b.at || a.ord - b.ord || (Number(a.id) || 0) - (Number(b.id) || 0));
   let stock = 0;
-  for (const e of ev) { stock = Math.round((stock + e.qty) * 1000) / 1000; e.after = stock; }
+  for (const e of ev) {
+    if ((e.type === 'count' || e.type === 'mcount') && e.counted != null) { e.qty = Math.round((Number(e.counted) - stock) * 1000) / 1000; stock = Number(e.counted); }
+    else stock = Math.round((stock + e.qty) * 1000) / 1000;
+    e.after = stock; delete e.ord;
+  }
   const from = Date.now() - days * DAY;
   const opening = ev.filter((e) => e.at < from).at(-1)?.after ?? 0;
   const changes = (await pool.query(`SELECT h.at, h.k, h.by_user, h.old_d, h.new_d FROM desk_history h WHERE h.t = 'stock_moves'

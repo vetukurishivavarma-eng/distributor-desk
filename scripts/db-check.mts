@@ -334,7 +334,8 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   const ydStock = D.appStockAt(D.stamp()).get(p2)!;
   D.saveShelfCount([{ id: p2, qty: ydStock + 3 }]); // 3 more on the shelf yesterday than the app knew
   D.setWorkDay(today); D.setRole('ops');
-  assert.equal(D.products().find((x) => x.id === p2)!.stock, now0 + 3, 'today keeps its own sales, plus the 3 found');
+  // 5-Dec-2026: today's own shelf count (made after it) is the stock: yesterday's late count does not add on top of it
+  assert.equal(D.products().find((x) => x.id === p2)!.stock, now0, 'the latest physical count stands');
   assert.equal(D.shelfCountsOn(yd).find((c) => c.product_id === p2)!.diff, 3);
   // stock below zero (billed more than came in): the count brings it to the shelf, diff = shelf - (negative app stock)
   const neg = D.products().find((x) => x.id === p2)!;
@@ -526,22 +527,17 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   D.saveShelfCount([{ id: pid, qty: 0 }]); // final count 0 (everything sold or gone)
   const cm = D.syncSql.all("SELECT created_at, counted FROM stock_moves WHERE kind = 'count' AND product_id = ?", pid)[0];
   assert.equal(cm.created_at, yd + 864e5 - 1, 'saved as the last entry of the day'); assert.equal(cm.counted, 0);
-  // something entered for yesterday AFTER the count (a late shop return put back in stock) -> closing 3, not 0
+  // something entered for yesterday after the count was typed (a late shop return put back in stock): the count is the physical
+  // stock at the end of that day, so yesterday still closes on 0 and today opens on 0 (5-Dec-2026: no gap, nothing to correct)
   const shop = D.retailers()[0];
   D.addReturn({ retailerId: shop.id, product: D.products().find((x) => x.id === pid)!, qty: 3, price: 300, reason: 'late', restock: true });
   D.setWorkDay(today);
-  assert.equal(D.appStockAt(today).get(pid), 3, 'opening is not the count');
-  assert.deepEqual(D.finalCountGaps(yd).filter((g) => g.id === pid).map((g) => [g.id, g.counted, g.closing]), [[pid, 0, 3]]);
-  // automatic: the app puts the closing back to the count (also on a closed / frozen day: it only restores what was counted)
-  D.setRole('delivery'); assert.equal(D.alignFinalCount(yd), 0, 'not from a delivery phone'); D.setRole('ops');
-  const moves0 = D.syncSql.all("SELECT COUNT(*) n FROM stock_moves WHERE product_id = ?", pid)[0].n;
-  assert.ok(D.alignFinalCount(yd) >= 1);
-  assert.equal(D.syncSql.all("SELECT COUNT(*) n FROM stock_moves WHERE product_id = ?", pid)[0].n, moves0, 'the count entry itself changes: no extra row');
-  assert.equal(D.alignFinalCount(yd), 0, 'again: nothing to do');
-  D.setRole('admin');
   assert.equal(D.appStockAt(today).get(pid), 0, "today's opening = yesterday's final count");
   assert.equal(D.stockReport(yd).find((r) => r.p.id === pid)!.closing, 0);
   assert.equal(D.finalCountGaps(yd).length, 0);
+  assert.equal(D.syncSql.all("SELECT counted FROM stock_moves WHERE kind = 'count' AND product_id = ?", pid)[0].counted, 0, 'what was counted is never rewritten');
+  D.setRole('ops'); assert.equal(D.alignFinalCount(yd), 0, 'no automatic corrections any more');
+  D.setRole('admin');
   // a count saved the old way (mid-day, no counted value): the gap is still found from the stock right after it
   const old = D.saveProduct({ name: 'Old way', code: 'OW', unit: '1', category: 'Milk', price: 1, mrp: 1, stock: 0, low_at: 0 });
   D.syncSql.run("INSERT INTO stock_moves(id, product_id, kind, qty, created_at) VALUES (?,?,'recv',?,?)", 990000000, old, 5, yd + 8 * 3600e3);
@@ -554,6 +550,38 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
   same("SELECT id, kind, qty, created_at, counted FROM stock_moves WHERE kind = 'count' ORDER BY id");
   assert.equal(stockOf(D.syncSql), stockOf(bsql));
+}
+
+// 5-Dec-2026 (client): "finally physical stock is to be taken". The GCMMF bill is what Amul sent, verified at the morning check:
+// a bill entered after the check adds nothing; a count stays exactly what was counted on every phone, whatever arrives late.
+{
+  const L = await import('../src/logic.ts');
+  D.setRole('ops'); D.setWorkDay(L.dayStart(Date.now()));
+  const pid = D.saveProduct({ name: 'Taaza 500ml check', code: 'TZC', unit: '500 ml', category: 'Milk', price: 28, mrp: 30, stock: 0, low_at: 0 });
+  const st = () => D.products().find((x) => x.id === pid)!.stock;
+  D.saveShelfCount([{ id: pid, qty: 792 }], true); // morning check: 792 on the shelf (today's milk included)
+  assert.equal(st(), 792);
+  D.receiveBill({ bill_no: 'MC-LATE', supplier: 'GCMMF', bill_date: '', total: 1 }, [{ productId: pid, units: 768 }]); // bill typed in after the check
+  assert.equal(st(), 792, 'a GCMMF bill entered after the morning check does not add: the check already counted that milk');
+  assert.equal(D.stockPointsDay(L.dayStart(Date.now())).godown.received >= 768, true, 'it still shows as received (to compare with the shelf)');
+  const shop = D.retailers()[0];
+  const o = D.placeOrder(shop.id, [{ product: D.products().find((x) => x.id === pid)!, qty: 768 }], 'morning bills');
+  assert.equal(st(), 24, 'bills after the check come off');
+  // phone B gets everything and agrees exactly; a count row keeps what was counted
+  await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
+  assert.equal(bsql.all('SELECT stock FROM products WHERE id = ?', pid)[0].stock, 24);
+  // phone B makes a bill dated BEFORE a later count on A, which reaches A only after A's count: A's count still stands
+  D.saveShelfCount([{ id: pid, qty: 30 }], false); // A: final count 30 (dated end of day)
+  const at = D.syncSql.all("SELECT created_at FROM stock_moves WHERE product_id = ? AND kind = 'count'", pid)[0].created_at;
+  const bid = 7_000_000_001;
+  bsql.run('INSERT INTO orders(id, retailer_id, total, created_at, note) VALUES (?,?,?,?,?)', bid, shop.id, 28, at - 3600e3, 'late phone');
+  bsql.run('INSERT INTO order_items(id, order_id, product_id, name, unit, qty, price) VALUES (?,?,?,?,?,?,?)', bid + 1, bid, pid, 'Taaza', '500 ml', 6, 28);
+  await E.syncOnce(bsql, tr); await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
+  assert.equal(st(), 30, 'the final count is the stock even after a bill made before it arrives late');
+  assert.equal(bsql.all('SELECT stock FROM products WHERE id = ?', pid)[0].stock, 30, 'both phones agree');
+  assert.equal(D.stockReport(L.dayStart(Date.now())).find((r) => r.p.id === pid)!.closing, 30, 'closing = the final count');
+  D.deleteOrder(o);
+  assert.equal(st(), 30, 'a bill deleted before the count changes nothing after it');
 }
 
 // 1.19.0 collections vs bank: collected today against transfers out of Bank of India

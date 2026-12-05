@@ -1,5 +1,5 @@
 import { openDatabaseSync } from './sqlite'; // phone: expo-sqlite; website: sql.js (sqlite.web.ts)
-import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION } from './schema';
+import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION, deriveCounts } from './schema';
 import type { Sql } from './syncengine';
 import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct } from './logic';
 import { isGcmmfCode, onDay, splitDue, billDateKey, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
@@ -35,7 +35,12 @@ const listeners = new Set<() => void>();
 export const subscribe = (fn: () => void) => (listeners.add(fn), () => void listeners.delete(fn));
 // a burst of changes (a sync applying rows, a batch save) wakes the screens once, not once per change
 let pending: ReturnType<typeof setTimeout> | null = null;
-const changed = () => { if (pending) return; pending = setTimeout(() => { pending = null; listeners.forEach((f) => f()); }, 0); };
+/** Stock again from the entries: every count = what was counted (see deriveCounts). Local only: each phone works it out the same way. */
+function restock() {
+  db.runSync('UPDATE syncflag SET on_ = 1');
+  try { db.withTransactionSync(() => { deriveCounts(syncSql); db.execSync(RECOMPUTE_STOCK_SQL); }); } finally { db.runSync('UPDATE syncflag SET on_ = 0'); }
+}
+const changed = () => { restock(); if (pending) return; pending = setTimeout(() => { pending = null; listeners.forEach((f) => f()); }, 0); };
 /** Called by the sync after it applied rows from the server. */
 export const notifyChanged = changed;
 
@@ -921,29 +926,8 @@ export function finalCountGaps(day: number) {
   }
   return out;
 }
-/**
- * The final count IS the closing stock: make `day`'s closing = its final count again (the user said 0 on the shelf -> the next opening
- * is 0, nothing else shown). Done automatically by the app (Home, Close the day, shelf screens), also on a frozen / closed day: it only
- * restores what was counted. It changes the count entry itself (qty = what is needed, counted kept), so two phones doing it at once
- * write the same row with the same value: never a double correction. Ops/admin phones only (the server takes stock entries from them).
- */
-export function alignFinalCount(day: number) {
-  if (!canStock()) return 0;
-  // only a day that is OVER: today's stock is never pulled back while people work (a count saved on today's date after midnight
-  // would otherwise cancel the morning's GCMMF bill)
-  if (dayStart(day) >= today0()) return 0;
-  const gaps = finalCountGaps(dayStart(day));
-  if (!gaps.length) return 0;
-  db.withTransactionSync(() => {
-    for (const g of gaps) {
-      const diff = Math.round((g.counted - g.closing) * 1000) / 1000;
-      db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', diff, g.id);
-      db.runSync('UPDATE stock_moves SET qty = ROUND(qty + ?, 3), counted = ? WHERE id = ?', diff, g.counted, g.moveId);
-    }
-  });
-  changed();
-  return gaps.length;
-}
+/** Kept for the screens that call it: since 5-Dec-2026 every count is the stock by construction (deriveCounts), so nothing is ever corrected or rewritten. */
+export const alignFinalCount = (_day: number) => 0;
 /** Between midnight and 06:00 a final count may still go on yesterday (last night's closing count, finished after midnight). */
 export const lateNightCount = (day: number) => dayStart(day) === today0() - DAY && Date.now() < today0() + 6 * 3600e3;
 /** Final shelf counts saved ON the day starting at `day` (how many products). */
@@ -969,44 +953,12 @@ export function moveCountsToPrevDay(day: number, auto = false, only?: number[]) 
       db.runSync('UPDATE stock_moves SET created_at = ?, counted = ? WHERE id = ?', d0 - 1, counted, r.id);
     }
   });
-  // the day before now closes on the count (the auto rule fills in the right difference for each product)
-  db.withTransactionSync(() => {
-    const gaps = finalCountGaps(prev);
-    for (const g of gaps) {
-      const diff = Math.round((g.counted - g.closing) * 1000) / 1000;
-      db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', diff, g.id);
-      db.runSync('UPDATE stock_moves SET qty = ROUND(qty + ?, 3) WHERE id = ?', diff, g.moveId);
-    }
-  });
+  // the day before now closes on the count: deriveCounts (in changed) makes each count = what was counted
   changed();
   return new Set(rows.map((r) => r.product_id)).size;
 }
-/** Each product's latest morning check of the day again equals what was counted (after a count before it was moved / changed). */
-export function realignMorningCounts(day: number) {
-  if (!canStock()) return 0;
-  const d0 = dayStart(day);
-  const rows = db.getAllSync<{ id: number; product_id: number; qty: number; created_at: number; counted: number | null }>(`SELECT m.id, m.product_id, m.qty, m.created_at, m.counted
-    FROM stock_moves m WHERE m.kind = 'mcount' AND m.counted IS NOT NULL AND m.created_at >= ? AND m.created_at < ? AND m.created_at = (SELECT MAX(x.created_at)
-      FROM stock_moves x WHERE x.kind = 'mcount' AND x.product_id = m.product_id AND x.created_at >= ? AND x.created_at < ?) ORDER BY m.id DESC`, d0, d0 + DAY, d0, d0 + DAY);
-  if (!rows.length) return 0;
-  let n = 0;
-  const seen = new Set<number>(), at = new Map<number, Map<number, number>>(); // one stock calculation per save time, not per product
-  const stockAt = (t: number) => at.get(t) ?? (at.set(t, appStockAt(t)), at.get(t)!);
-  db.withTransactionSync(() => {
-    for (const r of rows) {
-      if (seen.has(r.product_id)) continue;
-      seen.add(r.product_id);
-      const withIt = stockAt(r.created_at).get(r.product_id) ?? 0; // includes this row
-      const delta = Math.round((r.counted! - withIt) * 1000) / 1000;
-      if (!delta) continue;
-      db.runSync('UPDATE stock_moves SET qty = ROUND(qty + ?, 3) WHERE id = ?', delta, r.id);
-      db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', delta, r.product_id);
-      n++;
-    }
-  });
-  if (n) changed();
-  return n;
-}
+/** Not needed since 5-Dec-2026 (deriveCounts): a count is never rewritten. */
+export const realignMorningCounts = (_day: number) => 0;
 /**
  * Today's data, as the client expects it: when a morning check exists today, a final count saved on today (last night's, after
  * midnight) goes to yesterday, and every product counted this morning has exactly its counted stock (less the bills after the check).
@@ -1298,7 +1250,7 @@ export function editOrder(id: number, x: { at: number; lines: { itemId: number; 
     const ids = cur.map((c) => c.product_id).filter((v): v is number => v != null);
     const was = new Map(ids.map((pid) => [pid, db.getFirstSync<{ stock: number }>('SELECT stock FROM products WHERE id = ?', pid)?.stock ?? 0]));
     db.runSync('UPDATE syncflag SET on_ = 1'); // the stock figure is derived: recompute it, but this is not a change to sync
-    try { db.execSync(RECOMPUTE_STOCK_SQL); } finally { db.runSync('UPDATE syncflag SET on_ = 0'); }
+    try { deriveCounts(syncSql); db.execSync(RECOMPUTE_STOCK_SQL); } finally { db.runSync('UPDATE syncflag SET on_ = 0'); }
     for (const pid of ids) { // a correction may not push stock below 0 (if it was already below, it may not go further down)
       const now = db.getFirstSync<{ stock: number; name: string }>('SELECT stock, name FROM products WHERE id = ?', pid)!;
       if (now.stock < -1e-9 && now.stock < was.get(pid)! - 1e-9) throw new Error(`Not enough stock of ${now.name} for this correction (would be ${now.stock}).`);
@@ -1325,7 +1277,7 @@ export function editReturn(id: number, x: { qty: number; price: number; at: numb
     db.runSync('UPDATE returns SET qty = ?, price = ?, created_at = ? WHERE id = ?', after.qty, after.price, after.at, id);
     logEdit('return', id, before, after);
     db.runSync('UPDATE syncflag SET on_ = 1');
-    try { db.execSync(RECOMPUTE_STOCK_SQL); } finally { db.runSync('UPDATE syncflag SET on_ = 0'); }
+    try { deriveCounts(syncSql); db.execSync(RECOMPUTE_STOCK_SQL); } finally { db.runSync('UPDATE syncflag SET on_ = 0'); }
   });
   changed();
 }

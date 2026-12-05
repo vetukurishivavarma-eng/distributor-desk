@@ -125,7 +125,7 @@ export default function ShelfStock({ route }: any) {
           {morning && d.billIn === 0 && (
             <View style={[s.row, { backgroundColor: C.butterSoft, borderRadius: 12, padding: 10, alignItems: 'flex-start' }]}>
               <Ionicons name="document-text-outline" size={20} color="#8A5A0B" />
-              <Text style={[s.t, { flex: 1, color: '#8A5A0B', fontSize: 14 }]}>No GCMMF bill added to stock on this day yet. Add the morning bill first (GCMMF bills → Add to stock), then count, or the bill will look like extra on the shelf.</Text>
+              <Text style={[s.t, { flex: 1, color: '#8A5A0B', fontSize: 14 }]}>No GCMMF bill entered for today yet. Enter it first (GCMMF bills → Add to stock) to compare the bill with the shelf. Entered later, it does not change the counted stock: the count is the stock.</Text>
             </View>
           )}
           <Text style={s.sub}>{morning
