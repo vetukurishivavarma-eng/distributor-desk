@@ -950,3 +950,11 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   96 bills Rs 2,14,382.18. Stock (count rule): Taaza 500ml 182, Gold 500ml 451, Curd 450g 564 ... (1000 - standing orders).
 - Client: "No, that standing order is 4 Dec only": the same 50 bills moved back to 4 Dec (created_at - 1 day, new seq, desk_history
   rows). 4 Dec: 52 bills Rs 1,07,054.76; 5 Dec: 46 bills Rs 1,09,127.97 (as before). Today's stock = the admin's 1000 count again.
+
+## 1.25.2 (5-Dec-2026): a shop with no route = counter sales automatically
+- Client: "What is this No route" (Load the vans: "Uttamam counter sale", Curd 450g x 1) -> "Mark Uttamam counter sale as counter
+  sale automatically". Shops without a route were already treated as the main stock point (logic.pointOf) but their bills were
+  not marked counter (NewOrder only sets counter for shops ON a van route), so they showed on Load the vans as "No route".
+- Now insertOrder: a shop whose route is empty or "Stock point" -> counter = 1 (never on a van, no driver needed). Only that one shop
+  has no route on the live data. Its 3 existing bills (never assigned / delivered) marked counter on the server (desk_history rows,
+  new seq). db-check "no route = counter sale" block.

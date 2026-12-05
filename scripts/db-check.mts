@@ -628,6 +628,22 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   void o;
 }
 
+// 5-Dec-2026: "Uttamam counter sale" (no route) showed on Load the vans under "No route": bills of a shop with no route / route
+// "Stock point" are counter sales automatically
+{
+  D.setRole('admin', 9); D.setWorkDay(Date.now());
+  const sh = D.retailers()[1], was = D.syncSql.first('SELECT route FROM retailers WHERE id = ?', sh.id).route;
+  D.syncSql.run("UPDATE retailers SET route = '' WHERE id = ?", sh.id);
+  const pid = D.saveProduct({ name: 'Counter check', code: 'CC', unit: '1', category: 'Milk', price: 1, mrp: 1, stock: 10, low_at: 0 });
+  const o = D.placeOrder(sh.id, [{ product: D.products().find((x) => x.id === pid)!, qty: 1 }], 'counter');
+  assert.equal(D.order(o)!.counter, 1, 'no route: counter sale');
+  D.syncSql.run("UPDATE retailers SET route = 'Stock point' WHERE id = ?", sh.id);
+  assert.equal(D.order(D.placeOrder(sh.id, [{ product: D.products().find((x) => x.id === pid)!, qty: 1 }], 'counter 2'))!.counter, 1, 'route "Stock point": counter sale');
+  D.syncSql.run('UPDATE retailers SET route = ? WHERE id = ?', 'North', sh.id);
+  assert.equal(D.order(D.placeOrder(sh.id, [{ product: D.products().find((x) => x.id === pid)!, qty: 1 }], 'van'))!.counter, 0, 'a van route: not a counter sale');
+  D.syncSql.run('UPDATE retailers SET route = ? WHERE id = ?', was, sh.id);
+}
+
 // 1.19.0 collections vs bank: collected today against transfers out of Bank of India
 {
   const L = await import('../src/logic.ts');

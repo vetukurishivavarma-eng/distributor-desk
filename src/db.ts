@@ -2,7 +2,7 @@ import { openDatabaseSync } from './sqlite'; // phone: expo-sqlite; website: sql
 import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION, deriveCounts } from './schema';
 import type { Sql } from './syncengine';
 import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct } from './logic';
-import { isGcmmfCode, onDay, splitDue, billDateKey, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
+import { isGcmmfCode, onDay, splitDue, billDateKey, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
 export const db = openDatabaseSync('desk2.db');
@@ -490,6 +490,9 @@ function insertOrder(retailerId: number, lines0: BillLine[], note: string, cr: C
   const lines = lines0.map((l) => ({ ...l, rate: l.price ?? own.get(l.product.id) ?? l.product.price }));
   if (lines.some((l) => !(l.rate >= 0))) throw new Error('A rate must be 0 or more.');
   const total = round2(lines.reduce((s, l) => s + l.qty * l.rate, 0));
+  // a shop with no route (or the route "Stock point") is served at the stock point: its bills are counter sales, never on a van
+  const sr = db.getFirstSync<{ route: string }>('SELECT route FROM retailers WHERE id = ?', retailerId)?.route ?? '';
+  if (pointOf(sr) === MAIN_POINT) counter = true;
   const id = newId();
   db.runSync('INSERT INTO orders(id, retailer_id, total, note, created_at, counter, by_name) VALUES (?,?,?,?,?,?,?)', id, retailerId, total, note, at, counter ? 1 : 0, editor);
   for (const { product: p, qty, rate } of lines) {
