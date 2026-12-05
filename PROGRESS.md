@@ -988,7 +988,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   stored bank balance (tested on e2e). db.dayPosition / bankAsOf / cratesWithShops; db-check block.
 - db-check's 1.18.0 crate test changed to the one-balance rule from 1.25.2 (both bills print the same 243).
 
-## 1.26.1 (5-Dec-2026): step 10 = next day GCMMF indent only (products, no shops)
+## 1.26.1 (5-Dec-2026): step 10 = next day GCMMF indent only (products, no shops) (released 5-Dec-2026)
 - Client: "In 10th column keep only next day GCMMF indent and remove retailers. Only products are required to be entered and send
   via WhatsApp". Home step 10 "Next day GCMMF indent" opens the indent directly (was Shops' requests).
 - Indent screen: every milk & curd product listed (search adds packaged dairy), type packets, Save, "Send indent on WhatsApp"
