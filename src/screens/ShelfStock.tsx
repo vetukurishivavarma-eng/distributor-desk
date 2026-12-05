@@ -163,8 +163,8 @@ export default function ShelfStock({ route }: any) {
           <View style={[s.row, { paddingHorizontal: 10, paddingTop: 4, borderBottomWidth: 1, borderColor: C.line, paddingBottom: 6, gap: 6, alignItems: 'flex-end' }]}>
             <Text style={[s.label, { flex: 1 }]}>Product</Text>
             {morning && <Text style={[s.label, { width: 62, textAlign: 'center' }]}>GCMMF bill</Text>}
-            <View style={{ width: 112, alignItems: 'center' }}>
-              <Text style={[s.label, { textAlign: 'center' }]}>Physical stock</Text>
+            <View style={{ width: 132, alignItems: 'flex-end' }}>
+              <Text style={[s.label, { textAlign: 'center', width: 112 }]}>Physical stock</Text>
               <View style={[s.row, { gap: 6 }]}><Text style={[s.sub, { width: 53, textAlign: 'center', fontSize: 11 }]}>Crates</Text><Text style={[s.sub, { width: 53, textAlign: 'center', fontSize: 11 }]}>Packets</Text></View>
             </View>
           </View>
@@ -176,6 +176,8 @@ export default function ShelfStock({ route }: any) {
           const c = d.counted.get(p.id), per = p.per_crate > 1 ? p.per_crate : 0;
           const inBill = morning ? d.parts?.get(p.id)?.recv || 0 : 0, bill = split(inBill, per);
           const crates = crt[p.id] ?? '', loose = typed[p.id] ?? '';
+          // what should be there, as a light grey hint in the boxes (not saved until typed)
+          const hint = split(Math.max(0, p.stock), per);
           return (
             <View style={[s.card, { paddingVertical: 10, paddingHorizontal: 10, gap: 6, borderColor: has ? (diff ? C.red : C.green) : C.line, borderWidth: has && diff ? 2 : 1,
               backgroundColor: has && diff ? C.redSoft : C.card }]}>
@@ -194,17 +196,18 @@ export default function ShelfStock({ route }: any) {
                     </> : <Text style={[s.sub, { fontSize: 16 }]}>—</Text>}
                   </View>
                 )}
-                <View style={{ width: 112 }}>
+                <View style={{ width: 132 }}>
                   <View style={[s.row, { gap: 6 }]}>
-                    {per > 0 ? <TextInput value={crates} placeholder="—" placeholderTextColor="#B8BEC1" keyboardType="number-pad" selectTextOnFocus
+                    <Ionicons name={has ? 'checkmark-circle' : 'create-outline'} size={18} color={has ? C.green : C.blue} accessibilityLabel={has ? 'Entered' : 'Type the count'} />
+                    {per > 0 ? <TextInput value={crates} placeholder={String(hint.crates)} placeholderTextColor="#C4C9CC" keyboardType="number-pad" selectTextOnFocus
                       accessibilityLabel={'Crates counted: ' + p.name} onChangeText={(v) => setCrt((m) => ({ ...m, [p.id]: v.replace(/[^0-9]/g, '') }))}
                       style={[box, { width: 53, borderColor: crates ? C.butter : C.line, backgroundColor: crates ? C.butterSoft : '#fff' }]} />
                       : <View style={{ width: 53 }} />}
-                    <TextInput value={loose} placeholder="—" placeholderTextColor="#B8BEC1" keyboardType="decimal-pad" selectTextOnFocus
+                    <TextInput value={loose} placeholder={String(per > 0 ? hint.loose : Math.max(0, p.stock))} placeholderTextColor="#C4C9CC" keyboardType="decimal-pad" selectTextOnFocus
                       accessibilityLabel={'Packets counted: ' + p.name} onChangeText={(v) => setTyped((m) => ({ ...m, [p.id]: v.replace(/[^0-9.]/g, '') }))}
                       style={[box, { width: 53, borderColor: loose ? C.butter : C.line, backgroundColor: loose ? C.butterSoft : '#fff' }]} />
                   </View>
-                  {has && per > 0 && <Text style={[s.sub, { textAlign: 'center', fontSize: 12 }]}>= {qty} pkts</Text>}
+                  {has && per > 0 && <Text style={[s.sub, { textAlign: 'right', fontSize: 12 }]}>= {qty} pkts</Text>}
                 </View>
               </View>
               {has && <View style={[s.row, { gap: 6, flexWrap: 'wrap' }]}>

@@ -1094,3 +1094,9 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 ## 1.29.1 (5-Dec-2026): no dues on the shop list for route logins (released 5-Dec-2026)
 - Client: "Remove has dues filter for delivery logins". Retailers list for a delivery login: no "Has dues" filter, no due / advance /
   clear tag per shop, no "₹ due" total under the list. Admin, ops unchanged.
+
+## 1.29.2 (5-Dec-2026): count boxes show the expected stock as a grey hint; entry symbol
+- Client: "keep physical stock as it is mentioned there, don't keep dash; use some symbol to show it's an entry" (answer: grey hint,
+  saved only when typed). Morning check and closing count: empty Crates / Packets boxes show the expected stock in light grey
+  (morning: bill + yesterday's stock; closing: the app's stock), split into crates + loose packets, instead of "—". A ✎ symbol
+  before the boxes marks them as entries; it turns into a green ✓ once that product's count is typed. Untyped = not counted, as before.
