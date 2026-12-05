@@ -1090,3 +1090,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   editPurchase / deletePurchase); a morning check or final count (Stock history -> "Change count" / "Delete"; db.editCount /
   deleteCount; stock is recomputed from the entries); a delivered order ("Delete order (admin)": its delivery mark and returns go
   with it). Already there before: shops, products, orders (correct), payments, returns, crates, transfers, top-ups, users, bill PDFs.
+
+## 1.29.1 (5-Dec-2026): no dues on the shop list for route logins
+- Client: "Remove has dues filter for delivery logins". Retailers list for a delivery login: no "Has dues" filter, no due / advance /
+  clear tag per shop, no "₹ due" total under the list. Admin, ops unchanged.

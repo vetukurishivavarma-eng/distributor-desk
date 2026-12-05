@@ -31,12 +31,12 @@ export default function Retailers({ navigation }: any) {
         </View>
         <Search value={q} onChangeText={setQ} placeholder="Search shop, phone or area" />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-          <Chip on={dueOnly} text="Has dues" onPress={() => setDueOnly(!dueOnly)} />
+          {!db.isDelivery() && <Chip on={dueOnly} text="Has dues" onPress={() => setDueOnly(!dueOnly)} />}
           {missing > 0 && <Chip on={noLoc} text={`No location (${missing})`} onPress={() => setNoLoc(!noLoc)} />}
           <Chip on={!area} text="All areas" onPress={() => setArea('')} />
           {areas.map((a) => <Chip key={a} on={area === a} text={a} onPress={() => setArea(area === a ? '' : a)} />)}
         </ScrollView>
-        <Text style={s.sub}>{list.length} shown · {inr(sum)} due</Text>
+        <Text style={s.sub}>{list.length} shown{db.isDelivery() ? '' : ` · ${inr(sum)} due`}</Text>
       </View>
       <FlatList data={list} keyExtractor={(r) => String(r.id)} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24, gap: 8 }}
         ListEmptyComponent={<Empty icon="people-outline" title={rs.length ? 'No match' : 'No retailers yet'} hint={rs.length ? 'Try another search.' : 'Import your list from Excel, or add shops one by one.'}>
@@ -51,7 +51,7 @@ export default function Retailers({ navigation }: any) {
               <Text style={s.t} numberOfLines={1}>{r.name}{r.lat == null ? '' : '  📍'}</Text>
               <Text style={s.sub} numberOfLines={1}>{[r.area, r.phone ? '+' + r.phone : 'no phone'].filter(Boolean).join(' · ')}</Text>
             </View>
-            {r.due > 0 ? <Pill tone="red" text={inr(r.due)} /> : r.due < 0 ? <Pill tone="green" text={'Adv ' + inr(-r.due)} /> : <Pill tone="green" text="Clear" />}
+            {db.isDelivery() ? null : r.due > 0 ? <Pill tone="red" text={inr(r.due)} /> : r.due < 0 ? <Pill tone="green" text={'Adv ' + inr(-r.due)} /> : <Pill tone="green" text="Clear" />}
           </Pressable>
         )} />
       <RetailerForm value={edit} onClose={() => setEdit(null)} />
