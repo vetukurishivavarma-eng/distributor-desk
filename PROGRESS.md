@@ -1066,7 +1066,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   shelf count uses the same crates + packets boxes. Excel upload splits the number into crates + packets.
 - Tests: check.ts (alias codes, misread bill name, pack tag), db-check (a new GCMMF code is added, the old kept). All checks pass.
 
-## 1.29.0 (5-Dec-2026): dashboard with stock point stock and the day's money; closing stock = next day's opening
+## 1.29.0 (5-Dec-2026): dashboard with stock point stock and the day's money; closing stock = next day's opening (released 5-Dec-2026, with 1.28.0)
 - Client: "show the closing stock and use it as next day's opening. Stock point stock = opening + morning physical - all routes +
   returns + leaked packets. Show it on the dashboard with all products, and sales, collected, pending (old + today), bank, crate
   balance, GCMMF balance, cash in hand." Answers: the morning count already holds the opening (not added twice); leaked packets
