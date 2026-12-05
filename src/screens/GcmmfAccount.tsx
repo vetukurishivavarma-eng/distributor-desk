@@ -7,6 +7,7 @@ import * as cloud from '../cloud';
 import { C, s, Btn, Field, useData } from '../ui';
 import { inr, dayCrates } from '../logic';
 import DateBar from './DateBar';
+import PurchaseEdit from './PurchaseEdit';
 
 const dmy = (k: string) => k.split('-').reverse().join('-');
 const num = (t: string) => (t.trim() === '' ? null : Number(t));
@@ -35,6 +36,7 @@ export default function GcmmfAccount({ navigation }: any) {
   // bills added to stock before 1.18.0 have no crate figures: take them from the bill files on the server
   const missing = d.bills.filter((b) => b.crates_sent == null || b.crate_closing == null);
   const [fetching, setFetching] = useState(''), [fetchMsg, setFetchMsg] = useState('');
+  const [editing, setEditing] = useState<number | null>(null); // admin: a GCMMF bill in stock being changed
   const apply = (list: { bill_no: string; crates_in_invoice?: number | null; crate_closing?: number | null }[]) => {
     let n = 0;
     for (const i of list) if (missing.some((m) => m.bill_no === i.bill_no) && (i.crates_in_invoice != null || i.crate_closing != null)) {
@@ -87,7 +89,10 @@ export default function GcmmfAccount({ navigation }: any) {
           <View style={s.row}><Ionicons name="file-tray-stacked-outline" size={20} color={C.blue} /><Text style={s.h2}>Crates with GCMMF</Text></View>
           <Text style={s.sub}>GCMMF bills added on {dmy(d.k)}:</Text>
           {d.bills.length > 0 ? d.bills.map((b) => (
-            <Text key={b.bill_no} style={[s.sub, s.num]}>Bill {b.bill_no}: sent {b.crates_sent ?? '?'} · closing balance {b.crate_closing ?? '?'}</Text>
+            <View key={b.bill_no} style={[s.row, { gap: 6 }]}>
+              <Text style={[s.sub, s.num, { flex: 1 }]}>Bill {b.bill_no}: sent {b.crates_sent ?? '?'} · closing balance {b.crate_closing ?? '?'}</Text>
+              {db.isAdmin() && b.id != null && <Btn small kind="ghost" icon="create-outline" title="Edit / delete" onPress={() => setEditing(b.id!)} />}
+            </View>
           )) : <Text style={s.sub}>No GCMMF bill with this supply date in stock.</Text>}
           {missing.length > 0 && db.isOps() && <Btn small kind="butter" icon="download-outline" busy={!!fetching} title="Get crate figures from the bills" onPress={fetchCrates} />}
           {fetching ? <Text style={s.sub}>{fetching}</Text> : fetchMsg ? <Text style={[s.sub, { color: /still|not|Could/.test(fetchMsg) ? '#8A5A0B' : C.green }]}>{fetchMsg}</Text> : null}
@@ -136,6 +141,7 @@ export default function GcmmfAccount({ navigation }: any) {
           </View>
         )}
       </ScrollView>
+      {editing != null && <PurchaseEdit id={editing} onClose={() => setEditing(null)} />}
     </SafeAreaView>
   );
 }

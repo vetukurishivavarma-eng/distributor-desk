@@ -51,9 +51,14 @@ export default function Home({ navigation }: any) {
         {/* only this day's figures: older dues have their own screen (Dues) */}
         {d.ops && <Dashboard navigation={navigation} />}
         {!d.ops && <View style={s.row}>
-          <Big label={d.mine ? 'Collected (my shops)' : 'Collected'} value={inr(d.mine ? d.mine.collected : d.collected)} tone={C.green} />
-          {(() => { const due = d.mine ? d.mine.toCollect : d.split.today; return (
-            <Big label={d.mine ? 'My bills to collect' : 'To collect'} value={inr(due)} tone={due > 0 ? '#8A5A0B' : C.ink} onPress={() => go('Dues', { tab: 'today' })} />); })()}
+          {/* a route login sees its orders, never amounts */}
+          {d.mine ? <>
+            <Big label="My orders today" value={String(d.mine.orders)} />
+            <Big label="Delivered" value={`${d.mine.delivered} of ${d.mine.orders}`} tone={d.mine.orders && d.mine.delivered === d.mine.orders ? C.green : C.ink} />
+          </> : <>
+            <Big label="Collected" value={inr(d.collected)} tone={C.green} />
+            <Big label="To collect" value={inr(d.split.today)} tone={d.split.today > 0 ? '#8A5A0B' : C.ink} onPress={() => go('Dues', { tab: 'today' })} />
+          </>}
         </View>}
 
         {d.ops && <FinalCountGap day={d.day - DAY} />}

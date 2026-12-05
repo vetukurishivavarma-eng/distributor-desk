@@ -1082,3 +1082,11 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   (investor): 8 money tiles + Stock point stock of every milk & curd product (packets, crates, leaked) with total and value.
   "Full table" opens Stock point stock: Opening | Morning count | - Routes | - Counter sale | + Returned | + Leaked | = Stock point |
   Closing -> next day opening, with totals.
+- (also in 1.29.0) **Route logins see no amounts** (client: "only ops and admin"): logic.inr shows "₹ —" while a delivery login is
+  active (db.setRole), so every price, total, due and collection on every screen, print and message is hidden; Home shows
+  "My orders today" and "Delivered x of y" instead of money tiles.
+- (also in 1.29.0) **Admin can add, change and delete more**: a GCMMF bill already in stock (GCMMF account -> "Edit / delete":
+  packets per product, 0 removes a line, bill no, total, crates; or take the whole bill out of stock; db.purchaseLines /
+  editPurchase / deletePurchase); a morning check or final count (Stock history -> "Change count" / "Delete"; db.editCount /
+  deleteCount; stock is recomputed from the entries); a delivered order ("Delete order (admin)": its delivery mark and returns go
+  with it). Already there before: shops, products, orders (correct), payments, returns, crates, transfers, top-ups, users, bill PDFs.

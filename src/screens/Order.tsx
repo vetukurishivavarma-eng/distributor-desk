@@ -39,7 +39,7 @@ export default function Order({ navigation, route }: any) {
     try { await shareFile(await invoicePdf(biz, r, o, lines, r.due), 'application/pdf', `Invoice for ${r.name}`); }
     catch (e: any) { Alert.alert('Invoice', e.message); } finally { setBusy(''); }
   };
-  const cancel = () => Alert.alert('Cancel this order?', 'Stock is returned and the retailer\'s due goes down by ' + inr(o.total) + '.', [
+  const cancel = () => Alert.alert(locked ? 'Delete this delivered order?' : 'Cancel this order?', (locked ? 'Its delivery mark and returns are deleted too. ' : '') + 'Stock is returned and the retailer\'s due goes down by ' + inr(o.total) + '.', [
     { text: 'Keep', style: 'cancel' },
     { text: 'Cancel order', style: 'destructive', onPress: () => { try { db.deleteOrder(o.id); navigation.goBack(); } catch (e: any) { Alert.alert('Cannot cancel', e.message); } } },
   ]);
@@ -103,7 +103,7 @@ export default function Order({ navigation, route }: any) {
         {db.isAdmin() && <Btn kind="ghost" icon="create-outline" title="Correct this order (admin)" onPress={() => setCorrecting(true)} />}
         {route.params.fresh
           ? <Btn kind="ghost" icon="add" title="Another order" onPress={() => navigation.replace('NewOrder', {})} />
-          : db.isOps() && !locked ? <Btn kind="danger" icon="trash-outline" title="Cancel order" onPress={cancel} /> : null}
+          : db.isOps() && (!locked || db.isAdmin()) ? <Btn kind="danger" icon="trash-outline" title={locked ? 'Delete order (admin)' : 'Cancel order'} onPress={cancel} /> : null}
       </ScrollView>
       {returning && <ReturnSheet orderId={o.id} lines={lines} onClose={() => setReturning(false)} />}
       {correcting && <CorrectOrderSheet order={o} lines={lines} onClose={() => setCorrecting(false)} />}

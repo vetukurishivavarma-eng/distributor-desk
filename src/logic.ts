@@ -270,7 +270,11 @@ export function normalizePhone(raw: string): string {
   return /^91[6-9]\d{9}$/.test(d) ? d : '';
 }
 
-export const inr = (n: number) =>
+/** Route (delivery) logins never see amounts (client 5-Dec-2026: "only ops and admin"): every amount the app shows goes through inr. */
+let moneyHidden = false;
+export const setMoneyHidden = (h: boolean) => { moneyHidden = h; };
+export const isMoneyHidden = () => moneyHidden;
+export const inr = (n: number) => moneyHidden ? '₹ —' :
   '₹' + (Math.round(n * 100) / 100).toLocaleString('en-IN', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
 
 export type Line = { name: string; unit: string; qty: number; price: number };

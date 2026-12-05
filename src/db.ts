@@ -2,7 +2,7 @@ import { openDatabaseSync } from './sqlite'; // phone: expo-sqlite; website: sql
 import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION, deriveCounts } from './schema';
 import type { Sql } from './syncengine';
 import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct, pname } from './logic';
-import { isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
+import { setMoneyHidden, isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
 export const db = openDatabaseSync('desk2.db');
@@ -85,7 +85,7 @@ export type Role = 'admin' | 'ops' | 'delivery' | 'stock' | 'partner';
 let role: Role | null = null;
 let me = 0; // the logged-in user's id (a delivery login sees only the orders given to it)
 /** Set on login / logout. A new login starts on today (the working date of the previous login on this phone does not carry over). */
-export const setRole = (r: Role | null, userId = 0) => { if (userId !== me) work = 0; role = r; me = userId; changed(); };
+export const setRole = (r: Role | null, userId = 0) => { if (userId !== me) work = 0; role = r; me = userId; setMoneyHidden(r === 'delivery'); changed(); };
 export const isDelivery = () => role === 'delivery';
 export const myId = () => me;
 export const isAdmin = () => role === 'admin';
@@ -637,9 +637,12 @@ export function deleteOrder(id: number) {
   need('ops');
   const od = db.getFirstSync<{ created_at: number }>('SELECT created_at FROM orders WHERE id = ?', id);
   if (od) assertOpen(od.created_at); // cancelling a previous day's bill: frozen
-  if (db.getFirstSync('SELECT 1 FROM deliveries WHERE order_id = ? UNION ALL SELECT 1 FROM returns WHERE order_id = ?', id, id))
-    throw new Error('This order was delivered or has returns: it cannot be cancelled. Record a return instead.');
+  const done = !!db.getFirstSync('SELECT 1 FROM deliveries WHERE order_id = ? UNION ALL SELECT 1 FROM returns WHERE order_id = ?', id, id);
+  // a delivered bill: admin only (client 5-Dec-2026: "add, modify and delete wherever possible for admin"); its delivery mark and
+  // returns go with it, so stock and dues are as if it was never made
+  if (done && !isAdmin()) throw new Error('This order was delivered or has returns: it cannot be cancelled. Record a return instead, or ask an admin.');
   db.withTransactionSync(() => {
+    if (done) { db.runSync('DELETE FROM returns WHERE order_id = ?', id); db.runSync('DELETE FROM deliveries WHERE order_id = ?', id); }
     for (const it of db.getAllSync<Item>('SELECT * FROM order_items WHERE order_id = ?', id))
       if (it.product_id) db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', it.qty, it.product_id);
     db.runSync('DELETE FROM crates WHERE order_id = ?', id); db.runSync('DELETE FROM order_items WHERE order_id = ?', id);
@@ -1152,12 +1155,66 @@ export function setCrateRate(r: number) {
 }
 export const gcmmfRow = (day: number) => db.getFirstSync<GcmmfRow>('SELECT * FROM gcmmf WHERE k = ?', dayKey(day)) ?? null;
 /** GCMMF bills put into stock on a day, with their crate figures. */
-type PurchaseCrates = { bill_no: string; total: number; bill_date: string; created_at: number; crates_sent: number | null; crate_closing: number | null };
+type PurchaseCrates = { id?: number; bill_no: string; total: number; bill_date: string; created_at: number; crates_sent: number | null; crate_closing: number | null };
 /** Supply date of a received bill: its bill date, else the day it was added to stock. */
 /** The day of a GCMMF bill = the day it was scanned and added to stock (= the day the goods are distributed), not its printed date. */
 const supplyKey = (p: { bill_date: string; created_at: number }) => dayKey(p.created_at);
-const allPurchases = () => db.getAllSync<PurchaseCrates>('SELECT bill_no, total, bill_date, created_at, crates_sent, crate_closing FROM purchases ORDER BY bill_no');
+const allPurchases = () => db.getAllSync<PurchaseCrates>('SELECT id, bill_no, total, bill_date, created_at, crates_sent, crate_closing FROM purchases ORDER BY bill_no');
 /** GCMMF bills of one SUPPLY date (the bill date), with their crate figures. */
+/** A GCMMF bill in stock and its lines (the stock it added), for the admin to change or delete. */
+export function purchaseLines(id: number) {
+  const p = db.getFirstSync<{ id: number; bill_no: string; supplier: string; bill_date: string; total: number; units: number; created_at: number; crates_sent: number | null; crate_closing: number | null }>('SELECT * FROM purchases WHERE id = ?', id);
+  if (!p) return null;
+  return { p, lines: db.getAllSync<{ id: number; product_id: number; name: string; unit: string; qty: number; per_crate: number }>(`SELECT m.id, m.product_id, p.name, p.unit,
+    m.qty, p.per_crate FROM stock_moves m JOIN products p ON p.id = m.product_id WHERE m.kind = 'recv' AND m.created_at = ? ORDER BY p.name`, p.created_at) };
+}
+/** Admin: change a GCMMF bill already in stock (packets per line, 0 = remove the line; bill number, total, crates). Stock follows. */
+export function editPurchase(id: number, x: { bill_no: string; total: number; crates_sent: number | null; crate_closing: number | null; lines: { id: number; qty: number }[] }) {
+  need('admin');
+  const cur = purchaseLines(id);
+  if (!cur) throw new Error('This bill is not in stock any more.');
+  if (!x.bill_no.trim()) throw new Error('Type the bill number.');
+  if (db.getFirstSync('SELECT 1 FROM purchases WHERE bill_no = ? AND id <> ?', x.bill_no.trim(), id)) throw new Error(`Bill ${x.bill_no.trim()} is already in stock.`);
+  if (x.lines.some((l) => !(l.qty >= 0))) throw new Error('Packets must be 0 or more.');
+  db.withTransactionSync(() => {
+    let units = 0;
+    for (const l of cur.lines) {
+      const q = x.lines.find((y) => y.id === l.id)?.qty ?? l.qty;
+      if (q > 0) { if (q !== l.qty) db.runSync('UPDATE stock_moves SET qty = ? WHERE id = ?', q, l.id); units += q; }
+      else db.runSync('DELETE FROM stock_moves WHERE id = ?', l.id);
+      if (q !== l.qty) logEdit('purchase', id, { product: l.name, qty: l.qty }, { product: l.name, qty: q });
+    }
+    db.runSync('UPDATE purchases SET bill_no = ?, total = ?, units = ?, crates_sent = ?, crate_closing = ? WHERE id = ?',
+      x.bill_no.trim(), round2(x.total), units, x.crates_sent, x.crate_closing, id);
+  });
+  changed();
+}
+/** Admin: take a GCMMF bill out of stock completely (added by mistake, or twice). */
+export function deletePurchase(id: number) {
+  need('admin');
+  const cur = purchaseLines(id);
+  if (!cur) return;
+  db.withTransactionSync(() => {
+    db.runSync("DELETE FROM stock_moves WHERE kind = 'recv' AND created_at = ?", cur.p.created_at);
+    db.runSync('DELETE FROM purchases WHERE id = ?', id);
+  });
+  changed();
+}
+/** Admin: change what a shelf count (morning check or final count) says was counted. Stock follows (a count is the stock). */
+export function editCount(moveId: number, counted: number) {
+  need('admin');
+  if (!(counted >= 0) || !Number.isFinite(counted)) throw new Error('Type the count (0 or more).');
+  const m = db.getFirstSync<{ kind: string; counted: number | null }>('SELECT kind, counted FROM stock_moves WHERE id = ?', moveId);
+  if (!m || (m.kind !== 'count' && m.kind !== 'mcount')) throw new Error('This count is not there any more.');
+  db.runSync('UPDATE stock_moves SET counted = ? WHERE id = ?', Math.round(counted * 1000) / 1000, moveId);
+  changed();
+}
+/** Admin: delete a shelf count entry (counted by mistake). The stock goes back to what the other entries say. */
+export function deleteCount(moveId: number) {
+  need('admin');
+  db.runSync("DELETE FROM stock_moves WHERE id = ? AND kind IN ('count', 'mcount', 'adj')", moveId);
+  changed();
+}
 export const purchasesOn = (day: number) => allPurchases().filter((p) => supplyKey(p) === dayKey(day));
 /** Fill in a received bill's crate figures (read from the bill file later). Only empty figures are filled; typed day totals still win. */
 export function setPurchaseCrates(billNo: string, sent: number | null, closing: number | null) {

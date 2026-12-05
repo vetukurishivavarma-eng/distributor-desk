@@ -1,9 +1,10 @@
 import React, { useCallback, useState } from 'react';
-import { ScrollView, Text, View, ActivityIndicator } from 'react-native';
+import { Alert, ScrollView, Text, View, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import * as cloud from '../cloud';
-import { C, s, Btn } from '../ui';
+import { C, s, Btn, Field, Sheet, ask } from '../ui';
+import * as db from '../db';
 import { Chip } from './Retailers';
 
 /**
@@ -37,6 +38,17 @@ export default function StockHistory({ route }: any) {
   }, [id, days]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
   const list = h ? [...h.entries].reverse() : [];
+  // admin: change or delete a count (the phone's copy; it syncs, then the history shows it)
+  const [fix, setFix] = useState<Entry | null>(null);
+  const [val, setVal] = useState('');
+  const later = () => setTimeout(() => load(), 2500);
+  const removeEntry = async (e: Entry) => {
+    if (!(await ask(`Delete this ${(KIND[e.type] ?? e.type).toLowerCase()}?`, 'The stock goes back to what the other entries say.', 'Delete'))) return;
+    try { db.deleteCount(Number(e.id)); later(); } catch (x: any) { Alert.alert('Not deleted', x.message); }
+  };
+  const saveFix = () => {
+    try { db.editCount(Number(fix!.id), Number(val)); setFix(null); later(); } catch (x: any) { Alert.alert('Not saved', x.message); }
+  };
   let lastDay = '';
   return (
     <SafeAreaView style={s.screen} edges={['bottom']}>
@@ -64,6 +76,10 @@ export default function StockHistory({ route }: any) {
                   <Text style={s.sub}>{time(e.entered_at ?? e.at)}{e.by ? ` · ${e.by}` : ''}{e.last_by && e.last_by !== e.by ? ` · last changed by ${e.last_by}` : ''}{e.reason ? ` · ${e.reason}` : ''}</Text>
                   {count && e.counted != null && <Text style={s.sub}>Counted {e.counted}{e.qty ? ` · system was ${Math.round((e.counted - e.qty) * 1000) / 1000} (${e.qty > 0 ? `${e.qty} extra` : `${-e.qty} short`})` : ' · matched'}</Text>}
                   {e.note && <Text style={[s.sub, { color: '#8A5A0B' }]}>{e.note}{e.type === 'recv' ? ` (${sign(e.qty)})` : ''}</Text>}
+                  {db.isAdmin() && (count || e.type === 'adj') && <View style={[s.row, { gap: 6, marginTop: 4 }]}>
+                    {count && <Btn small kind="ghost" icon="create-outline" title="Change count" onPress={() => { setFix(e); setVal(String(e.counted ?? '')); }} />}
+                    <Btn small kind="danger" icon="trash-outline" title="Delete" onPress={() => removeEntry(e)} />
+                  </View>}
                 </View>
                 <View style={{ alignItems: 'flex-end', minWidth: 70 }}>
                   {!count && !e.note && <Text style={[s.t, s.num, { fontWeight: '700', color: e.qty < 0 ? C.red : C.green }]}>{sign(e.qty)}</Text>}
@@ -89,6 +105,10 @@ export default function StockHistory({ route }: any) {
           </View>
         )}
       </ScrollView>
+      <Sheet visible={!!fix} onClose={() => setFix(null)} title={fix ? `${KIND[fix.type]}: what was counted` : ''}>
+        <Field label="Counted (packets)" value={val} onChangeText={(v) => setVal(v.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" autoFocus />
+        <Btn icon="checkmark" title="Save count" onPress={saveFix} />
+      </Sheet>
     </SafeAreaView>
   );
 }

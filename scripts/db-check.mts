@@ -73,7 +73,7 @@ assert.ok(D.syncSql.all('SELECT * FROM outbox').length > 20, 'triggers recorded 
   assert.equal(Math.round((due0 - dueOf(r2.id)) * 100) / 100, 2 * 27, 'credited 2 at the order rate');
   assert.deepEqual(D.orderLines(o2).map((l) => [l.returned, l.left]), [[2, 8]]);
   assert.throws(() => D.markDelivered(o2, {}, 77), /Already marked delivered/);
-  assert.throws(() => D.deleteOrder(o2), /cannot be cancelled/);
+  D.setRole('ops'); assert.throws(() => D.deleteOrder(o2), /cannot be cancelled/); D.setRole('admin'); // 1.29.0: an admin may delete it
   D.assignOrders([o2], 0, ''); // a delivered order stays with its rider
   assert.equal(D.order(o2)!.assigned_to, 77);
   const d = D.dispatchOrders(D.workDay()).find((o) => o.id === o2)!;
@@ -949,6 +949,37 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   const m = D.dashMoney(day);
   assert.equal(m.pending, Math.round((m.pendingOld + m.pendingToday) * 100) / 100); assert.ok(m.sales >= 34);
   assert.equal(D.stockPointBoard(day + 864e5).rows.find((x) => x.id === pid)!.opening, 14, "next day's opening = this closing");
+}
+// 1.29.0 admin: change / delete a GCMMF bill in stock, a count, a delivered order; route logins see no amounts
+{
+  const L1 = await import('../src/logic.ts');
+  D.setRole('admin', 9); D.setWorkDay(Date.now());
+  const pid = D.saveProduct({ name: 'Edit milk 24x500 ml Pouch', code: 'EDTCP01', unit: '500 ml', category: 'Milk', price: 1, mrp: 1, stock: 0, low_at: 0 });
+  const P = () => D.products().find((x) => x.id === pid)!;
+  D.receiveBill({ bill_no: 'EDT-1', supplier: 'GCMMF', bill_date: D.dayKey(Date.now()), total: 10 }, [{ productId: pid, units: 48 }]);
+  const pur = D.syncSql.first("SELECT id FROM purchases WHERE bill_no = 'EDT-1'").id;
+  const pl = D.purchaseLines(pur)!;
+  assert.equal(pl.lines[0].qty, 48);
+  D.setRole('ops', 9); assert.throws(() => D.deletePurchase(pur), /cannot do this|Admin only/); D.setRole('admin', 9);
+  D.editPurchase(pur, { bill_no: 'EDT-1A', total: 12, crates_sent: 2, crate_closing: 30, lines: [{ id: pl.lines[0].id, qty: 24 }] });
+  assert.equal(P().stock, 24, 'stock follows the changed bill');
+  assert.equal(D.purchaseLines(pur)!.p.bill_no, 'EDT-1A');
+  D.deletePurchase(pur);
+  assert.equal(P().stock, 0, 'bill taken out of stock'); assert.equal(D.purchaseLines(pur), null);
+  D.receiveBill({ bill_no: 'EDT-2', supplier: 'GCMMF', bill_date: D.dayKey(Date.now()), total: 10 }, [{ productId: pid, units: 20 }]);
+  D.saveShelfCount([{ id: pid, qty: 18 }], true);
+  const mc = D.syncSql.first("SELECT id FROM stock_moves WHERE kind = 'mcount' AND product_id = ?", pid).id;
+  assert.equal(P().stock, 18);
+  D.editCount(mc, 19); assert.equal(P().stock, 19, 'changed count = the stock');
+  D.deleteCount(mc); assert.equal(P().stock, 20, 'count deleted: back to the bill');
+  const shop = D.retailers()[0];
+  const o = D.placeOrder(shop.id, [{ product: P(), qty: 5 }], 'to deliver');
+  D.syncSql.run('INSERT INTO deliveries(order_id, user_id, at) VALUES (?, 9, ?)', o, Date.now());
+  D.setRole('ops', 9); assert.throws(() => D.deleteOrder(o), /delivered/);
+  D.setRole('admin', 9); D.deleteOrder(o);
+  assert.equal(D.order(o), null); assert.equal(P().stock, 20, 'delivered order deleted by admin: stock back');
+  D.setRole('delivery', 9); assert.equal(L1.inr(120), '₹ —', 'a route login sees no amounts');
+  D.setRole('ops', 9); assert.equal(L1.inr(120), '₹120');
 }
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
