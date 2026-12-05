@@ -522,7 +522,7 @@ console.log('day-book + sales report checks passed');
   console.log('business check passed');
 }
 
-// ---- crates per SUPPLY date: two milk + two curd bills must not add up four closing balances ----
+// ---- crates per SUPPLY date: one closing balance per day, never added up ----
 {
   const { dayCrates, billDateKey } = await import('../src/logic.ts');
   assert.equal(billDateKey('2026-12-01'), '2026-12-01'); assert.equal(billDateKey('1.12.2026'), '2026-12-01'); assert.equal(billDateKey(''), null);
@@ -532,7 +532,11 @@ console.log('day-book + sales report checks passed');
     { bill_no: '1167154964', crates_sent: 32, crate_closing: 40 },    // curd
     { bill_no: '1167154969', crates_sent: 5, crate_closing: null },   // curd, balance not printed: earlier curd balance stands
   ]);
-  assert.deepEqual(day, { sent: 159, closing: 250 });
+  assert.deepEqual(day, { sent: 159, closing: 210 }); // one balance: the latest milk bill's (no entry times: the larger)
+  // 4-Dec-2026: milk + curd bill both print the same running balance 348 (201 + 147): taken once, not 696
+  assert.deepEqual(dayCrates([{ bill_no: '1166104659', crates_sent: 111, crate_closing: 348, created_at: 1 }, { bill_no: '1167155256', crates_sent: 36, crate_closing: 348, created_at: 2 }]), { sent: 147, closing: 348 });
+  // different balances: the bill added last carries the day's balance
+  assert.deepEqual(dayCrates([{ bill_no: '1166000002', crates_sent: 10, crate_closing: 300, created_at: 5 }, { bill_no: '1167000001', crates_sent: 5, crate_closing: 290, created_at: 1 }]).closing, 300);
   assert.deepEqual(dayCrates([{ bill_no: '1166', crates_sent: null, crate_closing: null }]), { sent: null, closing: null });
   console.log('crates per supply date checks passed');
 }

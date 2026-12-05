@@ -914,20 +914,21 @@ export function billDateKey(billDate: string): string | null {
   return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : null;
 }
 /**
- * One supply day's crate figures from its GCMMF bills: crates sent = all bills added; closing balance = per bill series (milk
- * 1166..., curd 1167...: first 4 digits) the LATEST bill's closing balance, then milk + curd added. (Adding every bill's closing
- * balance double-counted a day with two milk or two curd bills.)
+ * One supply day's crate figures from its GCMMF bills: crates sent = all bills added; closing balance = ONE balance with GCMMF (milk
+ * and curd bills print the same running account: 4-Dec-2026 milk 1166104659 and curd 1167155256 both say 348 = 201 + 111 + 36). It is
+ * taken once: per series (first 4 digits) the latest bill number, then of those the bill added last (created_at), else the larger.
+ * (Adding the closing balances doubled it: client 5-Dec-2026 "should be taken once like 348".)
  */
-export function dayCrates(bills: { bill_no: string; crates_sent: number | null; crate_closing: number | null }[]) {
+export function dayCrates(bills: { bill_no: string; crates_sent: number | null; crate_closing: number | null; created_at?: number }[]) {
   const sentBills = bills.filter((b) => b.crates_sent != null);
-  const last = new Map<string, { no: string; closing: number }>();
+  const last = new Map<string, { no: string; closing: number; at: number }>();
   for (const b of bills) {
     if (b.crate_closing == null) continue;
     const series = b.bill_no.slice(0, 4), cur = last.get(series);
-    if (!cur || b.bill_no.localeCompare(cur.no, undefined, { numeric: true }) > 0) last.set(series, { no: b.bill_no, closing: b.crate_closing });
+    if (!cur || b.bill_no.localeCompare(cur.no, undefined, { numeric: true }) > 0) last.set(series, { no: b.bill_no, closing: b.crate_closing, at: b.created_at ?? 0 });
   }
-  return { sent: sentBills.length ? sentBills.reduce((a, b) => a + b.crates_sent!, 0) : null,
-    closing: last.size ? [...last.values()].reduce((a, x) => a + x.closing, 0) : null };
+  const pick = [...last.values()].sort((x, y) => y.at - x.at || y.closing - x.closing)[0];
+  return { sent: sentBills.length ? sentBills.reduce((a, b) => a + b.crates_sent!, 0) : null, closing: pick ? pick.closing : null };
 }
 export const CRATE_RATE = 150; // ₹ deposit per crate (settings 'crate_rate' overrides)
 export type CrateDayIn = { k: string; sent: number | null; closing: number | null };

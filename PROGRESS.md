@@ -958,3 +958,13 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Now insertOrder: a shop whose route is empty or "Stock point" -> counter = 1 (never on a van, no driver needed). Only that one shop
   has no route on the live data. Its 3 existing bills (never assigned / delivered) marked counter on the server (desk_history rows,
   new seq). db-check "no route = counter sale" block.
+- Also in 1.25.2: **GCMMF bill upload for a van login** ("Give gccmf bill upload option for Ajay van"; client chose upload only, per
+  login). desk_users.can_bills (admin ticks "Can upload GCMMF bills" in Users for a delivery / stock login). Server: such a login may
+  GET/POST /bills only (retry, delete, bank, crates stay ops/admin). App: delivery Home "Upload GCMMF bill", More button; Bills shows
+  scan/upload and "Waiting for the office to add it to stock" (no Add to stock / Retry). The phone re-reads /auth/me after each sync,
+  so the switch works without logging out.
+- **Morning stock check made clearer**: each product shows "Today's GCMMF bill: +N" (or "Not in today's GCMMF bill"), a column
+  header "Physical stock count" above the inputs and a "Physical count" label on each box; shorter instructions.
+- **Crate closing balance taken once**: milk and curd bills of the same supply day print the SAME running balance (4-Dec: 1166104659
+  and 1167155256 both 348 = 201 + 111 + 36). dayCrates used to add the series' balances (696, credited -348). Now one balance: per
+  series the latest bill, then the bill added last (else the larger). Crates sent still added (147). check.ts updated.

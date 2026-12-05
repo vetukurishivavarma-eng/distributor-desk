@@ -1,5 +1,6 @@
 import React, { useCallback, useState } from 'react';
-import { Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { Alert, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { Btn, Field, Pill, Sheet, C, s } from '../ui';
 import { AppUser, Role, addUser, deleteUser, session, updateUser, users } from '../cloud';
@@ -15,7 +16,7 @@ export default function Users() {
   const [list, setList] = useState<AppUser[]>([]);
   const [busy, setBusy] = useState(false);
   const [sheet, setSheet] = useState<null | 'new' | AppUser>(null);
-  const [f, setF] = useState({ name: '', username: '', password: '', role: 'ops' as Role });
+  const [f, setF] = useState({ name: '', username: '', password: '', role: 'ops' as Role, can_bills: false });
   const me = session()?.user;
 
   const load = useCallback(async () => {
@@ -24,11 +25,11 @@ export default function Users() {
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  const open = (u: 'new' | AppUser) => { setF(u === 'new' ? { name: '', username: '', password: '', role: 'ops' } : { name: u.name, username: u.username, password: '', role: u.role }); setSheet(u); };
+  const open = (u: 'new' | AppUser) => { setF(u === 'new' ? { name: '', username: '', password: '', role: 'ops', can_bills: false } : { name: u.name, username: u.username, password: '', role: u.role, can_bills: !!u.can_bills }); setSheet(u); };
   const save = async () => {
     try {
-      if (sheet === 'new') await addUser(f);
-      else if (sheet) await updateUser(sheet.id, { name: f.name, role: f.role, ...(f.password ? { password: f.password } : {}) });
+      if (sheet === 'new') { const nu = await addUser(f); if (f.can_bills && f.role !== 'admin' && f.role !== 'ops') await updateUser(nu.id, { can_bills: true }); }
+      else if (sheet) await updateUser(sheet.id, { name: f.name, role: f.role, can_bills: f.can_bills, ...(f.password ? { password: f.password } : {}) });
       setSheet(null); load();
     } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
@@ -46,7 +47,7 @@ export default function Users() {
         <View key={u.id} style={[s.card, s.row, { justifyContent: 'space-between', opacity: u.active ? 1 : 0.5 }]}>
           <View style={{ flex: 1 }}>
             <Text style={s.h2}>{u.name}{u.id === me?.id ? ' (you)' : ''}</Text>
-            <Text style={s.sub}>{u.username}{u.active ? '' : ' · switched off'}</Text>
+            <Text style={s.sub}>{u.username}{u.active ? '' : ' · switched off'}{u.can_bills && u.role !== 'admin' && u.role !== 'ops' ? ' · uploads GCMMF bills' : ''}</Text>
           </View>
           <Pill text={u.role} tone={u.role === 'admin' ? 'butter' : u.role === 'ops' ? 'blue' : u.role === 'stock' ? 'red' : 'green'} />
           <Btn small kind="ghost" title="Edit" onPress={() => open(u)} />
@@ -61,6 +62,15 @@ export default function Users() {
           {(['admin', 'ops', 'delivery', 'stock'] as Role[]).map((r) => <Btn key={r} small kind={f.role === r ? 'primary' : 'ghost'} title={r} onPress={() => setF({ ...f, role: r })} />)}
         </View>
         <Text style={s.sub}>{ROLE_HELP[f.role]}</Text>
+        {(f.role === 'delivery' || f.role === 'stock') && (
+          <Pressable onPress={() => setF({ ...f, can_bills: !f.can_bills })} accessibilityRole="checkbox" accessibilityState={{ checked: f.can_bills }} style={[s.row, { paddingVertical: 6 }]}>
+            <Ionicons name={f.can_bills ? 'checkbox' : 'square-outline'} size={24} color={C.blue} />
+            <View style={{ flex: 1 }}>
+              <Text style={s.t}>Can upload GCMMF bills</Text>
+              <Text style={s.sub}>Scan or upload only. Ops / admin check the bill and add it to stock.</Text>
+            </View>
+          </Pressable>
+        )}
         <Btn icon="checkmark" title="Save" onPress={save} />
         {sheet && sheet !== 'new' && sheet.id !== me?.id ? <Btn kind="ghost" title={sheet.active ? 'Switch this user off (for a while)' : 'Switch this user on'} onPress={() => toggle(sheet)} /> : null}
         {sheet && sheet !== 'new' && sheet.id !== me?.id && me?.role === 'admin' ? <Btn kind="danger" icon="person-remove-outline" title="Delete this user" onPress={() => remove(sheet)} /> : null}

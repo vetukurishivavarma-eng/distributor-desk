@@ -10,7 +10,7 @@ const put = (k: string, v: string) => db.runSync('INSERT OR REPLACE INTO cloud(k
 // The website is served by the server itself (/web): talk to whichever server the page came from.
 export const SERVER_URL = Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : 'https://distributor-desk-cloud.onrender.com';
 export type Role = 'admin' | 'ops' | 'delivery' | 'stock';
-export type User = { id: number; username: string; name: string; role: Role };
+export type User = { id: number; username: string; name: string; role: Role; can_bills?: boolean };
 export type AppUser = User & { active: boolean };
 
 // The login session lives on the phone only (token + who). Logging out or a 401 clears it.
@@ -49,6 +49,15 @@ export async function call<T>(method: string, path: string, body?: unknown, auth
 }
 
 // ---- accounts ----
+/** May upload GCMMF bills: ops / admin, or a login the admin switched on for it (e.g. a van driver: upload only, no "Add to stock"). */
+export const canUploadBills = () => { const u = session()?.user; return !!u && (u.role === 'admin' || u.role === 'ops' || !!u.can_bills); };
+/** The login's details again from the server (an admin may have changed what it can do since it logged in). */
+export async function refreshMe() {
+  const s = session();
+  if (!s) return;
+  const u = await call<User>('GET', '/auth/me');
+  if (u && (u.role !== s.user.role || !!u.can_bills !== !!s.user.can_bills || u.name !== s.user.name)) setSession({ token: s.token, user: { ...s.user, ...u } });
+}
 export const needsSetup = async () => (await call<{ needsSetup: boolean }>('GET', '/auth/status', undefined, false)).needsSetup;
 export async function signIn(setup: boolean, username: string, password: string, name?: string) {
   const r = await call<{ token: string; user: User }>('POST', setup ? '/auth/setup' : '/auth/login', { username, password, name }, false);
@@ -64,7 +73,7 @@ export const users = () => call<AppUser[]>('GET', '/users');
 /** Admin: delete all shared business data on every phone (server backs up first; logins + business details stay). */
 export const clearAll = () => call<{ cleared: number; bills: number; undo: number }>('POST', '/admin/clear');
 export const addUser = (u: { username: string; password: string; name: string; role: Role }) => call<AppUser>('POST', '/users', u);
-export const updateUser = (id: number, u: Partial<{ role: Role; active: boolean; password: string; name: string }>) => call<AppUser>('PATCH', `/users/${id}`, u);
+export const updateUser = (id: number, u: Partial<{ role: Role; active: boolean; password: string; name: string; can_bills: boolean }>) => call<AppUser>('PATCH', `/users/${id}`, u);
 /** Admin: remove a login for good. Everything that person entered stays, with their name. */
 export const deleteUser = (id: number) => call<{ ok: true }>('DELETE', `/users/${id}`);
 

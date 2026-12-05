@@ -3,6 +3,7 @@ import { ScrollView, Text, View, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
+import { canUploadBills } from '../cloud';
 import { C, s, useData, Btn } from '../ui';
 import { inr, MAIN_POINT } from '../logic';
 import DateBar from './DateBar';
@@ -129,6 +130,7 @@ export default function Home({ navigation }: any) {
           {d.mine && <Text style={[s.sub, { textAlign: 'center' }]}>{d.mine.orders ? `${d.mine.delivered} of ${d.mine.orders} orders delivered today` : 'No orders given to you today yet'}</Text>}
           <Btn icon="bicycle-outline" kind="butter" title="My deliveries" onPress={() => go('MyDeliveries')} style={{ paddingVertical: 18 }} />
           <Btn icon="map-outline" title="Today's route" onPress={() => go('Route')} style={{ paddingVertical: 18 }} />
+          {canUploadBills() && <Btn icon="document-text-outline" kind="ghost" title="Upload GCMMF bill" onPress={() => go('Bills')} style={{ paddingVertical: 16 }} />}
         </>}
       </ScrollView>
     </SafeAreaView>

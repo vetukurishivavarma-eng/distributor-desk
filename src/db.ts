@@ -1067,7 +1067,7 @@ export function saveGcmmf(day: number, x: { balance: number | null; crates_sent:
     dayKey(day), x.balance, x.crates_sent, x.crate_closing, Date.now(), editor, x.cash ?? null);
   changed();
 }
-/** Every day with a GCMMF bill or a GCMMF entry: crates sent / closing from the bills (milk + curd added), typed values win. */
+/** Every day with a GCMMF bill or a GCMMF entry: crates sent (added) / closing (one balance, the latest bill's) from the bills, typed values win. */
 export function crateAccount() {
   const byDay = new Map<string, PurchaseCrates[]>();
   for (const p of allPurchases()) { const k = supplyKey(p); byDay.set(k, [...(byDay.get(k) ?? []), p]); }

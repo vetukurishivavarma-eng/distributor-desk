@@ -129,7 +129,7 @@ export default function ShelfStock({ route }: any) {
             </View>
           )}
           <Text style={s.sub}>{morning
-            ? 'After the GCMMF bill is added to stock: count the shelf and type it in. It should be yesterday\'s closing + the bill. What you type becomes the stock, exactly. Differences are highlighted; the shelf count is taken as correct. Leave a product empty if you did not count it. Or use Excel:'
+            ? 'Each product shows what came in today\'s GCMMF bill and what should be on the shelf (yesterday\'s closing + the bill). Count the shelf and type it under Physical stock count. What you type becomes the stock, exactly; differences are highlighted. Leave a product empty if you did not count it. Or use Excel:'
             : 'Count what is on the shelf now and type it in. Leave a product empty if you did not count it. Or use Excel:'}</Text>
           <View style={s.row}>
             <Btn small kind="ghost" icon="download-outline" title="Get Excel template" onPress={template} style={{ flex: 1 }} />
@@ -151,6 +151,10 @@ export default function ShelfStock({ route }: any) {
           </View>
           <Search value={q} onChangeText={setQ} placeholder="Search any product" />
           {grp === 'dairy' && !ql && <Text style={s.sub}>Showing packaged products that have stock. Search to count any other one.</Text>}
+          <View style={[s.row, { paddingHorizontal: 12, paddingTop: 4, borderBottomWidth: 1, borderColor: C.line, paddingBottom: 6 }]}>
+            <Text style={[s.label, { flex: 1 }]}>{morning ? "Product · today's GCMMF bill" : 'Product'}</Text>
+            <Text style={[s.label, { width: 92, textAlign: 'center' }]}>Physical stock count</Text>
+          </View>
         </View>}
         ListEmptyComponent={<Text style={s.sub}>No products here.</Text>}
         renderItem={({ item: p }) => {
@@ -163,6 +167,12 @@ export default function ShelfStock({ route }: any) {
               backgroundColor: has && diff ? C.redSoft : C.card }]}>
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={s.t} numberOfLines={2}>{p.name} <Text style={s.sub}>{p.unit}</Text></Text>
+                {morning && (() => {
+                  const inBill = d.parts?.get(p.id)?.recv || 0;
+                  return inBill
+                    ? <Text style={[s.sub, { color: C.green }]}>Today's GCMMF bill: <Text style={{ fontWeight: '800', color: C.green }}>+{inBill}</Text></Text>
+                    : <Text style={s.sub}>Not in today's GCMMF bill</Text>;
+                })()}
                 {morning && d.mc.has(p.id)
                   ? <Text style={s.sub}>Counted this morning · stock now: <Text style={{ fontWeight: '700', color: C.ink }}>{p.stock}</Text></Text>
                   : <Text style={s.sub}>{morning ? 'Should be on shelf' : `In app${d.today ? '' : ' that day'}`}: <Text style={{ fontWeight: '700', color: p.stock < 0 ? C.red : C.ink }}>{p.stock}</Text></Text>}
@@ -182,10 +192,13 @@ export default function ShelfStock({ route }: any) {
                     </Pressable>); })}
                 </View>}
               </View>
+              <View style={{ width: 92, alignItems: 'center', gap: 2 }}>
+              <Text style={{ fontSize: 11, fontWeight: '700', color: C.sub }}>Physical count</Text>
               <TextInput value={t} placeholder="—" placeholderTextColor="#B8BEC1" keyboardType="decimal-pad" selectTextOnFocus
-                accessibilityLabel={'On shelf: ' + p.name} onChangeText={(v) => setTyped((m) => ({ ...m, [p.id]: v.replace(/[^0-9.]/g, '') }))}
+                accessibilityLabel={'Physical stock count: ' + p.name} onChangeText={(v) => setTyped((m) => ({ ...m, [p.id]: v.replace(/[^0-9.]/g, '') }))}
                 style={{ width: 76, textAlign: 'center', fontSize: 19, fontWeight: '800', color: C.ink, paddingVertical: 6, borderWidth: 1.5,
                   borderRadius: 10, borderColor: has ? C.butter : C.line, backgroundColor: has ? C.butterSoft : '#fff' }} />
+              </View>
             </View>
           );
         }} />

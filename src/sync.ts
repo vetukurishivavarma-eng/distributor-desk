@@ -3,7 +3,7 @@
 import { AppState } from 'react-native';
 import { notifyChanged, subscribe, syncSql } from './db';
 import { getState, setState, syncOnce, Transport } from './syncengine';
-import { call, onSession, session } from './cloud';
+import { call, onSession, session, refreshMe } from './cloud';
 import { SCHEMA_VERSION } from './schema';
 
 const transport: Transport = {
@@ -26,6 +26,7 @@ export function syncNow(): Promise<void> {
       const r = await syncOnce(syncSql, transport);
       setState(syncSql, 'last_at', String(Date.now())); setState(syncSql, 'last_err', '');
       if (r.pulled > 0) notifyChanged();
+      refreshMe().catch(() => { /* next round */ }); // what this login may do (admin switches)
     } catch (e: any) { setState(syncSql, 'last_err', e?.message ?? String(e)); throw e; }
     finally { running = null; ping(); }
   })();

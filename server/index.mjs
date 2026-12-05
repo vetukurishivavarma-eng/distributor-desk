@@ -372,7 +372,9 @@ const server = http.createServer(async (req, res) => {
       const publisher = !me && req.method === 'POST' && path === '/admin/app' && okPublish(req.headers['x-publish-key']);
       if (publisher) return json(res, 200, await admin.uploadApk(pool, req));
       if (!me && !legacy) throw httpErr(401, 'Please log in.');
-      if (me && !ACCESS[area(path)].includes(me.role)) throw httpErr(403, 'Your role cannot do this.');
+      // a login with "can upload GCMMF bills" (admin switch): upload a bill and see the list, nothing else in /bills
+      const billUploader = me?.can_bills && ((req.method === 'POST' && path === '/bills') || (req.method === 'GET' && path === '/bills'));
+      if (me && !ACCESS[area(path)].includes(me.role) && !billUploader) throw httpErr(403, 'Your role cannot do this.');
     }
     if (path === '/auth/me') return json(res, 200, me);
     if (path === '/auth/logout' && req.method === 'POST') { await auth.logout(pool, req.headers.authorization); return json(res, 200, { ok: true }); }

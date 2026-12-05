@@ -14,7 +14,7 @@ const num = (t: string) => (t.trim() === '' ? null : Number(t));
 /**
  * GCMMF account after closing the day: the GCMMF balance as on that date (typed by ops/admin) and the crate account worked out only
  * from numbers printed on the GCMMF bills: crates credited today = previous day's closing balance + crates sent today - today's
- * closing balance (milk + curd added). Typed crate figures win over the bills' ones (for a misread or missing bill).
+ * ONE closing balance (milk and curd bills print the same account: taken once, from the latest bill). Typed crate figures win over the bills' ones (for a misread or missing bill).
  */
 export default function GcmmfAccount({ navigation }: any) {
   const [d] = useData(() => {
@@ -30,7 +30,7 @@ export default function GcmmfAccount({ navigation }: any) {
     setSent(d.row?.crates_sent != null ? String(d.row.crates_sent) : '');
     setClose(d.row?.crate_closing != null ? String(d.row.crate_closing) : '');
   }, [d.k, d.row?.updated_at]); // eslint-disable-line react-hooks/exhaustive-deps
-  const fromBills = dayCrates(d.bills); // milk + curd, latest bill of each series for the closing balance
+  const fromBills = dayCrates(d.bills); // crates sent added; ONE closing balance (the latest bill's)
   const t = d.today, A = d.acc;
   // bills added to stock before 1.18.0 have no crate figures: take them from the bill files on the server
   const missing = d.bills.filter((b) => b.crates_sent == null || b.crate_closing == null);
