@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, useData, Pill } from '../ui';
-import { dayStart, inr, MAIN_POINT, Point } from '../logic';
+import { dayStart, inr, MAIN_POINT, Point, packTag } from '../logic';
 import { DayPicker } from './Reports';
 
 const n = (x: number) => `${x}`;
@@ -64,7 +64,7 @@ export default function StockPoints({ navigation }: any) {
           </Pressable>
           {open === MAIN_POINT && (g.items.length ? g.items.map((x) => (
             <View key={x.name + x.unit} style={[s.row, { justifyContent: 'space-between', paddingVertical: 3 }]}>
-              <Text style={[s.t, { flex: 1, fontSize: 14 }]} numberOfLines={1}>{x.name} <Text style={s.sub}>{x.unit}</Text></Text>
+              <Text style={[s.t, { flex: 1, fontSize: 14 }]} numberOfLines={1}>{x.name} <Text style={s.sub}>{packTag(x)}</Text></Text>
               <Text style={[s.t, s.num, { fontWeight: '700' }]}>{x.qty}</Text>
             </View>
           )) : <Text style={s.sub}>Nothing in stock.</Text>)}
@@ -101,7 +101,7 @@ function Van({ p, open, toggle, onRoute, onMap }: { p: Point; open: boolean; tog
       </View>
       {open && (p.rows.length ? p.rows.map((r) => (
         <View key={r.key} style={[s.row, { paddingVertical: 3 }]}>
-          <Text style={[s.t, { flex: 1, fontSize: 14 }]} numberOfLines={1}>{r.name} <Text style={s.sub}>{r.unit}</Text></Text>
+          <Text style={[s.t, { flex: 1, fontSize: 14 }]} numberOfLines={1}>{r.name} <Text style={s.sub}>{packTag(r)}</Text></Text>
           <Text style={[s.sub, s.num]}>out {r.loaded} · kept {r.kept} · back {r.back}</Text>
         </View>
       )) : <Text style={s.sub}>Nothing went out on this van.</Text>)}

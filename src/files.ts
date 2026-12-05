@@ -5,7 +5,7 @@ import * as Print from 'expo-print';
 import { Linking, Platform } from 'react-native';
 import * as XLSX from 'xlsx';
 import { Biz, Item, Order, Retailer } from './db';
-import { inr, waLink, upiLink, sheetFileProblem } from './logic';
+import { packTag, inr, waLink, upiLink, sheetFileProblem } from './logic';
 
 const WEB = Platform.OS === 'web';
 
@@ -77,7 +77,7 @@ const fmtDate = (t: number) => new Date(t).toLocaleDateString('en-IN', { day: '2
 /** Bills what the shop kept: lines carry `returned` (unsold / returned against this order), billed qty = qty - returned. */
 export async function invoicePdf(biz: Biz, r: Retailer, o: Order, items: (Item & { returned?: number })[], balance: number) {
   const kept = (it: Item & { returned?: number }) => Math.round((it.qty - (it.returned ?? 0)) * 1000) / 1000;
-  const rows = items.filter((it) => kept(it) > 0).map((it, i) => `<tr><td>${i + 1}</td><td>${esc(it.name)}<small>${esc(it.unit)}${it.returned ? ` · ${it.qty} sent, ${it.returned} returned` : ''}</small></td>
+  const rows = items.filter((it) => kept(it) > 0).map((it, i) => `<tr><td>${i + 1}</td><td>${esc(it.name)}<small>${esc(packTag(it))}${it.returned ? ` · ${it.qty} sent, ${it.returned} returned` : ''}</small></td>
     <td class=n>${kept(it)}</td><td class=n>${inr(it.price)}</td><td class=n>${inr(kept(it) * it.price)}</td></tr>`).join('');
   const billed = Math.round(items.reduce((a, it) => a + kept(it) * it.price, 0) * 100) / 100;
   const html = `<!doctype html><html><head><meta charset=utf-8><style>

@@ -1,8 +1,8 @@
 import { openDatabaseSync } from './sqlite'; // phone: expo-sqlite; website: sql.js (sqlite.web.ts)
 import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION, deriveCounts } from './schema';
 import type { Sql } from './syncengine';
-import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct } from './logic';
-import { isGcmmfCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
+import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct, pname } from './logic';
+import { isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
 export const db = openDatabaseSync('desk2.db');
@@ -168,7 +168,7 @@ export function applyPriceImport(changes: PriceChange[], added: ProductIn[], upd
   db.withTransactionSync(() => {
     for (const c of changes) {
       db.runSync('UPDATE products SET price = ?, mrp = ?, cost = COALESCE(?, cost), per_crate = COALESCE(?, per_crate), name = COALESCE(?, name), unit = COALESCE(?, unit), code = COALESCE(?, code), updated_at = ? WHERE id = ?',
-        c.newPrice, c.newMrp, c.newCost ?? null, c.perCrate ?? null, c.newName ?? null, c.newUnit ?? null, c.newCode ?? null, now, c.id);
+        c.newPrice, c.newMrp, c.newCost ?? null, c.perCrate ?? null, c.newName ?? null, c.newUnit ?? null, c.newCode ? (isGcmmfCode(c.code) && isGcmmfCode(c.newCode) ? addCode(c.code, c.newCode) : c.newCode) : null, now, c.id);
       if (updateStock && c.stock != null) {
         const old = db.getFirstSync<{ stock: number }>('SELECT stock FROM products WHERE id = ?', c.id)!.stock;
         if (old !== c.stock) { db.runSync('UPDATE products SET stock = ? WHERE id = ?', c.stock, c.id); move(c.id, 'adj', c.stock - old, now); }
@@ -214,10 +214,10 @@ export function saveProduct(p: Pick<Product, 'name' | 'code' | 'unit' | 'categor
   return id;
 }
 
-/** A product takes the bill's name; and the bill's material code unless it already has a (different) GCMMF code. */
+/** A product takes the bill's name; a new GCMMF material code is added to its codes (GCMMF changes codes of the same item), own short codes give way. */
 function setBillName(id: number, name: string, code: string, at: number) {
   const cur = db.getFirstSync<{ code: string }>('SELECT code FROM products WHERE id = ?', id)?.code ?? '';
-  const keep = isGcmmfCode(cur) || !isGcmmfCode(code) ? (cur || code.trim()) : code.trim();
+  const keep = !isGcmmfCode(code) ? (cur || code.trim()) : isGcmmfCode(cur) ? addCode(cur, code) : code.trim();
   db.runSync('UPDATE products SET name = ?, code = ?, updated_at = ? WHERE id = ?', name.trim(), keep, at, id);
 }
 /** Rename products to their names on the GCMMF bill (and give them the bill's material code if they have none). Ops/admin. */
@@ -515,7 +515,7 @@ function insertOrder(retailerId: number, lines0: BillLine[], note: string, cr: C
     // only for today's bills: a bill entered later for a PAST day (the goods already went out) is never blocked by today's stock;
     // the next morning check (physical) is the stock (5-Dec-2026: back-entering 4 Dec's bills was blocked by 5 Dec's stock)
     const have = db.getFirstSync<{ stock: number }>('SELECT stock FROM products WHERE id = ?', p.id)?.stock ?? 0;
-    if (dayStart(at) === today0() && qty > have + 1e-9) throw new Error(`Not enough stock: ${p.name} ${p.unit} has ${Math.max(0, Math.round(have * 1000) / 1000)}, this needs ${qty}. Add the GCMMF bill to stock first, or bill less.`);
+    if (dayStart(at) === today0() && qty > have + 1e-9) throw new Error(`Not enough stock: ${pname(p)} has ${Math.max(0, Math.round(have * 1000) / 1000)}, this needs ${qty}. Add the GCMMF bill to stock first, or bill less.`);
     db.runSync('INSERT INTO order_items(id, order_id, product_id, name, unit, qty, price, cost) VALUES (?,?,?,?,?,?,?,?)', newId(), id, p.id, p.name, p.unit, qty, rate, p.cost ?? 0);
     db.runSync('UPDATE products SET stock = stock - ? WHERE id = ?', qty, p.id);
   }

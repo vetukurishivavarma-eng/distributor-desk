@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 import { Alert, ScrollView, Text, View } from 'react-native';
 import * as db from '../db';
 import { C, s, Btn, Field, Sheet, useData, Empty } from '../ui';
-import { dayText, inr, parseDay, round2 } from '../logic';
+import { dayText, inr, parseDay, round2, packTag } from '../logic';
 import { fmtDate } from '../files';
 import { Chip } from './Retailers';
 
@@ -58,7 +58,7 @@ export function CorrectOrderSheet({ order, lines, onClose }: { order: db.Order; 
       <ScrollView style={{ maxHeight: 300 }}>
         {lines.map((l) => (
           <View key={l.id} style={{ paddingVertical: 6, borderBottomWidth: 1, borderColor: C.line, gap: 4 }}>
-            <Text style={s.t}>{l.name} <Text style={s.sub}>{l.unit}{l.returned ? ` · ${l.returned} came back` : ''}</Text></Text>
+            <Text style={s.t}>{l.name} <Text style={s.sub}>{packTag(l)}{l.returned ? ` · ${l.returned} came back` : ''}</Text></Text>
             <View style={s.row}>
               <View style={{ flex: 1 }}><Field label="Qty (0 = remove)" value={f[l.id].qty} keyboardType="decimal-pad" onChangeText={(t) => setF({ ...f, [l.id]: { ...f[l.id], qty: t } })} /></View>
               <View style={{ flex: 1 }}><Field label="Rate ₹" value={f[l.id].price} keyboardType="decimal-pad" onChangeText={(t) => setF({ ...f, [l.id]: { ...f[l.id], price: t } })} /></View>
@@ -105,7 +105,7 @@ export function CorrectEntrySheet({ entry, onClose }: { entry: LedgerEntry; onCl
         <Field label="Note" value={note} onChangeText={setNote} />
       </>}
       {r && <>
-        <Text style={s.t}>{r.name} <Text style={s.sub}>{r.unit} · {r.reason}</Text></Text>
+        <Text style={s.t}>{r.name} <Text style={s.sub}>{packTag(r)} · {r.reason}</Text></Text>
         <View style={s.row}>
           <View style={{ flex: 1 }}><Field label="Packets" value={a} onChangeText={setA} keyboardType="decimal-pad" /></View>
           <View style={{ flex: 1 }}><Field label={r.item_id ? 'Rate ₹ (from the order)' : 'Rate ₹'} value={b} onChangeText={setB} keyboardType="decimal-pad" editable={!r.item_id} /></View>

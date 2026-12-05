@@ -3,7 +3,7 @@ import { Alert, FlatList, Linking, Platform, Share, Text, TextInput, View } from
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, Btn, Pill, Search, useData } from '../ui';
-import { indentText, dayStart, DAY, groupOf } from '../logic';
+import { indentText, dayStart, DAY, groupOf, packTag } from '../logic';
 import { DeliveryDay, dayLabel } from './Requests';
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -70,7 +70,7 @@ export default function Indent({ route }: any) {
           return (
             <View style={[s.card, s.row, { paddingVertical: 10, borderColor: diff ? C.red : C.line, backgroundColor: diff ? C.redSoft : C.card }]}>
               <View style={{ flex: 1, gap: 2 }}>
-                <Text style={s.t} numberOfLines={2}>{r.name} <Text style={s.sub}>{r.unit}</Text></Text>
+                <Text style={s.t} numberOfLines={2}>{r.name} <Text style={s.sub}>{packTag(r)}</Text></Text>
                 <Text style={s.sub}>{r.per_crate ? `${r.per_crate} a crate` : ''}{n(r.id) ? `${r.per_crate ? ' · ' : ''}order ${crt(n(r.id), r.per_crate)}` : ''}</Text>
                 {billed && (r.received > 0 || r.ordered != null) && <Text style={[s.sub, diff ? { color: C.red, fontWeight: '700' } : null]}>Bill: {r.received}{r.ordered != null ? (diff ? ` (${diff > 0 ? '+' : ''}${diff} vs indent ${r.ordered})` : ' ✓ as indented') : ''}</Text>}
               </View>

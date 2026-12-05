@@ -203,6 +203,25 @@ console.log('day-book + sales report checks passed');
   assert.equal(matchLine(L('X', 'Amul Masti Dahi 5 Kg Bucket', 1), prods2), null);
   assert.equal(billUnits(L('', '', 24, 22)), 528);
   assert.equal(billUnits({ ...L('', '', 1, 3) }), 3);
+  // GCMMF changes the material code of the same item (CUDCP96 -> CUDDP96): same bill name = same product, the new code becomes an alias
+  const { codesOf, hasCode, addCode, isGcmmfCode, packTag, pname } = await import('../src/logic.ts');
+  const real = [
+    { id: 10, code: 'CUDCP96 / CUDDP96', name: 'Amul Masti Dahi Pouch 12x1 Kg Crate', unit: '1 kg' },
+    { id: 11, code: 'CUDCP99', name: 'Amul Masti Curd Pouch 24x450 Gm Crate', unit: '450 g' },
+    { id: 12, code: 'CUDCP127', name: 'Amul Masti Dahi Bucket 6x1 Kg Crate', unit: '1 kg' },
+  ];
+  assert.equal(matchLine(L('CUDDP96', 'Amul Masti Curd Pouch 24x450 Gm Crate'), real)?.id, 10); // alias code wins over a misread name
+  assert.equal(matchLine(L('CUDEP127', 'Amul Masti Dahi Bucket 6x1 Kg Crate', 6), real)?.id, 12); // new code, same bill name
+  assert.equal(matchLine(L('CUDEP99', 'Amul Masti Curd Pouch 24x450 gm crate'), real)?.id, 11);
+  assert.deepEqual(codesOf('CUDCP96 / CUDDP96'), ['CUDCP96', 'CUDDP96']);
+  assert.ok(hasCode(real[0], 'cuddp96') && !hasCode(real[0], 'CUDCP9'));
+  assert.equal(addCode('CUDCP127', 'CUDEP127'), 'CUDCP127 / CUDEP127');
+  assert.equal(addCode('CUDCP127 / CUDEP127', 'cudep127'), 'CUDCP127 / CUDEP127');
+  assert.ok(isGcmmfCode('CUDCP96 / CUDDP96') && !isGcmmfCode('S001') && !isGcmmfCode(''));
+  assert.equal(pname({ name: 'Amul Taaza 24x500 ml Pouch', unit: '500 ml' }), 'Amul Taaza 24x500 ml Pouch'); // size already in the name
+  assert.equal(pname({ name: 'Gold Milk', unit: '1 L' }), 'Gold Milk 1 L');
+  assert.equal(packTag({ name: 'Amul Masti Dahi 10 Kg Bucket', unit: '10 kg' }), '');
+  assert.equal(packTag({ name: 'Amul Taaza 2x6 L Pouch', unit: '1 L' }), '1 L'); // sold by the litre: say so
   console.log('bill matching checks passed');
 }
 {

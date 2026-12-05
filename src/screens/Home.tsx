@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { canUploadBills } from '../cloud';
 import { C, s, useData, Btn } from '../ui';
-import { inr, MAIN_POINT } from '../logic';
+import { inr, MAIN_POINT, packTag } from '../logic';
 import DateBar from './DateBar';
 import FinalCountGap from './FinalCountGap';
 import WrongDayCount from './WrongDayCount';
@@ -66,7 +66,7 @@ export default function Home({ navigation }: any) {
             <Text style={[s.sub, { color: C.ink }]}>More was billed than the app knows came in. Usually a GCMMF bill not added to stock, or a bill line matched to another product.</Text>
             {(allBelow ? d.below : d.below.slice(0, 4)).map((p) => (
               <View key={p.id} style={[s.row, { justifyContent: 'space-between' }]}>
-                <Text style={[s.t, { flex: 1, fontSize: 15 }]} numberOfLines={1}>{p.name} <Text style={s.sub}>{p.unit}</Text></Text>
+                <Text style={[s.t, { flex: 1, fontSize: 15 }]} numberOfLines={1}>{p.name} <Text style={s.sub}>{packTag(p)}</Text></Text>
                 <Text style={[s.t, s.num, { fontWeight: '800', color: C.red }]}>{p.stock}</Text>
               </View>
             ))}

@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, useData, Btn, Stat } from '../ui';
-import { DAY, dayStart, inr, AGE_BUCKETS, reminderText, splitModes, dayBookText, PERIODS, Period, periodRange, round2, pointOf, MAIN_POINT } from '../logic';
+import { DAY, dayStart, inr, AGE_BUCKETS, reminderText, splitModes, dayBookText, PERIODS, Period, periodRange, round2, pointOf, MAIN_POINT, packTag } from '../logic';
 import { fmtDate, openWhatsApp, shareXlsx } from '../files';
 import { Chip } from './Retailers';
 
@@ -63,7 +63,7 @@ function Stock() {
         return (
           <View key={r.p.id} style={[s.card, { paddingVertical: 10, gap: 4, borderColor: isLow ? '#F0C9B8' : C.line }]}>
             <View style={s.row}>
-              <Text style={[s.t, { flex: 1 }]} numberOfLines={1}>{r.p.name} <Text style={s.sub}>{r.p.unit}</Text></Text>
+              <Text style={[s.t, { flex: 1 }]} numberOfLines={1}>{r.p.name} <Text style={s.sub}>{packTag(r.p)}</Text></Text>
               <Text style={[s.t, s.num, { fontWeight: '800', color: isLow ? C.red : C.ink }]}>{r.closing}</Text>
             </View>
             <Text style={[s.sub, s.num]}>
@@ -230,7 +230,7 @@ function Sales({ nav }: { nav: any }) {
               <View style={{ flex: 1 }}><Text style={s.t} numberOfLines={1}>{x.name}</Text><Text style={s.sub}>{(() => {
                 // billed vs kept: the rows below show what shops kept (after returns), so say both when they differ
                 const back = round2(linesOf(k).reduce((a, l) => a + l.returned, 0));
-                return [x.unit, `billed ${x.qty}`, back ? `${back} came back · kept ${round2(x.qty - back)}` : ''].filter(Boolean).join(' · ');
+                return [packTag(x), `billed ${x.qty}`, back ? `${back} came back · kept ${round2(x.qty - back)}` : ''].filter(Boolean).join(' · ');
               })()}</Text></View>
               <Text style={[s.t, s.num, { fontWeight: '700' }]}>{inr(x.value)}</Text>
               <Ionicons name={isOpen ? 'chevron-up' : 'chevron-down'} size={18} color={C.sub} />

@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, useData, Btn, Pill, Sheet } from '../ui';
-import { inr, orderText, round2 } from '../logic';
+import { inr, orderText, round2, packTag } from '../logic';
 import { fmtDate, invoicePdf, openWhatsApp, shareFile } from '../files';
 import { Chip } from './Retailers';
 import { CorrectOrderSheet, CorrectedNote } from './Corrections';
@@ -71,7 +71,7 @@ export default function Order({ navigation, route }: any) {
             <View key={l.id} style={[s.row, { paddingVertical: 9, borderTopWidth: k ? 1 : 0, borderColor: C.line }]}>
               <View style={{ flex: 1 }}>
                 <Text style={s.t}>{l.name}</Text>
-                <Text style={s.sub}>{[l.unit, `${l.qty} × ${inr(l.price)}`].filter(Boolean).join(' · ')}</Text>
+                <Text style={s.sub}>{[packTag(l), `${l.qty} × ${inr(l.price)}`].filter(Boolean).join(' · ')}</Text>
                 {l.returned > 0 && <Text style={{ color: C.red, fontSize: 13 }}>{l.returned} back · kept {l.left}</Text>}
               </View>
               <Text style={[s.t, s.num, { fontWeight: '700' }]}>{inr(l.left * l.price)}</Text>
@@ -129,7 +129,7 @@ function ReturnSheet({ orderId, lines, onClose }: { orderId: number; lines: db.O
       <ScrollView style={{ maxHeight: 320 }}>
         {open.map((l) => (
           <View key={l.id} style={[s.row, { paddingVertical: 7, borderBottomWidth: 1, borderColor: C.line }]}>
-            <View style={{ flex: 1 }}><Text style={s.t}>{l.name} <Text style={s.sub}>{l.unit}</Text></Text><Text style={s.sub}>up to {l.left} · {inr(l.price)} each</Text></View>
+            <View style={{ flex: 1 }}><Text style={s.t}>{l.name} <Text style={s.sub}>{packTag(l)}</Text></Text><Text style={s.sub}>up to {l.left} · {inr(l.price)} each</Text></View>
             <Stepper value={q[l.id] ?? 0} onMinus={() => step(l, -1)} onPlus={() => step(l, 1)} label={l.name} />
           </View>
         ))}

@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, useData, Btn, Search, Empty, Pill, ask, Sheet, Field } from '../ui';
-import { inr, round2, creditOver, linesFrom, groupOf, ProductGroup, pointOf, MAIN_POINT } from '../logic';
+import { inr, round2, creditOver, linesFrom, groupOf, ProductGroup, pointOf, MAIN_POINT, pname, packTag } from '../logic';
 
 export default function NewOrder({ navigation, route }: any) {
   const [rid, setRid] = useState<number | undefined>(route.params?.retailerId);
@@ -164,7 +164,7 @@ export default function NewOrder({ navigation, route }: any) {
             <View style={[s.card, s.row, { paddingVertical: 10, borderColor: n ? C.blue : C.line }]}>
               <View style={{ flex: 1 }}>
                 <Text style={s.t} numberOfLines={2}>{usual.has(p.id) ? '★ ' : ''}{p.name}</Text>
-                <Text style={s.sub}>{p.unit ? `${p.unit} · ` : ''}
+                <Text style={s.sub}>{packTag(p) ? `${packTag(p)} · ` : ''}
                   {(() => {
                     const r = rateOf(p), kind = billRate[p.id] != null ? 'bill' : data.own.has(p.id) ? 'shop' : '';
                     const txt = `${inr(r)}${kind === 'shop' ? ' shop rate' : kind === 'bill' ? ' this bill' : ''}`;
@@ -225,7 +225,7 @@ function RateSheet({ p, shop, current, own, onBill, onClose }: { p: db.Product; 
     } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
   return (
-    <Sheet visible onClose={onClose} title={`Rate: ${p.name} ${p.unit}`}>
+    <Sheet visible onClose={onClose} title={`Rate: ${pname(p)}`}>
       <Text style={s.sub}>Normal rate {inr(p.price)}{own != null ? ` · ${shop.name}'s rate ${inr(own)}` : ''}</Text>
       <Field label={`Rate for ${shop.name} (₹ per ${p.unit || 'unit'})`} value={v} onChangeText={(t) => setV(t.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" selectTextOnFocus autoFocus />
       <Pressable onPress={() => setKeep(!keep)} style={[s.row, { paddingVertical: 6 }]} accessibilityRole="checkbox" accessibilityState={{ checked: keep }}>

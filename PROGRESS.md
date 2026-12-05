@@ -1040,3 +1040,28 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   working date), never the printed date. The Add-to-stock sheet says "Adds to stock on <day>" (button shows the date); the bills list
   shows when each was scanned instead of the printed date; the bill-vs-indent check uses the indent of the day added. GCMMF screen:
   "GCMMF bills added on <day>". db.deliveryStamp removed; db-check updated (bill printed yesterday, added today -> today).
+
+## 1.28.0 (5-Dec-2026): product names as on the bill, no duplicates; morning check = bill vs physical in crates + packets
+- Client: "Use product names as per bill in all the places without duplication" and "product name, GCMMF bill and physical side by
+  side, with crates and also packets; only these". Answers: compare with bill + yesterday's stock, keep the short mark, merge.
+- **Live merge of duplicate products** (scratchpad merge.mjs, JSON backup of all 383 affected rows first, one transaction, every
+  change in desk_history, seq bumped, children before products). GCMMF printed another material code for the same item
+  (CUDCP.. on 1-2 Dec, CUDDP.. on 3-5 Dec), and matchLine skipped a product with another GCMMF code, so each code change made a
+  new product. Merged keep <- drop: Masti Dahi 10 Kg Bucket 3000001296 <- 2000004706; 5 Kg Bucket 3000001955 <- 2000004438;
+  Bucket 6x1 Kg 2000004437 <- 3000001953; Pouch 12x1 Kg 2000004436 <- 3000001951; Pouch 90x120 gm 2000004433 <- 3000001948.
+  Counts at the same moment on both copies became one count (counted = sum; both 1000 placeholders stay 1000), other counts of
+  the dropped copy became adjustments of the same size; sales, bills, GCMMF receipts moved; standing orders added together; a
+  shop's rate kept when both had one. Kept products carry both codes ("CUDCP96 / CUDDP96"), per_crate from either.
+  Also renamed "Gold Special 1L" to "Amul Gold Special 12x1 L Pouch" and deleted "Small curd 140g (old)" (never billed or sold).
+  Live: 18 products, no row points at a removed id.
+- **No new duplicates**: a product may hold several codes (logic codesOf / hasCode / addCode). Bill line matching: any of the
+  product's codes first, then the very same name as on the bill (even with a new code), then the old word match. Taking a bill
+  name adds the new GCMMF code to the product's codes; the price list import keeps old codes too; shelf Excel upload knows every code.
+  The indent message sends the first code only.
+- **Names without repeats**: the pack is shown after a name only when the bill name does not already say that size
+  (logic packTag / pname): "Amul Taaza 24x500 ml Pouch", not "... Pouch 500 ml". Used on every screen, bill print and WhatsApp text.
+- **Morning stock check**: each row is Product | GCMMF bill (crates, and packets) | Physical stock (Crates box + Packets box,
+  "= N pkts"). Compared with bill + yesterday's stock; "N short / N extra", Leak / Not traceable as before. The long explanation,
+  "Should be on shelf" and "yesterday closing" lines are gone. Single-unit items (buckets) have only the packets box. The closing
+  shelf count uses the same crates + packets boxes. Excel upload splits the number into crates + packets.
+- Tests: check.ts (alias codes, misread bill name, pack tag), db-check (a new GCMMF code is added, the old kept). All checks pass.

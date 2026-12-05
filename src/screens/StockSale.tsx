@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, Btn, Search, Sheet, useData } from '../ui';
-import { inr, round2, groupOf } from '../logic';
+import { inr, round2, groupOf, packTag, pname } from '../logic';
 import { Chip } from './Retailers';
 
 type Mode = 'Cash' | 'UPI' | 'Credit';
@@ -34,14 +34,14 @@ export default function StockSale({ navigation }: any) {
   const total = round2(chosen.reduce((a, p) => a + n(p.id) * rate(p), 0));
   const ql = q.trim().toLowerCase();
   const list = useMemo(() => d.products.filter((p) => ql
-    ? `${p.name} ${p.unit} ${p.code}`.toLowerCase().includes(ql)
+    ? `${pname(p)} ${p.code}`.toLowerCase().includes(ql)
     : groupOf(p.category) === 'fresh' || qty[p.id] != null), [d.products, ql, qty]); // eslint-disable-line react-hooks/exhaustive-deps
   const amount = paid.trim() === '' ? total : Number(paid) || 0;
 
   const save = () => {
     if (!shopId) return Alert.alert('Choose the customer', 'Pick the shop that is buying.');
     const over = chosen.find((p) => n(p.id) > p.stock + 1e-9);
-    if (over) return Alert.alert('Not enough stock', `${over.name} ${over.unit}: ${Math.max(0, over.stock)} in stock, this needs ${n(over.id)}.`);
+    if (over) return Alert.alert('Not enough stock', `${pname(over)}: ${Math.max(0, over.stock)} in stock, this needs ${n(over.id)}.`);
     const go = () => {
       setBusy(true);
       try {
@@ -80,7 +80,7 @@ export default function StockSale({ navigation }: any) {
           return (
             <View style={[s.card, s.row, { paddingVertical: 10, borderColor: short ? C.red : k ? C.butter : C.line }]}>
               <View style={{ flex: 1, gap: 2 }}>
-                <Text style={s.t} numberOfLines={2}>{p.name} <Text style={s.sub}>{p.unit}</Text></Text>
+                <Text style={s.t} numberOfLines={2}>{p.name} <Text style={s.sub}>{packTag(p)}</Text></Text>
                 <Text style={[s.sub, short && { color: C.red }]}>{inr(rate(p))} · in stock {p.stock}{k ? ` · ${inr(round2(k * rate(p)))}` : ''}</Text>
               </View>
               <TextInput value={qty[p.id] ?? ''} onChangeText={(v) => setQty((m) => ({ ...m, [p.id]: v.replace(/[^0-9.]/g, '') }))} keyboardType="decimal-pad"

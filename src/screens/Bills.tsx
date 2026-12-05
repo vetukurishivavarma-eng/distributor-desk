@@ -4,7 +4,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import { s, C, Btn, Empty, Pill, Sheet, Search, ask, useData } from '../ui';
-import { inr, matchLine, billUnits, productFromLine, landingCost } from '../logic';
+import { inr, matchLine, billUnits, productFromLine, landingCost, packTag, pname } from '../logic';
 import { Bill, Invoice, bills, deleteBill, retryBill, session, uploadBill } from '../cloud';
 import * as db from '../db';
 import { readBase64 } from '../files';
@@ -197,7 +197,7 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
   const unitsAt = (i: number) => (same[i] ? billUnits(inv.items[i]) : Math.max(0, Number(got[i]) || 0));
   const created = pick.filter((p, i) => p === 'new' && unitsAt(i) > 0).length;
   const changed = same.filter((x) => !x).length + extra.filter((e) => Number(e.qty) > 0).length;
-  const nameOf = (id: number) => { const p = products.find((x) => x.id === id); return p ? `${p.name} ${p.unit}` : '?'; };
+  const nameOf = (id: number) => { const p = products.find((x) => x.id === id); return p ? `${pname(p)}` : '?'; };
 
   const save = () => {
     try {
@@ -229,7 +229,7 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
   if (choosing != null) {
     const it = choosing === 'extra' ? null : inv.items[choosing];
     const t = q.trim().toLowerCase();
-    const shown = products.filter((p) => !t || `${p.name} ${p.unit} ${p.code}`.toLowerCase().includes(t)).slice(0, 40);
+    const shown = products.filter((p) => !t || `${pname(p)} ${p.code}`.toLowerCase().includes(t)).slice(0, 40);
     return (
       <Sheet visible onClose={() => setChoosing(null)} title={it ? 'Which product came?' : 'Item received (not on the bill)'}>
         {it && <Text style={s.sub}>Bill says: {it.code} · {it.name}</Text>}
@@ -240,7 +240,7 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
           </Pressable>}
           {shown.map((p) => (
             <Pressable key={p.id} onPress={() => setAt(choosing, p.id)} style={{ paddingVertical: 11, borderBottomWidth: 1, borderColor: C.line }}>
-              <Text style={s.t}>{p.name} <Text style={s.sub}>{p.unit}{p.code ? ` · ${p.code}` : ''}</Text></Text>
+              <Text style={s.t}>{p.name} <Text style={s.sub}>{packTag(p)}{p.code ? ` · ${p.code}` : ''}</Text></Text>
             </Pressable>
           ))}
           {it && <Pressable onPress={() => setAt(choosing, null)} style={{ paddingVertical: 12 }}>
@@ -272,7 +272,7 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
               })()}
               <Pressable onPress={() => setChoosing(i)} hitSlop={4}>
                 <Text style={{ fontSize: 13, color: p ? C.green : np ? C.blue : C.red }}>
-                  {p ? `→ ${p.name} ${p.unit}` : np ? `→ new: ${np.category}, ${np.unit || 'unit'}, cost ${inr(np.price)}` : '→ skipped'} <Text style={{ color: C.blue }}>change ›</Text>
+                  {p ? `→ ${pname(p)}` : np ? `→ new: ${np.category}, ${np.unit || 'unit'}, cost ${inr(np.price)}` : '→ skipped'} <Text style={{ color: C.blue }}>change ›</Text>
                   <Text style={s.sub}>  ({it.qty} × {it.units_per_case || 1}{landingCost(it) ? ` · landing ${inr(landingCost(it))}/pkt` : ''})</Text>
                 </Text>
               </Pressable>
@@ -282,7 +282,7 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
               </Pressable>
               {!ok && (
                 <View style={[s.row, { paddingLeft: 32 }]}>
-                  <Text style={[s.sub, { flex: 1 }]}>Packets received of {p ? `${p.name} ${p.unit}` : np ? 'the new product' : 'this line'} (0 = none came). Wrong item? Tap "change" above.</Text>
+                  <Text style={[s.sub, { flex: 1 }]}>Packets received of {p ? `${pname(p)}` : np ? 'the new product' : 'this line'} (0 = none came). Wrong item? Tap "change" above.</Text>
                   <TextInput value={got[i]} onChangeText={(v) => setGot((x) => x.map((g, j) => (j === i ? v.replace(/[^0-9.]/g, '') : g)))} keyboardType="decimal-pad" selectTextOnFocus
                     accessibilityLabel={`Packets received for ${it.name}`} style={qtyBox} />
                 </View>
@@ -319,7 +319,7 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
       {indent.size > 0 && (() => { // indented products that are not on this bill at all
         const onBill = new Set(pick.filter((p): p is number => typeof p === 'number'));
         const missingP = [...indent.keys()].filter((id) => !onBill.has(id)).map((id) => products.find((p) => p.id === id)).filter(Boolean) as db.Product[];
-        return missingP.length ? <Text style={{ color: C.red, fontSize: 13 }}>Indented but not on this bill: {missingP.map((p) => `${p.name} ${p.unit} (${indent.get(p.id)})`).join(', ')} (maybe on the other bill of the day)</Text> : null;
+        return missingP.length ? <Text style={{ color: C.red, fontSize: 13 }}>Indented but not on this bill: {missingP.map((p) => `${pname(p)} (${indent.get(p.id)})`).join(', ')} (maybe on the other bill of the day)</Text> : null;
       })()}
       {changed > 0 && <Text style={{ color: '#8A5A0B', fontWeight: '700' }}>{changed} line{changed === 1 ? '' : 's'} not as billed: stock will follow what really came.</Text>}
       <Text style={[s.sub, { color: C.blue, fontWeight: '700' }]}>Adds to stock on {new Date(db.workDay()).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'short' })} (today's working date). The date printed on the bill does not matter.</Text>

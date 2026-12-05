@@ -830,7 +830,7 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   const pb2 = D.products().find((x) => x.id === b)!;
   assert.deepEqual([pb2.name, pb2.code], ['Amul Fresh Paneer 15x200 gm Carton', 'FPRCP07'], "the shop's own short code gives way to the GCMMF code");
   D.applyBillNames([{ id: b, name: 'Amul Fresh Paneer 15x200 gm Carton', code: 'XYZAB99' }]);
-  assert.equal(D.products().find((x) => x.id === b)!.code, 'FPRCP07', 'a GCMMF code is kept');
+  assert.equal(D.products().find((x) => x.id === b)!.code, 'FPRCP07 / XYZAB99', 'a new GCMMF code of the same item is added, the old one kept');
   D.setRole('delivery'); assert.throws(() => D.applyBillNames([{ id: b, name: 'x', code: '' }]), /cannot do this/);
   await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
   same('SELECT id, name, code FROM products ORDER BY id');

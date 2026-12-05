@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import * as db from '../db';
 import { C, s, Btn, Field, Pill, Search, Sheet } from '../ui';
-import { parseOrderMessages, matchOrderItem } from '../logic';
+import { parseOrderMessages, matchOrderItem, packTag, pname } from '../logic';
 import { dayLabel } from './Requests';
 
 type Line = { raw: string; name: string; qty: number; crates: boolean; pid: number | null };
@@ -67,7 +67,7 @@ export default function PasteOrders({ navigation, route }: any) {
             return (
               <Pressable key={k} onPress={() => { setPick(k); setQ(''); }} style={[s.row, { paddingVertical: 6, borderTopWidth: k ? 1 : 0, borderColor: C.line, opacity: out ? 0.45 : 1 }]}>
                 <View style={{ flex: 1 }}>
-                  <Text style={[s.t, { fontSize: 15 }, !p && !out && { color: C.red }]}>{out ? `${l.name}: left out` : p ? `${p.name} ${p.unit}` : `${l.name}: pick the product`}</Text>
+                  <Text style={[s.t, { fontSize: 15 }, !p && !out && { color: C.red }]}>{out ? `${l.name}: left out` : p ? `${pname(p)}` : `${l.name}: pick the product`}</Text>
                   <Text style={s.sub}>"{l.raw}"</Text>
                 </View>
                 {out ? null : n == null ? <Pill tone="red" text={l.crates ? 'per crate?' : '?'} /> : <Text style={[s.t, s.num, { fontWeight: '800' }]}>{n}{l.crates ? ` (${l.qty} crt)` : ''}</Text>}
@@ -79,7 +79,7 @@ export default function PasteOrders({ navigation, route }: any) {
         <View style={[s.card, { gap: 4 }]}>
           <Text style={s.h2}>Indent: {totals.size} product{totals.size === 1 ? '' : 's'}</Text>
           {[...totals].map(([id, n]) => { const p = pById(id)!; return (
-            <View key={id} style={s.row}><Text style={[s.t, { flex: 1, fontSize: 15 }]}>{p.name} <Text style={s.sub}>{p.unit}</Text></Text>
+            <View key={id} style={s.row}><Text style={[s.t, { flex: 1, fontSize: 15 }]}>{p.name} <Text style={s.sub}>{packTag(p)}</Text></Text>
               <Text style={[s.t, s.num]}>{n}{p.per_crate && Number.isInteger(n / p.per_crate) ? ` · ${n / p.per_crate} crt` : ''}</Text></View>); })}
         </View>
         <Btn icon="checkmark-done" title={`Save as GCMMF indent for ${dayLabel(day)}`} disabled={!totals.size} onPress={save} />
@@ -89,9 +89,9 @@ export default function PasteOrders({ navigation, route }: any) {
       <Sheet visible={pick != null} onClose={() => setPick(null)} title="Which product?">
         <Search value={q} onChangeText={setQ} placeholder="Search your products" />
         <ScrollView style={{ maxHeight: 360 }} keyboardShouldPersistTaps="handled">
-          {products.filter((p) => !ql || `${p.name} ${p.unit} ${p.code}`.toLowerCase().includes(ql)).slice(0, 40).map((p) => (
+          {products.filter((p) => !ql || `${pname(p)} ${p.code}`.toLowerCase().includes(ql)).slice(0, 40).map((p) => (
             <Pressable key={p.id} onPress={() => { setLine(pick!, { pid: p.id }); setPick(null); }} style={{ paddingVertical: 11, borderBottomWidth: 1, borderColor: C.line }}>
-              <Text style={s.t}>{p.name} <Text style={s.sub}>{p.unit}{p.per_crate ? ` · ${p.per_crate}/crate` : ''}</Text></Text>
+              <Text style={s.t}>{p.name} <Text style={s.sub}>{packTag(p)}{p.per_crate ? ` · ${p.per_crate}/crate` : ''}</Text></Text>
             </Pressable>
           ))}
           <Pressable onPress={() => { setLine(pick!, { pid: null, qty: 0 }); setPick(null); }} style={{ paddingVertical: 12 }}>

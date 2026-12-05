@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import DateBar from './DateBar';
 import { C, s, useData, Btn, Pill, Empty, ask } from '../ui';
-import { inr, round2, creditOver, routeToday, linesFrom, dayStart, WEEKDAYS } from '../logic';
+import { inr, round2, creditOver, routeToday, linesFrom, dayStart, WEEKDAYS, packTag } from '../logic';
 import { Chip } from './Retailers';
 
 /** Today's beat: shops on the chosen route due today, in visit order, with what they owe and usually take. */
@@ -150,7 +150,7 @@ export function RouteOrders({ navigation, route: nav }: any) {
               </View>
               {on && d.shops.find((x) => x.r.id === r.id)!.lines.map((l) => (
                 <View key={l.product.id} style={[s.row, { borderTopWidth: 1, borderColor: C.line, paddingTop: 6 }]}>
-                  <Text style={[s.t, { flex: 1 }]} numberOfLines={1}>{l.product.name} <Text style={s.sub}>{l.product.unit}</Text></Text>
+                  <Text style={[s.t, { flex: 1 }]} numberOfLines={1}>{l.product.name} <Text style={s.sub}>{packTag(l.product)}</Text></Text>
                   <TextInput value={qty[r.id]?.[l.product.id] ?? ''} keyboardType="decimal-pad" selectTextOnFocus
                     onChangeText={(v) => setQty({ ...qty, [r.id]: { ...qty[r.id], [l.product.id]: v.replace(/[^0-9.]/g, '') } })}
                     style={{ minWidth: 56, textAlign: 'center', fontSize: 17, fontWeight: '700', color: C.ink, paddingVertical: 4, borderBottomWidth: 2, borderColor: C.butter }} />

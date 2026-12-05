@@ -4,13 +4,16 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, Btn, Search, Pill, useData, ask } from '../ui';
-import { DAY, groupOf, inr, pointOf, MAIN_POINT, parseShelfSheet, shelfTemplate, ProductGroup } from '../logic';
+import { DAY, groupOf, inr, pointOf, MAIN_POINT, parseShelfSheet, shelfTemplate, ProductGroup, packTag } from '../logic';
 import { pickSheet, shareXlsx } from '../files';
 import DateBar from './DateBar';
 import FinalCountGap from './FinalCountGap';
 import WrongDayCount from './WrongDayCount';
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
+/** Packets as crates + loose packets: 40 with 12 a crate -> { crates: 3, loose: 4 }. */
+const split = (n: number, per: number) => (per > 0 && n > 0 ? { crates: Math.floor(r3(n / per)), loose: r3(n - Math.floor(r3(n / per)) * per) } : { crates: 0, loose: n });
+const box = { textAlign: 'center' as const, fontSize: 18, fontWeight: '800' as const, color: C.ink, paddingVertical: 6, borderWidth: 1.5, borderRadius: 10 };
 
 /**
  * Final stock on the shelf (physical count) at the stock point, at the end of the day.
@@ -29,7 +32,6 @@ export default function ShelfStock({ route }: any) {
     // morning: how "expected" is made up, per product: yesterday's closing, + GCMMF bill, - sold so far, ± earlier checks
     const parts = morning ? new Map(db.stockReport(day).map((r) => [r.p.id, r])) : null;
     // products whose closing yesterday was the final shelf count (that count IS yesterday's closing stock)
-    const finalYday = morning ? new Set(db.shelfCountsOn(day - DAY).map((c) => c.product_id)) : new Set<number>();
     const billIn = morning ? db.stockPointsDay(day).godown.received : 0;
     const mc = morning ? new Set(db.shelfCountsOn(day, true).map((c) => c.product_id)) : new Set<number>();
     const shelf = (id: number, fallback: number) => {
@@ -38,23 +40,29 @@ export default function ShelfStock({ route }: any) {
       const r = parts?.get(id);
       return r ? Math.round((r.opening + r.recv) * 1000) / 1000 : at.get(id) ?? fallback;
     };
-    return { day, today: db.isWorkToday(), parts, billIn, finalYday, mc, ps: db.products().map((p) => ({ ...p, stock: shelf(p.id, p.stock) })),
+    return { day, today: db.isWorkToday(), parts, billIn, mc, ps: db.products().map((p) => ({ ...p, stock: shelf(p.id, p.stock) })),
       counted: new Map(db.shelfCountsOn(day, morning).map((c) => [c.product_id, c])), vanOpen: morning ? 0 : vanOpen };
   }, [morning]);
   const countWord = morning ? 'Morning check' : 'Shelf count';
   const [grp, setGrp] = useState<ProductGroup>('fresh');
   const [q, setQ] = useState('');
-  const [typed, setTyped] = useState<Record<number, string>>({});
+  const [typed, setTyped] = useState<Record<number, string>>({}); // loose packets
+  const [crt, setCrt] = useState<Record<number, string>>({}); // full crates
   const [why, setWhy] = useState<Record<number, string>>({}); // short rows: Leak / Not traceable
   const [from, setFrom] = useState<{ file: string; n: number; unmatched: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // the count = full crates x packets a crate + loose packets; empty both = not counted
+  const countOf = (p: { id: number; per_crate: number }) => {
+    const t = (typed[p.id] ?? '').trim(), c = p.per_crate > 1 ? (crt[p.id] ?? '').trim() : '';
+    if (t === '' && c === '') return null;
+    const qty = (Number(c) || 0) * (p.per_crate || 0) + (Number(t) || 0);
+    return Number.isFinite(qty) && qty >= 0 ? r3(qty) : null;
+  };
   const entered = useMemo(() => d.ps.flatMap((p) => {
-    const t = typed[p.id];
-    if (t == null || t.trim() === '') return [];
-    const qty = Number(t);
-    return Number.isFinite(qty) && qty >= 0 ? [{ p, qty: r3(qty), diff: r3(qty - p.stock) }] : [];
-  }), [d.ps, typed]);
+    const qty = countOf(p);
+    return qty == null ? [] : [{ p, qty, diff: r3(qty - p.stock) }];
+  }), [d.ps, typed, crt]); // eslint-disable-line react-hooks/exhaustive-deps
   const short = r3(entered.reduce((a, x) => a + Math.min(x.diff, 0), 0));
   const extra = r3(entered.reduce((a, x) => a + Math.max(x.diff, 0), 0));
   const shortValue = entered.reduce((a, x) => a + Math.min(x.diff, 0) * (x.p.cost || 0), 0);
@@ -63,8 +71,8 @@ export default function ShelfStock({ route }: any) {
   const list = useMemo(() => d.ps.filter((p) => {
     if (ql) return p.name.toLowerCase().includes(ql) || p.code.toLowerCase().includes(ql) || p.unit.toLowerCase().includes(ql);
     // packaged dairy is a long list (1,400+): show what is in stock, counted or typed; search finds the rest
-    return groupOf(p.category) === grp && (grp === 'fresh' || p.stock !== 0 || typed[p.id] != null || d.counted.has(p.id));
-  }), [d, ql, grp, typed]);
+    return groupOf(p.category) === grp && (grp === 'fresh' || p.stock !== 0 || typed[p.id] != null || crt[p.id] != null || d.counted.has(p.id));
+  }), [d, ql, grp, typed, crt]);
 
   const template = async () => {
     try {
@@ -80,7 +88,10 @@ export default function ShelfStock({ route }: any) {
       const r = parseShelfSheet(sheet.grid, d.ps);
       if (r.error) return Alert.alert('Could not read this file', r.error);
       if (!r.lines.length) return Alert.alert('Nothing filled in', `No numbers found in the "Final stock on shelf" column of ${sheet.name}.`);
-      setTyped((m) => ({ ...m, ...Object.fromEntries(r.lines.map((l) => [l.id, String(l.qty)])) }));
+      const per = new Map(d.ps.map((p) => [p.id, p.per_crate > 1 ? p.per_crate : 0]));
+      const parts = r.lines.map((l) => ({ id: l.id, ...split(l.qty, per.get(l.id) ?? 0) }));
+      setTyped((m) => ({ ...m, ...Object.fromEntries(parts.map((x) => [x.id, String(x.loose)])) }));
+      setCrt((m) => ({ ...m, ...Object.fromEntries(parts.map((x) => [x.id, x.crates ? String(x.crates) : ''])) }));
       setFrom({ file: sheet.name, n: r.lines.length, unmatched: r.unmatched });
     } catch (e: any) { Alert.alert('Could not open file', e.message ?? String(e)); } finally { setBusy(false); }
   };
@@ -93,7 +104,7 @@ export default function ShelfStock({ route }: any) {
     if (!(await ask(morning ? 'Save morning stock?' : 'Save shelf stock?', msg, 'Save'))) return;
     try {
       db.saveShelfCount(entered.map((x) => ({ id: x.p.id, qty: x.qty, reason: why[x.p.id] })), morning);
-      setTyped({}); setWhy({}); setFrom(null);
+      setTyped({}); setCrt({}); setWhy({}); setFrom(null);
       Alert.alert(morning ? 'Morning stock saved' : 'Shelf stock saved', morning ? 'Stock now matches the shelf. Next: sales.' : 'Stock now matches the shelf. Next: Close the day.');
     } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
@@ -128,9 +139,7 @@ export default function ShelfStock({ route }: any) {
               <Text style={[s.t, { flex: 1, color: '#8A5A0B', fontSize: 14 }]}>No GCMMF bill entered for today yet. Enter it first (GCMMF bills → Add to stock) to compare the bill with the shelf. Entered later, it does not change the counted stock: the count is the stock.</Text>
             </View>
           )}
-          <Text style={s.sub}>{morning
-            ? 'Each product shows what came in today\'s GCMMF bill and what should be on the shelf (yesterday\'s closing + the bill). Count the shelf and type it under Physical stock count. What you type becomes the stock, exactly; differences are highlighted. Leave a product empty if you did not count it. Or use Excel:'
-            : 'Count what is on the shelf now and type it in. Leave a product empty if you did not count it. Or use Excel:'}</Text>
+          {!morning && <Text style={s.sub}>Count what is on the shelf now: full crates and loose packets. Leave a product empty if you did not count it.</Text>}
           <View style={s.row}>
             <Btn small kind="ghost" icon="download-outline" title="Get Excel template" onPress={template} style={{ flex: 1 }} />
             <Btn small kind="ghost" icon="cloud-upload-outline" title="Upload filled Excel" busy={busy} onPress={upload} style={{ flex: 1 }} />
@@ -151,54 +160,63 @@ export default function ShelfStock({ route }: any) {
           </View>
           <Search value={q} onChangeText={setQ} placeholder="Search any product" />
           {grp === 'dairy' && !ql && <Text style={s.sub}>Showing packaged products that have stock. Search to count any other one.</Text>}
-          <View style={[s.row, { paddingHorizontal: 12, paddingTop: 4, borderBottomWidth: 1, borderColor: C.line, paddingBottom: 6 }]}>
-            <Text style={[s.label, { flex: 1 }]}>{morning ? "Product · today's GCMMF bill" : 'Product'}</Text>
-            <Text style={[s.label, { width: 92, textAlign: 'center' }]}>Physical stock count</Text>
+          <View style={[s.row, { paddingHorizontal: 10, paddingTop: 4, borderBottomWidth: 1, borderColor: C.line, paddingBottom: 6, gap: 6, alignItems: 'flex-end' }]}>
+            <Text style={[s.label, { flex: 1 }]}>Product</Text>
+            {morning && <Text style={[s.label, { width: 62, textAlign: 'center' }]}>GCMMF bill</Text>}
+            <View style={{ width: 112, alignItems: 'center' }}>
+              <Text style={[s.label, { textAlign: 'center' }]}>Physical stock</Text>
+              <View style={[s.row, { gap: 6 }]}><Text style={[s.sub, { width: 53, textAlign: 'center', fontSize: 11 }]}>Crates</Text><Text style={[s.sub, { width: 53, textAlign: 'center', fontSize: 11 }]}>Packets</Text></View>
+            </View>
           </View>
         </View>}
         ListEmptyComponent={<Text style={s.sub}>No products here.</Text>}
         renderItem={({ item: p }) => {
-          const t = typed[p.id] ?? '';
-          const has = t.trim() !== '' && Number.isFinite(Number(t));
-          const diff = has ? r3(Number(t) - p.stock) : 0;
-          const c = d.counted.get(p.id);
+          const qty = countOf(p), has = qty != null;
+          const diff = has ? r3(qty - p.stock) : 0;
+          const c = d.counted.get(p.id), per = p.per_crate > 1 ? p.per_crate : 0;
+          const inBill = morning ? d.parts?.get(p.id)?.recv || 0 : 0, bill = split(inBill, per);
+          const crates = crt[p.id] ?? '', loose = typed[p.id] ?? '';
           return (
-            <View style={[s.card, s.row, { paddingVertical: 10, borderColor: has ? (diff ? C.red : C.green) : C.line, borderWidth: has && diff ? 2 : 1,
+            <View style={[s.card, { paddingVertical: 10, paddingHorizontal: 10, gap: 6, borderColor: has ? (diff ? C.red : C.green) : C.line, borderWidth: has && diff ? 2 : 1,
               backgroundColor: has && diff ? C.redSoft : C.card }]}>
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text style={s.t} numberOfLines={2}>{p.name} <Text style={s.sub}>{p.unit}</Text></Text>
-                {morning && (() => {
-                  const inBill = d.parts?.get(p.id)?.recv || 0;
-                  return inBill
-                    ? <Text style={[s.sub, { color: C.green }]}>Today's GCMMF bill: <Text style={{ fontWeight: '800', color: C.green }}>+{inBill}</Text></Text>
-                    : <Text style={s.sub}>Not in today's GCMMF bill</Text>;
-                })()}
-                {morning && d.mc.has(p.id)
-                  ? <Text style={s.sub}>Counted this morning · stock now: <Text style={{ fontWeight: '700', color: C.ink }}>{p.stock}</Text></Text>
-                  : <Text style={s.sub}>{morning ? 'Should be on shelf' : `In app${d.today ? '' : ' that day'}`}: <Text style={{ fontWeight: '700', color: p.stock < 0 ? C.red : C.ink }}>{p.stock}</Text></Text>}
-                {morning && !d.mc.has(p.id) && (() => {
-                  const r = d.parts?.get(p.id);
-                  if (!r) return null;
-                  return <Text style={s.sub}>= {d.finalYday.has(p.id) ? "yesterday's final stock" : 'yesterday closing'} {r.opening}{r.recv ? ` + bill ${r.recv}` : ''}</Text>;
-                })()}
-                {!morning && c ? <Text style={s.sub}>{c.diff ? `${countWord} ${d.today ? 'today' : 'that day'}: app was ${c.diff > 0 ? `${c.diff} short of` : `${-c.diff} over`} the shelf, corrected` : `${countWord} ${d.today ? 'today' : 'that day'}: matched ✓`}</Text> : null}
-                {p.stock < 0 && !has && <Text style={[s.sub, { color: C.red }]}>Below zero: more was billed than the app knows came in. Is a GCMMF bill not added to stock?</Text>}
-                {has && <Pill tone={diff < 0 ? 'red' : diff > 0 ? 'butter' : 'green'} text={diff < 0 ? `${-diff} short` : diff > 0 ? `${diff} extra` : 'Matches'} />}
-                {has && diff < 0 && <View style={[s.row, { gap: 6, flexWrap: 'wrap' }]}>
-                  {db.SHORT_REASONS.map((r) => { const on = (why[p.id] || 'Not traceable') === r; return (
-                    <Pressable key={r} onPress={() => setWhy((m) => ({ ...m, [p.id]: r }))} accessibilityRole="radio" accessibilityState={{ selected: on }}
-                      style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 99, borderWidth: 1, borderColor: on ? C.red : C.line, backgroundColor: on ? C.red : '#fff' }}>
-                      <Text style={{ fontSize: 13, fontWeight: '700', color: on ? '#fff' : C.ink }}>{r}</Text>
-                    </Pressable>); })}
-                </View>}
+              <View style={[s.row, { gap: 6 }]}>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={[s.t, { fontSize: 15 }]} numberOfLines={3}>{p.name}{packTag(p) ? <Text style={s.sub}> {packTag(p)}</Text> : null}</Text>
+                  {!morning && <Text style={s.sub}>In app{d.today ? '' : ' that day'}: <Text style={{ fontWeight: '700', color: p.stock < 0 ? C.red : C.ink }}>{p.stock}</Text></Text>}
+                  {!morning && c ? <Text style={s.sub}>{c.diff ? `${countWord} ${d.today ? 'today' : 'that day'}: app was ${c.diff > 0 ? `${c.diff} short of` : `${-c.diff} over`} the shelf, corrected` : `${countWord} ${d.today ? 'today' : 'that day'}: matched ✓`}</Text> : null}
+                  {morning && d.mc.has(p.id) && !has && <Text style={s.sub}>Checked ✓ stock {p.stock}</Text>}
+                </View>
+                {morning && (
+                  <View style={{ width: 62, alignItems: 'center' }} accessibilityLabel={`GCMMF bill: ${inBill} packets`}>
+                    {inBill ? <>
+                      {per > 0 && <Text style={{ fontSize: 16, fontWeight: '800', color: C.green }}>{bill.crates} cr{bill.loose ? ` +${bill.loose}` : ''}</Text>}
+                      <Text style={[s.sub, per > 0 ? { fontSize: 12 } : { fontSize: 16, fontWeight: '800', color: C.green }]}>{inBill} pkts</Text>
+                    </> : <Text style={[s.sub, { fontSize: 16 }]}>—</Text>}
+                  </View>
+                )}
+                <View style={{ width: 112 }}>
+                  <View style={[s.row, { gap: 6 }]}>
+                    {per > 0 ? <TextInput value={crates} placeholder="—" placeholderTextColor="#B8BEC1" keyboardType="number-pad" selectTextOnFocus
+                      accessibilityLabel={'Crates counted: ' + p.name} onChangeText={(v) => setCrt((m) => ({ ...m, [p.id]: v.replace(/[^0-9]/g, '') }))}
+                      style={[box, { width: 53, borderColor: crates ? C.butter : C.line, backgroundColor: crates ? C.butterSoft : '#fff' }]} />
+                      : <View style={{ width: 53 }} />}
+                    <TextInput value={loose} placeholder="—" placeholderTextColor="#B8BEC1" keyboardType="decimal-pad" selectTextOnFocus
+                      accessibilityLabel={'Packets counted: ' + p.name} onChangeText={(v) => setTyped((m) => ({ ...m, [p.id]: v.replace(/[^0-9.]/g, '') }))}
+                      style={[box, { width: 53, borderColor: loose ? C.butter : C.line, backgroundColor: loose ? C.butterSoft : '#fff' }]} />
+                  </View>
+                  {has && per > 0 && <Text style={[s.sub, { textAlign: 'center', fontSize: 12 }]}>= {qty} pkts</Text>}
+                </View>
               </View>
-              <View style={{ width: 92, alignItems: 'center', gap: 2 }}>
-              <Text style={{ fontSize: 11, fontWeight: '700', color: C.sub }}>Physical count</Text>
-              <TextInput value={t} placeholder="—" placeholderTextColor="#B8BEC1" keyboardType="decimal-pad" selectTextOnFocus
-                accessibilityLabel={'Physical stock count: ' + p.name} onChangeText={(v) => setTyped((m) => ({ ...m, [p.id]: v.replace(/[^0-9.]/g, '') }))}
-                style={{ width: 76, textAlign: 'center', fontSize: 19, fontWeight: '800', color: C.ink, paddingVertical: 6, borderWidth: 1.5,
-                  borderRadius: 10, borderColor: has ? C.butter : C.line, backgroundColor: has ? C.butterSoft : '#fff' }} />
-              </View>
+              {has && <View style={[s.row, { gap: 6, flexWrap: 'wrap' }]}>
+                <Pill tone={diff < 0 ? 'red' : diff > 0 ? 'butter' : 'green'} text={diff < 0 ? `${-diff} short` : diff > 0 ? `${diff} extra` : 'Matches'} />
+                {diff !== 0 && <Text style={[s.sub, { fontSize: 12 }]}>{morning ? `bill + yesterday's stock = ${p.stock}` : `app ${p.stock}`}</Text>}
+                {diff < 0 && db.SHORT_REASONS.map((r) => { const on = (why[p.id] || 'Not traceable') === r; return (
+                  <Pressable key={r} onPress={() => setWhy((m) => ({ ...m, [p.id]: r }))} accessibilityRole="radio" accessibilityState={{ selected: on }}
+                    style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 99, borderWidth: 1, borderColor: on ? C.red : C.line, backgroundColor: on ? C.red : '#fff' }}>
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: on ? '#fff' : C.ink }}>{r}</Text>
+                  </Pressable>); })}
+              </View>}
+              {p.stock < 0 && !has && !morning && <Text style={[s.sub, { color: C.red }]}>Below zero: more was billed than the app knows came in. Is a GCMMF bill not added to stock?</Text>}
             </View>
           );
         }} />

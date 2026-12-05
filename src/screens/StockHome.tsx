@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, Btn, useData, Search, Pill } from '../ui';
-import { DAY } from '../logic';
+import { DAY, packTag, pname } from '../logic';
 import DateBar from './DateBar';
 import FinalCountGap from './FinalCountGap';
 import WrongDayCount from './WrongDayCount';
@@ -27,7 +27,7 @@ export default function StockHome({ navigation }: any) {
   const go = (screen: string, params?: object) => navigation.navigate(screen, params);
   const offIds = new Set(d.off.map((m) => m.product_id));
   const ql = q.trim().toLowerCase();
-  const list = d.products.filter((p) => (!ql || `${p.name} ${p.unit} ${p.code}`.toLowerCase().includes(ql)) && (!onlyOff || offIds.has(p.id)));
+  const list = d.products.filter((p) => (!ql || `${pname(p)} ${p.code}`.toLowerCase().includes(ql)) && (!onlyOff || offIds.has(p.id)));
   const mOff = d.off.filter((m) => m.kind === 'mcount').length, fOff = d.off.filter((m) => m.kind === 'count').length;
 
   return (
@@ -54,7 +54,7 @@ export default function StockHome({ navigation }: any) {
           <View style={[s.card, { backgroundColor: C.redSoft, borderColor: '#F0C9B8', gap: 6 }]} accessibilityRole="alert">
             <View style={s.row}><Ionicons name="warning" size={22} color={C.red} /><Text style={[s.h2, { flex: 1, color: C.red }]}>{d.below.length} below zero in the system</Text></View>
             <Text style={[s.sub, { color: C.ink }]}>Count these on the shelf and tell the office (a GCMMF bill may be missing).</Text>
-            {d.below.slice(0, 6).map((p) => <Text key={p.id} style={s.t}>{p.name} <Text style={s.sub}>{p.unit}</Text>: <Text style={{ color: C.red, fontWeight: '800' }}>{p.stock}</Text></Text>)}
+            {d.below.slice(0, 6).map((p) => <Text key={p.id} style={s.t}>{p.name} <Text style={s.sub}>{packTag(p)}</Text>: <Text style={{ color: C.red, fontWeight: '800' }}>{p.stock}</Text></Text>)}
           </View>
         )}
 
@@ -67,7 +67,7 @@ export default function StockHome({ navigation }: any) {
               return (
                 <View key={m.id} style={[s.row, { borderTopWidth: 1, borderColor: '#F0DFB0', paddingTop: 6 }]}>
                   <View style={{ flex: 1 }}>
-                    <Text style={[s.t, { fontSize: 15 }]}>{m.name} <Text style={s.sub}>{m.unit}</Text></Text>
+                    <Text style={[s.t, { fontSize: 15 }]}>{m.name} <Text style={s.sub}>{packTag(m)}</Text></Text>
                     <Text style={s.sub}>{m.kind === 'mcount' ? 'Morning check' : 'Final count'}{sys != null ? ` · System ${sys} · Shelf ${m.counted}` : ''}{m.reason ? ` · ${m.reason}` : ''}</Text>
                   </View>
                   <Text style={[s.t, s.num, { fontWeight: '800', color: m.diff < 0 ? C.red : C.green }]}>{m.diff > 0 ? '+' : ''}{m.diff}</Text>
@@ -85,7 +85,7 @@ export default function StockHome({ navigation }: any) {
           return (
             <Pressable key={p.id} onPress={() => navigation.navigate('StockHistory', { id: p.id, name: p.name })} style={[s.card, s.row, { paddingVertical: 10 }]}>
               <View style={{ flex: 1 }}>
-                <Text style={[s.t, { fontSize: 15 }]} numberOfLines={2}>{p.name} <Text style={s.sub}>{p.unit}</Text></Text>
+                <Text style={[s.t, { fontSize: 15 }]} numberOfLines={2}>{p.name} <Text style={s.sub}>{packTag(p)}</Text></Text>
                 <Text style={s.sub}>{lc ? `Last count ${lc.counted} · ${lc.kind === 'mcount' ? 'morning' : 'final'} · ${when(lc.at)}` : 'Not counted yet'}{lc && gap ? ` · moved ${gap > 0 ? '+' : ''}${gap} since (bills, sales)` : ''}</Text>
               </View>
               <View style={{ alignItems: 'flex-end' }}>

@@ -6,7 +6,7 @@ import * as db from '../db';
 import { openNav } from '../nav';
 import { CorrectEntrySheet, LedgerEntry } from './Corrections';
 import { C, s, useData, Btn, Sheet, Field, Pill, Search } from '../ui';
-import { inr, reminderText, round2, daysText, linesFrom } from '../logic';
+import { inr, reminderText, round2, daysText, linesFrom, packTag } from '../logic';
 import { fmtDate, openWhatsApp } from '../files';
 import { Chip, RetailerForm } from './Retailers';
 
@@ -174,12 +174,12 @@ function ReturnSheet({ visible, r, onClose }: { visible: boolean; r: db.Retailer
     <Sheet visible={visible} onClose={close} title={`Return from ${r.name}`}>
       {p ? (
         <View style={[s.card, s.row, { paddingVertical: 10 }]}>
-          <View style={{ flex: 1 }}><Text style={s.t}>{p.name}</Text><Text style={s.sub}>{p.unit}</Text></View>
+          <View style={{ flex: 1 }}><Text style={s.t}>{p.name}</Text>{packTag(p) ? <Text style={s.sub}>{packTag(p)}</Text> : null}</View>
           <Pressable onPress={() => setP(null)}><Text style={{ color: C.blue, fontWeight: '700' }}>Change</Text></Pressable>
         </View>
       ) : <>
         <Search value={q} onChangeText={setQ} placeholder="Search product" />
-        {hits.map((x) => <Pressable key={x.id} onPress={() => pick(x)} style={[s.card, { paddingVertical: 9 }]}><Text style={s.t}>{x.name} <Text style={s.sub}>{x.unit}</Text></Text></Pressable>)}
+        {hits.map((x) => <Pressable key={x.id} onPress={() => pick(x)} style={[s.card, { paddingVertical: 9 }]}><Text style={s.t}>{x.name} <Text style={s.sub}>{packTag(x)}</Text></Text></Pressable>)}
       </>}
       <View style={s.row}>
         <View style={{ flex: 1 }}><Field label="Packets" value={qty} onChangeText={setQty} keyboardType="decimal-pad" /></View>
@@ -256,7 +256,7 @@ function ShopRates({ rid }: { rid: number }) {
       {list.map((x) => (
         <View key={x.product_id} style={[s.row, { paddingVertical: 4, borderTopWidth: 1, borderColor: C.line }]}>
           <View style={{ flex: 1 }}>
-            <Text style={s.t} numberOfLines={1}>{x.name} <Text style={s.sub}>{x.unit}</Text></Text>
+            <Text style={s.t} numberOfLines={1}>{x.name} <Text style={s.sub}>{packTag(x)}</Text></Text>
             <Text style={s.sub}>normal {inr(x.normal)}{x.by_name ? ` · set by ${x.by_name}` : ''} · {fmtDate(x.updated_at)}</Text>
           </View>
           <Text style={[s.t, s.num, { fontWeight: '800', color: x.price < x.normal ? C.red : C.green }]}>{inr(x.price)}</Text>

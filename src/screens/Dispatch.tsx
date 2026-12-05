@@ -6,7 +6,7 @@ import * as db from '../db';
 import DateBar from './DateBar';
 import * as cloud from '../cloud';
 import { C, s, useData, Btn, Pill, Sheet, Empty } from '../ui';
-import { dayStart, loads, sumOf, LoadRow } from '../logic';
+import { dayStart, loads, sumOf, LoadRow, packTag, pname } from '../logic';
 import { Chip } from './Retailers';
 import { Stepper } from './Order';
 import * as track from '../track';
@@ -102,7 +102,7 @@ export default function Dispatch({ navigation }: any) {
                   {o.delivered_at ? <Pill tone={back ? 'butter' : 'green'} text={back ? `Kept ${sent - back}/${sent}` : 'Delivered'} />
                     : <Pill tone={o.assigned_to ? 'blue' : 'red'} text={o.assigned_to ? nameOf(o.assigned_to) : 'Not assigned'} />}
                 </View>
-                <Text style={s.sub} numberOfLines={2}>{o.lines.map((l) => `${l.name} ${l.unit} × ${l.qty}`).join(', ')}</Text>
+                <Text style={s.sub} numberOfLines={2}>{o.lines.map((l) => `${pname(l)} × ${l.qty}`).join(', ')}</Text>
               </Pressable>
             );
           })}
@@ -114,7 +114,7 @@ export default function Dispatch({ navigation }: any) {
           {!left.length && <Text style={s.sub}>Nothing left.</Text>}
           {left.map((p) => (
             <View key={p.id} style={[s.row, { justifyContent: 'space-between' }]}>
-              <Text style={[s.t, { flex: 1, fontSize: 14 }]}>{p.name} <Text style={s.sub}>{p.unit}</Text></Text>
+              <Text style={[s.t, { flex: 1, fontSize: 14 }]}>{p.name} <Text style={s.sub}>{packTag(p)}</Text></Text>
               <Text style={[s.t, s.num, { fontWeight: '700' }]}>{p.stock}</Text>
             </View>
           ))}
@@ -167,7 +167,7 @@ export function MyDeliveries({ navigation }: any) {
             </View>
             {rows.map((r) => (
               <View key={r.key} style={[s.row, { justifyContent: 'space-between' }]}>
-                <Text style={[s.t, { flex: 1, fontSize: 14 }]}>{r.name} <Text style={s.sub}>{r.unit}</Text></Text>
+                <Text style={[s.t, { flex: 1, fontSize: 14 }]}>{r.name} <Text style={s.sub}>{packTag(r)}</Text></Text>
                 <Text style={[s.sub, s.num]}>{r.loaded} loaded</Text>
                 {r.back > 0 && <Text style={[s.num, { color: C.red, fontWeight: '700', fontSize: 13 }]}>  {r.back} back</Text>}
               </View>
@@ -183,7 +183,7 @@ export function MyDeliveries({ navigation }: any) {
                   {o.delivered_at ? <Pill tone={back ? 'butter' : 'green'} text={back ? `Delivered, ${back} back` : 'Delivered'} /> : <Pill text="To deliver" />}
                 </View>
                 <Text style={s.sub}>{[o.area, o.route].filter(Boolean).join(' · ')}</Text>
-                <Text style={[s.t, { fontSize: 14 }]}>{o.lines.map((l) => `${l.name} ${l.unit} × ${l.qty}`).join(', ')}</Text>
+                <Text style={[s.t, { fontSize: 14 }]}>{o.lines.map((l) => `${pname(l)} × ${l.qty}`).join(', ')}</Text>
               </Pressable>
             );
           })}
@@ -210,7 +210,7 @@ export function MarkSheet({ o, userId, onClose }: { o: db.DispatchOrder; userId:
         {o.lines.filter((l) => l.left > 0).map((l) => (
           <View key={l.id} style={[s.row, { paddingVertical: 6, borderBottomWidth: 1, borderColor: C.line }]}>
             <View style={{ flex: 1 }}>
-              <Text style={s.t}>{l.name} <Text style={s.sub}>{l.unit}</Text></Text>
+              <Text style={s.t}>{l.name} <Text style={s.sub}>{packTag(l)}</Text></Text>
               <Text style={s.sub}>Loaded {l.left}{l.left - kept[l.id] ? ` · ${l.left - kept[l.id]} back` : ''}</Text>
             </View>
             <Stepper label={l.name} value={kept[l.id]} onMinus={() => setKept({ ...kept, [l.id]: Math.max(0, kept[l.id] - 1) })}

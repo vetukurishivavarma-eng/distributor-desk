@@ -159,7 +159,7 @@ export function diffProducts(existing: Existing[], incoming: ProductIn[]): Price
   const byNameUnit = new Map<string, Existing>();
   const byName = new Map<string, Existing[]>();
   for (const e of existing) {
-    if (e.code) byCode.set(norm(e.code), e);
+    for (const c of codesOf(e.code)) byCode.set(norm(c), e);
     byNameUnit.set(norm(e.name) + '|' + norm(e.unit), e);
     byName.set(norm(e.name), [...(byName.get(norm(e.name)) ?? []), e]);
   }
@@ -180,7 +180,7 @@ export function diffProducts(existing: Existing[], incoming: ProductIn[]): Price
   }
   // codes the sheet brings: an old product with another of these codes is not "the same" as an unmatched row
   const codes = new Set(incoming.map((p) => norm(p.code)).filter(Boolean));
-  const free = () => existing.filter((e) => !used.has(e.id) && (!e.code || !codes.has(norm(e.code))));
+  const free = () => existing.filter((e) => !used.has(e.id) && !codesOf(e.code).some((c) => codes.has(norm(c))));
   const added: ProductIn[] = [];
   const guess = new Map<ProductIn, Existing>();
   for (const p of left) { // short name column = the old name
@@ -206,7 +206,7 @@ export function diffProducts(existing: Existing[], incoming: ProductIn[]): Price
     const newCost = p.cost ?? e.cost ?? 0, perCrate = p.perCrate ?? e.per_crate ?? 0;
     const newName = take && p.name.trim() && p.name.trim() !== e.name ? p.name.trim() : undefined;
     const newUnit = take && p.unit && norm(p.unit) !== norm(e.unit) ? p.unit : undefined;
-    const newCode = take && p.code && norm(p.code) !== norm(e.code) ? p.code : undefined;
+    const newCode = take && p.code && !hasCode(e, p.code) ? p.code : undefined;
     if (e.price !== p.price || e.mrp !== newMrp || newCost !== (e.cost ?? 0) || perCrate !== (e.per_crate ?? 0) || newName || newUnit || newCode) {
       changed.push({ id: e.id, name: e.name, code: e.code, oldPrice: e.price, newPrice: p.price, oldMrp: e.mrp, newMrp, stock: p.stock,
         oldCost: e.cost ?? 0, newCost, perCrate, ...(newName ? { newName } : {}), ...(newUnit ? { newUnit } : {}), ...(newCode ? { newCode } : {}) });
@@ -282,7 +282,7 @@ export function orderText(shop: string, biz: string, orderNo: number, date: stri
     `Order #${orderNo} · ${date}`,
     `Dear ${shop},`,
     '',
-    ...lines.map((l) => `• ${l.name}${l.unit ? ' (' + l.unit + ')' : ''} × ${l.qty} = ${inr(l.qty * l.price)}`),
+    ...lines.map((l) => `• ${l.name}${packTag(l) ? ' (' + packTag(l) + ')' : ''} × ${l.qty} = ${inr(l.qty * l.price)}`),
     '',
     `*Order total: ${inr(total)}*`,
     `Total balance due: ${inr(balance)}`,
@@ -444,13 +444,16 @@ const words = (s: string) => s.toLowerCase().replace(/\d+(\.\d+)?\s*x\s*\d+(\.\d
 /** Product for a bill line: same material code first, else same pack size + most name words in common. null = ask the user. */
 export function matchLine<P extends { id: number; code: string; name: string; unit: string }>(l: BillLine, products: P[]): P | null {
   const code = l.code.trim().toLowerCase();
-  if (code) { const p = products.find((x) => x.code.trim().toLowerCase() === code); if (p) return p; }
+  if (code) { const p = products.find((x) => hasCode(x, code)); if (p) return p; }
+  // the very same name as on the bill: that product, even when GCMMF printed another material code for it this time
+  const nm = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '');
+  if (nm(l.name)) { const same = products.filter((x) => nm(x.name) === nm(l.name)); if (same.length === 1) return same[0]; }
   const size = sizeOf(l.name), w = words(l.name);
   let best: P | null = null, bestScore = 0;
   for (const p of products) {
     if (size && sizeOf(`${p.name} ${p.unit}`) !== size) continue;
     // a product carrying ANOTHER GCMMF material code (letters then digits, e.g. FCLCP01) is another item; own short codes don't count
-    if (code && isGcmmfCode(p.code) && p.code.trim().toLowerCase() !== code) continue;
+    if (code && isGcmmfCode(p.code) && !hasCode(p, code)) continue;
     const pw = words(p.name);
     if (!pw.length) continue;
     const hit = pw.filter((x) => w.includes(x)).length;
@@ -804,7 +807,7 @@ export function parseShelfSheet(grid: unknown[][], products: ShelfProduct[]) {
   const col = (re: RegExp) => head.findIndex((h) => re.test(h));
   const cQty = col(/final|shelf|physical|counted/), cId = col(/^id$/), cCode = col(/^code$|material/), cName = col(/^product$|^name$|description|item/), cPack = col(/^pack$|^unit$|size/);
   const byId = new Map(products.map((p) => [String(p.id), p]));
-  const byCode = new Map(products.filter((p) => p.code).map((p) => [norm(p.code), p]));
+  const byCode = new Map(products.flatMap((p) => [p.code, ...codesOf(p.code)].filter(Boolean).map((c) => [norm(c), p] as const)));
   const byName = new Map(products.map((p) => [`${norm(p.name)}|${norm(p.unit)}`, p]));
   const byNameOnly = new Map<string, ShelfProduct | null>();
   for (const p of products) byNameOnly.set(norm(p.name), byNameOnly.has(norm(p.name)) ? null : p); // null = same name, several packs
@@ -1071,7 +1074,7 @@ export function indentQty(packets: number, perCrate: number) {
 export function indentText(biz: string, dayText: string, rows: { code: string; name: string; unit: string; per_crate: number; qty: number }[]) {
   const lines = rows.filter((r) => r.qty > 0).map((r) => {
     const c = r.per_crate > 0 ? r.qty / r.per_crate : 0;
-    return `• ${r.code ? r.code + ' ' : ''}${r.name}${r.unit ? ' ' + r.unit : ''}: ${c && Number.isInteger(c) ? `${c} CRT` : `${r.qty} pkts`}`;
+    return `• ${codesOf(r.code)[0] ? codesOf(r.code)[0] + ' ' : ''}${pname(r)}: ${c && Number.isInteger(c) ? `${c} CRT` : `${r.qty} pkts`}`;
   });
   const crates = rows.reduce((a, r) => a + (r.per_crate > 0 && Number.isInteger(r.qty / r.per_crate) ? r.qty / r.per_crate : 0), 0);
   return [`*Indent for ${dayText}*`, biz, '', ...lines, '', crates ? `Total: ${crates} crates` : ''].filter((x, i, a) => !(x === '' && a[i - 1] === '')).join('\n').trim();
@@ -1090,7 +1093,7 @@ export function billNameChanges<P extends { id: number; code: string; name: stri
   for (const l of lines) {
     const p = matchLine(l, products);
     if (!p || !l.name.trim()) continue;
-    const codeHit = !!l.code.trim() && l.code.trim().toLowerCase() === p.code.trim().toLowerCase();
+    const codeHit = hasCode(p, l.code);
     const mine = new Set(toks(`${p.name} ${p.unit}`));
     const score = codeHit ? -1 : toks(l.name).filter((w) => !mine.has(w)).length;
     const cur = best.get(p.id);
@@ -1106,7 +1109,13 @@ export function billNameChanges<P extends { id: number; code: string; name: stri
 }
 
 /** A GCMMF material code: letters then digits (FCLCP01, TONCP46, CUDCP113). The client's own short codes (G5, S001) are not. */
-export const isGcmmfCode = (c: string) => /^[a-z]{4,6}\d{1,4}$/i.test(String(c ?? '').trim());
+export const isGcmmfCode = (c: string) => { const cs = codesOf(c); return cs.length > 0 && cs.every((x) => /^[a-z]{4,6}\d{1,4}$/i.test(x)); };
+/** A product's codes: GCMMF changes the material code of the same item now and then (CUDCP96 / CUDDP96), so one product keeps them all. */
+export const codesOf = (c: string | null | undefined) => String(c ?? '').split(/[\s,/]+/).map((x) => x.trim()).filter(Boolean);
+/** Does this product carry that code (any of its codes, any case)? */
+export const hasCode = (p: { code: string }, code: string) => { const c = code.trim().toLowerCase(); return !!c && codesOf(p.code).some((x) => x.toLowerCase() === c); };
+/** Codes joined back for storing: the old ones first, a new one added at the end once. */
+export const addCode = (cur: string, code: string) => { const cs = codesOf(cur); const c = code.trim(); return !c || hasCode({ code: cur }, c) ? cs.join(' / ') : [...cs, c].join(' / '); };
 
 // ---- shops' orders pasted from WhatsApp ("📦 MILK ORDER 2-12-2026 · Retailer No: 1034045 · ▪️ Gold 500ml: 21 ...") ----
 /** Pack size in base units ("ml1000", "g450"): 500ml, 1L / 1 Lit / 1 Ltr, 6 Lit, 140g, 1kg; "24x500 ml" -> 500 ml. */
@@ -1174,3 +1183,11 @@ export function parseOrderMessages(text: string, now = Date.now()): OrderMsg[] {
   void now;
   return out.filter((o) => o.lines.length);
 }
+
+/** The pack to show after a product name: nothing when the (GCMMF bill) name already says that size ("Amul Taaza 24x500 ml Pouch" + "500 ml"). */
+export const packTag = (p: { name: string; unit?: string | null }) => {
+  const u = String(p.unit ?? '').trim(), n = sizeKey(p.name);
+  return u && n && n === sizeKey(u) ? '' : u;
+};
+/** Product name as on the GCMMF bill, with the pack only when the name does not already say it. */
+export const pname = (p: { name: string; unit?: string | null }) => { const u = packTag(p); return u ? `${p.name} ${u}` : p.name; };
