@@ -940,4 +940,6 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   stock, so the 4 Dec bills did not change it (a phone still on 1.24 subtracts them: that is why the stock login looked "updated").
   Fix: insertOrder / New bill / Route standing orders check stock only for today's bills; a past day's bills are never blocked (that
   day may show a shortage; the next morning check is the stock). db-check "back-dated bills" block.
-  Data: the 46 fake 1000 counts are still on the server (cleanup proposed to the client, not done).
+  Data: the 1000 counts were entered on purpose by the admin (client: "I did it wantedly"); the 50 standing orders are for 4 Dec
+  (client chose option 1): kept as they are, today's stock = the 1000 count.
+- Released 5-Dec-2026 ~12:40 IST: main b563beb, Render live, APK 1.25.1 (code 49) published.
