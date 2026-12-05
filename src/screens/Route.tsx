@@ -10,7 +10,15 @@ import { Chip } from './Retailers';
 
 /** Today's beat: shops on the chosen route due today, in visit order, with what they owe and usually take. */
 export default function Route({ navigation, route: nav }: any) {
-  const [d] = useData(() => ({ rs: db.retailers(), routes: db.routes(), usual: db.usualAll(), done: db.orderedOn(db.workDay()) }));
+  const [d] = useData(() => {
+    const rs = db.retailers();
+    let routes = db.routes();
+    if (db.isDelivery()) { // a delivery login: only the routes of the shops on the orders given to it today
+      const mine = db.myShops(db.workDay()), mr = new Set(rs.filter((r) => mine.has(r.id)).map((r) => r.route));
+      routes = routes.filter((r) => mr.has(r));
+    }
+    return { rs, routes, usual: db.usualAll(), done: db.orderedOn(db.workDay()) };
+  });
   const [pick, setPick] = useState<string>(nav?.params?.route ?? ''); // opened from a van on Stock points
   const route = d.routes.includes(pick) ? pick : d.routes[0] ?? '';
   const now = db.workDay() + 12 * 3600e3; // the working date (Tally style), noon
@@ -20,7 +28,7 @@ export default function Route({ navigation, route: nav }: any) {
 
   if (!d.routes.length) return (
     <View style={s.screen}>
-      <Empty icon="map-outline" title="No routes yet" hint="Open a retailer, tap edit, and fill Route / beat, Stop no. and delivery days. Shops with the same route name form one beat." />
+      <Empty icon="map-outline" title={db.isDelivery() ? 'No route for you today' : 'No routes yet'} hint={db.isDelivery() ? 'When the office gives you orders, your route shows here.' : "Open a retailer, tap edit, and fill Route / beat, Stop no. and delivery days. Shops with the same route name form one beat."} />
     </View>
   );
 

@@ -83,7 +83,11 @@ export function setBiz(b: Biz) {
 // This replaces the old local admin PIN.
 export type Role = 'admin' | 'ops' | 'delivery' | 'stock';
 let role: Role | null = null;
-export const setRole = (r: Role | null) => { role = r; changed(); };
+let me = 0; // the logged-in user's id (a delivery login sees only the orders given to it)
+/** Set on login / logout. A new login starts on today (the working date of the previous login on this phone does not carry over). */
+export const setRole = (r: Role | null, userId = 0) => { if (userId !== me) work = 0; role = r; me = userId; changed(); };
+export const isDelivery = () => role === 'delivery';
+export const myId = () => me;
 export const isAdmin = () => role === 'admin';
 export const isOps = () => role === 'admin' || role === 'ops';
 /** The stock point login (counts only). */
@@ -103,7 +107,8 @@ export const setEditor = (name: string) => { editor = name; };
 // deliveries and returns stay on that day. A closed day is locked for ops/delivery; an admin can still correct it or reopen it.
 let work = 0; // 0 = today
 const today0 = () => dayStart(Date.now());
-export const workDay = () => (work && work !== today0() ? work : today0());
+// delivery and stock point logins always work on today (only ops/admin can pick another working date)
+export const workDay = () => (isOps() && work && work !== today0() ? work : today0());
 export const isWorkToday = () => workDay() === today0();
 export function setWorkDay(d: number) {
   if (!isOps()) throw new Error('Only ops or admin can change the working date.');
@@ -535,7 +540,10 @@ export function deleteOrder(id: number) {
 export const order = (id: number) => db.getFirstSync<Order>('SELECT * FROM orders WHERE id = ?', id);
 export const deliveryOf = (orderId: number) => db.getFirstSync<{ user_id: number; at: number; lat: number | null; lng: number | null }>('SELECT user_id, at, lat, lng FROM deliveries WHERE order_id = ? ORDER BY at LIMIT 1', orderId);
 export const orderItems = (id: number) => db.getAllSync<Item>('SELECT * FROM order_items WHERE order_id = ?', id);
-export const ordersOf = (rid: number) => db.getAllSync<Order>('SELECT * FROM orders WHERE retailer_id = ? ORDER BY created_at DESC', rid);
+/** A shop's bills; a delivery login sees only the bills given to it. */
+export const ordersOf = (rid: number) => isDelivery()
+  ? db.getAllSync<Order>('SELECT * FROM orders WHERE retailer_id = ? AND assigned_to = ? ORDER BY created_at DESC', rid, me)
+  : db.getAllSync<Order>('SELECT * FROM orders WHERE retailer_id = ? ORDER BY created_at DESC', rid);
 
 // ---- routes + standing orders ----
 export type Saved = { product_id: number | null; qty: number };
@@ -1319,6 +1327,23 @@ export function duesSplitByShop(day: number) {
   const rs = new Map(db.getAllSync<{ id: number; name: string; area: string; route: string }>('SELECT id, name, area, route FROM retailers').map((r) => [r.id, r]));
   return [...end].map(([id, e]) => ({ ...rs.get(id)!, ...splitDue({ start: start.get(id) ?? 0, billed: billed.get(id) ?? 0, end: e }) }))
     .filter((x) => x.prev > 0 || x.today > 0);
+}
+/** Shops on the orders given to this delivery login on `day`. */
+export const myShops = (day: number) => new Set(db.getAllSync<{ id: number }>('SELECT DISTINCT retailer_id id FROM orders WHERE assigned_to = ? AND created_at >= ? AND created_at < ?', me, day, day + DAY).map((r) => r.id));
+/**
+ * A delivery login's own day: its orders, delivered, collected from its shops, and its bills still to collect (a shop's "this day"
+ * due counted only up to what this login billed there: another driver's bill to the same shop is not its money to collect).
+ */
+export function myDay(day: number) {
+  const os = db.getAllSync<{ id: number; retailer_id: number; total: number; done: number }>(`SELECT o.id, o.retailer_id, o.total,
+    EXISTS (SELECT 1 FROM deliveries d WHERE d.order_id = o.id) done FROM orders o WHERE o.assigned_to = ? AND o.created_at >= ? AND o.created_at < ?`, me, day, day + DAY);
+  const mine = new Map<number, number>();
+  for (const o of os) mine.set(o.retailer_id, (mine.get(o.retailer_id) ?? 0) + o.total);
+  const shops = [...mine.keys()];
+  const collected = shops.length ? db.getFirstSync<{ t: number }>(`SELECT COALESCE(SUM(amount), 0) t FROM payments WHERE created_at >= ? AND created_at < ? AND retailer_id IN (${shops.map(() => '?').join(',')})`, day, day + DAY, ...shops)!.t : 0;
+  const split = duesSplitByShop(day).filter((r) => mine.has(r.id));
+  return { orders: os.length, delivered: os.filter((o) => o.done).length, sales: round2(os.reduce((a, o) => a + o.total, 0)), collected: round2(collected),
+    toCollect: round2(split.reduce((a, r) => a + Math.min(r.today, mine.get(r.id)!), 0)), prev: round2(split.reduce((a, r) => a + r.prev, 0)) };
 }
 /** Home: dues still pending from before the working date vs. the working date's own bills still to collect. */
 export function duesSplit(day: number) {

@@ -21,10 +21,10 @@ export const session = (): { token: string; user: User } | null => {
 const listeners = new Set<() => void>();
 export const onSession = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 const setSession = (s: { token: string; user: User } | null) => {
-  put('token', s?.token ?? ''); put('user', s ? JSON.stringify(s.user) : ''); setRole(s?.user.role ?? null); setEditor(s?.user.name || (s?.user as any)?.username || '');
+  put('token', s?.token ?? ''); put('user', s ? JSON.stringify(s.user) : ''); setRole(s?.user.role ?? null, s?.user.id ?? 0); setEditor(s?.user.name || (s?.user as any)?.username || '');
   listeners.forEach((f) => f());
 };
-setRole(session()?.user.role ?? null); setEditor(session()?.user.name || (session()?.user as any)?.username || '');
+setRole(session()?.user.role ?? null, session()?.user.id ?? 0); setEditor(session()?.user.name || (session()?.user as any)?.username || '');
 // Old versions kept a server address and access key here; they are not used any more.
 db.runSync("DELETE FROM cloud WHERE k IN ('url', 'key')");
 

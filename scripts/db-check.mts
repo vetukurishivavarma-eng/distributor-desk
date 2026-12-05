@@ -269,7 +269,7 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   D.placeOrder(sh.id, [{ product: T, qty: 4 }], 'missed bill');
   D.setRole('admin'); D.setDayFrozen(d2, true); D.setRole('ops');
   assert.throws(() => D.addPayment(sh.id, 1, 'Cash', ''), /frozen/, 'frozen again');
-  D.setRole('delivery'); assert.throws(() => D.addPayment(sh.id, 1, 'Cash', ''), /frozen/);
+  D.setRole('delivery'); assert.equal(D.workDay(), today, 'a delivery login is always on today (5-Dec-2026), never on a past day');
   D.setRole('admin'); D.setWorkDay(today);
   const a2 = at(d2), a1 = at(yday);
   assert.equal(a2.out, b2.out + 4); assert.equal(a2.opening, b2.opening, 'opening of the missed day unchanged');
@@ -582,6 +582,30 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   assert.equal(D.stockReport(L.dayStart(Date.now())).find((r) => r.p.id === pid)!.closing, 30, 'closing = the final count');
   D.deleteOrder(o);
   assert.equal(st(), 30, 'a bill deleted before the count changes nothing after it');
+}
+
+// 5-Dec-2026 (client): a delivery login sees only its own orders, and always works on today
+{
+  const L = await import('../src/logic.ts');
+  const today = L.dayStart(Date.now());
+  D.setRole('ops', 3); D.setWorkDay(today - 864e5); assert.notEqual(D.workDay(), today);
+  D.setRole('delivery', 501); assert.equal(D.workDay(), today, 'a new login starts on today');
+  D.setRole('ops', 3); D.setWorkDay(today);
+  const [sa, sb] = D.retailers();
+  const P = D.products()[0];
+  const oa = D.placeOrder(sa.id, [{ product: P, qty: 1 }], 'for 501'), ob = D.placeOrder(sb.id, [{ product: P, qty: 2 }], 'for 502');
+  D.assignOrders([oa], 501, 'Driver A'); D.assignOrders([ob], 502, 'Driver B');
+  D.setRole('ops', 3); D.setWorkDay(today - 864e5);
+  D.setRole('delivery', 501);
+  assert.equal(D.workDay(), today, 'delivery: today, whatever the phone was on');
+  assert.ok(D.ordersOf(sa.id).every((o) => o.assigned_to === 501) && D.ordersOf(sa.id).some((o) => o.id === oa));
+  assert.equal(D.ordersOf(sb.id).some((o) => o.id === ob), false, "another driver's bill is not shown");
+  const m = D.myDay(today);
+  assert.equal(m.orders, D.dispatchOrders(today, 501).length);
+  assert.deepEqual([...D.myShops(today)].includes(sb.id) && !D.dispatchOrders(today, 501).some((o) => o.retailer_id === sb.id), false, "B's shop is not on A's list");
+  assert.ok(m.toCollect <= m.sales + 1e-9, 'only what this driver billed');
+  D.setRole('ops', 3);
+  assert.ok(D.ordersOf(sb.id).some((o) => o.id === ob), 'ops sees every bill');
 }
 
 // 1.19.0 collections vs bank: collected today against transfers out of Bank of India

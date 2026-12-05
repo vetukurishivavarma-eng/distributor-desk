@@ -922,3 +922,14 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Tests: db-check "physical stock is final" block (bill after the check adds nothing; late bill from another phone dated before a
   final count leaves the count; both phones agree); old "gap / correction" tests rewritten to the new rule.
 - Released 5-Dec-2026 ~11:15 IST: main 40a1908, Render deploy live, APK 1.25.0 (code 48) published; desk_history created on the live DB.
+
+## 1.25.1 (5-Dec-2026): delivery login sees only its own orders, always on today
+- Client (screenshots): a delivery login showed "WORKING DATE (not today) Fri 4 Dec" and Collected / To collect of everyone's bills.
+  Cause: the working date lives in the phone's memory and carried over from an ops/admin login on the same phone; Home used the
+  whole day's figures for every role.
+- Now: workDay() is always today for delivery / stock logins; setRole(role, userId) resets the working date when a different user
+  logs in. db.ordersOf (a shop's bills) shows a delivery login only the bills assigned to it; db.myDay / myShops: Home shows
+  "Collected (my shops)", "My bills to collect" (a shop's this-day due capped at what this driver billed there) and "N of M orders
+  delivered today"; Dues and Today's route list only the shops / routes on the driver's orders.
+- Tests: db-check "delivery login" block; the frozen-day test now checks a delivery login is on today. Browser check: owner moved
+  the phone to 4 Dec, logged out; ajay logged in -> TODAY 5 Dec, Rs 500 (his bill only), My deliveries = his one shop.

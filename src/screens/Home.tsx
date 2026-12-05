@@ -30,6 +30,7 @@ export default function Home({ navigation }: any) {
       below: ops ? db.belowZero(db.dayEnd()) : [], // stock below zero on the working date
       gcmmf: ops ? db.gcmmfRow(day) : null,
       reqNext: ops ? db.requestShops(day + DAY).length : 0, indentNext: ops ? db.indentOf(day + DAY).size : 0,
+      mine: db.isDelivery() ? db.myDay(day) : null, // a delivery login: only the orders given to it
     };
   });
   const go = (screen: string, params?: object) => navigation.navigate(screen, params);
@@ -48,8 +49,9 @@ export default function Home({ navigation }: any) {
         {/* only this day's figures: older dues have their own screen (Dues) */}
         <View style={s.row}>
           {d.ops && <Big label="Sales" value={inr(d.book.sales)} />}
-          <Big label="Collected" value={inr(d.collected)} tone={C.green} />
-          <Big label="To collect" value={inr(d.split.today)} tone={d.split.today > 0 ? '#8A5A0B' : C.ink} onPress={() => go('Dues', { tab: 'today' })} />
+          <Big label={d.mine ? 'Collected (my shops)' : 'Collected'} value={inr(d.mine ? d.mine.collected : d.collected)} tone={C.green} />
+          {(() => { const due = d.mine ? d.mine.toCollect : d.split.today; return (
+            <Big label={d.mine ? 'My bills to collect' : 'To collect'} value={inr(due)} tone={due > 0 ? '#8A5A0B' : C.ink} onPress={() => go('Dues', { tab: 'today' })} />); })()}
         </View>
 
         {d.ops && <FinalCountGap day={d.day - DAY} />}
@@ -124,6 +126,7 @@ export default function Home({ navigation }: any) {
         ) : null}
 
         {!d.ops && <>
+          {d.mine && <Text style={[s.sub, { textAlign: 'center' }]}>{d.mine.orders ? `${d.mine.delivered} of ${d.mine.orders} orders delivered today` : 'No orders given to you today yet'}</Text>}
           <Btn icon="bicycle-outline" kind="butter" title="My deliveries" onPress={() => go('MyDeliveries')} style={{ paddingVertical: 18 }} />
           <Btn icon="map-outline" title="Today's route" onPress={() => go('Route')} style={{ paddingVertical: 18 }} />
         </>}

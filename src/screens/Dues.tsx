@@ -14,7 +14,12 @@ import { Chip } from './Retailers';
  */
 export default function Dues({ navigation, route }: any) {
   const [tab, setTab] = useState<'today' | 'prev'>(route.params?.tab ?? 'today');
-  const [d] = useData(() => { const day = db.workDay(); return { day, rows: db.duesSplitByShop(day) }; });
+  const [d] = useData(() => {
+    const day = db.workDay(), all = db.duesSplitByShop(day);
+    if (!db.isDelivery()) return { day, rows: all };
+    const mine = db.myShops(day); // a delivery login: only the shops on the orders given to it
+    return { day, rows: all.filter((r) => mine.has(r.id)) };
+  });
   const rows = d.rows.filter((r) => (tab === 'today' ? r.today : r.prev) > 0).sort((a, b) => (tab === 'today' ? b.today - a.today : b.prev - a.prev));
   const total = rows.reduce((a, r) => a + (tab === 'today' ? r.today : r.prev), 0);
   return (
