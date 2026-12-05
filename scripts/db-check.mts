@@ -755,6 +755,12 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   D.receiveBill({ bill_no: 'IND-1', supplier: 'GCMMF', bill_date: '', total: 1 }, [{ productId: P, units: 24 }]);
   row = D.indentDay(today).find((r) => r.id === P)!;
   assert.deepEqual([row.ordered, row.received], [48, 24]);
+  // 1.26.1 indent screen: every product (no shops), the saved indent / receipt on it; the next day can start from the last indent
+  const ip = D.indentProducts(today);
+  assert.equal(ip.length, D.products().length, 'every product listed');
+  assert.deepEqual((({ ordered, received }) => [ordered, received])(ip.find((r) => r.id === P)!), [48, 24]);
+  const li = D.lastIndent(tmr + 864e5)!; assert.equal(li.k, D.dayKey(tmr)); assert.equal(li.qty.get(P), 48, 'the latest saved indent before that day');
+  assert.equal(D.lastIndent(today - 30 * 864e5), null);
   await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
   same('SELECT * FROM requests ORDER BY k, retailer_id, product_id');
   same('SELECT * FROM indent ORDER BY k, product_id');

@@ -325,6 +325,19 @@ export function dayRequests(day: number) {
 export const requestShops = (day: number) => dayRequests(day);
 export type IndentRow = { id: number; code: string; name: string; unit: string; per_crate: number; category: string; requested: number; ordered: number | null; received: number };
 /** Per product for that delivery day: packets the shops asked for, the indent sent to GCMMF (null = not saved yet), packets received on bills that day. */
+/** Every product with its indent / GCMMF receipt for a delivery day (the indent screen: products only, no shops). */
+export function indentProducts(day: number): IndentRow[] {
+  const k = dayKey(day);
+  const ind = new Map(db.getAllSync<{ id: number; q: number }>('SELECT product_id id, qty q FROM indent WHERE k = ?', k).map((r) => [r.id, r.q]));
+  const rec = new Map(db.getAllSync<{ id: number; q: number }>("SELECT product_id id, SUM(qty) q FROM stock_moves WHERE kind = 'recv' AND created_at >= ? AND created_at < ? GROUP BY product_id", day, day + DAY).map((r) => [r.id, r.q]));
+  return products().map((p) => ({ id: p.id, code: p.code, name: p.name, unit: p.unit, per_crate: p.per_crate, category: p.category,
+    requested: 0, ordered: ind.has(p.id) ? ind.get(p.id)! : null, received: round2(rec.get(p.id) ?? 0) }));
+}
+/** The last indent saved before a delivery day (to start the next one from it): product id -> packets, and its day key. */
+export function lastIndent(day: number) {
+  const k = db.getFirstSync<{ k: string }>('SELECT k FROM indent WHERE k < ? ORDER BY k DESC LIMIT 1', dayKey(day))?.k;
+  return k ? { k, qty: indentOf(keyDay(k)) } : null;
+}
 export function indentDay(day: number): IndentRow[] {
   const k = dayKey(day);
   // what the shops take that day: saved requests, else standing orders of the shops due that weekday
