@@ -59,10 +59,20 @@ export default function ShelfStock({ route }: any) {
     const qty = (Number(c) || 0) * (p.per_crate || 0) + (Number(t) || 0);
     return Number.isFinite(qty) && qty >= 0 ? r3(qty) : null;
   };
+  // morning (client 6-Dec-2026): what is typed = the packets RECEIVED from the GCMMF van, checked against the bill; the difference
+  // needs a reason. Morning stock = opening (last night's closing) + received (less anything billed / returned before the check).
+  const morningStock = (p: { id: number }, received: number) => {
+    const r = d.parts?.get(p.id);
+    return r3((r?.opening ?? 0) + received + (r?.adj ?? 0) + (r?.ret ?? 0) - (r?.out ?? 0) - (r?.dmg ?? 0));
+  };
+  const billOf = (id: number) => d.parts?.get(id)?.recv || 0;
   const entered = useMemo(() => d.ps.flatMap((p) => {
     const qty = countOf(p);
-    return qty == null ? [] : [{ p, qty, diff: r3(qty - p.stock) }];
+    if (qty == null) return [];
+    return morning ? [{ p, qty, diff: r3(qty - billOf(p.id)), stock: morningStock(p, qty) }] : [{ p, qty, diff: r3(qty - p.stock), stock: qty }];
   }), [d.ps, typed, crt]); // eslint-disable-line react-hooks/exhaustive-deps
+  const reasonsFor = (diff: number) => (diff < 0 ? (morning ? [...db.SHORT_REASONS, 'Short from GCMMF'] : [...db.SHORT_REASONS]) : morning ? ['Extra from GCMMF'] : []);
+  const reasonOf = (id: number, diff: number) => why[id] || (morning ? (diff > 0 ? 'Extra from GCMMF' : '') : diff < 0 ? 'Not traceable' : '');
   const short = r3(entered.reduce((a, x) => a + Math.min(x.diff, 0), 0));
   const extra = r3(entered.reduce((a, x) => a + Math.max(x.diff, 0), 0));
   const shortValue = entered.reduce((a, x) => a + Math.min(x.diff, 0) * (x.p.cost || 0), 0);
@@ -96,6 +106,20 @@ export default function ShelfStock({ route }: any) {
     } catch (e: any) { Alert.alert('Could not open file', e.message ?? String(e)); } finally { setBusy(false); }
   };
   const save = async () => {
+    if (morning) {
+      const no = entered.filter((x) => x.diff < 0 && !reasonOf(x.p.id, x.diff));
+      if (no.length) return Alert.alert('Reason needed', `Received less than the bill: choose why for ${no.map((x) => x.p.name).slice(0, 3).join(', ')}${no.length > 3 ? '…' : ''}.`);
+      const m = `${entered.length} product${entered.length === 1 ? '' : 's'} received.` +
+        (short ? `\nLess than the bill: ${-short} packets${shortValue ? ` (${inr(-shortValue)})` : ''}.` : '') + (extra ? `\nMore than the bill: ${extra} packets.` : '') +
+        (!short && !extra ? '\nEverything as on the bill.' : '') + '\n\nMorning stock = opening + received.';
+      if (!(await ask('Save morning stock?', m, 'Save'))) return;
+      try {
+        db.saveShelfCount(entered.map((x) => ({ id: x.p.id, qty: x.stock, reason: reasonOf(x.p.id, x.diff) })), true);
+        setTyped({}); setCrt({}); setWhy({}); setFrom(null);
+        Alert.alert('Morning stock saved', 'Morning stock = opening + received. Next: sales.');
+      } catch (e: any) { Alert.alert('Not saved', e.message); }
+      return;
+    }
     const msg = `${entered.length} product${entered.length === 1 ? '' : 's'} counted.` +
       (short ? `\nShort: ${-short} packets${shortValue ? ` (${inr(-shortValue)} at landing price)` : ''}.` : '') +
       (short ? '\n' + db.SHORT_REASONS.map((r) => `${r}: ${-r3(entered.filter((x) => x.diff < 0 && (why[x.p.id] || 'Not traceable') === r).reduce((a, x) => a + x.diff, 0))}`).join(' · ') : '') +
@@ -140,10 +164,11 @@ export default function ShelfStock({ route }: any) {
             </View>
           )}
           {!morning && <Text style={s.sub}>Count what is on the shelf now: full crates and loose packets. Leave a product empty if you did not count it.</Text>}
-          <View style={s.row}>
+          {morning && <Text style={s.sub}>Count what came from the GCMMF van and check it with the bill. Type the packets received; if it differs from the bill, choose the reason. Morning stock = opening + received.</Text>}
+          {!morning && <View style={s.row}>
             <Btn small kind="ghost" icon="download-outline" title="Get Excel template" onPress={template} style={{ flex: 1 }} />
             <Btn small kind="ghost" icon="cloud-upload-outline" title="Upload filled Excel" busy={busy} onPress={upload} style={{ flex: 1 }} />
-          </View>
+          </View>}
           {from && (
             <View style={{ backgroundColor: C.butterSoft, borderRadius: 10, padding: 8, gap: 2 }}>
               <Text style={[s.sub, { color: '#8A5A0B' }]}>Filled {from.n} product{from.n === 1 ? '' : 's'} from {from.file}. Check the numbers, then Save.</Text>
@@ -164,7 +189,7 @@ export default function ShelfStock({ route }: any) {
             <Text style={[s.label, { flex: 1 }]}>Product</Text>
             {morning && <Text style={[s.label, { width: 62, textAlign: 'center' }]}>GCMMF bill</Text>}
             <View style={{ width: 132, alignItems: 'flex-end' }}>
-              <Text style={[s.label, { textAlign: 'center', width: 112 }]}>Physical stock</Text>
+              <Text style={[s.label, { textAlign: 'center', width: 112 }]}>{morning ? 'Received (physical)' : 'Physical stock'}</Text>
               <View style={[s.row, { gap: 6 }]}><Text style={[s.sub, { width: 53, textAlign: 'center', fontSize: 11 }]}>Crates</Text><Text style={[s.sub, { width: 53, textAlign: 'center', fontSize: 11 }]}>Packets</Text></View>
             </View>
           </View>
@@ -172,12 +197,13 @@ export default function ShelfStock({ route }: any) {
         ListEmptyComponent={<Text style={s.sub}>No products here.</Text>}
         renderItem={({ item: p }) => {
           const qty = countOf(p), has = qty != null;
-          const diff = has ? r3(qty - p.stock) : 0;
+          const diff = has ? (morning ? r3(qty - billOf(p.id)) : r3(qty - p.stock)) : 0;
+          const op = d.parts?.get(p.id)?.opening ?? 0;
           const c = d.counted.get(p.id), per = p.per_crate > 1 ? p.per_crate : 0;
           const inBill = morning ? d.parts?.get(p.id)?.recv || 0 : 0, bill = split(inBill, per);
           const crates = crt[p.id] ?? '', loose = typed[p.id] ?? '';
           // what should be there, as a light grey hint in the boxes (not saved until typed)
-          const hint = split(Math.max(0, p.stock), per);
+          const hint = split(Math.max(0, morning ? inBill : p.stock), per); // morning: the bill's packets
           return (
             <View style={[s.card, { paddingVertical: 10, paddingHorizontal: 10, gap: 6, borderColor: has ? (diff ? C.red : C.green) : C.line, borderWidth: has && diff ? 2 : 1,
               backgroundColor: has && diff ? C.redSoft : C.card }]}>
@@ -186,7 +212,7 @@ export default function ShelfStock({ route }: any) {
                   <Text style={[s.t, { fontSize: 15 }]} numberOfLines={3}>{p.name}{packTag(p) ? <Text style={s.sub}> {packTag(p)}</Text> : null}</Text>
                   {!morning && <Text style={s.sub}>In app{d.today ? '' : ' that day'}: <Text style={{ fontWeight: '700', color: p.stock < 0 ? C.red : C.ink }}>{p.stock}</Text></Text>}
                   {!morning && c ? <Text style={s.sub}>{c.diff ? `${countWord} ${d.today ? 'today' : 'that day'}: app was ${c.diff > 0 ? `${c.diff} short of` : `${-c.diff} over`} the shelf, corrected` : `${countWord} ${d.today ? 'today' : 'that day'}: matched ✓`}</Text> : null}
-                  {morning && d.mc.has(p.id) && !has && <Text style={s.sub}>Checked ✓ stock {p.stock}</Text>}
+                  {morning && <Text style={s.sub}>Opening <Text style={{ fontWeight: '700', color: C.ink }}>{op}</Text>{has ? <> · morning stock <Text style={{ fontWeight: '800', color: C.ink }}>{morningStock(p, qty)}</Text></> : d.mc.has(p.id) ? ` · checked ✓ stock ${p.stock}` : ''}</Text>}
                 </View>
                 {morning && (
                   <View style={{ width: 62, alignItems: 'center' }} accessibilityLabel={`GCMMF bill: ${inBill} packets`}>
@@ -203,7 +229,7 @@ export default function ShelfStock({ route }: any) {
                       accessibilityLabel={'Crates counted: ' + p.name} onChangeText={(v) => setCrt((m) => ({ ...m, [p.id]: v.replace(/[^0-9]/g, '') }))}
                       style={[box, { width: 53, borderColor: crates ? C.butter : C.line, backgroundColor: crates ? C.butterSoft : '#fff' }]} />
                       : <View style={{ width: 53 }} />}
-                    <TextInput value={loose} placeholder={String(per > 0 ? hint.loose : Math.max(0, p.stock))} placeholderTextColor="#C4C9CC" keyboardType="decimal-pad" selectTextOnFocus
+                    <TextInput value={loose} placeholder={String(per > 0 ? hint.loose : Math.max(0, morning ? inBill : p.stock))} placeholderTextColor="#C4C9CC" keyboardType="decimal-pad" selectTextOnFocus
                       accessibilityLabel={'Packets counted: ' + p.name} onChangeText={(v) => setTyped((m) => ({ ...m, [p.id]: v.replace(/[^0-9.]/g, '') }))}
                       style={[box, { width: 53, borderColor: loose ? C.butter : C.line, backgroundColor: loose ? C.butterSoft : '#fff' }]} />
                   </View>
@@ -211,9 +237,10 @@ export default function ShelfStock({ route }: any) {
                 </View>
               </View>
               {has && <View style={[s.row, { gap: 6, flexWrap: 'wrap' }]}>
-                <Pill tone={diff < 0 ? 'red' : diff > 0 ? 'butter' : 'green'} text={diff < 0 ? `${-diff} short` : diff > 0 ? `${diff} extra` : 'Matches'} />
-                {diff !== 0 && <Text style={[s.sub, { fontSize: 12 }]}>{morning ? `bill + yesterday's stock = ${p.stock}` : `app ${p.stock}`}</Text>}
-                {diff < 0 && db.SHORT_REASONS.map((r) => { const on = (why[p.id] || 'Not traceable') === r; return (
+                <Pill tone={diff < 0 ? 'red' : diff > 0 ? 'butter' : 'green'} text={morning ? (diff < 0 ? `${-diff} less than bill` : diff > 0 ? `${diff} more than bill` : 'As on bill ✓') : diff < 0 ? `${-diff} short` : diff > 0 ? `${diff} extra` : 'Matches'} />
+                {diff !== 0 && !morning && <Text style={[s.sub, { fontSize: 12 }]}>app {p.stock}</Text>}
+                {diff !== 0 && morning && !reasonOf(p.id, diff) && <Text style={[s.sub, { fontSize: 12, color: C.red, fontWeight: '700' }]}>Reason?</Text>}
+                {diff !== 0 && reasonsFor(diff).map((r) => { const on = reasonOf(p.id, diff) === r; return (
                   <Pressable key={r} onPress={() => setWhy((m) => ({ ...m, [p.id]: r }))} accessibilityRole="radio" accessibilityState={{ selected: on }}
                     style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 99, borderWidth: 1, borderColor: on ? C.red : C.line, backgroundColor: on ? C.red : '#fff' }}>
                     <Text style={{ fontSize: 13, fontWeight: '700', color: on ? '#fff' : C.ink }}>{r}</Text>
@@ -226,7 +253,7 @@ export default function ShelfStock({ route }: any) {
       <View style={{ backgroundColor: C.card, borderTopWidth: 1, borderColor: C.line, padding: 14, gap: 8 }}>
         <View style={s.row}>
           <View style={{ flex: 1 }}>
-            <Text style={s.sub}>{entered.length} counted{short ? ` · ${-short} short` : ''}{extra ? ` · ${extra} extra` : ''}</Text>
+            <Text style={s.sub}>{entered.length} {morning ? 'received' : 'counted'}{short ? ` · ${-short} ${morning ? 'less than bill' : 'short'}` : ''}{extra ? ` · ${extra} ${morning ? 'more than bill' : 'extra'}` : ''}</Text>
             {shortValue < 0 && <Text style={[s.t, { color: C.red, fontWeight: '700' }]}>Short {inr(-shortValue)}</Text>}
           </View>
           <Btn icon="checkmark-circle" title={morning ? 'Save morning stock' : 'Save shelf stock'} disabled={!entered.length} onPress={save} />

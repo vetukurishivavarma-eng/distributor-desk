@@ -1100,3 +1100,13 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   saved only when typed). Morning check and closing count: empty Crates / Packets boxes show the expected stock in light grey
   (morning: bill + yesterday's stock; closing: the app's stock), split into crates + loose packets, instead of "—". A ✎ symbol
   before the boxes marks them as entries; it turns into a green ✓ once that product's count is typed. Untyped = not counted, as before.
+
+## 1.29.3 (6-Dec-2026): morning check = packets received from the GCMMF van, checked with the bill, with a reason
+- Client: "physical stock received from the GCMMF van should be verified with the bill and entered manually, with the reason.
+  Previous day's closing = today's opening. Morning stock = opening + physical received."
+- Morning check rows: Product (with "Opening N", and "morning stock N" once typed) | GCMMF bill (crates, packets) | Received
+  (physical) crates + packets, grey hint = the bill's packets. Compared with the bill: "N less than bill" / "N more than bill" /
+  "As on bill ✓". A difference needs a reason: less = Leak / Not traceable / Short from GCMMF (must be chosen, Save says so);
+  more = Extra from GCMMF. Saved as the morning count = opening + received (less anything billed or returned before the check,
+  normally nothing), so stock and the dashboard follow; the reason is kept for "more" too (db.saveShelfCount).
+- Excel template / upload only on the closing count now (it is a whole-shelf count).

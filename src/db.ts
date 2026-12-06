@@ -1018,7 +1018,7 @@ export function saveShelfCount(lines: ShelfLine[], morning = false) {
       if (!app.has(l.id)) continue;
       const diff = Math.round((l.qty - app.get(l.id)!) * 1000) / 1000;
       if (diff) db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', diff, l.id);
-      move(l.id, morning ? 'mcount' : 'count', diff, now, l.qty, diff < 0 ? l.reason || 'Not traceable' : '');
+      move(l.id, morning ? 'mcount' : 'count', diff, now, l.qty, diff < 0 ? l.reason || 'Not traceable' : diff > 0 && morning ? l.reason || '' : '');
       if (diff < 0) short -= diff; else extra += diff;
       n++;
     }

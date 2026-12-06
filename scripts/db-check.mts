@@ -967,10 +967,13 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.deletePurchase(pur);
   assert.equal(P().stock, 0, 'bill taken out of stock'); assert.equal(D.purchaseLines(pur), null);
   D.receiveBill({ bill_no: 'EDT-2', supplier: 'GCMMF', bill_date: D.dayKey(Date.now()), total: 10 }, [{ productId: pid, units: 20 }]);
+  D.saveShelfCount([{ id: pid, qty: 21, reason: 'Extra from GCMMF' }], true); // 1.29.3: more than the bill came: the reason is kept
+  assert.equal(D.syncSql.first("SELECT reason FROM stock_moves WHERE kind = 'mcount' AND product_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1", pid).reason, 'Extra from GCMMF');
+  D.syncSql.run("DELETE FROM stock_moves WHERE kind = 'mcount' AND product_id = ?", pid);
   D.saveShelfCount([{ id: pid, qty: 18 }], true);
   const mc = D.syncSql.first("SELECT id FROM stock_moves WHERE kind = 'mcount' AND product_id = ?", pid).id;
   assert.equal(P().stock, 18);
-  D.editCount(mc, 19); assert.equal(P().stock, 19, 'changed count = the stock');
+    D.editCount(mc, 19); assert.equal(P().stock, 19, 'changed count = the stock');
   D.deleteCount(mc); assert.equal(P().stock, 20, 'count deleted: back to the bill');
   const shop = D.retailers()[0];
   const o = D.placeOrder(shop.id, [{ product: P(), qty: 5 }], 'to deliver');
