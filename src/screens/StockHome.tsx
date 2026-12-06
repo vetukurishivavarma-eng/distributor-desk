@@ -10,6 +10,7 @@ import { Dashboard } from './Dashboard';
 import FinalCountGap from './FinalCountGap';
 import WrongDayCount from './WrongDayCount';
 import { Step } from './Home';
+import { RetailSales } from './StockPointDay';
 
 const when = (t: number) => new Date(t).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
@@ -48,17 +49,14 @@ export default function StockHome({ navigation }: any) {
         <Step n={2} icon="storefront-outline" title="Stock point sale" done={d.st.retail.length > 0}
           sub={d.st.retail.length ? `${d.st.retail.length} sale${d.st.retail.length === 1 ? '' : 's'} today · ₹${Math.round(d.st.sales).toLocaleString('en-IN')} · tap to sell` : 'Sell to a shop or customer from the stock point, any time'}
           onPress={() => go('StockSale')} />
+        <RetailSales x={d.st} navigation={navigation} />
         <Step n={3} icon="cube-outline" title="Stock point stock" done={false}
-          sub={`${d.board.totals.sellable} packets at the stock point now${d.board.totals.leaked ? ` · ${d.board.totals.leaked} leaked` : ''} · every product`}
+          sub={`${d.board.totals.sellable} good packets${d.board.totals.held ? ` + ${d.board.totals.held} leaked held = ${d.board.totals.physical} physical` : ''} · every product`}
           onPress={() => go('StockPointStock')} />
-        <Step n={4} icon="reader-outline" title="Stock point today" done={false}
-          sub="Opening + received − vans + returns − sold = closing; sales and cash received"
-          onPress={() => go('StockPointDay')} />
-        <Step n={5} icon="file-tray-full-outline" title="Final stock on shelf" done={d.counts.length > 0}
+        <Step n={4} icon="file-tray-full-outline" title="Final stock on shelf" done={d.counts.length > 0}
           sub={d.counts.length ? `${d.counts.length} counted${fOff ? ` · ${fOff} did not match` : ' · all match'}` : 'After the vans are back: count the shelf'}
           onPress={() => go('ShelfStock')} />
-
-        <Step n={6} icon="water-outline" title="Leaked packets held" done={d.board.totals.held === 0}
+        <Step n={5} icon="water-outline" title="Leaked packets held" done={d.board.totals.held === 0}
           sub={d.board.totals.held ? `${d.board.totals.held} kept apart (not for sale) · in the physical stock until replaced by GCMMF or destroyed` : 'None held · leaked packets from shops or the shelf show here'}
           onPress={() => go('LeakedStock')} />
 

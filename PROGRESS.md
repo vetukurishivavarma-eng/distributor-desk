@@ -1195,6 +1195,9 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Stored as a stock entry kind 'leak' with qty 0 (counted = packets, reason = how), so it can never change the good stock. The stock point
   login may save it (server forces qty 0); no schema change. Product stock history shows it as "Leaked packets cleared".
 - Chatbot: new leaked_held look-up.
+- Stock point login (client): "Stock point today" removed from her Home; its "Retail sales here" (sales count and ₹, cash / UPI received,
+  on credit, each sale, New sale) is shown on her Home instead. Steps now: 1 Morning stock check, 2 Stock point sale (+ retail sales here),
+  3 Stock point stock (good + leaked held = physical), 4 Final stock on shelf, 5 Leaked packets held. Ops / admin keep Stock point today.
 - Live data: 3 leaked packets on record (returns of 5 Dec) show as held; mark them if they were already replaced or destroyed.
 - db-check: in from a shelf count (corrected count nets) and a shop return, physical = good + held, clear part / refuse more than held /
   refuse other reasons, good stock unchanged, log netted; server accepts a stock login's 'leak' entry with qty 0 and refuses its 'recv'.

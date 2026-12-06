@@ -36,23 +36,30 @@ export default function StockPointDay({ navigation }: any) {
           {held > 0 && <Btn small kind="ghost" icon="water-outline" title={`Leaked packets held (${held}): replaced / destroyed ›`} onPress={() => navigation.navigate('LeakedStock')} />}
           <Text style={s.sub}>A morning check or closing count is the stock of good packets: the shelf count is taken as correct. Leaked packets stay in the physical stock until GCMMF replaces them or they are destroyed.</Text>
         </Section>
-        <Section icon="storefront-outline" title="Retail sales here">
-          <Row k={`${x.retail.length} sale${x.retail.length === 1 ? '' : 's'}`} v={inr(x.sales)} big />
-          <Row k="Cash received" v={inr(x.cash)} tone={C.green} />
-          <Row k="UPI received" v={inr(x.upi)} tone={C.green} />
-          <Row k="On credit (shop dues)" v={inr(x.credit)} tone={x.credit ? '#8A5A0B' : undefined} />
-          {x.retail.map((r) => (
-            <View key={r.id} style={[s.row, { borderTopWidth: 1, borderColor: C.line, paddingTop: 6 }]}>
-              <View style={{ flex: 1 }}>
-                <Text style={s.t}>{r.shop}</Text>
-                <Text style={s.sub}>{time(r.at)} · {r.qty} packets{r.by_name ? ` · ${r.by_name}` : ''}</Text>
-              </View>
-              <Text style={[s.t, s.num, { fontWeight: '700' }]}>{inr(r.total)}</Text>
-            </View>
-          ))}
-          {db.canStock() && db.isWorkToday() && <Btn icon="add-circle" kind="butter" title="New sale at stock point" onPress={() => navigation.navigate('StockSale')} />}
-        </Section>
+        <RetailSales x={x} navigation={navigation} />
       </ScrollView>
     </SafeAreaView>
+  );
+}
+
+/** Retail sales made at the stock point on the working date (also on the stock point login's Home). */
+export function RetailSales({ x, navigation }: { x: ReturnType<typeof db.stockPointStatement>; navigation: any }) {
+  return (
+    <Section icon="storefront-outline" title="Retail sales here">
+      <Row k={`${x.retail.length} sale${x.retail.length === 1 ? '' : 's'}`} v={inr(x.sales)} big />
+      <Row k="Cash received" v={inr(x.cash)} tone={C.green} />
+      <Row k="UPI received" v={inr(x.upi)} tone={C.green} />
+      <Row k="On credit (shop dues)" v={inr(x.credit)} tone={x.credit ? '#8A5A0B' : undefined} />
+      {x.retail.map((r) => (
+        <View key={r.id} style={[s.row, { borderTopWidth: 1, borderColor: C.line, paddingTop: 6 }]}>
+          <View style={{ flex: 1 }}>
+            <Text style={s.t}>{r.shop}</Text>
+            <Text style={s.sub}>{time(r.at)} · {r.qty} packets{r.by_name ? ` · ${r.by_name}` : ''}</Text>
+          </View>
+          <Text style={[s.t, s.num, { fontWeight: '700' }]}>{inr(r.total)}</Text>
+        </View>
+      ))}
+      {db.canStock() && db.isWorkToday() && <Btn icon="add-circle" kind="butter" title="New sale at stock point" onPress={() => navigation.navigate('StockSale')} />}
+    </Section>
   );
 }
