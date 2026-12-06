@@ -1153,7 +1153,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   their own "Back"; the rider is told to hand over unsold and leaked at the stock point.
 - Tests: db-check route rider block (auto assign, stock point person, vans out until delivered, admin only). Leaked shown at the stock point.
 
-## 1.32.0 (6-Dec-2026): Day tally: sale booked → collection → where it went → profit → realised profit → the business
+## 1.32.0 (6-Dec-2026): Day tally: sale booked → collection → where it went → profit → realised profit → the business (released 6-Dec-2026)
 - Client: after orders, load, delivery & returns the sale is booked; then collection, where it goes (banks, cash in hand, pending
   with shops, next day GCMMF bill); profit / loss; realised profit / loss (after product mismatch and collection mismatch);
   checking the day's business (invested, profit, expenses vs GCMMF, banks, shops, differences). Goal: know the investment and
