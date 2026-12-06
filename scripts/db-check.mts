@@ -1289,7 +1289,7 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   const g79 = (await pool.query("SELECT d FROM desk_rows WHERE t = 'stock_moves' AND k = '990000079'")).rows[0].d;
   assert.equal(Number(g79.qty), 4); assert.equal(Number(g79.counted), 0, 'received from GCMMF never changes leaked held');
 }
-// 1.37.0 packing list per auto for the stock point: shop orders before bills, bills once made, other routes not shown
+// 1.37.0 packing list per auto for the stock point: the shops' orders (7b), other routes not shown; 1.37.3 bills never change it
 {
   D.setRole('ops', 9);
   const day = D.workDay();
@@ -1304,11 +1304,14 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   let L = D.autoPackLists(day);
   assert.ok(!L.some((a) => a.route === 'Pack Van'), 'only autos');
   let a = L.find((x) => x.route === 'Pack Auto')!;
-  assert.equal(a.lines.find((x) => x.id === pid)!.qty, 50); assert.equal(a.orders, 2); assert.equal(a.bills, 0);
-  // Pack A billed with a changed qty: its bill counts, Pack B still from its order
+  assert.equal(a.lines.find((x) => x.id === pid)!.qty, 50); assert.equal(a.orders, 2);
+  // Pack A billed with a changed qty: the list still shows the orders (7b)
   D.placeOrder(shop('Pack A').id, [{ product: Pp, qty: 36 }], '');
   a = D.autoPackLists(day).find((x) => x.route === 'Pack Auto')!;
-  assert.equal(a.lines.find((x) => x.id === pid)!.qty, 56); assert.equal(a.bills, 1); assert.equal(a.orders, 1); assert.equal(a.shops, 2);
+  assert.equal(a.lines.find((x) => x.id === pid)!.qty, 50); assert.equal(a.orders, 2); assert.equal(a.shops, 2);
+  // tomorrow's orders taken today in 7b: their own list
+  D.setRequest(shop('Pack B').id, day + 86400e3, [{ product: Pp, qty: 7 }]);
+  assert.equal(D.autoPackLists(day + 86400e3).find((x) => x.route === 'Pack Auto')!.lines.find((x) => x.id === pid)!.qty, 7);
 }
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');

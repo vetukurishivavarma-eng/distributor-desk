@@ -1181,9 +1181,12 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
-## 1.37.3 — Packing lists show the date of the orders
-- Client asked which day's orders the stock point packs: always the working date (today for the stock login). Each
-  "Pack for <auto>" card now says "Today's orders · Sun, 6 Dec" under the heading (AutoPack gets the day from StockHome).
+## 1.37.3 — Packing lists from the orders taken in 7b: today's and tomorrow's, with the date
+- Each "Pack for <auto>" card says "Today's orders · Sun, 6 Dec · taken in 7b" under the heading.
+- Client: "7b should be taken for packing": the lists come only from the shops' orders (Home step 7b, standing orders filled in),
+  never from the bills. Deepika's Home shows today's lists (taken yesterday in 7b, packed in the morning) and, as soon as
+  tomorrow's orders are typed in 7b, tomorrow's lists too (packed the same evening).
+- db-check: a bill does not change the list; tomorrow's orders give their own list.
 
 ## 1.37.2 — Leaked packets: Sent to GCMMF, then good packets received from GCMMF (released 6-Dec-2026)
 - Client: replacement comes after a few days; first the leaked packets are sent to GCMMF. Any packets given back go into the physical stock that day.

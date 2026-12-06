@@ -669,26 +669,25 @@ export function stockPointBoard(day: number) {
 // ---- packing per auto (client 6-Dec-2026) ----
 /**
  * What the stock point packs for each auto before it comes in: the routes named "... Auto" (Murthy Auto, Ganesh Auto). Per route, every
- * product's total: from the day's bills where they are made, else from the shops' orders for the day (standing orders filled in).
+ * product's total from the shops' orders for that delivery day: the orders taken the evening before in Home step 7b (standing orders
+ * filled in). 1.37.3 (client: "7b should be taken"): only the orders, never the bills; the Home shows today's and tomorrow's.
  */
 export function autoPackLists(day = workDay()) {
   const routes = db.getAllSync<{ route: string }>("SELECT DISTINCT route FROM retailers WHERE route <> '' ORDER BY route").map((r) => r.route).filter((r) => /auto/i.test(r));
-  const bills = dispatchOrders(day).filter((o) => !o.counter), reqs = dayRequests(day);
+  const reqs = dayRequests(day);
   const P = new Map(products().map((p) => [p.id, p]));
   const r3 = (n: number) => Math.round(n * 1000) / 1000;
   return routes.map((route) => {
-    const rb = bills.filter((o) => o.route === route), billed = new Set(rb.map((o) => o.retailer_id));
-    const pending = reqs.filter((r) => r.route === route && !billed.has(r.id));
+    const pending = reqs.filter((r) => r.route === route);
     const m = new Map<string, { id: number | null; name: string; unit: string; per_crate: number; category: string; qty: number }>();
     const add = (pid: number | null, name: string, unit: string, qty: number) => {
       const p = pid != null ? P.get(pid) : undefined, k = pid != null ? String(pid) : `${name}|${unit}`;
       const o = m.get(k) ?? { id: pid, name: p?.name ?? name, unit: p?.unit ?? unit, per_crate: p?.per_crate ?? 0, category: p?.category ?? '', qty: 0 };
       o.qty = r3(o.qty + qty); m.set(k, o);
     };
-    for (const o of rb) for (const l of o.lines) add(l.product_id, l.name, l.unit, l.qty);
     for (const r of pending) for (const l of r.lines) { const p = l.product_id != null ? P.get(l.product_id) : undefined; add(l.product_id, p?.name ?? '?', p?.unit ?? '', l.qty); }
     const lines = [...m.values()].filter((x) => x.qty > 0).sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
-    return { route, rider: routeRider(route)?.name ?? '', bills: rb.length, orders: pending.length, shops: new Set([...billed, ...pending.map((r) => r.id)]).size,
+    return { route, rider: routeRider(route)?.name ?? '', orders: pending.length, shops: new Set(pending.map((r) => r.id)).size,
       lines, packets: r3(lines.reduce((a, x) => a + x.qty, 0)) };
   });
 }
