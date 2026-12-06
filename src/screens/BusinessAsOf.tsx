@@ -3,7 +3,7 @@ import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
-import { C, s, Btn, Field, Sheet, useData } from '../ui';
+import { C, s, Btn, Field, Sheet, useData, Grid } from '../ui';
 import { inr, parseDay, dayText } from '../logic';
 import DateBar from './DateBar';
 import { Dashboard } from './Dashboard';
@@ -37,6 +37,7 @@ export default function BusinessAsOf({ navigation }: any) {
             {admin && <Btn icon="settings-outline" title="Set up" onPress={() => setSetup(true)} />}
           </View>
         ) : <>
+          <Grid>
           <Section icon="briefcase-outline" title={`Should be in business · ${x.days} days`}>
             <Row k={`Opening stock + crates (${dmy(x.setup.start)})`} v={inr(x.setup.opening)} />
             <Row k="+ Partners' top-ups" v={inr(x.topups)} onPress={admin ? () => setTop(true) : undefined} />
@@ -70,6 +71,7 @@ export default function BusinessAsOf({ navigation }: any) {
             <Row k="After expenses and interest" v={`${x.exact ? '' : '≈ '}${inr(x.afterCosts)}`} big />
             <Text style={s.sub}>From "should be in business". Interest on money held by a partner is not included.</Text>
           </Section>
+          </Grid>
 
 
           {admin && <View style={s.row}>

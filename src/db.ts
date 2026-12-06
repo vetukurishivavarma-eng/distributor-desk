@@ -1683,13 +1683,17 @@ export const duesAsOf = (at: number) => round2(db.getFirstSync<{ d: number }>(`S
  * Expected cash / bank / GCMMF balance are worked out from yesterday's typed figure and today's entries; the typed figure of today
  * against it is the mismatch (only when both days are typed).
  */
-export function dayTally(day: number) {
+export function dayTally(day: number, lite = false) {
+  // lite (one day of a week / month tally): skips the slow parts (godown stock, money position, investment, dues split)
   const to = day + DAY, k = dayKey(day);
-  const book = dayBook(day), sp = stockPointsDay(day), pr = profit(day, to), bk = bankDay(day), pos = dayPosition(day);
+  const book = dayBook(day), pr = profit(day, to), bk = bankDay(day);
+  const sp = lite ? stockPointsCalc(dispatchOrders(day).filter((o) => o.created_at < to), [], []) : stockPointsDay(day);
+  const pos = lite ? (null as unknown as ReturnType<typeof dayPosition>) : dayPosition(day);
   const vans = sp.points.filter((p) => p.name !== MAIN_POINT), main = sp.points.find((p) => p.name === MAIN_POINT);
   const ordered = requestShops(day).filter((r) => r.n === 1).length, newOrders = requestShops(day).filter((r) => r.n > 1).length;
   const sum = (xs: number[]) => round2(xs.reduce((a, v) => a + v, 0));
-  const leaked = stockPointBoard(day).totals.leaked;
+  const leaked = lite ? round2(db.getFirstSync<{ q: number }>(`SELECT COALESCE(SUM(qty), 0) q FROM returns WHERE retailer_id IS NOT NULL AND restock = 0
+      AND LOWER(reason) LIKE '%leak%' AND created_at >= ? AND created_at < ?`, day, to)!.q) : stockPointBoard(day).totals.leaked;
   // 1-4: orders, loading, delivery, sale booked (bills less what came back, credited to the shop)
   const flow = {
     ordered, newOrders, bills: book.orders, billed: book.sales,
@@ -1700,7 +1704,7 @@ export function dayTally(day: number) {
   };
   // 5-6: collection and where it went
   const m = splitModes(book.modes);
-  const split = duesSplit(day);
+  const split = lite ? { today: 0, prev: 0 } : duesSplit(day);
   const out = new Map<string, number>();
   for (const t of bk.list) out.set(t.to_acct, round2((out.get(t.to_acct) ?? 0) + t.amount));
   const sentOut = round2(bk.sent), toGcmmf = round2(out.get('GCMMF') ?? 0);
@@ -1745,7 +1749,7 @@ export function dayTally(day: number) {
     uncosted: pr.uncosted, stock: [...byReason].map(([reason, v]) => ({ reason, ...v })), stockLoss, gcmmfSettle, cashDiff: money.diff.cash, bankDiff: money.diff.bank, gcmmfDiff: money.diff.gcmmf,
     moneyDiff, expenses, realised };
   // 9: the business: invested, profit, where the money is
-  const biz = businessAsOf(day);
+  const biz = lite ? null : businessAsOf(day);
   const invested = biz ? round2(biz.setup.opening + biz.topups) : null;
   const inv = biz ? { invested, profitToDate: biz.profit, afterCosts: round2(biz.profit - biz.expenses - biz.interest), expenses: biz.expenses, interest: biz.interest,
     days: biz.days, exact: biz.exact, roi: invested ? Math.round(((biz.profit - biz.expenses - biz.interest) / invested) * 1000) / 10 : null,
@@ -1793,4 +1797,51 @@ export function expensesByType(from: number, to: number) {
   const notSplit = round2(old.reduce((a, r) => a + r.expenses, 0));
   const list = [...rows, ...(notSplit ? [{ type: 'Not split (typed as one total)', t: notSplit, n: old.length }] : [])];
   return { list, total: round2(list.reduce((a, r) => a + r.t, 0)) };
+}
+
+/**
+ * Week / month tally (client 6-Dec-2026): every day of [from, to) up to the working date added up. Cash / bank / GCMMF differences
+ * and the realised profit are the sums of each day's (a day counts only when it and the day before were typed); the business is
+ * compared from the start of the first day to the end of the last.
+ */
+export function periodTally(from: number, to: number) {
+  const end = Math.min(to, workDay() + DAY);
+  const days: { day: number; t: ReturnType<typeof dayTally> }[] = [];
+  for (let t = from; t < end; t += DAY) { const d0 = dayStart(t + 3600e3); if (!days.some((x) => x.day === d0)) days.push({ day: d0, t: dayTally(d0, true) }); }
+  const sum = (f: (t: ReturnType<typeof dayTally>) => number | null) => round2(days.reduce((a, x) => a + (f(x.t) ?? 0), 0));
+  const merge = <T,>(f: (t: ReturnType<typeof dayTally>) => T[], key: (x: T) => string, val: (x: T) => number[]) => {
+    const m = new Map<string, number[]>();
+    for (const x of days) for (const y of f(x.t)) { const k = key(y), v = val(y), o = m.get(k) ?? v.map(() => 0); m.set(k, o.map((a, i) => round2(a + v[i]))); }
+    return [...m];
+  };
+  const flow = { ordered: sum((t) => t.flow.ordered), newOrders: sum((t) => t.flow.newOrders), bills: sum((t) => t.flow.bills), billed: sum((t) => t.flow.billed),
+    loaded: sum((t) => t.flow.loaded), vanBills: sum((t) => t.flow.vanBills), delivered: sum((t) => t.flow.delivered), kept: sum((t) => t.flow.kept),
+    back: sum((t) => t.flow.back), leaked: sum((t) => t.flow.leaked), returnsValue: sum((t) => t.flow.returnsValue), booked: sum((t) => t.flow.booked),
+    vanSales: sum((t) => t.flow.vanSales), pointSales: sum((t) => t.flow.pointSales) };
+  const last = days.length ? days[days.length - 1].day : dayStart(from);
+  const typedDays = (f: (t: ReturnType<typeof dayTally>) => number | null) => days.filter((x) => f(x.t) != null).length;
+  const money = { collected: sum((t) => t.money.collected), cash: sum((t) => t.money.cash), upi: sum((t) => t.money.upi), other: sum((t) => t.money.other),
+    deposited: sum((t) => t.money.deposited), cashLeft: sum((t) => t.money.cashLeft), sentOut: sum((t) => t.money.sentOut), toGcmmf: sum((t) => t.money.toGcmmf),
+    gcmmfBills: sum((t) => t.money.gcmmfBills), expenses: sum((t) => t.money.expenses), expCash: sum((t) => t.money.expCash), expBank: sum((t) => t.money.expBank),
+    out: merge((t) => t.money.out, (x) => x.acct, (x) => [x.amount]).map(([acct, [amount]]) => ({ acct, amount })),
+    expTypes: merge((t) => t.money.expTypes, (x) => x.type, (x) => [x.amount]).map(([type, [amount]]) => ({ type, amount })).sort((a, b) => b.amount - a.amount),
+    duesStart: duesAsOf(dayStart(from)), duesEnd: duesAsOf(last + DAY),
+    diff: { cash: sum((t) => t.money.diff.cash), bank: sum((t) => t.money.diff.bank), gcmmf: sum((t) => t.money.diff.gcmmf) },
+    checked: { cash: typedDays((t) => t.money.diff.cash), bank: typedDays((t) => t.money.diff.bank), gcmmf: typedDays((t) => t.money.diff.gcmmf) } };
+  const sales = sum((t) => t.pl.sales), book = sum((t) => t.pl.book);
+  const pl = { sales, cost: sum((t) => t.pl.cost), gross: sum((t) => t.pl.gross), returnsLoss: sum((t) => t.pl.returnsLoss), damageLoss: sum((t) => t.pl.damageLoss),
+    book, margin: sales > 0 ? Math.round((book / sales) * 1000) / 10 : 0, uncosted: sum((t) => t.pl.uncosted),
+    stock: merge((t) => t.pl.stock, (x) => x.reason, (x) => [x.qty, x.value]).map(([reason, [qty, value]]) => ({ reason, qty, value })),
+    stockLoss: sum((t) => t.pl.stockLoss), moneyDiff: sum((t) => t.pl.moneyDiff), expenses: sum((t) => t.pl.expenses), realised: sum((t) => t.pl.realised) };
+  const start = days.length ? dayPosition(days[0].day).prev : null, endPos = days.length ? dayPosition(last) : null;
+  const top = db.getFirstSync<{ t: number }>('SELECT COALESCE(SUM(amount), 0) t FROM topups WHERE at >= ? AND at < ?', dayStart(from), last + DAY)!.t;
+  const net = round2(book - pl.expenses), change = start && endPos ? round2(endPos.today.total - start.total) : 0;
+  const pos = start && endPos ? { start, end: endPos.today, change, net, topups: round2(top), unexplained: round2(change - net - top), checked: start.typed && endPos.today.typed } : null;
+  const biz = days.length ? businessAsOf(last) : null;
+  const invested = biz ? round2(biz.setup.opening + biz.topups) : null;
+  const inv = biz ? { invested, profitToDate: biz.profit, afterCosts: round2(biz.profit - biz.expenses - biz.interest), roi: invested ? Math.round(((biz.profit - biz.expenses - biz.interest) / invested) * 1000) / 10 : null,
+    perMonth: biz.days ? round2(((biz.profit - biz.expenses - biz.interest) / biz.days) * 30) : 0, exact: biz.exact } : null;
+  const list = days.map(({ day, t }) => ({ k: dayKey(day), booked: t.flow.booked, collected: t.money.collected, book: t.pl.book, expenses: t.pl.expenses,
+    realised: t.pl.realised, checked: t.money.diff.cash != null }));
+  return { from: dayStart(from), last, n: days.length, flow, money, pl, pos, inv, list };
 }

@@ -3,7 +3,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
-import { C, s, useData, Pill } from '../ui';
+import { C, s, useData, Pill, Grid } from '../ui';
 import { dayStart, inr, MAIN_POINT, Point, packTag } from '../logic';
 import { DayPicker } from './Reports';
 
@@ -79,8 +79,8 @@ export default function StockPoints({ navigation }: any) {
 
         {/* the vans */}
         {vans.length === 0 && <Text style={s.sub}>No vans yet: give shops a route (Ajay Van, Ganesh Auto, Murthy Auto...) in their details or by importing the retailer list.</Text>}
-        {vans.map((p) => <Van key={p.name} p={p} open={open === p.name} toggle={() => setOpen(open === p.name ? null : p.name)}
-          onRoute={() => navigation.navigate('Route', { route: p.name })} onMap={() => navigation.navigate('RoutePlan', { route: p.name })} />)}
+        <Grid>{vans.map((p) => <Van key={p.name} p={p} open={open === p.name} toggle={() => setOpen(open === p.name ? null : p.name)}
+          onRoute={() => navigation.navigate('Route', { route: p.name })} onMap={() => navigation.navigate('RoutePlan', { route: p.name })} />)}</Grid>
       </ScrollView>
     </SafeAreaView>
   );

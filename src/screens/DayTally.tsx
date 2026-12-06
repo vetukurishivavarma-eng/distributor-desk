@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
-import { C, s, Btn, useData } from '../ui';
+import { C, s, Btn, useData, Grid } from '../ui';
+import { Chip } from './Retailers';
 import { inr } from '../logic';
 import DateBar from './DateBar';
 
@@ -16,20 +17,46 @@ const tone = (v: number | null) => (v == null ? C.sub : Math.abs(v) < 1 ? C.gree
  * orders -> vans -> delivered & returns -> sale booked -> collected -> where it went -> cash / bank / GCMMF check -> book profit ->
  * realised profit -> the business today -> investment and returns. See db.dayTally.
  */
+type Mode = 'Day' | 'Week' | 'Month';
+/** The week (Monday to Sunday) or month containing the working date, moved by `off` weeks / months. */
+function range(mode: Mode, off: number) {
+  const w = new Date(db.workDay());
+  if (mode === 'Month') { const a = new Date(w.getFullYear(), w.getMonth() + off, 1); return { from: a.getTime(), to: new Date(a.getFullYear(), a.getMonth() + 1, 1).getTime() }; }
+  const mon = new Date(w.getFullYear(), w.getMonth(), w.getDate() - ((w.getDay() + 6) % 7) + off * 7);
+  return { from: mon.getTime(), to: new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 7).getTime() };
+}
+const fmt = (t: number, y = false) => new Date(t).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', ...(y ? { year: 'numeric' } : {}) });
+
 export default function DayTally({ navigation }: any) {
+  const [mode, setMode] = useState<Mode>('Day');
+  const [off, setOff] = useState(0);
+  const pick = (x: Mode) => { setMode(x); setOff(0); };
+  return (
+    <SafeAreaView style={s.screen} edges={['bottom']}>
+      <ScrollView contentContainerStyle={s.pad}>
+        <View style={[s.row, { gap: 8 }]}>
+          {(['Day', 'Week', 'Month'] as Mode[]).map((x) => <Chip key={x} on={mode === x} text={x} onPress={() => pick(x)} />)}
+        </View>
+        {mode === 'Day' ? <DayBody navigation={navigation} /> : <PeriodBody navigation={navigation} mode={mode} off={off} setOff={setOff} />}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+function DayBody({ navigation }: any) {
   const [d] = useData(() => db.dayTally(db.workDay()));
   const f = d.flow, m = d.money, p = d.pl, P = d.pos, T = P.today, inv = d.inv;
   const go = (x: string, a?: object) => navigation.navigate(x, a);
   const ops = db.isOps();
 
   return (
-    <SafeAreaView style={s.screen} edges={['bottom']}>
-      <ScrollView contentContainerStyle={s.pad}>
+      <>
         <DateBar />
 
-        <Big label={p.realised < 0 ? 'Realised loss today' : 'Realised profit today'} value={inr(p.realised)} bad={p.realised < 0}
+        <Big label={p.realised < 0 ? 'Realised loss today' : 'Realised profit today'} value={inr(Math.abs(p.realised))} bad={p.realised < 0}
           sub={`Book profit ${inr(p.book)} · stock ${signed(p.stockLoss)} · money ${signed(p.moneyDiff)} · expenses − ${inr(p.expenses)}`} />
 
+        <Grid>
         <Section n="1" icon="bus-outline" title="Orders, vans, delivery" onPress={() => go('StockPoints')}>
           <Row k="Shops ordered (last night)" v={`${f.ordered}${f.newOrders ? ` + ${f.newOrders} new` : ''}`} />
           <Row k={`Bills made (${f.bills})`} v={inr(f.billed)} />
@@ -91,7 +118,7 @@ export default function DayTally({ navigation }: any) {
           <Row k="− Expenses" v={inr(p.expenses)} tone={p.expenses ? C.red : C.ink} onPress={() => go('Expenses')} />
           {m.expTypes.length ? m.expTypes.map((x) => <Row key={x.type} k={`   ${x.type}`} v={inr(x.amount)} small />)
             : m.expNote ? <Row k={`   ${m.expNote}`} v="" small /> : null}
-          <Row k={p.realised < 0 ? '= Realised loss' : '= Realised profit'} v={inr(p.realised)} big tone={p.realised < 0 ? C.red : C.green} />
+          <Row k={p.realised < 0 ? '= Realised loss' : '= Realised profit'} v={inr(Math.abs(p.realised))} big tone={p.realised < 0 ? C.red : C.green} />
           <Text style={s.sub}>What the day really earned: the book profit, less stock lost on the shelf (at landing price), plus / minus GCMMF van extra or short, less money that did not reach cash or bank, less expenses. A later adjustment by GCMMF shows on the day it is made.</Text>
         </Section>
 
@@ -123,8 +150,138 @@ export default function DayTally({ navigation }: any) {
             <Row k={inv.gap < 0 ? 'Short' : 'More'} v={inr(Math.abs(inv.gap))} big tone={Math.abs(inv.gap) < 1 ? C.green : inv.gap < 0 ? C.red : C.green} />
           </>}
         </Section>
-      </ScrollView>
-    </SafeAreaView>
+        </Grid>
+      </>
+  );
+}
+
+/** Week / month: every day added up (db.periodTally). */
+function PeriodBody({ navigation, mode, off, setOff }: { navigation: any; mode: Mode; off: number; setOff: (n: number) => void }) {
+  const r = range(mode, off);
+  const [d] = useData(() => db.periodTally(r.from, r.to), [r.from, r.to]);
+  const f = d.flow, m = d.money, p = d.pl, P = d.pos, inv = d.inv;
+  const go = (x: string, a?: object) => navigation.navigate(x, a);
+  const future = r.from > db.workDay();
+  const title = mode === 'Month' ? new Date(r.from).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }) : `${fmt(r.from)} – ${fmt(r.to - 864e5, true)}`;
+  const nextOk = range(mode, off + 1).from <= db.workDay();
+  const word = mode === 'Week' ? 'this week' : 'this month';
+  const ck = (n: number) => `${n} of ${d.n} day${d.n === 1 ? '' : 's'} checked`;
+  return (
+    <>
+      <View style={[s.card, s.row, { backgroundColor: C.blueSoft, borderColor: C.blueSoft }]}>
+        <Pressable onPress={() => setOff(off - 1)} hitSlop={10} accessibilityLabel={`Previous ${mode.toLowerCase()}`}><Ionicons name="chevron-back" size={24} color={C.blue} /></Pressable>
+        <View style={{ flex: 1, alignItems: 'center' }}>
+          <Text style={[s.h2, { color: C.blue }]}>{title}</Text>
+          <Text style={s.sub}>{d.n ? `${d.n} day${d.n === 1 ? '' : 's'}${off === 0 ? ' so far' : ''}` : future ? 'Not started yet' : 'No days'}</Text>
+        </View>
+        <Pressable onPress={() => nextOk && setOff(off + 1)} disabled={!nextOk} hitSlop={10} accessibilityLabel={`Next ${mode.toLowerCase()}`}><Ionicons name="chevron-forward" size={24} color={nextOk ? C.blue : C.line} /></Pressable>
+      </View>
+
+      <Big label={p.realised < 0 ? `Realised loss ${word}` : `Realised profit ${word}`} value={inr(Math.abs(p.realised))} bad={p.realised < 0}
+        sub={`Book profit ${inr(p.book)} · stock ${signed(p.stockLoss)} · money ${signed(p.moneyDiff)} · expenses − ${inr(p.expenses)}`} />
+
+      <Grid>
+        <Section n="1" icon="bus-outline" title="Orders, vans, delivery">
+          <Row k="Shop orders" v={`${f.ordered}${f.newOrders ? ` + ${f.newOrders} new` : ''}`} />
+          <Row k={`Bills made (${f.bills})`} v={inr(f.billed)} />
+          <Row k="Loaded on the vans" v={`${f.loaded} pkts`} />
+          <Row k="Delivered" v={`${f.delivered} of ${f.vanBills} van bills`} />
+          <Row k="Kept by shops" v={`${f.kept} pkts`} />
+          <Row k="Back to the stock point (good)" v={`${Math.max(0, Math.round((f.back - f.leaked) * 1000) / 1000)} pkts`} />
+          {f.leaked ? <Row k="Leaked packets brought back" v={`${f.leaked} pkts`} tone={C.red} /> : null}
+        </Section>
+
+        <Section n="2" icon="receipt-outline" title="Sale booked">
+          <Row k="Bills made" v={inr(f.billed)} />
+          <Row k="− Returns credited to shops" v={inr(f.returnsValue)} tone={f.returnsValue ? C.red : C.ink} />
+          <Row k="= Sale booked" v={inr(f.booked)} big />
+          <Row k="   from the vans" v={inr(f.vanSales)} small />
+          <Row k="   stock point sale" v={inr(f.pointSales)} small />
+          {d.n > 0 && <Row k="   a day on average" v={inr(f.booked / d.n)} small />}
+        </Section>
+
+        <Section n="3" icon="cash-outline" title="Collection and where it went">
+          <Row k="Collected" v={inr(m.collected)} big />
+          <Row k="   cash · UPI · bank" v={`${inr(m.cash)} · ${inr(m.upi)} · ${inr(m.other)}`} small />
+          <Row k="Cash put in the bank" v={inr(m.deposited)} />
+          <Row k="Cash collected, not put in the bank" v={inr(m.cashLeft)} tone={m.cashLeft > 0 ? '#8A5A0B' : C.ink} />
+          {m.out.map((o) => <Row key={o.acct} k={o.acct === 'GCMMF' ? 'Sent to GCMMF (bills)' : `Sent to ${o.acct}`} v={inr(o.amount)} />)}
+          <Row k="GCMMF bills" v={inr(m.gcmmfBills)} />
+          <Row k="Pending with shops at the start" v={inr(m.duesStart)} />
+          <Row k="Pending with shops at the end" v={inr(m.duesEnd)} tone={m.duesEnd > m.duesStart ? C.red : C.green} />
+          <Row k={m.duesEnd > m.duesStart ? 'Pending went up by' : 'Pending came down by'} v={inr(Math.abs(m.duesEnd - m.duesStart))} small />
+        </Section>
+
+        <Section n="4" icon="git-compare-outline" title="Cash, bank and GCMMF differences">
+          <Row k="Cash short / more" v={signed(m.diff.cash)} tone={tone(m.checked.cash ? m.diff.cash : null)} />
+          <Row k={`   ${ck(m.checked.cash)}`} v="" small />
+          <Row k="Bank short / more" v={signed(m.diff.bank)} tone={tone(m.checked.bank ? m.diff.bank : null)} />
+          <Row k={`   ${ck(m.checked.bank)}`} v="" small />
+          <Row k="GCMMF balance short / more" v={signed(m.diff.gcmmf)} tone={tone(m.checked.gcmmf ? m.diff.gcmmf : null)} />
+          <Row k={`   ${ck(m.checked.gcmmf)}`} v="" small />
+          <Text style={s.sub}>Each day's typed figure against what was expected from the day before. A day counts only when it and the day before were typed.</Text>
+        </Section>
+
+        <Section n="5" icon="trending-up-outline" title="Profit / loss (on the bills)">
+          <Row k="Sales (with landing price)" v={inr(p.sales)} />
+          <Row k="− Landing cost" v={inr(p.cost)} />
+          <Row k="= Gross margin" v={inr(p.gross)} />
+          {p.returnsLoss ? <Row k="− Margin lost on returns / leaked" v={inr(p.returnsLoss)} tone={C.red} /> : null}
+          {p.damageLoss ? <Row k="− Damaged" v={inr(p.damageLoss)} tone={C.red} /> : null}
+          <Row k={`= Book profit (${p.margin}% of sales)`} v={inr(p.book)} big tone={p.book < 0 ? C.red : C.green} />
+          {p.uncosted > 0 && <Text style={[s.sub, { color: '#8A5A0B' }]}>{inr(p.uncosted)} of sales have no landing price: not in the profit.</Text>}
+        </Section>
+
+        <Section n="6" icon="shield-checkmark-outline" title="Realised profit / loss">
+          <Row k="Book profit" v={inr(p.book)} />
+          {p.stock.map((x) => <Row key={x.reason} k={`${x.value < 0 ? '−' : '+'} ${/gcmmf/i.test(x.reason) ? x.reason : `Stock ${x.qty < 0 ? 'short' : 'extra'}: ${x.reason}`} (${Math.abs(x.qty)} pkts)`} v={inr(Math.abs(x.value))} tone={x.value < 0 ? C.red : C.green} />)}
+          {!p.stock.length && <Row k="Stock mismatch" v="None" />}
+          <Row k="Cash, bank, GCMMF differences" v={signed(p.moneyDiff)} tone={tone(p.moneyDiff)} />
+          <Row k="− Expenses" v={inr(p.expenses)} tone={p.expenses ? C.red : C.ink} onPress={() => go('Expenses')} />
+          {m.expTypes.map((x) => <Row key={x.type} k={`   ${x.type}`} v={`${inr(x.amount)} · ${p.expenses ? Math.round((x.amount / p.expenses) * 100) : 0}%`} small />)}
+          <Row k={p.realised < 0 ? '= Realised loss' : '= Realised profit'} v={inr(Math.abs(p.realised))} big tone={p.realised < 0 ? C.red : C.green} />
+          {d.n > 0 && <Row k="   a day on average" v={inr(p.realised / d.n)} small />}
+        </Section>
+
+        <Section n="7" icon="wallet-outline" title="The business: start vs end">
+          {!P ? <Text style={s.sub}>No days yet.</Text> : <>
+            <Row k={`At the start (${fmt(d.from)})`} v={inr(P.start.total)} />
+            <Row k={`At the end (${fmt(d.last)})`} v={inr(P.end.total)} />
+            <Row k="   cash · bank · GCMMF" v={`${inr(P.end.cash)} · ${inr(P.end.bank)} · ${inr(P.end.gcmmf)}`} small />
+            <Row k="   shops · crates · stock" v={`${inr(P.end.dues)} · ${inr(P.end.crates)} · ${inr(P.end.stock)}`} small />
+            <Row k="Change" v={signed(P.change)} tone={P.change < 0 ? C.red : C.green} />
+            <Row k="Net profit (book − expenses)" v={signed(P.net)} />
+            {P.topups ? <Row k="Partners' top-ups" v={signed(P.topups)} /> : null}
+            <Row k="Difference (not explained)" v={P.checked ? signed(P.unexplained) : 'Type cash, bank, GCMMF at both ends'} big={P.checked} tone={P.checked ? tone(P.unexplained) : C.sub} />
+          </>}
+        </Section>
+
+        <Section n="8" icon="briefcase-outline" title="Investment and returns" onPress={() => go('BusinessAsOf')}>
+          {!inv ? <Text style={s.sub}>Set up Business as on date (admin) to see the returns on the investment.</Text> : <>
+            <Row k="Amount invested" v={inr(inv.invested ?? 0)} />
+            <Row k="Net return to date (after expenses, interest)" v={`${inv.exact ? '' : '≈ '}${inr(inv.afterCosts)}`} big tone={inv.afterCosts < 0 ? C.red : C.green} />
+            {inv.roi != null && <Row k="Return on investment" v={`${inv.roi}% · ${inr(inv.perMonth)} a month`} tone={inv.roi < 0 ? C.red : C.green} />}
+            <Row k={`Realised ${word}`} v={inr(p.realised)} tone={p.realised < 0 ? C.red : C.green} />
+          </>}
+        </Section>
+      </Grid>
+
+      <View style={[s.card, { gap: 4 }]}>
+        <Text style={s.h2}>Day by day</Text>
+        <View style={s.row}>
+          {['Date', 'Sale', 'Collected', 'Book profit', 'Expenses', 'Realised'].map((h, i) => <Text key={h} style={[s.label, { flex: i ? 1 : 0.7, textAlign: i ? 'right' : 'left', fontSize: 11 }]}>{h}</Text>)}
+        </View>
+        {d.list.map((x) => (
+          <View key={x.k} style={[s.row, { borderTopWidth: 1, borderColor: C.line, paddingVertical: 4 }]}>
+            <Text style={[s.t, { flex: 0.7, fontSize: 13 }]}>{dmy(x.k)}</Text>
+            {[x.booked, x.collected, x.book, x.expenses].map((v, i) => <Text key={i} style={[s.num, { flex: 1, textAlign: 'right', fontSize: 13, color: C.ink }]} numberOfLines={1}>{inr(v)}</Text>)}
+            <Text style={[s.num, { flex: 1, textAlign: 'right', fontSize: 13, fontWeight: '700', color: x.realised < 0 ? C.red : C.green }]} numberOfLines={1}>{inr(x.realised)}{x.checked ? '' : '*'}</Text>
+          </View>
+        ))}
+        {!d.list.length && <Text style={s.sub}>No days yet.</Text>}
+        <Text style={s.sub}>* cash not typed that day (or the day before): no cash check in the realised figure.</Text>
+      </View>
+    </>
   );
 }
 

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
-import { C, s, Btn, Field, useData } from '../ui';
+import { C, s, Btn, Field, useData, Grid } from '../ui';
 import { inr } from '../logic';
 
 const clock = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
@@ -45,6 +45,7 @@ export default function Expenses() {
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <ScrollView contentContainerStyle={s.pad} keyboardShouldPersistTaps="handled">
         <DateBar />
+        <Grid>
         {ops && (
           <View style={[s.card, { gap: 8 }]}>
             <Text style={s.h2}>Add an expense</Text>
@@ -101,6 +102,7 @@ export default function Expenses() {
             </View>
           ))}
         </View>
+        </Grid>
       </ScrollView>
     </SafeAreaView>
   );

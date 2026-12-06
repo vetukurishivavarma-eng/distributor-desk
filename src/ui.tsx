@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, TextInputProps, View, ViewStyle, ActivityIndicator, Modal, KeyboardAvoidingView, Alert } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, TextInputProps, View, ViewStyle, ActivityIndicator, Modal, KeyboardAvoidingView, Alert, Platform, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
@@ -94,13 +94,38 @@ export function Empty({ icon, title, hint, children }: { icon: keyof typeof Ioni
   );
 }
 
+// ---- the website on a big screen: use the width (two columns) instead of one phone-wide column ----
+/** True on the website when the window is at least `min` px wide (desktop, laptop, tablet across). Phones: always false. */
+export function useWide(min = 900) { const w = useWindowDimensions().width; return Platform.OS === 'web' && w >= min; }
+/** Cards side by side on a wide screen (`cols` per row; an odd last card takes the row), one under another on a phone. */
+export function Grid({ children, cols = 2, gap = 12 }: { children: React.ReactNode; cols?: number; gap?: number }) {
+  const wide = useWide();
+  const items = React.Children.toArray(children).filter(Boolean);
+  if (!wide) return <>{items}</>;
+  const basis = `${Math.floor(100 / cols) - 4}%`;
+  return <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap, alignItems: 'flex-start' }}>
+    {items.map((c, i) => <View key={i} style={{ flexBasis: basis as any, flexGrow: 1, minWidth: 0, gap }}>{c}</View>)}
+  </View>;
+}
+/** Two columns on a wide screen (left a bit narrower), stacked on a phone. */
+export function TwoCol({ left, right }: { left: React.ReactNode; right: React.ReactNode }) {
+  const wide = useWide();
+  if (!wide) return <>{left}{right}</>;
+  return <View style={{ flexDirection: 'row', gap: 16, alignItems: 'flex-start' }}>
+    <View style={{ flex: 1, minWidth: 0, gap: 12 }}>{left}</View>
+    <View style={{ flex: 1.15, minWidth: 0, gap: 12 }}>{right}</View>
+  </View>;
+}
+
 export function Sheet({ visible, onClose, title, children }: { visible: boolean; onClose: () => void; title: string; children: React.ReactNode }) {
   const bottom = useSafeAreaInsets().bottom; // keep the Save buttons above Android's navigation buttons
+  const wide = useWide(700); // website on a big screen: a centred box, not a sheet across the whole width
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(20,30,36,0.45)' }}>
-        <Pressable style={{ flex: 1 }} onPress={onClose} />
-        <View style={{ backgroundColor: C.bg, borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 18, gap: 12, paddingBottom: 28 + bottom }}>
+    <Modal visible={visible} transparent animationType={wide ? 'fade' : 'slide'} onRequestClose={onClose}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1, justifyContent: wide ? 'center' : 'flex-end', backgroundColor: 'rgba(20,30,36,0.45)' }}>
+        <Pressable style={wide ? StyleSheet.absoluteFill : { flex: 1 }} onPress={onClose} />
+        <View style={[{ backgroundColor: C.bg, borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 18, gap: 12, paddingBottom: 28 + bottom },
+          wide && { width: '100%', maxWidth: 620, alignSelf: 'center', borderRadius: 18, paddingBottom: 22, maxHeight: '90%' as any }]}>
           <View style={[s.row, { justifyContent: 'space-between' }]}>
             <Text style={s.h2}>{title}</Text>
             <Pressable onPress={onClose} hitSlop={12} accessibilityLabel="Close"><Ionicons name="close" size={24} color={C.sub} /></Pressable>

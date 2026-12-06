@@ -3,7 +3,7 @@ import { Alert, ScrollView, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
-import { C, s, Btn, Field, Sheet, useData } from '../ui';
+import { C, s, Btn, Field, Sheet, useData, Grid } from '../ui';
 import { DAY, inr, MAIN_POINT, round2, splitModes } from '../logic';
 import DateBar from './DateBar';
 import FinalCountGap from './FinalCountGap';
@@ -43,6 +43,7 @@ export default function DayClose({ navigation }: any) {
         <DateBar />
         <FinalCountGap day={d.day} label="closing" />
 
+        <Grid>
         <Section icon="wallet-outline" title="1. Money: where it is at day end">
           <Pos k="Cash in hand" v={T.cash} from={T.from.cash} k0={T.k} />
           <Pos k="In bank (all accounts)" v={T.bank} from={T.from.bank} k0={T.k} />
@@ -124,6 +125,7 @@ export default function DayClose({ navigation }: any) {
             ))}
           </Section>
         )}
+        </Grid>
 
         <Btn kind="ghost" icon="business-outline" title="GCMMF account & crate details ›" onPress={() => navigation.navigate('GcmmfAccount')} />
         {enter && <EnterMoney day={d.day} row={P.row} onClose={() => setEnter(false)} />}

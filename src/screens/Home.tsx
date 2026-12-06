@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { canUploadBills } from '../cloud';
-import { C, s, useData, Btn } from '../ui';
+import { TwoCol, C, s, useData, Btn } from '../ui';
 import { inr, MAIN_POINT, packTag } from '../logic';
 import DateBar from './DateBar';
 import { Dashboard } from './Dashboard';
@@ -49,6 +49,7 @@ export default function Home({ navigation }: any) {
         <Text style={[s.h1, { fontSize: 24 }]} numberOfLines={1}>{d.biz.name}</Text>
         <DateBar />
 
+        <TwoCol left={<>
         {/* only this day's figures: older dues have their own screen (Dues) */}
         {d.ops && <Dashboard navigation={navigation} />}
         {!d.ops && <View style={s.row}>
@@ -96,6 +97,7 @@ export default function Home({ navigation }: any) {
           </View>
         )}
 
+        </>} right={<>
         {d.ops && T && G ? (
           <>
             <Step n={1} icon="document-text-outline" title="GCMMF bill (purchase)" done={G.received > 0}
@@ -151,6 +153,7 @@ export default function Home({ navigation }: any) {
             {db.isAdmin() && <Btn kind="ghost" icon="briefcase-outline" title="Business as on date ›" onPress={() => go('BusinessAsOf')} />}
           </>
         ) : null}
+        </>} />
 
         {!d.ops && <>
           {d.mine && <Text style={[s.sub, { textAlign: 'center' }]}>{d.mine.orders ? `${d.mine.delivered} of ${d.mine.orders} orders delivered today` : 'No orders given to you today yet'}</Text>}

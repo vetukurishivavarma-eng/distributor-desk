@@ -1180,3 +1180,16 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Day tally: expected cash takes off cash-paid expenses, expected bank the bank-paid ones; realised profit lists expenses by type.
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
+
+## 1.34.0 (6-Dec-2026): weekly and monthly tally; the website uses the whole screen
+- Tally screen (was Day tally) has Day / Week / Month with ‹ › to move (week = Monday to Sunday). db.periodTally adds up each day
+  (dayTally lite: no godown stock / money position / investment / dues split): orders, vans, sale booked (+ a day on average),
+  collected, deposited, sent to GCMMF / HDFC, GCMMF bills, pending with shops at the start and end, cash / bank / GCMMF
+  differences ("n of N days checked"), book profit, stock mismatch by reason, expenses by type with %, realised (+ a day on
+  average), the business at the start vs the end with what is not explained, investment and returns, and a day-by-day table
+  (* = cash not typed). A loss shows without a minus under a "loss" label.
+- Website responsive: the frame is up to 1280 px (was a 640 px column); ui useWide / Grid / TwoCol: on a wide window Home has
+  the dashboard on the left and the day's steps on the right; Tally, Close the day, Business as on date, Expenses and the vans
+  on Stock points lay their cards in two columns; sheets open as a centred box. Phones and narrow windows unchanged.
+- Tests: db-check period block (one day = day tally, week = sum of days, nothing after the working date); browser at 1440, 820,
+  390 px: no sideways scroll, month in ~0.6 s.

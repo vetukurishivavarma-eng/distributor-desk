@@ -49,8 +49,8 @@ import { session, onSession } from './src/cloud'; // also starts auto cloud back
 import { startAutoUpdate } from './src/update';
 import { startSync } from './src/sync';
 
-// Website on a big screen: keep the app a readable column in the middle instead of stretching across.
-const WEB_FRAME: ViewStyle = Platform.OS === 'web' ? { flex: 1, width: '100%', maxWidth: 640, alignSelf: 'center', borderLeftWidth: 1, borderRightWidth: 1, borderColor: '#E6DFD0' } : { flex: 1 };
+// Website on a big screen: up to 1280 px wide (screens lay their cards out in two columns there, see ui Grid / TwoCol).
+const WEB_FRAME: ViewStyle = Platform.OS === 'web' ? { flex: 1, width: '100%', maxWidth: 1280, alignSelf: 'center', borderLeftWidth: 1, borderRightWidth: 1, borderColor: '#E6DFD0' } : { flex: 1 };
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
@@ -117,7 +117,7 @@ export default function App() {
           <Stack.Screen name="Indent" component={Indent} options={{ title: 'Next day GCMMF indent' }} />
           <Stack.Screen name="Dues" component={Dues} options={{ title: 'Dues' }} />
           <Stack.Screen name="StockPointStock" component={StockPointStock} options={{ title: 'Stock point stock' }} />
-          <Stack.Screen name="DayTally" component={DayTally} options={{ title: 'Day tally: profit & loss' }} />
+          <Stack.Screen name="DayTally" component={DayTally} options={{ title: 'Tally: profit & loss' }} />
           <Stack.Screen name="Expenses" component={Expenses} options={{ title: 'Expenses' }} />
           <Stack.Screen name="BusinessAsOf" component={BusinessAsOf} options={{ title: 'Business as on date' }} />
           <Stack.Screen name="GcmmfAccount" component={GcmmfAccount} options={{ title: 'GCMMF account' }} />

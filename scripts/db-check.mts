@@ -1103,6 +1103,19 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   for (const x of D.expensesOn(day)) D.deleteExpense(x.id);
   assert.equal(D.gcmmfRow(day)!.expenses, null, 'no entries: no total');
 }
+// 1.34.0 week / month tally = the days added up
+{
+  D.setRole('ops', 9); D.setWorkDay(Date.now());
+  const day = D.workDay();
+  const one = D.periodTally(day, day + 864e5), dt = D.dayTally(day);
+  assert.equal(one.n, 1);
+  assert.deepEqual([one.flow.booked, one.pl.book, one.money.collected], [dt.flow.booked, dt.pl.book, dt.money.collected], 'one day = the day tally');
+  const wk = D.periodTally(day - 6 * 864e5, day + 864e5);
+  assert.equal(wk.n, 7, 'seven days');
+  assert.equal(wk.flow.booked, Math.round(wk.list.reduce((a, x) => a + x.booked, 0) * 100) / 100, 'week = sum of its days');
+  assert.equal(wk.pl.realised, Math.round(wk.list.reduce((a, x) => a + x.realised, 0) * 100) / 100);
+  assert.equal(D.periodTally(day + 864e5, day + 8 * 864e5).n, 0, 'nothing after the working date');
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);
