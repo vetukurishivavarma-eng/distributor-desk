@@ -41,7 +41,7 @@ export default function StockHome({ navigation }: any) {
         <Step n={1} icon="sunny-outline" title="Morning stock check" done={d.mcounts.length > 0}
           sub={d.mcounts.length ? `${d.mcounts.length} counted${mOff ? ` · ${mOff} did not match` : ' · all match'}` : 'After the GCMMF bill: count what is on the shelf'}
           onPress={() => go('ShelfStock', { morning: true })} />
-        <AutoPack lists={d.pack} />
+        <AutoPack lists={d.pack} day={d.day} />
         <Step n={2} icon="storefront-outline" title="Uttamam stock point sale" done={d.st.retail.length > 0}
           sub={d.st.retail.length ? `${d.st.retail.length} sale${d.st.retail.length === 1 ? '' : 's'} today · ₹${Math.round(d.st.sales).toLocaleString('en-IN')} · tap to sell` : 'Sell to a shop or customer from the Uttamam stock point, any time'}
           onPress={() => go('StockSale')} />

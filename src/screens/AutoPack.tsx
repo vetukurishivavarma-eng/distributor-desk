@@ -12,7 +12,9 @@ const crt = (n: number, per: number) => {
 };
 
 /** Uttamam stock point Home: the products to pack for each auto before it comes in (client 6-Dec-2026). */
-export default function AutoPack({ lists }: { lists: ReturnType<typeof autoPackLists> }) {
+export default function AutoPack({ lists, day }: { lists: ReturnType<typeof autoPackLists>; day: number }) {
+  const date = new Date(day).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+  const today = new Date(day).toDateString() === new Date().toDateString();
   const withLines = lists.filter((a) => a.lines.length);
   if (!withLines.length) return null;
   return (
@@ -23,6 +25,7 @@ export default function AutoPack({ lists }: { lists: ReturnType<typeof autoPackL
             <Ionicons name="cube" size={20} color={C.blue} />
             <Text style={{ flex: 1, fontSize: 17, fontWeight: '800', color: C.ink }}>Pack for {a.route}</Text>
           </View>
+          <Text style={[s.sub, { fontWeight: '700', color: C.blue }]}>{today ? "Today's" : 'The'} orders · {date}</Text>
           {a.lines.map((x) => (
             <View key={`${x.id ?? x.name}`} style={[s.row, { paddingVertical: 4, borderTopWidth: 1, borderColor: C.line }]}>
               <Text style={[s.t, { flex: 1, fontSize: 15 }]} numberOfLines={2}>{x.name}{packTag(x) ? <Text style={s.sub}> {packTag(x)}</Text> : null}</Text>

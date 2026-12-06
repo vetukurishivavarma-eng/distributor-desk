@@ -1181,6 +1181,10 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.37.3 — Packing lists show the date of the orders
+- Client asked which day's orders the stock point packs: always the working date (today for the stock login). Each
+  "Pack for <auto>" card now says "Today's orders · Sun, 6 Dec" under the heading (AutoPack gets the day from StockHome).
+
 ## 1.37.2 — Leaked packets: Sent to GCMMF, then good packets received from GCMMF (released 6-Dec-2026)
 - Client: replacement comes after a few days; first the leaked packets are sent to GCMMF. Any packets given back go into the physical stock that day.
 - Leaked packets screen: "Replaced by GCMMF" is now "Sent to GCMMF" (the packets leave the physical stock), next to Destroyed.
