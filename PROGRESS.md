@@ -1111,7 +1111,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   normally nothing), so stock and the dashboard follow; the reason is kept for "more" too (db.saveShelfCount).
 - Excel template / upload only on the closing count now (it is a whole-shelf count).
 
-## 1.29.4 (6-Dec-2026): after saving, the morning check shows what was saved
+## 1.29.4 (6-Dec-2026): after saving, the morning check shows what was saved (released 6-Dec-2026)
 - Client: bill 14 crates of 450 g, 17 received and saved, but the boxes still showed 14 (the grey bill hint came back after Save),
   so it looked unsaved. Now a product already saved that day shows the SAVED figure in the boxes in green (morning: received =
   bill + difference; closing: the count), a green ✓✓ symbol, a green border and "Saved ✓ · Received 408 (17 cr) · 72 more than
