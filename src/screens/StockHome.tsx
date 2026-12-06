@@ -24,7 +24,7 @@ export default function StockHome({ navigation }: any) {
     const day = db.workDay();
     return { biz: db.getBiz(), day, off: db.stockMismatch(day),
       counts: db.shelfCountsOn(day), mcounts: db.shelfCountsOn(day, true), below: db.belowZero(db.dayEnd()),
-      st: db.stockPointStatement(day), board: db.stockPointBoard(day), packNext: db.autoPackLists(day + DAY), conf: db.ordersConfirmed(day + DAY), checks: db.loadChecks(day) };
+      st: db.stockPointStatement(day), board: db.stockPointBoard(day), pack: db.autoPackLists(day), confToday: db.ordersConfirmed(day), packNext: db.autoPackLists(day + DAY), conf: db.ordersConfirmed(day + DAY), checks: db.loadChecks(day) };
   });
   const go = (screen: string, params?: object) => navigation.navigate(screen, params);
   const mOff = d.off.filter((m) => m.kind === 'mcount').length, fOff = d.off.filter((m) => m.kind === 'count').length;
@@ -42,6 +42,7 @@ export default function StockHome({ navigation }: any) {
         <Step n={1} icon="sunny-outline" title="Morning stock check" done={d.mcounts.length > 0}
           sub={d.mcounts.length ? `${d.mcounts.length} counted${mOff ? ` · ${mOff} did not match` : ' · all match'}` : 'After the GCMMF bill: count what is on the shelf'}
           onPress={() => go('ShelfStock', { morning: true })} />
+        <AutoPack lists={d.pack} day={d.day} conf={d.confToday} />
         <AutoPack lists={d.packNext} day={d.day + DAY} conf={d.conf} />
         <LoadChecks list={d.checks} />
         <Step n={2} icon="storefront-outline" title="Uttamam stock point sale" done={d.st.retail.length > 0}

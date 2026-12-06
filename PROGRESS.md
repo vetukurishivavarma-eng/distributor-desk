@@ -1181,6 +1181,11 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.38.0 — Deepika sees today's confirmed order as well as tomorrow's
+- Client: the stock point should also see today's order (1.37.4 showed only the next day's). Home now has today's packing
+  lists ("Today · Mon, 7 Dec order · confirmed …") and then tomorrow's ("Tomorrow · …"), each only once confirmed in 7b,
+  else "not yet confirmed" (today's orders can be confirmed on the orders screen with the Today chip).
+
 ## 1.37.9 — No reminder text in the location notification (released 6-Dec-2026)
 - Client: the notification messages are not required; showing the not-delivered shops in the app is enough. The location
   notification is back to "Sharing location for deliveries · Stops by itself when all your shops are done." (Android needs this one
