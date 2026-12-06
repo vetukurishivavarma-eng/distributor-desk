@@ -1181,7 +1181,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
-## 1.37.0 — Leaked packets stay in the physical stock until replaced or destroyed
+## 1.37.0 — Leaked packets stay in the physical stock until replaced or destroyed (released 6-Dec-2026)
 - Client 6-Dec-2026: "Leak packets also should be mentioned in physical stock till replacement or destroy".
 - Leaked packets held (per product, running): IN = returns from shops with a leak reason not put back on the shelf + shelf counts short
   with the reason Leak (netted per product / day / count, so a count put right the same day adds nothing); OUT = "Replaced by GCMMF" or
