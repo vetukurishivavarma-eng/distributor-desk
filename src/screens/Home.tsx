@@ -32,7 +32,7 @@ export default function Home({ navigation }: any) {
       below: ops ? db.belowZero(db.dayEnd()) : [], // stock below zero on the working date
       gcmmf: ops ? db.gcmmfRow(day) : null,
       indentNext: ops ? db.indentOf(day + DAY).size : 0,
-      orders: ops ? db.requestShops(day) : [], ordersNext: ops ? db.ordersSaved(day + DAY) : 0, vans: db.vansOut(day), // orders taken the night before / for tomorrow
+      orders: ops ? db.requestShops(day) : [], ordersNext: ops ? db.ordersSaved(day + DAY) : 0, // orders taken the night before / for tomorrow
       mine: db.isDelivery() ? db.myDay(day) : null, // a delivery login: only the orders given to it
     };
   });
@@ -123,11 +123,9 @@ export default function Home({ navigation }: any) {
               sub={vanBills ? `${d.assigned} of ${vanBills} van bills given to a driver (each route's rider by itself)` : 'After the bills: each route\'s bills go to its rider'} onPress={() => go('Dispatch')} />
             <Step n={5} icon="checkmark-done-outline" title="Deliveries & returns" done={T.orders > 0 && T.delivered === T.orders}
               sub={T.orders ? `${T.delivered}/${T.orders} delivered · ${T.back} packets back` : 'After loading'} onPress={() => go('StockPoints')} />
-            {(() => { const vansDone = d.vans.total > 0 && d.vans.left === 0; return (
-              <Step n={5.5} label="5b" icon="storefront-outline" title="Stock point sale" done={direct > 0 && vansDone}
-                sub={direct ? `${direct} sale${direct === 1 ? '' : 's'} · ${inr(main!.sales)}${vansDone || !d.vans.total ? '' : ` · vans still out (${d.vans.left} shops)`}`
-                  : vansDone ? 'Vans done: sell what stays at the stock point' : 'After the vans finish deliveries: sell what stays at the stock point'}
-                onPress={() => go('StockSale')} />); })()}
+            <Step n={5.5} label="5b" icon="storefront-outline" title="Stock point sale" done={direct > 0}
+              sub={direct ? `${direct} sale${direct === 1 ? '' : 's'} · ${inr(main!.sales)}` : 'Any time: sells what stays at the stock point after the vans are loaded'}
+              onPress={() => go('StockSale')} />
             <Step n={6} icon="wallet-outline" title="Collections" done={false}
               sub={`${inr(d.collected)} collected · ${inr(d.split.today)} of this day's bills to collect`} onPress={() => go('Reports', { tab: 'Day book' })} />
             <Step n={6.5} label="6b" icon="swap-horizontal-outline" title="Collections vs bank transfers" done={!!d.bank?.list.length && !d.bank.diff}

@@ -29,7 +29,7 @@ export default function Dispatch({ navigation }: any) {
   const [spots, setSpots] = useState<cloud.RiderSpot[]>([]);
   const [team, setTeam] = useState<(cloud.Rider & { role: string })[]>([]);
   const [setFor, setSetFor] = useState<string | null>(null); // a route name, or POINT for the stock point person
-  const [rr] = useData(() => ({ routes: db.routeRiders(), point: db.pointPerson(), out: db.vansOut(db.workDay()) }));
+  const [rr] = useData(() => ({ routes: db.routeRiders(), point: db.pointPerson() }));
   const admin = db.isAdmin();
   useFocusEffect(useCallback(() => {
     cloud.riders().then(setRs).catch(() => {});
@@ -90,7 +90,7 @@ export default function Dispatch({ navigation }: any) {
 
         <View style={[s.card, { gap: 6 }]}>
           <Text style={s.h2}>Who takes which route</Text>
-          <Text style={s.sub}>Bills made from the orders go straight to the rider of the shop's route. What is not loaded stays at the stock point with its person; stock point sales come after the vans are done.</Text>
+          <Text style={s.sub}>Bills made from the orders go straight to the rider of the shop's route. What is not loaded on the vans stays at the stock point with its person and is sold there (stock point sale, any time).</Text>
           {rr.routes.map(({ route: r, who }) => (
             <Pressable key={r} disabled={!admin} onPress={() => setSetFor(r)} style={[s.row, { paddingVertical: 6, borderTopWidth: 1, borderColor: C.line }]} accessibilityRole="button">
               <Text style={[s.t, { flex: 1, fontWeight: '600' }]}>{r}</Text>
@@ -139,8 +139,7 @@ export default function Dispatch({ navigation }: any) {
 
         <View style={[s.card, { gap: 6 }]}>
           <Text style={s.h2}>Left in stock point now{rr.point ? ` · ${rr.point.name}` : ''}</Text>
-          {rr.out.left > 0 ? <Text style={[s.sub, { color: '#8A5A0B' }]}>Vans still out: {rr.out.left} of {rr.out.total} shops not delivered. Sell from the stock point after they are done.</Text>
-            : rr.out.total > 0 ? <Text style={[s.sub, { color: C.green }]}>All vans done: this is what the stock point can sell.</Text> : null}
+          <Text style={s.sub}>What the stock point has to sell now; unsold packets add back as riders mark deliveries.</Text>
           <Text style={s.sub}>Stock in the app right now: what went out on bills is off, what came back unsold is in. Updates as riders mark deliveries.</Text>
           {!left.length && <Text style={s.sub}>Nothing left.</Text>}
           {left.map((p) => (

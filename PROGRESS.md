@@ -1144,7 +1144,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   (settings route_user:<route> / point_user, JSON {id, name}; server GET /users/staff = delivery + stock logins).
   insertOrder: a van bill is given to its route's rider at once, a stock point sale to the stock point person. "Give open bills to
   their route's rider" for bills made before (db.assignByRoute). "Left in stock point now · <person>" with vans out / all done.
-- Stock point sale (was "Sale at stock point"): shows "Vans still out: Ajay 3 of 10 shops left..." until every van bill is marked
-  delivered (db.vansOut), and asks before saving while vans are out; "All vans delivered ✓" after. Home step 5b "Stock point
-  sale" after Deliveries. Labels: bill pill, dashboard column "− Stock point sale".
+- Stock point sale (was "Sale at stock point") is independent: any time, vans out or not (client: "after the vans the stock point
+  is the sale point" = what is not loaded is the stock point's to sell). No vans-out warning. Home step 5b "Stock point sale".
+  db.vansOut kept (tested) for reports. Labels: bill pill, dashboard column "− Stock point sale".
 - Tests: db-check route rider block (auto assign, stock point person, vans out until delivered, admin only).
