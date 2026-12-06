@@ -1137,7 +1137,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Bills and vans: dayOrderOf = order 1 (or standing) + new orders; a bill made after a new order picks only later new orders.
 - Tests: db-check orders block; browser check (new order for Satish Kirana listed apart, order 1 still 10 pkts).
 
-## 1.31.0 (6-Dec-2026): each route's bills go to its rider; what stays is the stock point's, sold after the vans
+## 1.31.0 (6-Dec-2026): each route's bills go to its rider; what stays is the stock point's, sold after the vans (released 6-Dec-2026)
 - Client: 2b orders go to the person of each route (Ajay, Ganesh, Murthy...); the rest stays at the stock point with its person
   (Deepika or whoever); sales from the stock point happen after the vans finish, shown as "Stock point sale".
 - Load the vans (Dispatch): "Who takes which route" card. Admin picks the rider of each van route and the stock point person
