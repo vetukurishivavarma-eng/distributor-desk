@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Linking, Pressable, ScrollView, Text, View } from 'react-native';
+import { Alert, Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
@@ -22,7 +22,7 @@ const pkts = (rows: LoadRow[], k: 'loaded' | 'kept' | 'back') => `${sumOf(rows, 
  * so "Left in godown" is the live leftover: yesterday's closing + today's bill - what went out + what came back.
  */
 export default function Dispatch({ navigation }: any) {
-  const [d] = useData(() => ({ orders: db.dispatchOrders(db.workDay()).filter((o) => !o.counter), products: db.products(), leaked: db.stockPointBoard(db.workDay()).rows.filter((r) => r.leaked > 0) })); // Uttamam stock point sales never go on a van
+  const [d] = useData(() => ({ orders: db.dispatchOrders(db.workDay()).filter((o) => !o.counter), products: db.products(), leaked: db.stockPointBoard(db.workDay()).rows.filter((r) => r.leaked > 0), checks: db.loadChecks(db.workDay()) })); // Uttamam stock point sales never go on a van
   const [rs, setRs] = useState<cloud.Rider[]>(cloud.cachedRiders);
   const [route, setRoute] = useState('');
   const [pick, setPick] = useState<number[] | null>(null);
@@ -56,6 +56,7 @@ export default function Dispatch({ navigation }: any) {
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <ScrollView contentContainerStyle={s.pad}>
         <DateBar />
+        <LoadChecks list={d.checks} />
         <View style={[s.card, { gap: 8 }]}>
           <View style={[s.row, { justifyContent: 'space-between' }]}>
             <Text style={s.h2}>Delivery</Text>
@@ -183,7 +184,9 @@ export default function Dispatch({ navigation }: any) {
 /** Delivery login: my orders, in route order. Mark each shop delivered; less than loaded = unsold, back into stock. */
 export function MyDeliveries({ navigation }: any) {
   const me = cloud.session()?.user;
-  const [d] = useData(() => ({ orders: me ? db.dispatchOrders(db.workDay(), me.id) : [] }), [me?.id]);
+  const [d] = useData(() => { const orders = me ? db.dispatchOrders(db.workDay(), me.id) : [], rows = loads(orders).get(me?.id ?? -1) ?? [];
+    return { orders, conf: me ? db.loadConfirm(db.workDay(), me.id, rows.map((r) => ({ key: r.key, loaded: r.loaded }))) : null }; }, [me?.id]);
+  const [edit, setEdit] = useState<Record<string, string> | null>(null);
   const [open, setOpen] = useState<db.DispatchOrder | null>(null);
   const [loc, setLoc] = useState<track.TrackState | null>(null);
   const pending = d.orders.some((o) => !o.delivered_at);
@@ -221,6 +224,7 @@ export function MyDeliveries({ navigation }: any) {
                 {r.back > 0 && <Text style={[s.num, { color: C.red, fontWeight: '700', fontSize: 13 }]}>  {r.back} to Uttamam stock point</Text>}
               </View>
             ))}
+            <LoadCheck rows={rows} conf={d.conf} edit={edit} setEdit={setEdit} />
             {done === d.orders.length && <Text style={[s.t, { color: C.green, fontWeight: '700' }]}>All done. Hand over {pkts(rows, 'back')} (unsold and leaked) at the Uttamam stock point.</Text>}
           </View>
           {d.orders.map((o) => {
@@ -240,6 +244,75 @@ export function MyDeliveries({ navigation }: any) {
       </ScrollView>
       {open && me && <MarkSheet o={open} userId={me.id} onClose={() => setOpen(null)} />}
     </SafeAreaView>
+  );
+}
+
+/** My load: the rider confirms what it received from the stock point, "Received all" or the quantities that differ (client 6-Dec-2026). */
+function LoadCheck({ rows, conf, edit, setEdit }: { rows: LoadRow[]; conf: ReturnType<typeof db.loadConfirm>; edit: Record<string, string> | null; setEdit: (e: Record<string, string> | null) => void }) {
+  if (!rows.length) return null;
+  const save = (got: (r: LoadRow) => number) => {
+    try { db.confirmLoad(db.workDay(), rows.map((r) => ({ key: r.key, name: r.name, unit: r.unit, loaded: r.loaded, got: got(r) }))); setEdit(null); }
+    catch (e: any) { Alert.alert('Not saved', e.message); }
+  };
+  if (edit) return (
+    <View style={{ gap: 6, borderTopWidth: 1, borderColor: C.line, paddingTop: 8 }}>
+      <Text style={[s.t, { fontWeight: '800' }]}>Type what you received</Text>
+      {rows.map((r) => (
+        <View key={r.key} style={[s.row, { gap: 8 }]}>
+          <Text style={[s.t, { flex: 1, fontSize: 14 }]} numberOfLines={2}>{r.name} <Text style={s.sub}>{packTag(r)} · {r.loaded} loaded</Text></Text>
+          <TextInput value={edit[r.key] ?? ''} onChangeText={(v) => setEdit({ ...edit, [r.key]: v.replace(/[^0-9.]/g, '') })} keyboardType="decimal-pad"
+            style={{ width: 80, borderWidth: 1, borderColor: Number(edit[r.key]) !== r.loaded ? '#F0C9B8' : C.line, borderRadius: 10, padding: 8, textAlign: 'right', fontSize: 16, color: C.ink }} />
+        </View>
+      ))}
+      <View style={s.row}>
+        <Btn small kind="ghost" title="Cancel" onPress={() => setEdit(null)} style={{ flex: 1 }} />
+        <Btn small kind="primary" icon="save-outline" title="Save what I received" onPress={() => save((r) => Number(edit[r.key] ?? r.loaded))} style={{ flex: 2 }} />
+      </View>
+    </View>
+  );
+  const ok = conf && !conf.changed;
+  return (
+    <View style={{ gap: 6, borderTopWidth: 1, borderColor: C.line, paddingTop: 8 }}>
+      {ok ? (
+        <View style={{ gap: 2 }}>
+          <Text style={[s.t, { fontWeight: '800', color: conf.diffs.length ? '#8A5A0B' : C.green }]}>
+            {conf.diffs.length ? `Load confirmed with ${conf.diffs.length} difference${conf.diffs.length === 1 ? '' : 's'}` : 'Load received ✓ all as listed'} · {new Date(conf.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}
+          </Text>
+          {conf.diffs.map((x) => <Text key={x.key} style={s.sub}>{x.name} {x.unit}: {x.loaded} on the list, {x.got} received ({x.got > x.loaded ? '+' : ''}{Math.round((x.got - x.loaded) * 1000) / 1000})</Text>)}
+          <Text onPress={() => setEdit(Object.fromEntries(rows.map((r) => [r.key, String(conf.lines.find((l) => l.key === r.key)?.got ?? r.loaded)])))} suppressHighlighting style={{ color: C.blue, fontWeight: '700', paddingTop: 2 }}>Change ›</Text>
+        </View>
+      ) : (
+        <>
+          <Text style={[s.t, { fontWeight: '800', color: '#8A5A0B' }]}>{conf?.changed ? 'Your load changed after you confirmed: check it again' : 'Check the load before you leave'}</Text>
+          <Btn icon="checkmark-done" kind="primary" title="Received all ✓" onPress={() => save((r) => r.loaded)} />
+          <Btn icon="create-outline" kind="ghost" title="Some quantity is different" onPress={() => setEdit(Object.fromEntries(rows.map((r) => [r.key, String(r.loaded)])))} />
+        </>
+      )}
+    </View>
+  );
+}
+
+/** Ops / stock point: each rider's load check for the day. */
+export function LoadChecks({ list }: { list: ReturnType<typeof db.loadChecks> }) {
+  if (!list.length) return null;
+  return (
+    <View style={[s.card, { gap: 4 }]}>
+      <Text style={s.h2}>Loads received by riders</Text>
+      {list.map((x) => {
+        const c = x.c, ok = c && !c.changed;
+        return (
+          <View key={x.uid} style={{ paddingVertical: 4, borderTopWidth: 1, borderColor: C.line, gap: 2 }}>
+            <View style={s.row}>
+              <Text style={[s.t, { flex: 1, fontWeight: '700' }]}>{x.name}{x.routes.length ? <Text style={s.sub}> · {x.routes.join(', ')}</Text> : null}</Text>
+              <Text style={{ fontWeight: '800', fontSize: 13, color: !ok ? C.sub : c.diffs.length ? '#8A5A0B' : C.green }}>
+                {!c ? 'not yet confirmed' : c.changed ? 'load changed: not re-confirmed' : c.diffs.length ? `${c.diffs.length} different` : 'received all ✓'}
+              </Text>
+            </View>
+            {ok && c.diffs.map((d) => <Text key={d.key} style={[s.sub, { color: '#8A5A0B' }]}>{d.name} {d.unit}: {d.loaded} on the list, {d.got} received ({d.got > d.loaded ? '+' : ''}{Math.round((d.got - d.loaded) * 1000) / 1000})</Text>)}
+          </View>
+        );
+      })}
+    </View>
   );
 }
 

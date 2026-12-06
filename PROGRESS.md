@@ -1181,6 +1181,18 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.37.6 — Riders confirm the load they received
+- Client: My load needs a button to confirm the quantity received, or else type what differs.
+- My load (delivery login): "Received all ✓", or "Some quantity is different" → type what was received per product → "Save what
+  I received". Then "Load received ✓ all as listed" / "Load confirmed with N differences" with each product (list vs received),
+  "Change ›". A bill added or changed after confirming → "Your load changed after you confirmed: check it again".
+- Ops (Load the vans) and the Uttamam stock point Home: "Loads received by riders": each rider, routes, received all ✓ /
+  N different (with the products) / not yet confirmed / load changed.
+- Stored as a 'days' row "load <date> <user id>" (summary = lines loaded / got). It changes no stock: packets not taken stay on
+  the shelf (the final count shows them); a shop that gets less is marked so on delivery as usual.
+- Server: a delivery login may write only its own "load <date> <its id>" days row (never a day close or another rider's).
+- db-check: all, with a difference, ops sees it, a later bill → check again; server allows own row, refuses others.
+
 ## 1.37.5 — Confirmed orders summary on the ops Home (released 6-Dec-2026)
 - Under step 7b, once the next day's orders are confirmed: "Mon, 7 Dec orders confirmed", when / by whom, shops and packets,
   each route (shops, packets) and the products (crates + packets; top 6, "All N products ›"). Tap opens the orders.

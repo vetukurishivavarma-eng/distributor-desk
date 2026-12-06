@@ -1288,6 +1288,15 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal(r3.rejected.length, 0);
   const g79 = (await pool.query("SELECT d FROM desk_rows WHERE t = 'stock_moves' AND k = '990000079'")).rows[0].d;
   assert.equal(Number(g79.qty), 4); assert.equal(Number(g79.counted), 0, 'received from GCMMF never changes leaked held');
+  // 1.37.6 a delivery login writes only its own load check
+  const dv = await api('POST', '/users', { username: 'loadrider', password: 'secret12', name: 'Rider', role: 'delivery' }, tok);
+  const dt = (await api('POST', '/auth/login', { username: 'loadrider', password: 'secret12' })).token;
+  const dvId = dv.id ?? dv.user?.id;
+  const okK = `load 2026-12-06 ${dvId}`, badK = 'load 2026-12-06 999999';
+  const p1 = await api('POST', '/sync/push', { changes: [{ t: 'days', k: okK, ts: Date.now(), d: { k: okK, closed_at: Date.now(), by_name: 'Rider', summary: '{"lines":[]}' } }] }, dt);
+  assert.equal(p1.rejected.length, 0, 'own load check saved');
+  const p2 = await api('POST', '/sync/push', { changes: [{ t: 'days', k: badK, ts: Date.now(), d: { k: badK, closed_at: Date.now(), by_name: 'Rider', summary: '' } }, { t: 'days', k: '2026-12-06', ts: Date.now(), d: { k: '2026-12-06', closed_at: Date.now(), by_name: 'Rider', summary: '' } }] }, dt);
+  assert.equal(p2.rejected.length, 2, 'not another rider\'s, never a day close');
 }
 // 1.37.0 packing list per auto for the stock point: the shops' orders (7b), other routes not shown; 1.37.3 bills never change it
 {
@@ -1323,6 +1332,23 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.ok(D.ordersConfirmed(nx)!.changed, 'changed after confirming');
   D.confirmOrders(nx); assert.ok(!D.ordersConfirmed(nx)!.changed);
   D.setRole('stock', 10); assert.throws(() => D.confirmOrders(nx)); D.setRole('ops', 9);
+  // 1.37.6 rider confirms the load received: all, or the quantities that differ; a later bill = confirm again
+  {
+    const L0 = D.placeOrder(shop('Pack A').id, [{ product: Pp, qty: 12 }], '');
+    D.assignOrders([L0], 601, 'Load rider');
+    D.setRole('delivery', 601);
+    const rows = () => (D as any).dispatchOrders(day, 601).flatMap((o: any) => o.lines.map((l: any) => ({ key: `p${l.product_id}`, name: l.name, unit: l.unit, loaded: l.qty })));
+    assert.equal(D.loadConfirm(day, 601), null);
+    D.confirmLoad(day, rows().map((r: any) => ({ ...r, got: r.loaded })));
+    let lc = D.loadConfirm(day, 601, rows())!; assert.equal(lc.diffs.length, 0); assert.ok(!lc.changed);
+    D.confirmLoad(day, rows().map((r: any) => ({ ...r, got: r.loaded - 2 })));
+    lc = D.loadConfirm(day, 601, rows())!; assert.equal(lc.diffs.length, 1); assert.equal(lc.diffs[0].got, 10);
+    D.setRole('ops', 9);
+    const lk = D.loadChecks(day).find((x) => x.uid === 601)!; assert.equal(lk.c!.diffs.length, 1);
+    const L1 = D.placeOrder(shop('Pack B').id, [{ product: Pp, qty: 5 }], ''); D.assignOrders([L1], 601, 'Load rider');
+    assert.ok(D.loadChecks(day).find((x) => x.uid === 601)!.c!.changed, 'a bill added after confirming: check again');
+    assert.equal(D.dayClosed(day), null, 'a load check is not a day close');
+  }
   { const sm = D.ordersSummary(nx); const pa = sm.routes.find((r) => r.route === 'Pack Auto')!;
     assert.ok(pa.shops >= 1 && pa.packets >= 8); assert.ok(sm.products.some((x) => x.id === pid)); assert.equal(sm.packets, Math.round(sm.routes.reduce((a, r) => a + r.packets, 0) * 1000) / 1000); }
 }

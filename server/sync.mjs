@@ -8,7 +8,7 @@ export const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_ite
 const MIN_V = { deliveries: 2, edits: 3, days: 4, rates: 5, gcmmf: 6, topups: 6, transfers: 7, requests: 8, indent: 8, expenses: 9 };
 // Who may write which table, and which tables they may delete from (a delete is a tombstone row).
 const WRITE = { admin: TABLES, ops: TABLES.filter((t) => t !== 'settings' && t !== 'edits' && t !== 'topups'), // corrections log, partners' money: admin only
-   delivery: ['payments', 'returns', 'crates', 'deliveries'],
+   delivery: ['payments', 'returns', 'crates', 'deliveries', 'days'], // days: only its own "load <date> <id>" row (checked below)
    stock: ['stock_moves', 'products', 'orders', 'order_items', 'payments'], partner: [] }; // partner (investor): reads only // stock point: shelf counts + NEW counter sales (checked below)
 const DELETE = { admin: TABLES, ops: ['orders', 'order_items', 'crates', 'payments', 'standing', 'rates', 'transfers', 'requests', 'indent', 'expenses'], delivery: [], stock: [], partner: [] };
 const MAX_CHANGES = 500;
@@ -143,6 +143,10 @@ async function checkLinked(c, me, t, k, d) {
     const p = await live(c, 'products', k);
     if (!p) return 'The stock point login cannot add products.';
     return { ...p, updated_at: d.updated_at ?? p.updated_at };
+  }
+  if (me.role === 'delivery' && t === 'days') {
+    // load received (1.37.6): a delivery login writes only its own load check
+    return new RegExp(`^load \\d{4}-\\d{2}-\\d{2} ${me.id}$`).test(String(k)) && d.k === k ? { ...d, by_name: String(d.by_name ?? '').slice(0, 60) } : 'A delivery login can only confirm its own load.';
   }
   if (t === 'deliveries') {
     const o = await live(c, 'orders', d.order_id);

@@ -2,7 +2,7 @@ import { openDatabaseSync } from './sqlite'; // phone: expo-sqlite; website: sql
 import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION, deriveCounts } from './schema';
 import type { Sql } from './syncengine';
 import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct, pname } from './logic';
-import { setMoneyHidden, isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, splitModes, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
+import { setMoneyHidden, isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, splitModes, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart, loads } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
 export const db = openDatabaseSync('desk2.db');
@@ -702,6 +702,41 @@ export function ordersSummary(day: number) {
   const list = [...routes.values()].map((o) => ({ route: o.route, shops: o.shops.size, packets: o.packets })).sort((a, b) => a.route.localeCompare(b.route));
   return { routes: list, shops: new Set(reqs.map((r) => r.id)).size, packets: r3(list.reduce((a, x) => a + x.packets, 0)),
     products: [...prods.values()].filter((x) => x.qty > 0).sort((a, b) => b.qty - a.qty) };
+}
+
+// ---- load received by the rider (client 6-Dec-2026) ----
+// On My load the delivery login confirms what it received from the stock point: "Received all" or the quantities that differ.
+// Kept as a 'days' row keyed "load <date> <user id>" (summary = JSON lines: what was loaded and what was received). It changes no
+// stock: packets not taken stay on the shelf (the final count shows them) and a shop that gets less is marked so on delivery.
+export type LoadLine = { key: string; name: string; unit: string; loaded: number; got: number };
+const loadKey = (day: number, userId: number) => `load ${dayKey(day)} ${userId}`;
+export function loadConfirm(day: number, userId: number, now?: { key: string; loaded: number }[]) {
+  const r = db.getFirstSync<{ closed_at: number; by_name: string; summary: string }>('SELECT closed_at, by_name, summary FROM days WHERE k = ?', loadKey(day, userId));
+  if (!r) return null;
+  let lines: LoadLine[] = []; try { lines = JSON.parse(r.summary).lines ?? []; } catch { /* old or bad row */ }
+  const diffs = lines.filter((l) => Math.abs(l.got - l.loaded) > 1e-9);
+  // the load changed after confirming (a bill added / changed): confirm again
+  const was = new Map(lines.map((l) => [l.key, l.loaded]));
+  const changed = !!now && (now.length !== lines.length || now.some((x) => Math.abs((was.get(x.key) ?? -1) - x.loaded) > 1e-9));
+  return { at: r.closed_at, by: r.by_name, lines, diffs, changed };
+}
+export function confirmLoad(day: number, lines: LoadLine[]) {
+  if (!isDelivery() && !isOps()) throw new Error('Only the delivery login confirms its load.');
+  if (!lines.length) throw new Error('Nothing loaded.');
+  if (lines.some((l) => !(l.got >= 0) || !Number.isFinite(l.got))) throw new Error('Received must be 0 or more.');
+  const clean = lines.map((l) => ({ key: l.key, name: l.name, unit: l.unit, loaded: l.loaded, got: Math.round(l.got * 1000) / 1000 }));
+  db.runSync('INSERT OR REPLACE INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', loadKey(day, me), Date.now(), editor, JSON.stringify({ lines: clean }));
+  changed();
+}
+/** Every rider with a load on the day and their load check (for ops and the stock point). */
+export function loadChecks(day: number) {
+  const os = dispatchOrders(day).filter((o) => !o.counter && o.assigned_to > 0);
+  const L = loads(os);
+  return [...L.entries()].map(([uid, rows]) => {
+    const name = os.find((o) => o.assigned_to === uid)?.assigned_name || 'Delivery';
+    const c = loadConfirm(day, uid, rows.map((r) => ({ key: r.key, loaded: r.loaded })));
+    return { uid, name, routes: [...new Set(os.filter((o) => o.assigned_to === uid).map((o) => o.route))].filter(Boolean), packets: Math.round(rows.reduce((a, r) => a + r.loaded, 0) * 1000) / 1000, c };
+  }).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 // ---- packing per auto (client 6-Dec-2026) ----
