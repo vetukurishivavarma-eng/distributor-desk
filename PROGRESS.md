@@ -1181,6 +1181,14 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.36.2 — Stock point login: no money figures
+- Client 6-Dec-2026: hide money figures for the stock point user.
+- Stock point Home: the money tiles (book / realised profit, sales, collected, pending dues, bank, cash in hand, GCMMF balance, crate
+  balance) and the "come from Close the day" note are not shown; the stock point stock card shows packets only (no ₹ value).
+- Stock point stock table: no stock value line. Shelf counts: the short shows packets only (no ₹ at landing price).
+- Still shown: the stock point's own sales on step 2 and in Stock point today (amount and cash / UPI received), which she collects herself.
+- Admin, ops and the investor see everything as before (browser test: owner still sees the tiles).
+
 ## 1.36.1 — Stock point login: its five jobs as clear steps on Home (released 6-Dec-2026)
 - Client 6-Dec-2026: the stock point login should get Morning stock check, Final stock on shelf, Stock point sale, Stock point today and
   Stock point stock. All five existed and work for the stock role (browser test as a stock login: each opens, no errors), but "Stock point

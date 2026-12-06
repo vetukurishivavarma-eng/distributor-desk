@@ -27,9 +27,10 @@ export function Dashboard({ navigation }: { navigation: any }) {
   const bal = (v: number | null, k: string | null, money = true) => (v == null ? 'Not typed' : (money ? inr(v) : String(v)));
   const old = (k: string | null) => (k && k !== today ? `as on ${ddmm(k)}` : undefined);
   const fresh = d.b.rows.filter((x) => groupOf(x.category) === 'fresh' || x.total !== 0);
+  const money = !db.isStockUser(); // the stock point login sees stock only, no money (client 6-Dec-2026)
   return (
     <View style={{ gap: 10 }}>
-      <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>
+      {money && <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>
         <Tile label="Book profit today" value={inr(d.pl.book)} tone={d.pl.book < 0 ? C.red : C.green} onPress={() => navigation.navigate('DayTally')} />
         <Tile label="Realised profit today" value={inr(d.pl.realised)} tone={d.pl.realised < 0 ? C.red : C.green} onPress={() => navigation.navigate('DayTally')} />
         <Tile label="Sales" value={inr(m.sales)} />
@@ -40,8 +41,8 @@ export function Dashboard({ navigation }: { navigation: any }) {
         <Tile label="Cash in hand" value={bal(m.cash, m.cashDay)} sub={old(m.cashDay)} />
         <Tile label="GCMMF balance" value={bal(m.gcmmf, m.gcmmfDay)} sub={old(m.gcmmfDay)} />
         <Tile label="Crate balance" value={m.crates == null ? 'Not typed' : `${m.crates} crates`} sub={[old(m.cratesDay), m.shopCrates ? `${m.shopCrates} with shops` : ''].filter(Boolean).join(' · ') || undefined} />
-      </View>
-      {(m.bank == null || m.cash == null || m.gcmmf == null) && <Text style={s.sub}>Bank, cash and GCMMF balance come from Close the day (Enter money).</Text>}
+      </View>}
+      {money && (m.bank == null || m.cash == null || m.gcmmf == null) && <Text style={s.sub}>Bank, cash and GCMMF balance come from Close the day (Enter money).</Text>}
 
       <View style={[s.card, { gap: 6 }]}>
         <View style={s.row}>
@@ -68,7 +69,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
         )) : <Text style={s.sub}>No stock yet.</Text>}
         <View style={[s.row, { borderTopWidth: 1, borderColor: C.line, paddingTop: 6 }]}>
           <Text style={[s.t, { flex: 1, fontWeight: '800' }]}>Total {d.b.totals.leaked ? <Text style={[s.sub, { color: C.red }]}>(+{d.b.totals.leaked} leaked)</Text> : null}</Text>
-          <Text style={[s.t, s.num, { fontWeight: '800' }]}>{d.b.totals.sellable} pkts · {inr(d.b.value)}</Text>
+          <Text style={[s.t, s.num, { fontWeight: '800' }]}>{d.b.totals.sellable} pkts{money ? ` · ${inr(d.b.value)}` : ''}</Text>
         </View>
       </View>
     </View>
@@ -123,7 +124,7 @@ export default function StockPointStock() {
             </View>
           </View>
         </ScrollView>
-        <Text style={s.sub}>Stock value (landing price, without leaked): {inr(d.b.value)}</Text>
+        {!db.isStockUser() && <Text style={s.sub}>Stock value (landing price, without leaked): {inr(d.b.value)}</Text>}
       </ScrollView>
     </SafeAreaView>
   );

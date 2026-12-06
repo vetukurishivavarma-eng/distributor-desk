@@ -110,7 +110,7 @@ export default function ShelfStock({ route }: any) {
       const no = entered.filter((x) => x.diff < 0 && !reasonOf(x.p.id, x.diff));
       if (no.length) return Alert.alert('Reason needed', `Received less than the bill: choose why for ${no.map((x) => x.p.name).slice(0, 3).join(', ')}${no.length > 3 ? '…' : ''}.`);
       const m = `${entered.length} product${entered.length === 1 ? '' : 's'} received.` +
-        (short ? `\nLess than the bill: ${-short} packets${shortValue ? ` (${inr(-shortValue)})` : ''}.` : '') + (extra ? `\nMore than the bill: ${extra} packets.` : '') +
+        (short ? `\nLess than the bill: ${-short} packets${shortValue && !db.isStockUser() ? ` (${inr(-shortValue)})` : ''}.` : '') + (extra ? `\nMore than the bill: ${extra} packets.` : '') +
         (!short && !extra ? '\nEverything as on the bill.' : '') + '\n\nMorning stock = opening + received.';
       if (!(await ask('Save morning stock?', m, 'Save'))) return;
       try {
@@ -121,7 +121,7 @@ export default function ShelfStock({ route }: any) {
       return;
     }
     const msg = `${entered.length} product${entered.length === 1 ? '' : 's'} counted.` +
-      (short ? `\nShort: ${-short} packets${shortValue ? ` (${inr(-shortValue)} at landing price)` : ''}.` : '') +
+      (short ? `\nShort: ${-short} packets${shortValue && !db.isStockUser() ? ` (${inr(-shortValue)} at landing price)` : ''}.` : '') +
       (short ? '\n' + db.SHORT_REASONS.map((r) => `${r}: ${-r3(entered.filter((x) => x.diff < 0 && (why[x.p.id] || 'Not traceable') === r).reduce((a, x) => a + x.diff, 0))}`).join(' · ') : '') +
       (extra ? `\nExtra: ${extra} packets.` : '') + (!short && !extra ? '\nEverything matches the app.' : '') +
       '\n\nThe shelf is right: the app\'s stock will be set to these numbers.';
@@ -266,7 +266,7 @@ export default function ShelfStock({ route }: any) {
         <View style={s.row}>
           <View style={{ flex: 1 }}>
             <Text style={s.sub}>{entered.length} {morning ? 'received' : 'counted'}{short ? ` · ${-short} ${morning ? 'less than bill' : 'short'}` : ''}{extra ? ` · ${extra} ${morning ? 'more than bill' : 'extra'}` : ''}</Text>
-            {shortValue < 0 && <Text style={[s.t, { color: C.red, fontWeight: '700' }]}>Short {inr(-shortValue)}</Text>}
+            {shortValue < 0 && !db.isStockUser() && <Text style={[s.t, { color: C.red, fontWeight: '700' }]}>Short {inr(-shortValue)}</Text>}
           </View>
           <Btn icon="checkmark-circle" title={morning ? 'Save morning stock' : 'Save shelf stock'} disabled={!entered.length} onPress={save} />
         </View>
