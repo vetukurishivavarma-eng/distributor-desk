@@ -1181,7 +1181,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
-## 1.37.6 — Riders confirm the load they received
+## 1.37.6 — Riders confirm the load they received (released 6-Dec-2026)
 - Client: My load needs a button to confirm the quantity received, or else type what differs.
 - My load (delivery login): "Received all ✓", or "Some quantity is different" → type what was received per product → "Save what
   I received". Then "Load received ✓ all as listed" / "Load confirmed with N differences" with each product (list vs received),
