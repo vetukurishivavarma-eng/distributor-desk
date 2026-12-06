@@ -1181,7 +1181,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
-## 1.37.2 — Leaked packets: Sent to GCMMF, then good packets received from GCMMF
+## 1.37.2 — Leaked packets: Sent to GCMMF, then good packets received from GCMMF (released 6-Dec-2026)
 - Client: replacement comes after a few days; first the leaked packets are sent to GCMMF. Any packets given back go into the physical stock that day.
 - Leaked packets screen: "Replaced by GCMMF" is now "Sent to GCMMF" (the packets leave the physical stock), next to Destroyed.
 - New "With GCMMF: waiting for replacement" list (db.withGcmmf: sent − received per product). Tap → packets given back →
