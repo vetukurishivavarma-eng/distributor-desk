@@ -19,16 +19,20 @@ const nextMonth = (m: number) => { const t = new Date(m); return new Date(t.getF
 export default function Expenses() {
   const [d] = useData(() => {
     const day = db.workDay(), m = monthStart(day);
-    return { day, list: db.expensesOn(day), row: db.gcmmfRow(day), month: db.expensesByType(m, nextMonth(m)), m };
+    return { day, list: db.expensesOn(day), row: db.gcmmfRow(day), month: db.expensesByType(m, nextMonth(m)), m, others: db.otherExpenseNames() };
   });
   const [type, setType] = useState<string>('Diesel');
   const [amt, setAmt] = useState('');
   const [note, setNote] = useState('');
+  const [other, setOther] = useState('');
+  const isOther = type === 'Any other';
+  const name = isOther ? other.trim() : type;
   const [from, setFrom] = useState<string>('Cash');
   const ops = db.isOps();
   const total = d.list.reduce((a, x) => a + x.amount, 0);
   const add = () => {
-    try { db.addExpense(d.day, type, Number(amt.replace(/,/g, '')), note, from); setAmt(''); setNote(''); }
+    if (isOther && !name) return Alert.alert('Name the expense', 'Type what the expense is, e.g. Tea, Stationery, Police, Bank charges.');
+    try { db.addExpense(d.day, name, Number(amt.replace(/,/g, '')), note, from); setAmt(''); setNote(''); }
     catch (e: any) { Alert.alert('Not saved', e.message); }
   };
   const del = (x: db.Expense) => Alert.alert('Delete this expense?', `${x.type} ${inr(x.amount)}${x.note ? ` · ${x.note}` : ''}`, [
@@ -47,6 +51,12 @@ export default function Expenses() {
             <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>
               {db.EXPENSE_TYPES.map((t) => <Chip key={t} on={type === t} text={t} onPress={() => setType(t)} />)}
             </View>
+            {isOther && <>
+              <Field label="Expense name" value={other} onChangeText={setOther} placeholder="e.g. Tea, Stationery, Bank charges" />
+              {d.others.length > 0 && <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>
+                {d.others.map((t) => <Chip key={t} on={other === t} text={t} onPress={() => setOther(t)} />)}
+              </View>}
+            </>}
             <View style={s.row}>
               <View style={{ flex: 1 }}><Field label="Amount (₹)" value={amt} onChangeText={(v) => setAmt(v.replace(/[^0-9.,]/g, ''))} keyboardType="decimal-pad" placeholder="0" /></View>
               <View style={{ flex: 1.4 }}><Field label="Note" value={note} onChangeText={setNote} placeholder={type === 'Salary' ? 'whose salary' : type === 'Diesel' ? 'which van' : 'what for'} /></View>
@@ -55,7 +65,7 @@ export default function Expenses() {
               <Text style={s.label}>Paid from</Text>
               {db.PAID_FROM.map((t) => <Chip key={t} on={from === t} text={t} onPress={() => setFrom(t)} />)}
             </View>
-            <Btn icon="add-circle" title={`Add ${type}${amt ? ` ${inr(Number(amt.replace(/,/g, '')) || 0)}` : ''}`} disabled={!amt.trim()} onPress={add} />
+            <Btn icon="add-circle" title={`Add ${name || 'expense'}${amt ? ` ${inr(Number(amt.replace(/,/g, '')) || 0)}` : ''}`} disabled={!amt.trim()} onPress={add} />
           </View>
         )}
 

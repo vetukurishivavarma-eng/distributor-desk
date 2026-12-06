@@ -1092,6 +1092,10 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal(t.money.expTypes.find((x) => x.type === 'Diesel')!.amount, 1500);
   const mo = D.expensesByType(day, day + 864e5);
   assert.equal(mo.total, 2300); assert.equal(mo.list[0].type, 'Diesel');
+  D.addExpense(day, 'Bank charges', 50, '');
+  assert.ok(D.otherExpenseNames().includes('Bank charges'), 'an "Any other" name is offered again');
+  assert.equal(D.expensesByType(day, day + 864e5).list.find((x) => x.type === 'Bank charges')!.t, 50, 'own name kept as its own type');
+  D.deleteExpense(D.expensesOn(day).find((x) => x.type === 'Bank charges')!.id);
   assert.throws(() => D.addExpense(day, 'Rent', 0, ''), /amount/);
   D.setRole('delivery', 9); assert.throws(() => D.addExpense(day, 'Rent', 10, ''), /cannot do this/); D.setRole('ops', 9);
   D.deleteExpense(D.expensesOn(day).find((x) => x.type === 'Salary')!.id);

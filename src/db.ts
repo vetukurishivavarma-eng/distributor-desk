@@ -1754,7 +1754,9 @@ export function dayTally(day: number) {
 }
 
 // ---- expenses by type (client 6-Dec-2026: diesel, salary, rent, loading...) ----
-export const EXPENSE_TYPES = ['Diesel', 'Salary', 'Rent', 'Loading', 'Vehicle repair', 'Electricity', 'Phone / internet', 'Other'] as const;
+export const EXPENSE_TYPES = ['Diesel', 'Salary', 'Rent', 'Loading', 'Vehicle repair', 'Electricity', 'Phone / internet', 'Any other'] as const;
+/** Names used before with "Any other" (newest first), offered as quick picks. */
+export const otherExpenseNames = () => db.getAllSync<{ type: string }>(`SELECT type FROM expenses WHERE type NOT IN (${EXPENSE_TYPES.map(() => '?').join(',')}) GROUP BY type ORDER BY MAX(at) DESC LIMIT 8`, ...EXPENSE_TYPES).map((r) => r.type);
 export const PAID_FROM = ['Cash', 'Bank'] as const;
 export type Expense = { id: number; at: number; type: string; amount: number; note: string; by_name: string; paid_from: string };
 export const expensesOn = (day: number) => db.getAllSync<Expense>('SELECT * FROM expenses WHERE at >= ? AND at < ? ORDER BY at', dayStart(day), dayStart(day) + DAY);

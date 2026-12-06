@@ -1174,7 +1174,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   delete. A phone moving to a newer schema re-pulls everything once (syncengine pullAll, sync_state schema_v), so rows of a new
   table saved before it upgraded are not missed.
 - Expenses screen (Home step 7c, Close the day, Day tally): types Diesel, Salary, Rent, Loading, Vehicle repair, Electricity,
-  Phone / internet, Other; amount, note, paid from Cash / Bank; this day's list (long-press delete) and the month by type with %.
+  Phone / internet, Any other (type its own name, e.g. Tea or Bank charges; names used before offered as chips, kept as their own type in the month); amount, note, paid from Cash / Bank; this day's list (long-press delete) and the month by type with %.
   The day's total and a note ("Diesel 1500, Salary 800") go into gcmmf.expenses / exp_note, so profit, Close the day and
   Business as on date use it unchanged. Days typed the old way show as "Not split" in the month.
 - Day tally: expected cash takes off cash-paid expenses, expected bank the bank-paid ones; realised profit lists expenses by type.
