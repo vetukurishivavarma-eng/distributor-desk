@@ -1239,6 +1239,14 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal((D.db.getFirstSync('SELECT stock FROM products WHERE id = ?', pid) as any).stock, goodBefore, 'good stock never changes when leaked packets leave');
   const lg = D.leakLog(day, day + 86400e3).filter((e) => e.name === 'Leak test milk 500 ml');
   assert.deepEqual(lg.map((e) => `${e.kind} ${e.qty}`).sort(), ['in 4', 'in 6', 'out 3', 'out 7']);
+  // found leaked outside a count: +2 held, good stock unchanged, shown as "in"
+  D.setRole('stock', 10);
+  D.addLeak(pid, 2);
+  assert.equal(D.leakHeld().get(pid), 2);
+  assert.equal((D.db.getFirstSync('SELECT stock FROM products WHERE id = ?', pid) as any).stock, goodBefore);
+  assert.ok(D.leakLog(day, day + 86400e3).some((e) => e.name === 'Leak test milk 500 ml' && e.kind === 'in' && e.qty === 2 && e.how === 'Found leaked'));
+  D.clearLeak(pid, 2, 'Destroyed');
+  assert.equal(D.leakHeld().get(pid) ?? 0, 0);
   void good0;
   D.setRole('ops', 9);
   // server: a stock point login may save 'leak' entries (qty forced to 0, so it can never change stock), not other stock entries

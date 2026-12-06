@@ -672,7 +672,7 @@ function leakLog(from, to) {
   }
   const shelf = [...g.values()].filter((o) => o.net < -1e-9 && o.leak > 0).map((o) => ({ at: o.at, name: o.name, unit: o.unit, qty: Math.round(Math.min(-o.net, o.leak) * 1e3) / 1e3, kind: "in", how: "Found leaked in a shelf count" }));
   const outs = db.getAllSync(`SELECT m.created_at at, p.name, p.unit, m.counted qty, m.reason how FROM stock_moves m
-    JOIN products p ON p.id = m.product_id WHERE m.kind = 'leak' AND m.created_at >= ? AND m.created_at < ?`, from, to).map((x) => ({ ...x, kind: "out" }));
+    JOIN products p ON p.id = m.product_id WHERE m.kind = 'leak' AND m.created_at >= ? AND m.created_at < ?`, from, to).map((x) => x.qty < 0 ? { ...x, qty: -x.qty, kind: "in", how: x.how || "Found leaked" } : { ...x, kind: "out" });
   return [...ins, ...shelf, ...outs].sort((a, b) => b.at - a.at);
 }
 var cratesBetween = (from, to) => db.getFirstSync("SELECT COALESCE(SUM(given),0) given, COALESCE(SUM(taken),0) taken FROM crates WHERE created_at >= ? AND created_at < ?", from, to);

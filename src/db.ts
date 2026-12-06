@@ -728,6 +728,17 @@ export function clearLeak(productId: number, qty: number, how: string) {
   move(productId, 'leak', 0, at, Math.round(qty * 1000) / 1000, how);
   changed();
 }
+/**
+ * Leaked packets found at the stock point, outside a shelf count (e.g. 2 packets on top of the counted good stock): they go INTO leaked
+ * held without changing the good stock (a 'leak' entry with counted = -packets).
+ */
+export function addLeak(productId: number, qty: number) {
+  need('stock');
+  if (!(qty > 0)) throw new Error('Type how many packets.');
+  const at = stamp(); assertOpen(at);
+  move(productId, 'leak', 0, at, -Math.round(qty * 1000) / 1000, 'Found leaked');
+  changed();
+}
 /** Leaked packets in and out over [from, to), newest first. */
 export function leakLog(from: number, to: number) {
   const ins = db.getAllSync<{ at: number; name: string; unit: string; qty: number; who: string }>(`SELECT x.created_at at, p.name, p.unit, x.qty, r.name who FROM returns x
@@ -743,7 +754,8 @@ export function leakLog(from: number, to: number) {
   const shelf = [...g.values()].filter((o) => o.net < -1e-9 && o.leak > 0)
     .map((o) => ({ at: o.at, name: o.name, unit: o.unit, qty: Math.round(Math.min(-o.net, o.leak) * 1000) / 1000, kind: 'in' as const, how: 'Found leaked in a shelf count' }));
   const outs = db.getAllSync<{ at: number; name: string; unit: string; qty: number; how: string }>(`SELECT m.created_at at, p.name, p.unit, m.counted qty, m.reason how FROM stock_moves m
-    JOIN products p ON p.id = m.product_id WHERE m.kind = 'leak' AND m.created_at >= ? AND m.created_at < ?`, from, to).map((x) => ({ ...x, kind: 'out' as const }));
+    JOIN products p ON p.id = m.product_id WHERE m.kind = 'leak' AND m.created_at >= ? AND m.created_at < ?`, from, to)
+    .map((x) => (x.qty < 0 ? { ...x, qty: -x.qty, kind: 'in' as const, how: x.how || 'Found leaked' } : { ...x, kind: 'out' as const })); // counted < 0 = found (in)
   return [...ins, ...shelf, ...outs].sort((a, b) => b.at - a.at);
 }
 /** The dashboard's money for a day: sales, collected, pending (older + this day's), and the balances last typed in Close the day. */

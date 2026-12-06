@@ -14,7 +14,16 @@ const crt = (n: number, per: number) => (per > 1 && n >= per ? `${Math.floor(n /
  * are destroyed. Packets come in from shop returns marked leaked and from shelf counts short with the reason Leak.
  */
 export default function LeakedStock() {
-  const [d] = useData(() => { const day = db.workDay(); return { day, list: db.leakedList(day), log: db.leakLog(day - 30 * DAY, day + DAY) }; });
+  const [d] = useData(() => { const day = db.workDay(); return { day, list: db.leakedList(day), log: db.leakLog(day - 30 * DAY, day + DAY), products: db.products() }; });
+  const [find, setFind] = useState('');
+  const [pick, setPick] = useState<number | null>(null);
+  const [addQty, setAddQty] = useState('');
+  const found = find.trim() ? d.products.filter((p) => `${p.name} ${p.code} ${p.unit}`.toLowerCase().includes(find.trim().toLowerCase())).slice(0, 8) : [];
+  const picked = d.products.find((p) => p.id === pick);
+  const add = () => {
+    try { db.addLeak(pick!, Number(addQty)); setPick(null); setAddQty(''); setFind(''); }
+    catch (e: any) { Alert.alert('Not saved', e.message); }
+  };
   const [open, setOpen] = useState<number | null>(null);
   const [qty, setQty] = useState('');
   const total = d.list.reduce((a, x) => a + x.held, 0);
@@ -32,6 +41,24 @@ export default function LeakedStock() {
           <Text style={[s.sub, { color: C.ink }]}>They are part of the physical stock at the Uttamam stock point: keep them apart, do not sell them, and do not count them in the shelf count (that counts good packets only). They stay here until GCMMF replaces them or they are destroyed.</Text>
         </View>
 
+        {can && (
+          <View style={[s.card, { gap: 8 }]}>
+            <Text style={s.h2}>Add leaked packets</Text>
+            <Text style={s.sub}>Leaked packets found at the stock point outside a shelf count. They go into leaked held; the good stock does not change. (Leaked packets a shop gives back: record a return on its bill with the reason Leaked.)</Text>
+            {!picked ? <>
+              <Field label="Product" value={find} onChangeText={setFind} placeholder="Type to search, e.g. dahi 120" />
+              {found.map((p) => (
+                <Pressable key={p.id} onPress={() => setPick(p.id)} style={{ paddingVertical: 8, borderTopWidth: 1, borderColor: C.line }} accessibilityRole="button">
+                  <Text style={s.t}>{p.name} <Text style={s.sub}>{packTag(p)}</Text></Text>
+                </Pressable>
+              ))}
+            </> : <>
+              <Pressable onPress={() => setPick(null)} accessibilityRole="button"><Text style={[s.t, { fontWeight: '700' }]}>{picked.name} <Text style={s.sub}>{packTag(picked)} · change</Text></Text></Pressable>
+              <Field label="Leaked packets" value={addQty} onChangeText={(v) => setAddQty(v.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" placeholder="0" />
+              <Btn icon="add-circle" kind="danger" title={`Add ${Number(addQty) || ''} leaked packets`} disabled={!(Number(addQty) > 0)} onPress={add} />
+            </>}
+          </View>
+        )}
         {!d.list.length && <Text style={s.sub}>No leaked packets held.</Text>}
         {d.list.map((x) => (
           <View key={x.id} style={[s.card, { gap: 8 }]}>
