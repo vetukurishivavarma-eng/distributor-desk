@@ -32,7 +32,7 @@ export default function Home({ navigation }: any) {
       below: ops ? db.belowZero(db.dayEnd()) : [], // stock below zero on the working date
       gcmmf: ops ? db.gcmmfRow(day) : null,
       indentNext: ops ? db.indentOf(day + DAY).size : 0,
-      orders: ops ? db.requestShops(day) : [], ordersNext: ops ? db.ordersSaved(day + DAY) : 0, confNext: ops ? db.ordersConfirmed(day + DAY) : null, // orders taken the night before / for tomorrow
+      orders: ops ? db.requestShops(day) : [], ordersNext: ops ? db.ordersSaved(day + DAY) : 0, confNext: ops ? db.ordersConfirmed(day + DAY) : null, sumNext: ops ? db.ordersSummary(day + DAY) : null, // orders taken the night before / for tomorrow
       mine: db.isDelivery() ? db.myDay(day) : null, // a delivery login: only the orders given to it
     };
   });
@@ -141,6 +141,7 @@ export default function Home({ navigation }: any) {
             <Step n={7.5} label="7b" icon="calendar-number-outline" title={`Orders for tomorrow (${new Date(d.day + DAY).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })})`} done={!!d.confNext && !d.confNext.changed}
               sub={d.ordersNext ? `${d.ordersNext} shop${d.ordersNext === 1 ? '' : 's'} ordered · ${d.confNext && !d.confNext.changed ? 'confirmed ✓ (stock point has the packing list)' : d.confNext ? 'changed: confirm again' : 'not yet confirmed: confirm at the bottom'}` : 'After the closing count: take tomorrow\'s orders (standing orders filled in)'}
               onPress={() => go('Requests', { day: d.day + DAY })} />
+            {d.confNext && !d.confNext.changed && d.sumNext ? <ConfirmedOrders day={d.day + DAY} conf={d.confNext} sum={d.sumNext} onPress={() => go('Requests', { day: d.day + DAY })} /> : null}
             <Step n={7.8} label="7c" icon="receipt-outline" title="Expenses" done={d.gcmmf?.expenses != null}
               sub={d.gcmmf?.expenses != null ? `${inr(d.gcmmf.expenses)}${d.gcmmf.exp_note ? ` · ${d.gcmmf.exp_note}` : ''}` : 'Diesel, salary, rent, loading… paid from cash or bank'} onPress={() => go('Expenses')} />
             <Step n={8} icon={d.closed ? 'lock-closed' : 'lock-closed-outline'} title="Close the day" done={d.closed}
@@ -176,6 +177,39 @@ function Big({ label, value, tone = C.ink, onPress }: { label: string; value: st
 }
 
 /** One step of the day: a big tappable card with its number (a tick when done), what it is, and where it stands. */
+/** Ops Home: what was confirmed in 7b for the next day: per route and the products (client 6-Dec-2026). */
+function ConfirmedOrders({ day, conf, sum, onPress }: { day: number; conf: { at: number; by: string }; sum: ReturnType<typeof db.ordersSummary>; onPress: () => void }) {
+  const [all, setAll] = useState(false);
+  const date = new Date(day).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+  const crt = (n: number, per: number) => { if (!(per > 1)) return ''; const c = Math.floor(n / per), l = Math.round((n - c * per) * 1000) / 1000; return c ? `${c} cr${l ? ` + ${l}` : ''}` : `${l} loose`; };
+  const shown = all ? sum.products : sum.products.slice(0, 6);
+  return (
+    <Pressable onPress={onPress} style={[s.card, { gap: 4, borderColor: '#BFE3C9', backgroundColor: '#F4FBF6' }]} accessibilityRole="button">
+      <View style={s.row}>
+        <Ionicons name="checkmark-done-circle" size={20} color={C.green} />
+        <Text style={{ flex: 1, fontSize: 16, fontWeight: '800', color: C.ink }}>{date} orders confirmed</Text>
+      </View>
+      <Text style={s.sub}>{new Date(conf.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}{conf.by ? ` by ${conf.by}` : ''} · {sum.shops} shop{sum.shops === 1 ? '' : 's'} · {sum.packets} packets</Text>
+      {sum.routes.map((r) => (
+        <View key={r.route} style={[s.row, { paddingVertical: 3, borderTopWidth: 1, borderColor: C.line }]}>
+          <Text style={[s.t, { flex: 1, fontWeight: '700' }]}>{r.route}</Text>
+          <Text style={[s.sub, s.num, { width: 70, textAlign: 'right' }]}>{r.shops} shop{r.shops === 1 ? '' : 's'}</Text>
+          <Text style={[s.t, s.num, { width: 80, textAlign: 'right', fontWeight: '800' }]}>{r.packets} pkts</Text>
+        </View>
+      ))}
+      {sum.products.length > 0 && <Text style={[s.label, { marginTop: 6 }]}>Products</Text>}
+      {shown.map((x) => (
+        <View key={x.id} style={[s.row, { paddingVertical: 2 }]}>
+          <Text style={[s.t, { flex: 1, fontSize: 14 }]} numberOfLines={1}>{x.name}{packTag(x) ? <Text style={s.sub}> {packTag(x)}</Text> : null}</Text>
+          <Text style={[s.sub, s.num, { width: 80, textAlign: 'right' }]}>{crt(x.qty, x.per_crate)}</Text>
+          <Text style={[s.t, s.num, { width: 70, textAlign: 'right', fontWeight: '700' }]}>{x.qty}</Text>
+        </View>
+      ))}
+      {sum.products.length > 6 && <Text onPress={() => setAll(!all)} suppressHighlighting style={{ color: C.blue, fontWeight: '700', paddingTop: 4 }}>{all ? 'Show less' : `All ${sum.products.length} products ›`}</Text>}
+    </Pressable>
+  );
+}
+
 export function Step({ n, label, icon, title, sub, done, onPress }: { n: number; label?: string; icon: keyof typeof Ionicons.glyphMap; title: string; sub: string; done: boolean; onPress: () => void }) {
   return (
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`Step ${label ?? n}: ${title}. ${sub}`}

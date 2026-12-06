@@ -1181,6 +1181,11 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.37.5 — Confirmed orders summary on the ops Home
+- Under step 7b, once the next day's orders are confirmed: "Mon, 7 Dec orders confirmed", when / by whom, shops and packets,
+  each route (shops, packets) and the products (crates + packets; top 6, "All N products ›"). Tap opens the orders.
+  Hidden while not confirmed or changed after confirming (7b then says so). db.ordersSummary.
+
 ## 1.37.4 — Confirm orders in 7b; the stock point packs from confirmed orders only (released 6-Dec-2026)
 - Client: after taking the shops' orders in 7b, ops / admin press a final "Confirm orders for Mon, 7 Dec" (bottom of the orders
   screen). Only then Deepika's Home shows the packing lists, headed "Mon, 7 Dec order · confirmed 9:15 pm by Prasad". Until then

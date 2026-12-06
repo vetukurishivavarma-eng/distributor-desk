@@ -1323,6 +1323,8 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.ok(D.ordersConfirmed(nx)!.changed, 'changed after confirming');
   D.confirmOrders(nx); assert.ok(!D.ordersConfirmed(nx)!.changed);
   D.setRole('stock', 10); assert.throws(() => D.confirmOrders(nx)); D.setRole('ops', 9);
+  { const sm = D.ordersSummary(nx); const pa = sm.routes.find((r) => r.route === 'Pack Auto')!;
+    assert.ok(pa.shops >= 1 && pa.packets >= 8); assert.ok(sm.products.some((x) => x.id === pid)); assert.equal(sm.packets, Math.round(sm.routes.reduce((a, r) => a + r.packets, 0) * 1000) / 1000); }
 }
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');

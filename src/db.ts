@@ -687,6 +687,23 @@ export function confirmOrders(day: number) {
   changed();
 }
 
+/** Orders for a delivery day per route (shops, packets) and per product, for the ops Home summary of confirmed orders. */
+export function ordersSummary(day: number) {
+  const r3 = (n: number) => Math.round(n * 1000) / 1000;
+  const reqs = dayRequests(day), P = new Map(products().map((p) => [p.id, p]));
+  const routes = new Map<string, { route: string; shops: Set<number>; packets: number }>();
+  const prods = new Map<number, { id: number; name: string; unit: string; per_crate: number; qty: number }>();
+  for (const r of reqs) {
+    const k = r.route || MAIN_POINT, o = routes.get(k) ?? { route: k, shops: new Set<number>(), packets: 0 };
+    o.shops.add(r.id); o.packets = r3(o.packets + r.packets); routes.set(k, o);
+    for (const l of r.lines) { const p = l.product_id != null ? P.get(l.product_id) : undefined; if (!p) continue;
+      const x = prods.get(p.id) ?? { id: p.id, name: p.name, unit: p.unit, per_crate: p.per_crate, qty: 0 }; x.qty = r3(x.qty + l.qty); prods.set(p.id, x); }
+  }
+  const list = [...routes.values()].map((o) => ({ route: o.route, shops: o.shops.size, packets: o.packets })).sort((a, b) => a.route.localeCompare(b.route));
+  return { routes: list, shops: new Set(reqs.map((r) => r.id)).size, packets: r3(list.reduce((a, x) => a + x.packets, 0)),
+    products: [...prods.values()].filter((x) => x.qty > 0).sort((a, b) => b.qty - a.qty) };
+}
+
 // ---- packing per auto (client 6-Dec-2026) ----
 /**
  * What the stock point packs for each auto before it comes in: the routes named "... Auto" (Murthy Auto, Ganesh Auto). Per route, every
