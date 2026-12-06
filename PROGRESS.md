@@ -1181,7 +1181,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
-## 1.37.1 — Add leaked packets (found outside a shelf count)
+## 1.37.1 — Add leaked packets (found outside a shelf count) (released 6-Dec-2026)
 - Client 6-Dec-2026: 2 leaked packets of 120 g curd (Amul Masti Dahi Pouch 90x120 gm) to add, extra to the 54 good packets of today's final
   count. Done directly in live (a 'leak' entry, qty 0, counted -2, reason "Found leaked", saved with desk_history): leaked held 2, good stock 54.
 - New on the Leaked packets screen: "Add leaked packets" (stock point / ops / admin): search the product, type packets, add. They go INTO
