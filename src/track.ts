@@ -74,13 +74,12 @@ export async function askPermission() {
   return bg.granted;
 }
 
-/** Shops of my orders not marked delivered yet (for the reminder in the location notification and on Home). */
+/** Shops of my orders not marked delivered yet (the reminder on Home and My deliveries). */
 export function notMarked() {
   const u = session()?.user;
   if (!u || u.role !== 'delivery') return [];
   return [...new Set(db.dispatchOrders(dayStart(Date.now()), u.id).filter((o) => !o.delivered_at).map((o) => o.shop))];
 }
-let shownN = -1; // the count the location notification shows now
 
 /** Start or stop to match duty. Safe to call often. */
 export async function syncTracking() {
@@ -88,21 +87,16 @@ export async function syncTracking() {
   try {
     const running = await TaskManager.isTaskRegisteredAsync(TASK);
     const want = onDuty() && (await Location.getBackgroundPermissionsAsync()).granted;
-    const left = notMarked();
-    // reminder (client 6-Dec-2026): the notification says how many shops are still not marked delivered; started again when it changes
-    if (want && (!running || left.length !== shownN)) {
-      shownN = left.length;
-      const body = left.length ? `${left.length} shop${left.length === 1 ? '' : 's'} not marked delivered: ${left.slice(0, 3).join(', ')}${left.length > 3 ? '…' : ''}. Mark each shop so location stops.`
-        : 'Stops by itself when all your shops are done.';
+    // (1.37.9 client: no reminder text in the notification; the reminder is shown in the app only)
+    if (want && !running) {
       await Location.startLocationUpdatesAsync(TASK, {
         // battery first (1.21.1): balanced accuracy (network + GPS when needed), a point every 60 s or 50 m moved, delivered in batches.
         // (1.14.0 had High / 30 s / 25 m: GPS on all day.) "Delivered" still takes one precise fix (stampPosition).
         accuracy: Location.Accuracy.Balanced, timeInterval: 60_000, distanceInterval: 50, deferredUpdatesInterval: 120_000, deferredUpdatesDistance: 100,
         pausesUpdatesAutomatically: false, showsBackgroundLocationIndicator: true,
-        foregroundService: { notificationTitle: 'Sharing location for deliveries', notificationBody: body, notificationColor: '#1F4E79' },
+        foregroundService: { notificationTitle: 'Sharing location for deliveries', notificationBody: 'Stops by itself when all your shops are done.', notificationColor: '#1F4E79' },
       });
     } else if (!want && running) {
-      shownN = -1;
       await Location.stopLocationUpdatesAsync(TASK);
       await flush().catch(() => {});
     }

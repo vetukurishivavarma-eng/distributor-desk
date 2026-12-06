@@ -1181,6 +1181,11 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.37.9 — No reminder text in the location notification
+- Client: the notification messages are not required; showing the not-delivered shops in the app is enough. The location
+  notification is back to "Sharing location for deliveries · Stops by itself when all your shops are done." (Android needs this one
+  notification while location is shared in the background) and is no longer restarted when the count changes.
+
 ## 1.37.8 — Riders reminded of shops not marked delivered (released 6-Dec-2026)
 - Client asked why the app drains battery: mostly location sharing on rider phones, which stays on until every shop is marked
   delivered (or 9 pm). Reminder so riders mark the last shop:
