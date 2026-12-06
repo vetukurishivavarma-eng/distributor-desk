@@ -1041,6 +1041,35 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.throws(() => D.setRouteRider('Ajay Van', null), /Admin only|cannot do this/);
   D.setRole('admin', 9); D.setRouteRider('Ajay Van', null); assert.equal(D.routeRider('Ajay Van'), null);
 }
+// 1.32.0 day tally: sale booked, collection and where it went, expected cash, book and realised profit
+{
+  D.setRole('admin', 9); D.setWorkDay(Date.now());
+  const day = D.workDay();
+  const shop = D.retailers()[1];
+  const pid = D.saveProduct({ name: 'Tally milk 24x500 ml Pouch', code: 'TALCP01', unit: '500 ml', category: 'Milk', price: 12, mrp: 12, stock: 50, low_at: 0 });
+  D.syncSql.run('UPDATE products SET cost = 10 WHERE id = ?', pid);
+  const P = () => D.products().find((x) => x.id === pid)!;
+  const t0 = D.dayTally(day);
+  D.saveGcmmf(day - 864e5, { cash: 1000, bank: 5000, balance: 2000 });
+  D.saveGcmmf(day, { expenses: 50, exp_note: 'diesel' });
+  const o = D.placeOrder(shop.id, [{ product: P(), qty: 5, price: 12 }], 'tally');
+  D.addPayment(shop.id, 100, 'Cash', '');
+  D.addTransfer(60, 'BOI', 'cash in', D.stamp(), 'BOI', 'deposit');
+  D.addTransfer(30, 'GCMMF', 'next bill', D.stamp(), 'BOI', 'out');
+  const t1 = D.dayTally(day);
+  assert.equal(Math.round((t1.flow.booked - t0.flow.booked) * 100) / 100, 60, 'sale booked + 60');
+  assert.equal(Math.round((t1.pl.book - t0.pl.book) * 100) / 100, 10, 'book profit 5 x (12 - 10)');
+  assert.equal(t1.money.expect.cash, Math.round((1000 + t1.money.cash - t1.money.deposited - 50) * 100) / 100, 'expected cash');
+  assert.equal(t1.money.toGcmmf - t0.money.toGcmmf, 30, 'sent to GCMMF for the next bill');
+  D.saveGcmmf(day, { cash: t1.money.expect.cash! - 20 }); // 20 short in hand
+  const t2 = D.dayTally(day);
+  assert.equal(t2.money.diff.cash, -20, 'cash short 20');
+  D.saveShelfCount([{ id: pid, qty: P().stock - 1 }], false); // 1 short on the shelf
+  const t3 = D.dayTally(day);
+  assert.equal(Math.round((t3.pl.stockLoss - t2.pl.stockLoss) * 100) / 100, -10, 'shelf short 1 at landing price 10');
+  assert.equal(t3.pl.realised, Math.round((t3.pl.book + t3.pl.stockLoss + t3.pl.moneyDiff - t3.pl.expenses) * 100) / 100, 'realised');
+  D.deleteOrder(o);
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);

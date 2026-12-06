@@ -1152,3 +1152,19 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   stockPointBoard), same on Stock point today and in Load the vans "Left in stock point now". Vans show "To stock point", not
   their own "Back"; the rider is told to hand over unsold and leaked at the stock point.
 - Tests: db-check route rider block (auto assign, stock point person, vans out until delivered, admin only). Leaked shown at the stock point.
+
+## 1.32.0 (6-Dec-2026): Day tally: sale booked → collection → where it went → profit → realised profit → the business
+- Client: after orders, load, delivery & returns the sale is booked; then collection, where it goes (banks, cash in hand, pending
+  with shops, next day GCMMF bill); profit / loss; realised profit / loss (after product mismatch and collection mismatch);
+  checking the day's business (invested, profit, expenses vs GCMMF, banks, shops, differences). Goal: know the investment and
+  the returns, tally the business, find the losses.
+- New screen Day tally (db.dayTally), Home step 6c, dashboard tiles "Book profit today" / "Realised profit today", link from
+  Business as on date. Sections: 1 orders / vans / delivery (packets) · 2 sale booked = bills − returns credited (vans, stock
+  point) · 3 collected (cash / UPI / bank), cash put in the bank, cash not yet in the bank, sent to GCMMF (next day bill) / HDFC,
+  still with shops today / older · 4 expected vs typed: cash = last typed + cash collected − deposited − expenses; bank = last +
+  deposited + UPI/bank − sent out; GCMMF = last + sent to GCMMF − the day's GCMMF bills; typed today − expected = short / more ·
+  5 book profit (sales − landing cost − margin lost on returns − damaged) · 6 realised = book + shelf mismatch at landing price
+  (by reason; GCMMF van extra / short kept out: billed / claimed with GCMMF) + cash and bank differences − expenses ·
+  7 money at day end, change vs net profit, not explained · 8 invested (opening + top-ups), profit to date, − expenses −
+  interest = net return, return %, a month, should be vs is there.
+- Tests: db-check day tally block (sale booked, book profit, expected cash, cash short, shelf short at landing price, realised).

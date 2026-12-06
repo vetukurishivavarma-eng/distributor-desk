@@ -2,7 +2,7 @@ import { openDatabaseSync } from './sqlite'; // phone: expo-sqlite; website: sql
 import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION, deriveCounts } from './schema';
 import type { Sql } from './syncengine';
 import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct, pname } from './logic';
-import { setMoneyHidden, isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
+import { setMoneyHidden, isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, splitModes, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
 export const db = openDatabaseSync('desk2.db');
@@ -1675,3 +1675,76 @@ export const duesAsOf = (at: number) => round2(db.getFirstSync<{ d: number }>(`S
   + COALESCE((SELECT SUM(total) FROM orders WHERE created_at < ?), 0)
   - COALESCE((SELECT SUM(amount) FROM payments WHERE created_at < ?), 0)
   - COALESCE((SELECT SUM(qty * price) FROM returns WHERE retailer_id IS NOT NULL AND created_at < ?), 0) d`, at, at, at, at)!.d);
+
+/**
+ * The day's business, in the order it happens (client 6-Dec-2026): orders -> loaded on the vans -> delivered & returns -> sale booked
+ * -> collected -> where the collection went (bank, GCMMF for the next bill, cash in hand, still with shops) -> book profit ->
+ * realised profit (after stock mismatch and money mismatch) -> where the business's money is (invested vs there, differences).
+ * Expected cash / bank / GCMMF balance are worked out from yesterday's typed figure and today's entries; the typed figure of today
+ * against it is the mismatch (only when both days are typed).
+ */
+export function dayTally(day: number) {
+  const to = day + DAY, k = dayKey(day);
+  const book = dayBook(day), sp = stockPointsDay(day), pr = profit(day, to), bk = bankDay(day), pos = dayPosition(day);
+  const vans = sp.points.filter((p) => p.name !== MAIN_POINT), main = sp.points.find((p) => p.name === MAIN_POINT);
+  const ordered = requestShops(day).filter((r) => r.n === 1).length, newOrders = requestShops(day).filter((r) => r.n > 1).length;
+  const sum = (xs: number[]) => round2(xs.reduce((a, v) => a + v, 0));
+  const leaked = stockPointBoard(day).totals.leaked;
+  // 1-4: orders, loading, delivery, sale booked (bills less what came back, credited to the shop)
+  const flow = {
+    ordered, newOrders, bills: book.orders, billed: book.sales,
+    loaded: sum(vans.map((v) => v.loaded)), vanBills: sum(vans.map((v) => v.orders)), delivered: sum(vans.map((v) => v.delivered)),
+    kept: sum(vans.map((v) => v.kept)), back: sum(vans.map((v) => v.back)), leaked,
+    returnsValue: book.returns, booked: round2(book.sales - book.returns),
+    vanSales: sum(vans.map((v) => v.sales)), pointSales: round2(main?.sales ?? 0),
+  };
+  // 5-6: collection and where it went
+  const m = splitModes(book.modes);
+  const split = duesSplit(day);
+  const out = new Map<string, number>();
+  for (const t of bk.list) out.set(t.to_acct, round2((out.get(t.to_acct) ?? 0) + t.amount));
+  const sentOut = round2(bk.sent), toGcmmf = round2(out.get('GCMMF') ?? 0);
+  const row = gcmmfRow(day), expenses = round2(row?.expenses ?? 0);
+  const bills = round2(purchasesOn(day).reduce((a, p) => a + (p.total || 0), 0)); // GCMMF bills of the day (what they charge)
+  const prevCash = cashAsOf(day - DAY), prevBank = bankAsOf(day - DAY), prevG = gcmmfBalanceAsOf(day - DAY);
+  const typed = { cash: row?.cash ?? null, bank: row?.bank ?? null, gcmmf: row?.balance ?? null };
+  const expect = {
+    cash: prevCash ? round2(prevCash.cash + m.cash - bk.deposited - expenses) : null, // expenses are paid from cash
+    bank: prevBank ? round2(prevBank.bank + bk.deposited + m.upi + m.other - sentOut) : null,
+    gcmmf: prevG ? round2(prevG.balance + toGcmmf - bills) : null,
+  };
+  const diff = (a: number | null, b: number | null) => (a != null && b != null ? round2(a - b) : null);
+  const money = {
+    collected: m.total, cash: m.cash, upi: m.upi, other: m.other, deposited: bk.deposited, cashLeft: round2(m.cash - bk.deposited),
+    out: [...out].map(([acct, amount]) => ({ acct, amount })), sentOut, toGcmmf, gcmmfBills: bills, expenses, expNote: row?.exp_note ?? '',
+    pendingToday: round2(split.today), pendingOld: round2(split.prev), collectedOfToday: round2(Math.max(0, flow.booked - split.today)),
+    prev: { cash: prevCash, bank: prevBank, gcmmf: prevG }, typed, expect,
+    diff: { cash: diff(typed.cash, expect.cash), bank: diff(typed.bank, expect.bank), gcmmf: diff(typed.gcmmf, expect.gcmmf) },
+  };
+  // 7-8: book profit, then realised (stock mismatch at landing price, money mismatch, expenses)
+  const cost = new Map(products().map((p) => [p.id, p.cost ?? 0]));
+  const all = stockMismatch(day).map((x) => ({ ...x, value: round2(x.diff * (cost.get(x.product_id) ?? 0)) }));
+  // the GCMMF van sent more / less than its bill: settled with GCMMF (they bill the extra, you claim the short), not the business's profit or loss
+  const isG = (x: { kind: string; reason: string }) => x.kind === 'mcount' && /gcmmf/i.test(x.reason);
+  const mis = all.filter((x) => !isG(x)), gm = all.filter(isG);
+  const gcmmfSettle = { extra: sum(gm.filter((x) => x.diff > 0).map((x) => x.value)), short: sum(gm.filter((x) => x.diff < 0).map((x) => -x.value)),
+    extraQty: sum(gm.filter((x) => x.diff > 0).map((x) => x.diff)), shortQty: sum(gm.filter((x) => x.diff < 0).map((x) => -x.diff)) };
+  const byReason = new Map<string, { qty: number; value: number }>();
+  for (const x of mis) {
+    const r = x.diff > 0 ? (x.reason || 'Extra') : (x.reason || 'Not traceable');
+    const b = byReason.get(r) ?? { qty: 0, value: 0 }; b.qty = round2(b.qty + x.diff); b.value = round2(b.value + x.value); byReason.set(r, b);
+  }
+  const stockLoss = sum(mis.map((x) => x.value)); // negative = loss
+  const moneyDiff = round2((money.diff.cash ?? 0) + (money.diff.bank ?? 0));
+  const realised = round2(pr.profit + stockLoss + moneyDiff - expenses);
+  const pl = { sales: pr.sales, cost: pr.cost, gross: pr.gross, returnsLoss: pr.returnsLoss, damageLoss: pr.damageLoss, book: pr.profit, margin: pr.margin,
+    uncosted: pr.uncosted, stock: [...byReason].map(([reason, v]) => ({ reason, ...v })), stockLoss, gcmmfSettle, cashDiff: money.diff.cash, bankDiff: money.diff.bank,
+    moneyDiff, expenses, realised };
+  // 9: the business: invested, profit, where the money is
+  const biz = businessAsOf(day);
+  const invested = biz ? round2(biz.setup.opening + biz.topups) : null;
+  const inv = biz ? { invested, profitToDate: biz.profit, afterCosts: round2(biz.profit - biz.expenses - biz.interest), expenses: biz.expenses, interest: biz.interest,
+    days: biz.days, exact: biz.exact, roi: invested ? Math.round(((biz.profit - biz.expenses - biz.interest) / invested) * 1000) / 10 : null,
+    perMonth: biz.days ? round2(((biz.profit - biz.expenses - biz.interest) / biz.days) * 30) : 0, should: biz.balance, actual: biz.actual, gap: biz.gap } : null;
+  return { k, flow, money, pl, pos, inv };
+}

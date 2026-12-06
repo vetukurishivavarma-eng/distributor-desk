@@ -22,7 +22,7 @@ const ddmm = (k: string | null) => (k ? k.slice(8, 10) + '-' + k.slice(5, 7) : '
  * Stock point = morning physical count - all routes - counter sales + returned + leaked packets (see db.stockPointBoard).
  */
 export function Dashboard({ navigation }: { navigation: any }) {
-  const [d] = useData(() => { const day = db.workDay(); return { day, m: db.dashMoney(day), b: db.stockPointBoard(day) }; });
+  const [d] = useData(() => { const day = db.workDay(); return { day, m: db.dashMoney(day), b: db.stockPointBoard(day), pl: db.dayTally(day).pl }; });
   const m = d.m, today = db.dayKey(d.day);
   const bal = (v: number | null, k: string | null, money = true) => (v == null ? 'Not typed' : (money ? inr(v) : String(v)));
   const old = (k: string | null) => (k && k !== today ? `as on ${ddmm(k)}` : undefined);
@@ -30,6 +30,8 @@ export function Dashboard({ navigation }: { navigation: any }) {
   return (
     <View style={{ gap: 10 }}>
       <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>
+        <Tile label="Book profit today" value={inr(d.pl.book)} tone={d.pl.book < 0 ? C.red : C.green} onPress={() => navigation.navigate('DayTally')} />
+        <Tile label="Realised profit today" value={inr(d.pl.realised)} tone={d.pl.realised < 0 ? C.red : C.green} onPress={() => navigation.navigate('DayTally')} />
         <Tile label="Sales" value={inr(m.sales)} />
         <Tile label="Collected" value={inr(m.collected)} tone={C.green} />
         <Tile label="Pending · old" value={inr(m.pendingOld)} tone={m.pendingOld > 0 ? '#8A5A0B' : C.ink} onPress={() => navigation.navigate('Dues', { tab: 'prev' })} />

@@ -43,6 +43,7 @@ import Login from './src/screens/Login';
 import { isOps, isStockUser, isPartner } from './src/db';
 import StockHome from './src/screens/StockHome';
 import StockPointStock from './src/screens/Dashboard';
+import DayTally from './src/screens/DayTally';
 import { session, onSession } from './src/cloud'; // also starts auto cloud backup
 import { startAutoUpdate } from './src/update';
 import { startSync } from './src/sync';
@@ -115,6 +116,7 @@ export default function App() {
           <Stack.Screen name="Indent" component={Indent} options={{ title: 'Next day GCMMF indent' }} />
           <Stack.Screen name="Dues" component={Dues} options={{ title: 'Dues' }} />
           <Stack.Screen name="StockPointStock" component={StockPointStock} options={{ title: 'Stock point stock' }} />
+          <Stack.Screen name="DayTally" component={DayTally} options={{ title: 'Day tally: profit & loss' }} />
           <Stack.Screen name="BusinessAsOf" component={BusinessAsOf} options={{ title: 'Business as on date' }} />
           <Stack.Screen name="GcmmfAccount" component={GcmmfAccount} options={{ title: 'GCMMF account' }} />
           <Stack.Screen name="BankCheck" component={BankCheck} options={{ title: 'Collections vs bank' }} />

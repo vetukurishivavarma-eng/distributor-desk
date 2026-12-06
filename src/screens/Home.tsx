@@ -131,6 +131,8 @@ export default function Home({ navigation }: any) {
             <Step n={6.5} label="6b" icon="swap-horizontal-outline" title="Collections vs bank transfers" done={!!d.bank?.list.length && !d.bank.diff}
               sub={d.bank?.list.length ? (d.bank.diff ? `${inr(Math.abs(d.bank.diff))} ${d.bank.diff > 0 ? 'not transferred yet' : 'more than collected'}` : 'Matches ✓') : 'Collections put in the bank and sent on to GCMMF / HDFC'}
               onPress={() => go('BankCheck')} />
+            <Step n={6.7} label="6c" icon="calculator-outline" title="Day tally: profit & loss" done={false}
+              sub="Sale booked → collection → where it went → profit → realised profit → the business (complete after steps 7-9)" onPress={() => go('DayTally')} />
             <Step n={7} icon="file-tray-full-outline" title="Final stock on shelf" done={d.counts.length > 0}
               sub={d.counts.length ? `${d.counts.length} products counted${short ? ` · ${-short} short` : ''}${extra ? ` · ${extra} extra` : ''}` : 'Count the shelf after the vans are back'}
               onPress={() => go('ShelfStock')} />
