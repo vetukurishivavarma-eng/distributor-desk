@@ -1181,7 +1181,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
-## 1.37.3 — Packing lists from the orders taken in 7b: today's and tomorrow's, with the date
+## 1.37.3 — Packing lists from the orders taken in 7b: today's and tomorrow's, with the date (released 6-Dec-2026)
 - Each "Pack for <auto>" card says "Today's orders · Sun, 6 Dec · taken in 7b" under the heading.
 - Client: "7b should be taken for packing": the lists come only from the shops' orders (Home step 7b, standing orders filled in),
   never from the bills. Deepika's Home shows today's lists (taken yesterday in 7b, packed in the morning) and, as soon as
