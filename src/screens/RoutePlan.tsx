@@ -33,7 +33,7 @@ async function plan(start: LatLng | null, stops: Stop[]): Promise<Plan> {
 
 /**
  * Route map. Delivery login: my shops still to visit today, in the fastest order from where I am; "Navigate" opens turn-by-turn
- * directions to the next shop, "Delivered" marks it. Ops (params.route): that van's shops from the stock point, and the
+ * directions to the next shop, "Delivered" marks it. Ops (params.route): that van's shops from the Uttamam stock point, and the
  * fastest order can be saved as the route's stop numbers.
  */
 export default function RoutePlan({ navigation, route }: any) {
@@ -85,7 +85,7 @@ export default function RoutePlan({ navigation, route }: any) {
       ...(rider ? d.stops.filter((x) => x.done).map((x) => ({ lat: x.lat, lng: x.lng, n: '✓', label: `${x.name} · delivered`, done: true })) : []),
     ],
     me: fix ? { lat: fix.lat, lng: fix.lng, acc: fix.acc } : null,
-    shops: !rider && d.point ? [{ ...d.point, label: 'Stock point' }] : [],
+    shops: !rider && d.point ? [{ ...d.point, label: 'Uttamam stock point' }] : [],
     fit,
   };
   const saveSeq = async () => {
@@ -109,8 +109,8 @@ export default function RoutePlan({ navigation, route }: any) {
           </Text>
           <Pressable onPress={replan} hitSlop={8} accessibilityRole="button"><Text style={{ color: C.blue, fontWeight: '700' }}>Re-plan</Text></Pressable>
         </View>
-        {rider && gpsErr ? <Text style={[s.sub, { color: C.red }]}>{gpsErr} Planned from the stock point instead.</Text> : null}
-        {!rider && !d.point && <Text style={[s.sub, { color: '#8A5A0B' }]}>Stock point location not saved: the route starts at the first shop. Admin can save it in Stock points.</Text>}
+        {rider && gpsErr ? <Text style={[s.sub, { color: C.red }]}>{gpsErr} Planned from the Uttamam stock point instead.</Text> : null}
+        {!rider && !d.point && <Text style={[s.sub, { color: '#8A5A0B' }]}>Uttamam stock point location not saved: the route starts at the first shop. Admin can save it in Stock points.</Text>}
 
         {rider && next && (
           <View style={[s.card, { gap: 8, borderColor: C.butter, backgroundColor: C.butterSoft }]}>

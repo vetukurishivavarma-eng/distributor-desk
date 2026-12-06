@@ -116,7 +116,7 @@ export default function DayClose({ navigation }: any) {
         </Section>
 
         {x.points.length > 0 && (
-          <Section icon="bus-outline" title="Stock point &amp; vans">
+          <Section icon="bus-outline" title="Uttamam stock point &amp; vans">
             {x.points.map((p) => (
               <View key={p.name} style={{ paddingVertical: 6, borderTopWidth: 1, borderTopColor: C.line }}>
                 <Row k={p.name} v={inr(p.sales)} big />

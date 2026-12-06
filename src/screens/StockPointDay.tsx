@@ -9,7 +9,7 @@ import { Section, Row } from './DayClose';
 
 const time = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
 
-/** The stock point's own day: its stock (in, to vans, back, sold here, closing) and its retail sales. Stock login, ops and admin. */
+/** The Uttamam stock point's own day: its stock (in, to vans, back, sold here, closing) and its retail sales. Stock login, ops and admin. */
 export default function StockPointDay({ navigation }: any) {
   const [d] = useData(() => { const day = db.workDay(); return { day, x: db.stockPointStatement(day), held: db.leakedList(day) }; });
   const held = Math.round(d.held.reduce((a, x) => a + x.held, 0) * 1000) / 1000;
@@ -18,7 +18,7 @@ export default function StockPointDay({ navigation }: any) {
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <ScrollView contentContainerStyle={s.pad}>
         <DateBar />
-        <Section icon="cube-outline" title="Stock at the stock point (packets)">
+        <Section icon="cube-outline" title="Stock at the Uttamam stock point (packets)">
           <Row k="Opening (last night's closing)" v={`${g.opening}`} />
           <Row k="+ GCMMF bill received" v={`${g.received}`} tone={C.green} />
           {g.morning ? <Row k={g.morning < 0 ? '− Morning check: short' : '+ Morning check: extra'} v={`${Math.abs(g.morning)}`} tone={g.morning < 0 ? C.red : C.green} /> : null}
@@ -42,7 +42,7 @@ export default function StockPointDay({ navigation }: any) {
   );
 }
 
-/** Retail sales made at the stock point on the working date (also on the stock point login's Home). */
+/** Retail sales made at the Uttamam stock point on the working date (also on the Uttamam stock point login's Home). */
 export function RetailSales({ x, navigation }: { x: ReturnType<typeof db.stockPointStatement>; navigation: any }) {
   return (
     <Section icon="storefront-outline" title="Retail sales here">
@@ -59,7 +59,7 @@ export function RetailSales({ x, navigation }: { x: ReturnType<typeof db.stockPo
           <Text style={[s.t, s.num, { fontWeight: '700' }]}>{inr(r.total)}</Text>
         </View>
       ))}
-      {db.canStock() && db.isWorkToday() && <Btn icon="add-circle" kind="butter" title="New sale at stock point" onPress={() => navigation.navigate('StockSale')} />}
+      {db.canStock() && db.isWorkToday() && <Btn icon="add-circle" kind="butter" title="New sale at Uttamam stock point" onPress={() => navigation.navigate('StockSale')} />}
     </Section>
   );
 }

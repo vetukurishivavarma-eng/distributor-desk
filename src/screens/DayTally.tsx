@@ -63,7 +63,7 @@ function DayBody({ navigation }: any) {
           <Row k="Loaded on the vans" v={`${f.loaded} pkts`} />
           <Row k="Delivered" v={`${f.delivered} of ${f.vanBills} shops`} tone={f.vanBills && f.delivered < f.vanBills ? '#8A5A0B' : C.ink} />
           <Row k="Kept by shops" v={`${f.kept} pkts`} />
-          <Row k="Back to the stock point (good)" v={`${Math.max(0, Math.round((f.back - f.leaked) * 1000) / 1000)} pkts`} />
+          <Row k="Back to the Uttamam stock point (good)" v={`${Math.max(0, Math.round((f.back - f.leaked) * 1000) / 1000)} pkts`} />
           {f.leaked ? <Row k="Leaked packets brought back" v={`${f.leaked} pkts`} tone={C.red} /> : null}
         </Section>
 
@@ -72,7 +72,7 @@ function DayBody({ navigation }: any) {
           <Row k="− Returns credited to shops (unsold, leaked)" v={inr(f.returnsValue)} tone={f.returnsValue ? C.red : C.ink} />
           <Row k="= Sale booked" v={inr(f.booked)} big />
           <Row k="   from the vans" v={inr(f.vanSales)} small />
-          <Row k="   stock point sale" v={inr(f.pointSales)} small />
+          <Row k="   Uttamam stock point sale" v={inr(f.pointSales)} small />
         </Section>
 
         <Section n="3" icon="cash-outline" title="Collection and where it went" onPress={() => go('BankCheck')}>
@@ -103,7 +103,7 @@ function DayBody({ navigation }: any) {
           <Row k="− Landing cost (GCMMF price)" v={inr(p.cost)} />
           <Row k="= Gross margin" v={inr(p.gross)} />
           {p.returnsLoss ? <Row k="− Margin lost on returns / leaked" v={inr(p.returnsLoss)} tone={C.red} /> : null}
-          {p.damageLoss ? <Row k="− Damaged at the stock point" v={inr(p.damageLoss)} tone={C.red} /> : null}
+          {p.damageLoss ? <Row k="− Damaged at the Uttamam stock point" v={inr(p.damageLoss)} tone={C.red} /> : null}
           <Row k={`= Book profit (${p.margin}% of sales)`} v={inr(p.book)} big tone={p.book < 0 ? C.red : C.green} />
           {p.uncosted > 0 && <Text style={[s.sub, { color: '#8A5A0B' }]}>{inr(p.uncosted)} of sales have no landing price, so they are not in the profit. Add the landing price in Products.</Text>}
         </Section>
@@ -190,7 +190,7 @@ function PeriodBody({ navigation, mode, off, setOff }: { navigation: any; mode: 
           <Row k="Loaded on the vans" v={`${f.loaded} pkts`} />
           <Row k="Delivered" v={`${f.delivered} of ${f.vanBills} van bills`} />
           <Row k="Kept by shops" v={`${f.kept} pkts`} />
-          <Row k="Back to the stock point (good)" v={`${Math.max(0, Math.round((f.back - f.leaked) * 1000) / 1000)} pkts`} />
+          <Row k="Back to the Uttamam stock point (good)" v={`${Math.max(0, Math.round((f.back - f.leaked) * 1000) / 1000)} pkts`} />
           {f.leaked ? <Row k="Leaked packets brought back" v={`${f.leaked} pkts`} tone={C.red} /> : null}
         </Section>
 
@@ -199,7 +199,7 @@ function PeriodBody({ navigation, mode, off, setOff }: { navigation: any; mode: 
           <Row k="− Returns credited to shops" v={inr(f.returnsValue)} tone={f.returnsValue ? C.red : C.ink} />
           <Row k="= Sale booked" v={inr(f.booked)} big />
           <Row k="   from the vans" v={inr(f.vanSales)} small />
-          <Row k="   stock point sale" v={inr(f.pointSales)} small />
+          <Row k="   Uttamam stock point sale" v={inr(f.pointSales)} small />
           {d.n > 0 && <Row k="   a day on average" v={inr(f.booked / d.n)} small />}
         </Section>
 

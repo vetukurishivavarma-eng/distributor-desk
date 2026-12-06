@@ -9,7 +9,7 @@ const ROLE_HELP: Record<Role, string> = {
   admin: 'Everything, including users and deleting',
   ops: 'Orders, payments, stock, bills, reports',
   delivery: 'Route, collections, returns, crates',
-  stock: 'Stock point: morning and final shelf counts, retail sales at the stock point, mismatches to check',
+  stock: 'Uttamam stock point: morning and final shelf counts, retail sales at the Uttamam stock point, mismatches to check',
   partner: 'Investor: sees Business as on date only (totals: invested, profit, where the money is). Cannot enter or change anything.',
 };
 

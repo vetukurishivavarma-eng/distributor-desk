@@ -10,7 +10,7 @@ import { Chip } from './Retailers';
 type Mode = 'Cash' | 'UPI' | 'Credit';
 
 /**
- * Sale at the stock point (admin, ops and the stock point login; client 5-Dec-2026): a shop or walk-in customer buys at the stock point.
+ * Sale at the Uttamam stock point (admin, ops and the Uttamam stock point login; client 5-Dec-2026): a shop or walk-in customer buys at the Uttamam stock point.
  * Choose the customer (the walk-in counter shop by default), type the packets, choose how it was paid, save: a counter bill (never on a
  * van) plus the money received. Stock goes down at once.
  */
@@ -47,10 +47,10 @@ export default function StockSale({ navigation }: any) {
       try {
         const r = db.stockPointSale(shopId, chosen.map((p) => ({ product: p, qty: n(p.id) })), { mode, amount: mode === 'Credit' ? 0 : amount });
         setQty({}); setPaid(''); setQ('');
-        Alert.alert('Stock point sale saved', `${shop?.name ?? 'Customer'}: ${inr(r.total)}${mode === 'Credit' ? ' on credit (added to dues)' : ` · ${mode} ${inr(amount)} received`}`);
+        Alert.alert('Uttamam stock point sale saved', `${shop?.name ?? 'Customer'}: ${inr(r.total)}${mode === 'Credit' ? ' on credit (added to dues)' : ` · ${mode} ${inr(amount)} received`}`);
       } catch (e: any) { Alert.alert('Not saved', e.message); } finally { setBusy(false); }
     };
-    Alert.alert('Save this stock point sale?', `${shop?.name}: ${chosen.length} product${chosen.length === 1 ? '' : 's'}, ${inr(total)}. ${mode === 'Credit' ? 'On credit.' : `${mode} received ${inr(amount)}.`}`,
+    Alert.alert('Save this Uttamam stock point sale?', `${shop?.name}: ${chosen.length} product${chosen.length === 1 ? '' : 's'}, ${inr(total)}. ${mode === 'Credit' ? 'On credit.' : `${mode} received ${inr(amount)}.`}`,
       [{ text: 'Not yet', style: 'cancel' }, { text: 'Save sale', onPress: go }]);
   };
 
@@ -59,7 +59,7 @@ export default function StockSale({ navigation }: any) {
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <FlatList data={list} keyExtractor={(p) => String(p.id)} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 8 }}
         ListHeaderComponent={<View style={{ gap: 10, marginBottom: 4 }}>
-          <Text style={s.sub}>Sells what stays at the stock point after the vans are loaded{d.point ? ` (${d.point.name})` : ''}; any time, vans out or not. Unsold packets coming back from the vans add to it.</Text>
+          <Text style={s.sub}>Sells what stays at the Uttamam stock point after the vans are loaded{d.point ? ` (${d.point.name})` : ''}; any time, vans out or not. Unsold packets coming back from the vans add to it.</Text>
           <Text style={s.label}>Customer</Text>
           <Pressable onPress={() => setPick(true)} style={[s.card, s.row, { paddingVertical: 10 }]} accessibilityRole="button">
             <Ionicons name="storefront-outline" size={22} color={C.blue} />

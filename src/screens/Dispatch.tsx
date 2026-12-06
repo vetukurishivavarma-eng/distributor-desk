@@ -22,13 +22,13 @@ const pkts = (rows: LoadRow[], k: 'loaded' | 'kept' | 'back') => `${sumOf(rows, 
  * so "Left in godown" is the live leftover: yesterday's closing + today's bill - what went out + what came back.
  */
 export default function Dispatch({ navigation }: any) {
-  const [d] = useData(() => ({ orders: db.dispatchOrders(db.workDay()).filter((o) => !o.counter), products: db.products(), leaked: db.stockPointBoard(db.workDay()).rows.filter((r) => r.leaked > 0) })); // stock point sales never go on a van
+  const [d] = useData(() => ({ orders: db.dispatchOrders(db.workDay()).filter((o) => !o.counter), products: db.products(), leaked: db.stockPointBoard(db.workDay()).rows.filter((r) => r.leaked > 0) })); // Uttamam stock point sales never go on a van
   const [rs, setRs] = useState<cloud.Rider[]>(cloud.cachedRiders);
   const [route, setRoute] = useState('');
   const [pick, setPick] = useState<number[] | null>(null);
   const [spots, setSpots] = useState<cloud.RiderSpot[]>([]);
   const [team, setTeam] = useState<(cloud.Rider & { role: string })[]>([]);
-  const [setFor, setSetFor] = useState<string | null>(null); // a route name, or POINT for the stock point person
+  const [setFor, setSetFor] = useState<string | null>(null); // a route name, or POINT for the Uttamam stock point person
   const [rr] = useData(() => ({ routes: db.routeRiders(), point: db.pointPerson() }));
   const admin = db.isAdmin();
   useFocusEffect(useCallback(() => {
@@ -72,7 +72,7 @@ export default function Dispatch({ navigation }: any) {
                   <Text style={[s.t, { fontWeight: '700', color: pid ? C.ink : C.red }]}>{pid ? nameOf(pid) : 'Not assigned'}</Text>
                   {os.length > 0 && <Pill tone={done === os.length ? 'green' : 'blue'} text={`${done}/${os.length} delivered`} />}
                 </View>
-                <Text style={s.sub}>{os.length ? `Out: ${pkts(rows, 'loaded')}${done ? ` · kept ${pkts(rows, 'kept')} · ${pkts(rows, 'back')} back to stock point` : ''}` : 'Nothing today'}</Text>
+                <Text style={s.sub}>{os.length ? `Out: ${pkts(rows, 'loaded')}${done ? ` · kept ${pkts(rows, 'kept')} · ${pkts(rows, 'back')} back to Uttamam stock point` : ''}` : 'Nothing today'}</Text>
                 {pid > 0 && (() => {
                   const sp = spots.find((x) => x.user_id === pid);
                   if (!sp) return <Text style={s.sub}>Location: not shared yet</Text>;
@@ -90,7 +90,7 @@ export default function Dispatch({ navigation }: any) {
 
         <View style={[s.card, { gap: 6 }]}>
           <Text style={s.h2}>Who takes which route</Text>
-          <Text style={s.sub}>Bills made from the orders go straight to the rider of the shop's route. What is not loaded on the vans stays at the stock point with its person and is sold there (stock point sale, any time).</Text>
+          <Text style={s.sub}>Bills made from the orders go straight to the rider of the shop's route. What is not loaded on the vans stays at the Uttamam stock point with its person and is sold there (Uttamam stock point sale, any time).</Text>
           {rr.routes.map(({ route: r, who }) => (
             <Pressable key={r} disabled={!admin} onPress={() => setSetFor(r)} style={[s.row, { paddingVertical: 6, borderTopWidth: 1, borderColor: C.line }]} accessibilityRole="button">
               <Text style={[s.t, { flex: 1, fontWeight: '600' }]}>{r}</Text>
@@ -99,7 +99,7 @@ export default function Dispatch({ navigation }: any) {
             </Pressable>
           ))}
           <Pressable disabled={!admin} onPress={() => setSetFor(POINT)} style={[s.row, { paddingVertical: 6, borderTopWidth: 1, borderColor: C.line }]} accessibilityRole="button">
-            <Text style={[s.t, { flex: 1, fontWeight: '600' }]}>Stock point (what stays)</Text>
+            <Text style={[s.t, { flex: 1, fontWeight: '600' }]}>Uttamam stock point (what stays)</Text>
             <Pill tone={rr.point ? 'green' : 'red'} text={rr.point ? rr.point.name : 'No one'} />
             {admin && <Text style={{ color: C.blue, fontWeight: '700' }}>Change</Text>}
           </Pressable>
@@ -138,8 +138,8 @@ export default function Dispatch({ navigation }: any) {
         </View>
 
         <View style={[s.card, { gap: 6 }]}>
-          <Text style={s.h2}>Left in stock point now{rr.point ? ` · ${rr.point.name}` : ''}</Text>
-          <Text style={s.sub}>What the stock point has to sell now; unsold packets add back as riders mark deliveries.</Text>
+          <Text style={s.h2}>Left in Uttamam stock point now{rr.point ? ` · ${rr.point.name}` : ''}</Text>
+          <Text style={s.sub}>What the Uttamam stock point has to sell now; unsold packets add back as riders mark deliveries.</Text>
           <Text style={s.sub}>Stock in the app right now: what went out on bills is off, what came back unsold is in. Updates as riders mark deliveries.</Text>
           {!left.length && <Text style={s.sub}>Nothing left.</Text>}
           {d.leaked.length > 0 && <Text style={[s.label, { color: C.red, marginTop: 4 }]}>Leaked packets brought back (kept apart, not for sale)</Text>}
@@ -159,14 +159,14 @@ export default function Dispatch({ navigation }: any) {
       </ScrollView>
 
       {setFor != null && (
-        <Sheet visible onClose={() => setSetFor(null)} title={setFor === POINT ? 'Who runs the stock point?' : `Who takes "${setFor}"?`}>
+        <Sheet visible onClose={() => setSetFor(null)} title={setFor === POINT ? 'Who runs the Uttamam stock point?' : `Who takes "${setFor}"?`}>
           {(setFor === POINT ? team.filter((u) => u.role === 'stock') : (team.length ? team.filter((u) => u.role === 'delivery') : rs)).map((u) => (
             <Btn key={u.id} kind="ghost" icon={setFor === POINT ? 'storefront-outline' : 'bicycle-outline'} title={u.name} onPress={() => {
               try { if (setFor === POINT) db.setPointPerson(u); else db.setRouteRider(setFor, u); } catch (e: any) { Alert.alert('Not saved', e.message); }
               setSetFor(null);
             }} />
           ))}
-          {setFor === POINT && !team.some((u) => u.role === 'stock') && <Text style={s.sub}>No stock point login yet (or no internet). Add one in More → Users with the role "stock".</Text>}
+          {setFor === POINT && !team.some((u) => u.role === 'stock') && <Text style={s.sub}>No Uttamam stock point login yet (or no internet). Add one in More → Users with the role "stock".</Text>}
           <Btn kind="danger" icon="close-circle-outline" title="No one" onPress={() => { try { if (setFor === POINT) db.setPointPerson(null); else db.setRouteRider(setFor, null); } catch (e: any) { Alert.alert('Not saved', e.message); } setSetFor(null); }} />
         </Sheet>
       )}
@@ -218,10 +218,10 @@ export function MyDeliveries({ navigation }: any) {
               <View key={r.key} style={[s.row, { justifyContent: 'space-between' }]}>
                 <Text style={[s.t, { flex: 1, fontSize: 14 }]}>{r.name} <Text style={s.sub}>{packTag(r)}</Text></Text>
                 <Text style={[s.sub, s.num]}>{r.loaded} loaded</Text>
-                {r.back > 0 && <Text style={[s.num, { color: C.red, fontWeight: '700', fontSize: 13 }]}>  {r.back} to stock point</Text>}
+                {r.back > 0 && <Text style={[s.num, { color: C.red, fontWeight: '700', fontSize: 13 }]}>  {r.back} to Uttamam stock point</Text>}
               </View>
             ))}
-            {done === d.orders.length && <Text style={[s.t, { color: C.green, fontWeight: '700' }]}>All done. Hand over {pkts(rows, 'back')} (unsold and leaked) at the stock point.</Text>}
+            {done === d.orders.length && <Text style={[s.t, { color: C.green, fontWeight: '700' }]}>All done. Hand over {pkts(rows, 'back')} (unsold and leaked) at the Uttamam stock point.</Text>}
           </View>
           {d.orders.map((o) => {
             const back = o.lines.reduce((a, l) => a + l.returned, 0);

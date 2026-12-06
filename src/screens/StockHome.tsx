@@ -16,8 +16,8 @@ import AutoPack from './AutoPack';
 const when = (t: number) => new Date(t).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
 /**
- * Home of the stock point login: count the shelf (morning check and final count), see where the shelf did not match the system (to check
- * on the shelf), every product's stock in the system next to its last physical count, and sales at the stock point (1.26.2).
+ * Home of the Uttamam stock point login: count the shelf (morning check and final count), see where the shelf did not match the system (to check
+ * on the shelf), every product's stock in the system next to its last physical count, and sales at the Uttamam stock point (1.26.2).
  */
 export default function StockHome({ navigation }: any) {
   const [d] = useData(() => {
@@ -38,21 +38,21 @@ export default function StockHome({ navigation }: any) {
     <SafeAreaView style={s.screen} edges={['top']}>
       <ScrollView contentContainerStyle={s.pad} keyboardShouldPersistTaps="handled">
         <Text style={[s.h1, { fontSize: 24 }]} numberOfLines={1}>{d.biz.name}</Text>
-        <Text style={s.sub}>Stock point</Text>
+        <Text style={s.sub}>Uttamam stock point</Text>
         <DateBar />
         <FinalCountGap day={d.day - DAY} />
         <WrongDayCount />
 
-        {/* the stock point's five jobs, in the order of the day (client 6-Dec-2026) */}
+        {/* the Uttamam stock point's five jobs, in the order of the day (client 6-Dec-2026) */}
         <Step n={1} icon="sunny-outline" title="Morning stock check" done={d.mcounts.length > 0}
           sub={d.mcounts.length ? `${d.mcounts.length} counted${mOff ? ` · ${mOff} did not match` : ' · all match'}` : 'After the GCMMF bill: count what is on the shelf'}
           onPress={() => go('ShelfStock', { morning: true })} />
         <AutoPack lists={d.pack} />
-        <Step n={2} icon="storefront-outline" title="Stock point sale" done={d.st.retail.length > 0}
-          sub={d.st.retail.length ? `${d.st.retail.length} sale${d.st.retail.length === 1 ? '' : 's'} today · ₹${Math.round(d.st.sales).toLocaleString('en-IN')} · tap to sell` : 'Sell to a shop or customer from the stock point, any time'}
+        <Step n={2} icon="storefront-outline" title="Uttamam stock point sale" done={d.st.retail.length > 0}
+          sub={d.st.retail.length ? `${d.st.retail.length} sale${d.st.retail.length === 1 ? '' : 's'} today · ₹${Math.round(d.st.sales).toLocaleString('en-IN')} · tap to sell` : 'Sell to a shop or customer from the Uttamam stock point, any time'}
           onPress={() => go('StockSale')} />
         <RetailSales x={d.st} navigation={navigation} />
-        <Step n={3} icon="cube-outline" title="Stock point stock" done={false}
+        <Step n={3} icon="cube-outline" title="Uttamam stock point stock" done={false}
           sub={`${d.board.totals.sellable} good packets${d.board.totals.held ? ` + ${d.board.totals.held} leaked held = ${d.board.totals.physical} physical` : ''} · every product`}
           onPress={() => go('StockPointStock')} />
         <Step n={4} icon="file-tray-full-outline" title="Final stock on shelf" done={d.counts.length > 0}

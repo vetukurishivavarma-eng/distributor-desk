@@ -116,11 +116,11 @@ export default function App() {
           <Stack.Screen name="Requests" component={Requests} options={{ title: 'Orders' }} />
           <Stack.Screen name="PasteOrders" component={PasteOrders} options={{ title: 'Order from WhatsApp' }} />
           <Stack.Screen name="StockHistory" component={StockHistory} options={{ title: 'Stock history' }} />
-          <Stack.Screen name="StockSale" component={StockSale} options={{ title: 'Stock point sale' }} />
-          <Stack.Screen name="StockPointDay" component={StockPointDay} options={{ title: 'Stock point today' }} />
+          <Stack.Screen name="StockSale" component={StockSale} options={{ title: 'Uttamam stock point sale' }} />
+          <Stack.Screen name="StockPointDay" component={StockPointDay} options={{ title: 'Uttamam stock point today' }} />
           <Stack.Screen name="Indent" component={Indent} options={{ title: 'Next day GCMMF indent' }} />
           <Stack.Screen name="Dues" component={Dues} options={{ title: 'Dues' }} />
-          <Stack.Screen name="StockPointStock" component={StockPointStock} options={{ title: 'Stock point stock' }} />
+          <Stack.Screen name="StockPointStock" component={StockPointStock} options={{ title: 'Uttamam stock point stock' }} />
           <Stack.Screen name="DayTally" component={DayTally} options={{ title: 'Tally: profit & loss' }} />
           <Stack.Screen name="Expenses" component={Expenses} options={{ title: 'Expenses' }} />
           <Stack.Screen name="LeakedStock" component={LeakedStock} options={{ title: 'Leaked packets held' }} />

@@ -13,7 +13,7 @@ import WrongDayCount from './WrongDayCount';
 import { DAY } from '../logic';
 
 /**
- * The day, in the order it happens (like a day in Tally): GCMMF bill -> sales at the stock point -> van bills -> load the vans ->
+ * The day, in the order it happens (like a day in Tally): GCMMF bill -> sales at the Uttamam stock point -> van bills -> load the vans ->
  * deliveries -> money -> count the shelf -> close the day.
  * Everything is for the WORKING date shown at the top. Big buttons, few words.
  */
@@ -120,11 +120,11 @@ export default function Home({ navigation }: any) {
               sub={T.orders ? `${T.delivered}/${T.orders} delivered · ${T.back} packets back` : 'After loading'} onPress={() => go('StockPoints')} />
             <Step n={5} icon="cart-outline" title="Sales" done={T.orders > 0 && T.delivered === T.orders}
               sub={T.orders ? [`Sale booked ${inr(d.book.sales - d.book.returns)}${d.book.returns ? ` (after ${inr(d.book.returns)} returns)` : ''}`,
-                vanBills ? `vans ${inr(T.sales - (main?.sales ?? 0))}` : '', direct ? `stock point ${inr(main!.sales)}` : ''].filter(Boolean).join(' · ')
-                : 'After deliveries and returns: the sale booked (vans + stock point)'} onPress={() => go('Reports', { tab: 'Sales' })} />
+                vanBills ? `vans ${inr(T.sales - (main?.sales ?? 0))}` : '', direct ? `Uttamam stock point ${inr(main!.sales)}` : ''].filter(Boolean).join(' · ')
+                : 'After deliveries and returns: the sale booked (vans + Uttamam stock point)'} onPress={() => go('Reports', { tab: 'Sales' })} />
             <View style={s.row}>
-              <Btn small kind="ghost" icon="storefront-outline" title="Stock point sale" onPress={() => go('StockSale')} style={{ flex: 1 }} />
-              <Btn small kind="ghost" icon="cube-outline" title="Stock point today" onPress={() => go('StockPointDay')} style={{ flex: 1 }} />
+              <Btn small kind="ghost" icon="storefront-outline" title="Uttamam stock point sale" onPress={() => go('StockSale')} style={{ flex: 1 }} />
+              <Btn small kind="ghost" icon="cube-outline" title="Uttamam stock point today" onPress={() => go('StockPointDay')} style={{ flex: 1 }} />
               <Btn small kind="ghost" icon="wallet-outline" title="Dues" onPress={() => go('Dues', { tab: 'prev' })} style={{ flex: 1 }} />
             </View>
 

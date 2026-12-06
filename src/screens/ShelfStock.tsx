@@ -16,7 +16,7 @@ const split = (n: number, per: number) => (per > 0 && n > 0 ? { crates: Math.flo
 const box = { textAlign: 'center' as const, fontSize: 18, fontWeight: '800' as const, color: C.ink, paddingVertical: 6, borderWidth: 1.5, borderRadius: 10 };
 
 /**
- * Final stock on the shelf (physical count) at the stock point, at the end of the day.
+ * Final stock on the shelf (physical count) at the Uttamam stock point, at the end of the day.
  * Type what is really on the shelf for each product, or download the Excel template, fill the last column and upload it.
  * Saving makes the app's stock = the count; the differences (short / extra) show here and in Close the day.
  */

@@ -29,7 +29,7 @@ export default function LeakedStock() {
         <DateBar />
         <View style={[s.card, { gap: 4, backgroundColor: C.redSoft, borderColor: '#F0C9B8' }]}>
           <Text style={[s.h2, { color: C.red }]}>{Math.round(total * 1000) / 1000} leaked packets held</Text>
-          <Text style={[s.sub, { color: C.ink }]}>They are part of the physical stock at the stock point: keep them apart, do not sell them, and do not count them in the shelf count (that counts good packets only). They stay here until GCMMF replaces them or they are destroyed.</Text>
+          <Text style={[s.sub, { color: C.ink }]}>They are part of the physical stock at the Uttamam stock point: keep them apart, do not sell them, and do not count them in the shelf count (that counts good packets only). They stay here until GCMMF replaces them or they are destroyed.</Text>
         </View>
 
         {!d.list.length && <Text style={s.sub}>No leaked packets held.</Text>}

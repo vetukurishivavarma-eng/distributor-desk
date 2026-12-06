@@ -202,7 +202,7 @@ function Sales({ nav }: { nav: any }) {
         'Sold items': d.lines.map((l) => ({ Date: fmtDate(l.at), Time: clock(l.at), 'Bill no': l.order_id, Product: l.name, Pack: l.unit,
           Qty: l.qty, Returned: l.returned, Kept: round2(l.qty - l.returned), 'Rate (Rs)': l.price, 'Amount (Rs)': round2((l.qty - l.returned) * l.price),
           'Sold to (shop)': l.shop, Area: l.area, 'Sold from': l.counter ? MAIN_POINT : pointOf(l.route), 'Billed by': l.by_name || '—',
-          'Delivered by': l.counter || pointOf(l.route) === MAIN_POINT ? 'At stock point' : l.assigned_name || 'Not assigned',
+          'Delivered by': l.counter || pointOf(l.route) === MAIN_POINT ? 'At Uttamam stock point' : l.assigned_name || 'Not assigned',
           'Delivered at': l.delivered_at ? `${fmtDate(l.delivered_at)} ${clock(l.delivered_at)}` : l.counter ? '' : 'Not yet' })),
         Retailers: d.shops.map((x) => ({ Retailer: x.name, Area: x.area, Orders: x.orders, 'Value (Rs)': x.value })),
         Summary: [{ Period: tag, 'Sales (Rs)': total, 'Returns (Rs)': d.returns, 'Net (Rs)': round2(total - d.returns) }],
@@ -316,7 +316,7 @@ function Profit({ nav }: { nav: any }) {
 
 const clock = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
 
-/** Every sale of one product: when, to which shop, sold from the stock point or a van, who billed it, who delivered it, qty and amount. */
+/** Every sale of one product: when, to which shop, sold from the Uttamam stock point or a van, who billed it, who delivered it, qty and amount. */
 function SoldRows({ lines, nav }: { lines: db.SoldLine[]; nav: any }) {
   // by where it was sold from, so "how much went on Ajay Van" is easy to see
   const by = new Map<string, number>();
@@ -326,7 +326,7 @@ function SoldRows({ lines, nav }: { lines: db.SoldLine[]; nav: any }) {
       <Text style={s.sub}>{[...by].map(([w, q]) => `${w}: ${q}`).join(' · ')}</Text>
       {lines.map((l) => {
         const where = l.counter ? MAIN_POINT : pointOf(l.route), kept = round2(l.qty - l.returned);
-        const by2 = where === MAIN_POINT ? 'collected at stock point' : l.assigned_name ? `delivered by ${l.assigned_name}${l.delivered_at ? '' : ' (not yet)'}` : 'not given to a driver';
+        const by2 = where === MAIN_POINT ? 'collected at Uttamam stock point' : l.assigned_name ? `delivered by ${l.assigned_name}${l.delivered_at ? '' : ' (not yet)'}` : 'not given to a driver';
         return (
           <Pressable key={l.item_id} onPress={() => nav.navigate('Order', { id: l.order_id })} style={{ paddingVertical: 5, borderTopWidth: 1, borderColor: C.line, gap: 1 }}>
             <View style={s.row}>

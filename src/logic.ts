@@ -650,9 +650,9 @@ export function usualToStanding(text: string, products: UsualProduct[]) {
 }
 
 // ---- stock points: the main stock point (godown) + one per van/route ----
-export const MAIN_POINT = 'Stock point';
+export const MAIN_POINT = 'Uttamam stock point'; // display name of the main stock point (client 6-Dec-2026); never stored
 /** Shops without a route (or on the route "Stock point") are served straight from the main stock point. */
-export const pointOf = (route: string) => (route && !/^stock\s*point$/i.test(route.trim()) ? route.trim() : MAIN_POINT);
+export const pointOf = (route: string) => (route && !/^(uttamam\s*)?stock\s*point$/i.test(route.trim()) ? route.trim() : MAIN_POINT);
 export type PointOrder = { route: string; counter?: number; total: number; delivered_at: number | null; lines: { product_id: number | null; name: string; unit: string; qty: number; returned: number }[] };
 export type Point = { name: string; shops: number; orders: number; delivered: number; sales: number; collected: number; dues: number;
   loaded: number; kept: number; back: number; onVan: number; rows: LoadRow[] };

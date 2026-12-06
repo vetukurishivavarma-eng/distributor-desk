@@ -58,7 +58,7 @@ export default function LiveMap({ route }: any) {
     return { shops, open: new Set(os.filter((o) => !o.delivered_at && o.assigned_to > 0).map((o) => o.assigned_to)), plan, actual, point: db.pointLocation() };
   }, [spot, day]);
 
-  // the fastest road route through each rider's shops (from the stock point), asked once per set of shops
+  // the fastest road route through each rider's shops (from the Uttamam stock point), asked once per set of shops
   const [plans, setPlans] = useState<Record<number, cloud.Trip & { ids: number[] }>>({});
   const asked = useRef(new Set<string>());
   useEffect(() => {

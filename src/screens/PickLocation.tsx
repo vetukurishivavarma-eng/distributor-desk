@@ -11,7 +11,7 @@ import { MapData } from '../map/html';
 const GOOD = 15, OK = 40; // metres
 
 /**
- * Save where a shop is (params.retailerId) or where the stock point is (params.point). Stand at the shop: the pin follows the
+ * Save where a shop is (params.retailerId) or where the Uttamam stock point is (params.point). Stand at the shop: the pin follows the
  * phone's GPS and shows how accurate it is. If the GPS is off by a bit, drag the pin (or tap the map) onto the shop, then Save.
  */
 export default function PickLocation({ navigation, route }: any) {
@@ -23,7 +23,7 @@ export default function PickLocation({ navigation, route }: any) {
   // pin moved by hand: stop following the GPS. Correcting a saved location starts with the pin where it was saved.
   const [hand, setHand] = useState<{ lat: number; lng: number } | null>(saved);
   useEffect(() => watchHere(setFix, setErr), []);
-  useEffect(() => { navigation.setOptions({ title: rid ? (saved ? 'Correct shop location' : 'Save shop location') : 'Stock point location' }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { navigation.setOptions({ title: rid ? (saved ? 'Correct shop location' : 'Save shop location') : 'Uttamam stock point location' }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const at = hand ?? (fix ? { lat: fix.lat, lng: fix.lng } : null);
   const acc = hand ? null : fix?.acc ?? null;

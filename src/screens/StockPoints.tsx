@@ -10,8 +10,8 @@ import { DayPicker } from './Reports';
 const n = (x: number) => `${x}`;
 
 /**
- * The main stock point (godown) and each van (Ajay Van, Ganesh Auto, Murthy Auto...) side by side, with the total of all.
- * Goods leave the stock point on the vans; whatever a shop does not keep comes back to the stock point.
+ * The main Uttamam stock point (godown) and each van (Ajay Van, Ganesh Auto, Murthy Auto...) side by side, with the total of all.
+ * Goods leave the Uttamam stock point on the vans; whatever a shop does not keep comes back to the Uttamam stock point.
  */
 export default function StockPoints({ navigation }: any) {
   const [day, setDay] = useState(db.workDay());
@@ -35,7 +35,7 @@ export default function StockPoints({ navigation }: any) {
             <Big label="Dues" value={inr(d.total.dues)} />
           </View>
           <Text style={{ color: '#BFD3E6' }}>
-            Packets: out {n(d.total.loaded)} · kept by shops {n(d.total.kept)} · back to stock point {n(d.total.back)}{d.total.onVan ? ` · still on vans ${n(d.total.onVan)}` : ''}
+            Packets: out {n(d.total.loaded)} · kept by shops {n(d.total.kept)} · back to Uttamam stock point {n(d.total.back)}{d.total.onVan ? ` · still on vans ${n(d.total.onVan)}` : ''}
           </Text>
         </View>
 
@@ -57,7 +57,7 @@ export default function StockPoints({ navigation }: any) {
           {g.leaked ? <Line k="Leaked packets brought back (kept apart, not for sale)" v={n(g.leaked)} tone={C.red} /> : null}
           <Text style={s.sub}>Stock value at landing price: {inr(g.value)}</Text>
           {db.isAdmin() && <Pressable onPress={() => navigation.navigate('PickLocation', {})} hitSlop={6}>
-            <Text style={{ color: C.blue, fontWeight: '700' }}>{d.loc ? 'Stock point location saved · correct ›' : 'Save stock point location (vans start here) ›'}</Text>
+            <Text style={{ color: C.blue, fontWeight: '700' }}>{d.loc ? 'Uttamam stock point location saved · correct ›' : 'Save Uttamam stock point location (vans start here) ›'}</Text>
           </Pressable>}
           {main.orders > 0 && <Text style={s.sub}>Direct / counter: {main.orders} order{main.orders === 1 ? '' : 's'} · {inr(main.sales)} · collected {inr(main.collected)}</Text>}
           <Pressable onPress={() => setOpen(open === MAIN_POINT ? null : MAIN_POINT)} hitSlop={6}>
@@ -96,7 +96,7 @@ function Van({ p, open, toggle, onRoute, onMap }: { p: Point; open: boolean; tog
       </View>
       <Text style={s.sub}>{p.shops} shop{p.shops === 1 ? '' : 's'}{p.back ? ` · what came back (good or leaked) is in ${MAIN_POINT}` : ''}</Text>
       <View style={[s.row, { justifyContent: 'space-between' }]}>
-        <Small label="Out" value={n(p.loaded)} /><Small label="Kept" value={n(p.kept)} /><Small label="To stock point" value={n(p.back)} /><Small label="On van" value={n(p.onVan)} warn={p.onVan > 0 && done} />
+        <Small label="Out" value={n(p.loaded)} /><Small label="Kept" value={n(p.kept)} /><Small label="To Uttamam stock point" value={n(p.back)} /><Small label="On van" value={n(p.onVan)} warn={p.onVan > 0 && done} />
       </View>
       <View style={[s.row, { justifyContent: 'space-between' }]}>
         <Small label="Sales" value={inr(p.sales)} /><Small label="Collected" value={inr(p.collected)} /><Small label="Dues" value={inr(p.dues)} />
@@ -109,7 +109,7 @@ function Van({ p, open, toggle, onRoute, onMap }: { p: Point; open: boolean; tog
       {open && (p.rows.length ? p.rows.map((r) => (
         <View key={r.key} style={[s.row, { paddingVertical: 3 }]}>
           <Text style={[s.t, { flex: 1, fontSize: 14 }]} numberOfLines={1}>{r.name} <Text style={s.sub}>{packTag(r)}</Text></Text>
-          <Text style={[s.sub, s.num]}>out {r.loaded} · kept {r.kept}{r.back ? ` · ${r.back} to stock point` : ''}</Text>
+          <Text style={[s.sub, s.num]}>out {r.loaded} · kept {r.kept}{r.back ? ` · ${r.back} to Uttamam stock point` : ''}</Text>
         </View>
       )) : <Text style={s.sub}>Nothing went out on this van.</Text>)}
     </View>

@@ -339,8 +339,8 @@ function profitReport(lines, rets) {
     shops: fix(shop)
   };
 }
-var MAIN_POINT = "Stock point";
-var pointOf = (route) => route && !/^stock\s*point$/i.test(route.trim()) ? route.trim() : MAIN_POINT;
+var MAIN_POINT = "Uttamam stock point";
+var pointOf = (route) => route && !/^(uttamam\s*)?stock\s*point$/i.test(route.trim()) ? route.trim() : MAIN_POINT;
 function stockPoints(orders, shops, pays) {
   const m = /* @__PURE__ */ new Map();
   const get = (route) => {

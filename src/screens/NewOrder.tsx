@@ -27,9 +27,9 @@ export default function NewOrder({ navigation, route }: any) {
   const orderNo: number | 'new' = route.params?.order ?? 1;
   const standingMode = !!route.params?.standing || reqDay != null; // editing the shop's standing order / request, not placing a bill
   const [prefillFrom, setPrefillFrom] = useState<'request' | 'standing'>('standing');
-  // Sold at the stock point (the shop collects it there) or sent on the shop's van. Home's "Sale at stock point" starts on the stock point.
+  // Sold at the Uttamam stock point (the shop collects it there) or sent on the shop's van. Home's "Sale at Uttamam stock point" starts on the Uttamam stock point.
   const [atPoint, setAtPoint] = useState<boolean>(!!route.params?.counter);
-  const van = shop ? pointOf(shop.route) : MAIN_POINT; // MAIN_POINT = shop has no van route: always a stock point sale
+  const van = shop ? pointOf(shop.route) : MAIN_POINT; // MAIN_POINT = shop has no van route: always a Uttamam stock point sale
   const saved = useMemo(() => rid ? { standing: db.standingOf(rid), last: db.lastOrderOf(rid), request: reqDay != null ? (orderNo === 'new' ? [] : db.requestOf(rid, reqDay, orderNo))
     : db.dayOrderOf(rid, db.workDay(), db.lastBillAt(rid, db.workDay())) } : null, [rid]); // a bill: all that day's orders (only new ones once billed) // eslint-disable-line react-hooks/exhaustive-deps
   // what is typed in each quantity box, as typed ("1.", "" ...): the number pad only, no + / - buttons (client 5-Dec-2026)
@@ -93,7 +93,7 @@ export default function NewOrder({ navigation, route }: any) {
     return (
       <SafeAreaView style={s.screen} edges={['bottom']}>
         <View style={s.pad}>
-          <Text style={s.label}>{route.params?.counter ? 'Stock point sale · choose the shop' : 'Step 1 · Choose retailer'}</Text>
+          <Text style={s.label}>{route.params?.counter ? 'Uttamam stock point sale · choose the shop' : 'Step 1 · Choose retailer'}</Text>
           <Search value={q} onChangeText={setQ} placeholder="Shop name, area or phone" />
         </View>
         <FlatList data={list as db.RetailerRow[]} keyExtractor={(r) => String(r.id)} keyboardShouldPersistTaps="handled"
@@ -125,7 +125,7 @@ export default function NewOrder({ navigation, route }: any) {
                 style={{ flex: 1, flexDirection: 'row', gap: 6, paddingVertical: 9, borderRadius: 10, alignItems: 'center', justifyContent: 'center',
                   backgroundColor: atPoint === on ? C.butter : C.card, borderWidth: 1, borderColor: atPoint === on ? C.butter : C.line }}>
                 <Ionicons name={on ? 'business-outline' : 'bus-outline'} size={17} color={C.ink} />
-                <Text style={{ fontWeight: '700', color: C.ink }} numberOfLines={1}>{on ? 'At stock point' : `On van: ${van}`}</Text>
+                <Text style={{ fontWeight: '700', color: C.ink }} numberOfLines={1}>{on ? 'At Uttamam stock point' : `On van: ${van}`}</Text>
               </Pressable>
             ))}
           </View>
