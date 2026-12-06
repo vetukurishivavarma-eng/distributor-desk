@@ -58,7 +58,7 @@ export default function Order({ navigation, route }: any) {
           <Text style={[s.h1, { fontSize: 22 }]} onPress={() => navigation.navigate('Retailer', { id: r.id })}>{r.name}</Text>
           {r.area ? <Text style={s.sub}>{r.area}</Text> : null}
           <View style={s.row}>
-            {o.counter ? <Pill tone="green" text="Sold at stock point" />
+            {o.counter ? <Pill tone="green" text="Stock point sale" />
               : dl ? <Pill tone="green" text={`Delivered ${fmtDate(dl.at)}${o.assigned_name ? ` by ${o.assigned_name}` : ''}`} />
               : o.assigned_to ? <Pill text={`Out with ${o.assigned_name || 'delivery'}`} /> : <Pill tone="butter" text="Not assigned to delivery" />}
             {dl?.lat != null && dl.lng != null && (

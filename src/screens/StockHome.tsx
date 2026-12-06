@@ -48,7 +48,7 @@ export default function StockHome({ navigation }: any) {
           sub={d.counts.length ? `${d.counts.length} counted${fOff ? ` · ${fOff} did not match` : ' · all match'}` : 'After the vans are back: count the shelf'}
           onPress={() => go('ShelfStock')} />
         <View style={s.row}>
-          <Btn icon="storefront-outline" kind="butter" title="Sale at stock point" onPress={() => go('StockSale')} style={{ flex: 1, paddingVertical: 16 }} />
+          <Btn icon="storefront-outline" kind="butter" title="Stock point sale" onPress={() => go('StockSale')} style={{ flex: 1, paddingVertical: 16 }} />
           <Btn icon="cube-outline" kind="ghost" title="Stock point today" onPress={() => go('StockPointDay')} style={{ flex: 1, paddingVertical: 16 }} />
         </View>
 

@@ -1136,3 +1136,15 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   dayRequests rows with n/at/by, ordersSaved). A new order starts empty and can be deleted; order 1 is never changed by it.
   Bills and vans: dayOrderOf = order 1 (or standing) + new orders; a bill made after a new order picks only later new orders.
 - Tests: db-check orders block; browser check (new order for Satish Kirana listed apart, order 1 still 10 pkts).
+
+## 1.31.0 (6-Dec-2026): each route's bills go to its rider; what stays is the stock point's, sold after the vans
+- Client: 2b orders go to the person of each route (Ajay, Ganesh, Murthy...); the rest stays at the stock point with its person
+  (Deepika or whoever); sales from the stock point happen after the vans finish, shown as "Stock point sale".
+- Load the vans (Dispatch): "Who takes which route" card. Admin picks the rider of each van route and the stock point person
+  (settings route_user:<route> / point_user, JSON {id, name}; server GET /users/staff = delivery + stock logins).
+  insertOrder: a van bill is given to its route's rider at once, a stock point sale to the stock point person. "Give open bills to
+  their route's rider" for bills made before (db.assignByRoute). "Left in stock point now · <person>" with vans out / all done.
+- Stock point sale (was "Sale at stock point"): shows "Vans still out: Ajay 3 of 10 shops left..." until every van bill is marked
+  delivered (db.vansOut), and asks before saving while vans are out; "All vans delivered ✓" after. Home step 5b "Stock point
+  sale" after Deliveries. Labels: bill pill, dashboard column "− Stock point sale".
+- Tests: db-check route rider block (auto assign, stock point person, vans out until delivered, admin only).

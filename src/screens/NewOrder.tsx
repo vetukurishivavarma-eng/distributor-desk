@@ -93,7 +93,7 @@ export default function NewOrder({ navigation, route }: any) {
     return (
       <SafeAreaView style={s.screen} edges={['bottom']}>
         <View style={s.pad}>
-          <Text style={s.label}>{route.params?.counter ? 'Sale at stock point · choose the shop' : 'Step 1 · Choose retailer'}</Text>
+          <Text style={s.label}>{route.params?.counter ? 'Stock point sale · choose the shop' : 'Step 1 · Choose retailer'}</Text>
           <Search value={q} onChangeText={setQ} placeholder="Shop name, area or phone" />
         </View>
         <FlatList data={list as db.RetailerRow[]} keyExtractor={(r) => String(r.id)} keyboardShouldPersistTaps="handled"

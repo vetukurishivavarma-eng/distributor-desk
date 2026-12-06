@@ -287,7 +287,7 @@ const okPublish = (k) => { const P = process.env.PUBLISH_KEY; return !!P && P.le
 const okKey = (k) => !!APP_KEY && typeof k === 'string' && k.length === APP_KEY.length && timingSafeEqual(Buffer.from(k), Buffer.from(APP_KEY));
 // Who may call what. The old access key still opens the two update routes (so 1.3.x phones can fetch the login version).
 const ACCESS = { backup: ['admin'], bills: ['admin', 'ops'], users: ['admin'], staff: ['admin', 'ops'], admin: ['admin'], app: ['admin', 'ops', 'delivery', 'stock', 'partner'], history: ['admin', 'ops', 'stock'] }; // /sync/*: any role, checked per table
-const area = (path) => path === '/users/delivery' || path === '/track/latest' || path === '/track/today' ? 'staff' : path.startsWith('/bills') || path.startsWith('/bank/') ? 'bills' : path.startsWith('/backup') ? 'backup' : path.startsWith('/users') ? 'users' : path.startsWith('/admin/') ? 'admin' : path.startsWith('/history/') ? 'history' : 'app';
+const area = (path) => path === '/users/delivery' || path === '/users/staff' || path === '/track/latest' || path === '/track/today' ? 'staff' : path.startsWith('/bills') || path.startsWith('/bank/') ? 'bills' : path.startsWith('/backup') ? 'backup' : path.startsWith('/users') ? 'users' : path.startsWith('/admin/') ? 'admin' : path.startsWith('/history/') ? 'history' : 'app';
 
 async function body(req, limit) {
   const chunks = []; let n = 0;
@@ -387,6 +387,8 @@ const server = http.createServer(async (req, res) => {
     if (path === '/track/today' && req.method === 'GET') return json(res, 200, await track.today(pool, new URL(req.url, 'http://x').searchParams.get('from')));
     // Ops needs the delivery logins (id + name only) to assign orders.
     if (path === '/users/delivery' && req.method === 'GET') return json(res, 200, (await auth.listUsers(pool)).filter((u) => u.role === 'delivery' && u.active).map(({ id, name }) => ({ id, name })));
+    // Riders and stock point logins (id, name, role): who has which route and who runs the stock point.
+    if (path === '/users/staff' && req.method === 'GET') return json(res, 200, (await auth.listUsers(pool)).filter((u) => (u.role === 'delivery' || u.role === 'stock') && u.active).map(({ id, name, role }) => ({ id, name, role })));
     if (path === '/users' && req.method === 'GET') return json(res, 200, await auth.listUsers(pool));
     if (path === '/users' && req.method === 'POST') return json(res, 200, await auth.addUser(pool, await authBody()));
     const upd = path.match(/^\/users\/(\d+)$/);

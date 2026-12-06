@@ -110,7 +110,7 @@ export default function App() {
           <Stack.Screen name="Requests" component={Requests} options={{ title: 'Orders' }} />
           <Stack.Screen name="PasteOrders" component={PasteOrders} options={{ title: 'Order from WhatsApp' }} />
           <Stack.Screen name="StockHistory" component={StockHistory} options={{ title: 'Stock history' }} />
-          <Stack.Screen name="StockSale" component={StockSale} options={{ title: 'Sale at stock point' }} />
+          <Stack.Screen name="StockSale" component={StockSale} options={{ title: 'Stock point sale' }} />
           <Stack.Screen name="StockPointDay" component={StockPointDay} options={{ title: 'Stock point today' }} />
           <Stack.Screen name="Indent" component={Indent} options={{ title: 'Next day GCMMF indent' }} />
           <Stack.Screen name="Dues" component={Dues} options={{ title: 'Dues' }} />

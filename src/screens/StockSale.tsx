@@ -15,7 +15,7 @@ type Mode = 'Cash' | 'UPI' | 'Credit';
  * van) plus the money received. Stock goes down at once.
  */
 export default function StockSale({ navigation }: any) {
-  const [d] = useData(() => ({ products: db.products(), shops: db.retailers(), counter: db.counterShops() }));
+  const [d] = useData(() => ({ products: db.products(), shops: db.retailers(), counter: db.counterShops(), out: db.vansOut(db.workDay()), point: db.pointPerson() }));
   const [rid, setRid] = useState<number | undefined>(undefined);
   const shopId = rid ?? d.counter[0]?.id;
   const shop = d.shops.find((r) => r.id === shopId);
@@ -47,10 +47,11 @@ export default function StockSale({ navigation }: any) {
       try {
         const r = db.stockPointSale(shopId, chosen.map((p) => ({ product: p, qty: n(p.id) })), { mode, amount: mode === 'Credit' ? 0 : amount });
         setQty({}); setPaid(''); setQ('');
-        Alert.alert('Sale saved', `${shop?.name ?? 'Customer'}: ${inr(r.total)}${mode === 'Credit' ? ' on credit (added to dues)' : ` · ${mode} ${inr(amount)} received`}`);
+        Alert.alert('Stock point sale saved', `${shop?.name ?? 'Customer'}: ${inr(r.total)}${mode === 'Credit' ? ' on credit (added to dues)' : ` · ${mode} ${inr(amount)} received`}`);
       } catch (e: any) { Alert.alert('Not saved', e.message); } finally { setBusy(false); }
     };
-    Alert.alert('Save this sale?', `${shop?.name}: ${chosen.length} product${chosen.length === 1 ? '' : 's'}, ${inr(total)}. ${mode === 'Credit' ? 'On credit.' : `${mode} received ${inr(amount)}.`}`,
+    const vans = d.out.left > 0 ? `\n\nVans still out: ${d.out.left} shop${d.out.left === 1 ? '' : 's'} not delivered yet. Unsold packets coming back are not in this stock yet.` : '';
+    Alert.alert('Save this stock point sale?', `${shop?.name}: ${chosen.length} product${chosen.length === 1 ? '' : 's'}, ${inr(total)}. ${mode === 'Credit' ? 'On credit.' : `${mode} received ${inr(amount)}.`}${vans}`,
       [{ text: 'Not yet', style: 'cancel' }, { text: 'Save sale', onPress: go }]);
   };
 
@@ -59,6 +60,13 @@ export default function StockSale({ navigation }: any) {
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <FlatList data={list} keyExtractor={(p) => String(p.id)} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 8 }}
         ListHeaderComponent={<View style={{ gap: 10, marginBottom: 4 }}>
+          {d.out.left > 0 ? (
+            <View style={[s.card, { backgroundColor: '#FFF6E0', borderColor: '#E8C46A', gap: 2 }]}>
+              <Text style={[s.t, { fontWeight: '800', color: '#8A5A0B' }]}>Vans still out</Text>
+              <Text style={s.sub}>{d.out.riders.filter((r) => r.left > 0).map((r) => `${r.name}: ${r.left} of ${r.total} shops left`).join(' · ')}</Text>
+              <Text style={s.sub}>Stock point sales come after the vans finish deliveries; unsold packets coming back will add to the stock.</Text>
+            </View>
+          ) : d.out.total > 0 ? <Text style={[s.sub, { color: C.green, fontWeight: '700' }]}>All vans delivered ✓ · selling what stays at the stock point{d.point ? ` (${d.point.name})` : ''}</Text> : null}
           <Text style={s.label}>Customer</Text>
           <Pressable onPress={() => setPick(true)} style={[s.card, s.row, { paddingVertical: 10 }]} accessibilityRole="button">
             <Ionicons name="storefront-outline" size={22} color={C.blue} />

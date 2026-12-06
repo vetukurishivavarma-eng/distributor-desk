@@ -13,6 +13,7 @@ import * as track from '../track';
 
 const ago = (t: number) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
 
+const POINT = '\u0000point';
 const pkts = (rows: LoadRow[], k: 'loaded' | 'kept' | 'back') => `${sumOf(rows, k)} pkts`;
 
 /**
@@ -26,8 +27,13 @@ export default function Dispatch({ navigation }: any) {
   const [route, setRoute] = useState('');
   const [pick, setPick] = useState<number[] | null>(null);
   const [spots, setSpots] = useState<cloud.RiderSpot[]>([]);
+  const [team, setTeam] = useState<(cloud.Rider & { role: string })[]>([]);
+  const [setFor, setSetFor] = useState<string | null>(null); // a route name, or POINT for the stock point person
+  const [rr] = useData(() => ({ routes: db.routeRiders(), point: db.pointPerson(), out: db.vansOut(db.workDay()) }));
+  const admin = db.isAdmin();
   useFocusEffect(useCallback(() => {
     cloud.riders().then(setRs).catch(() => {});
+    if (db.isAdmin()) cloud.staff().then(setTeam).catch(() => {});
     const load = () => cloud.riderSpots().then(setSpots).catch(() => {});
     load();
     const t = setInterval(load, 60_000); // positions arrive every ~2 min
@@ -82,6 +88,29 @@ export default function Dispatch({ navigation }: any) {
           })}
         </View>
 
+        <View style={[s.card, { gap: 6 }]}>
+          <Text style={s.h2}>Who takes which route</Text>
+          <Text style={s.sub}>Bills made from the orders go straight to the rider of the shop's route. What is not loaded stays at the stock point with its person; stock point sales come after the vans are done.</Text>
+          {rr.routes.map(({ route: r, who }) => (
+            <Pressable key={r} disabled={!admin} onPress={() => setSetFor(r)} style={[s.row, { paddingVertical: 6, borderTopWidth: 1, borderColor: C.line }]} accessibilityRole="button">
+              <Text style={[s.t, { flex: 1, fontWeight: '600' }]}>{r}</Text>
+              <Pill tone={who ? 'blue' : 'red'} text={who ? who.name : 'No rider'} />
+              {admin && <Text style={{ color: C.blue, fontWeight: '700' }}>Change</Text>}
+            </Pressable>
+          ))}
+          <Pressable disabled={!admin} onPress={() => setSetFor(POINT)} style={[s.row, { paddingVertical: 6, borderTopWidth: 1, borderColor: C.line }]} accessibilityRole="button">
+            <Text style={[s.t, { flex: 1, fontWeight: '600' }]}>Stock point (what stays)</Text>
+            <Pill tone={rr.point ? 'green' : 'red'} text={rr.point ? rr.point.name : 'No one'} />
+            {admin && <Text style={{ color: C.blue, fontWeight: '700' }}>Change</Text>}
+          </Pressable>
+          {!admin && <Text style={s.sub}>An admin sets these.</Text>}
+          {d.orders.some((o) => !o.delivered_at && db.routeRider(o.route) && db.routeRider(o.route)!.id !== o.assigned_to) && (
+            <Btn small icon="git-branch-outline" title="Give open bills to their route's rider" onPress={() => {
+              try { const n = db.assignByRoute(db.workDay()); Alert.alert('Done', `${n} bill${n === 1 ? '' : 's'} given to the route riders.`); } catch (e: any) { Alert.alert('Could not assign', e.message); }
+            }} />
+          )}
+        </View>
+
         <View style={[s.card, { gap: 8 }]}>
           <Text style={s.h2}>Today's orders ({d.orders.length})</Text>
           {!d.orders.length && <Empty icon="cube-outline" title="No orders yet today" hint="Make them from Today's route (standing orders) or New order, then give them to delivery here." />}
@@ -109,7 +138,9 @@ export default function Dispatch({ navigation }: any) {
         </View>
 
         <View style={[s.card, { gap: 6 }]}>
-          <Text style={s.h2}>Left in godown now</Text>
+          <Text style={s.h2}>Left in stock point now{rr.point ? ` · ${rr.point.name}` : ''}</Text>
+          {rr.out.left > 0 ? <Text style={[s.sub, { color: '#8A5A0B' }]}>Vans still out: {rr.out.left} of {rr.out.total} shops not delivered. Sell from the stock point after they are done.</Text>
+            : rr.out.total > 0 ? <Text style={[s.sub, { color: C.green }]}>All vans done: this is what the stock point can sell.</Text> : null}
           <Text style={s.sub}>Stock in the app right now: what went out on bills is off, what came back unsold is in. Updates as riders mark deliveries.</Text>
           {!left.length && <Text style={s.sub}>Nothing left.</Text>}
           {left.map((p) => (
@@ -121,6 +152,18 @@ export default function Dispatch({ navigation }: any) {
         </View>
       </ScrollView>
 
+      {setFor != null && (
+        <Sheet visible onClose={() => setSetFor(null)} title={setFor === POINT ? 'Who runs the stock point?' : `Who takes "${setFor}"?`}>
+          {(setFor === POINT ? team.filter((u) => u.role === 'stock') : (team.length ? team.filter((u) => u.role === 'delivery') : rs)).map((u) => (
+            <Btn key={u.id} kind="ghost" icon={setFor === POINT ? 'storefront-outline' : 'bicycle-outline'} title={u.name} onPress={() => {
+              try { if (setFor === POINT) db.setPointPerson(u); else db.setRouteRider(setFor, u); } catch (e: any) { Alert.alert('Not saved', e.message); }
+              setSetFor(null);
+            }} />
+          ))}
+          {setFor === POINT && !team.some((u) => u.role === 'stock') && <Text style={s.sub}>No stock point login yet (or no internet). Add one in More → Users with the role "stock".</Text>}
+          <Btn kind="danger" icon="close-circle-outline" title="No one" onPress={() => { try { if (setFor === POINT) db.setPointPerson(null); else db.setRouteRider(setFor, null); } catch (e: any) { Alert.alert('Not saved', e.message); } setSetFor(null); }} />
+        </Sheet>
+      )}
       {pick && (
         <Sheet visible onClose={() => setPick(null)} title={pick.length === 1 ? 'Who delivers this order?' : `Give ${pick.length} orders to`}>
           {rs.map((r) => <Btn key={r.id} kind="ghost" icon="bicycle-outline" title={r.name} onPress={() => assign(pick, r.id)} />)}

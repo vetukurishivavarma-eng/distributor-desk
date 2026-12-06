@@ -528,6 +528,48 @@ export function importRetailers(list: RetailerIn[]) {
   }
 }
 
+// ---- who has which route, who runs the stock point (client 6-Dec-2026; admin sets them, settings 'route_user:<route>' / 'point_user') ----
+export type Who = { id: number; name: string };
+const whoOf = (k: string): Who | null => {
+  try { const w = JSON.parse(db.getFirstSync<{ v: string }>('SELECT v FROM settings WHERE k = ?', k)?.v || 'null'); return w && w.id > 0 ? { id: Number(w.id), name: String(w.name || '') } : null; } catch { return null; }
+};
+export const routeRider = (route: string): Who | null => (route ? whoOf(`route_user:${route}`) : null);
+export const pointPerson = (): Who | null => whoOf('point_user');
+function setWho(k: string, w: Who | null) {
+  need('admin');
+  if (w && w.id > 0) db.runSync('INSERT OR REPLACE INTO settings(k, v) VALUES (?, ?)', k, JSON.stringify({ id: w.id, name: w.name }));
+  else db.runSync('DELETE FROM settings WHERE k = ?', k);
+  changed();
+}
+export const setRouteRider = (route: string, w: Who | null) => setWho(`route_user:${route}`, w);
+export const setPointPerson = (w: Who | null) => setWho('point_user', w);
+/** Van routes (not the stock point itself) and their riders. */
+export const routeRiders = () => routes().filter((r) => pointOf(r) !== MAIN_POINT).map((route) => ({ route, who: routeRider(route) }));
+/** Give the day's open (not delivered) van bills to their route's rider; bills of a route with no rider are left as they are. */
+export function assignByRoute(day: number) {
+  need('ops');
+  let n = 0;
+  db.withTransactionSync(() => {
+    for (const o of db.getAllSync<{ id: number; route: string; assigned_to: number }>(`SELECT o.id, r.route, o.assigned_to FROM orders o JOIN retailers r ON r.id = o.retailer_id
+        WHERE o.counter = 0 AND o.created_at >= ? AND o.created_at < ? AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.order_id = o.id)`, day, day + DAY)) {
+      const w = routeRider(o.route);
+      if (w && w.id !== o.assigned_to) { db.runSync('UPDATE orders SET assigned_to = ?, assigned_name = ? WHERE id = ?', w.id, w.name, o.id); n++; }
+    }
+  });
+  if (n) changed();
+  return n;
+}
+/** Vans still out on `day`: van bills not yet marked delivered, by rider. Stock point sales come after the vans are done. */
+export function vansOut(day: number) {
+  const rows = db.getAllSync<{ name: string; route: string; total: number; open_n: number }>(`SELECT o.assigned_name name, r.route, COUNT(*) total,
+      SUM(CASE WHEN EXISTS (SELECT 1 FROM deliveries d WHERE d.order_id = o.id) THEN 0 ELSE 1 END) open_n
+    FROM orders o JOIN retailers r ON r.id = o.retailer_id WHERE o.counter = 0 AND o.created_at >= ? AND o.created_at < ? GROUP BY o.assigned_name, r.route`, day, day + DAY);
+  const by = new Map<string, { name: string; total: number; left: number }>();
+  for (const x of rows) { const k = x.name || pointOf(x.route) || 'Not assigned'; const b = by.get(k) ?? { name: k, total: 0, left: 0 }; b.total += x.total; b.left += x.open_n; by.set(k, b); }
+  const list = [...by.values()];
+  return { total: list.reduce((a, x) => a + x.total, 0), left: list.reduce((a, x) => a + x.left, 0), riders: list };
+}
+
 // ---- orders ----
 export type Crates = { given: number; taken: number };
 const noCrates: Crates = { given: 0, taken: 0 };
@@ -541,8 +583,11 @@ function insertOrder(retailerId: number, lines0: BillLine[], note: string, cr: C
   // a shop with no route (or the route "Stock point") is served at the stock point: its bills are counter sales, never on a van
   const sr = db.getFirstSync<{ route: string }>('SELECT route FROM retailers WHERE id = ?', retailerId)?.route ?? '';
   if (pointOf(sr) === MAIN_POINT) counter = true;
+  // who takes it (client 6-Dec-2026): a van bill goes to the rider of the shop's route, a stock point sale to the stock point person
+  const who = counter ? pointPerson() : routeRider(sr);
   const id = newId();
-  db.runSync('INSERT INTO orders(id, retailer_id, total, note, created_at, counter, by_name) VALUES (?,?,?,?,?,?,?)', id, retailerId, total, note, at, counter ? 1 : 0, editor);
+  db.runSync('INSERT INTO orders(id, retailer_id, total, note, created_at, counter, by_name, assigned_to, assigned_name) VALUES (?,?,?,?,?,?,?,?,?)',
+    id, retailerId, total, note, at, counter ? 1 : 0, editor, who?.id ?? 0, who?.name ?? '');
   for (const { product: p, qty, rate } of lines) {
     // stock never goes below 0: a bill (or a route batch, shop after shop) can only take what is there
     // only for today's bills: a bill entered later for a PAST day (the goods already went out) is never blocked by today's stock;

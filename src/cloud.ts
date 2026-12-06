@@ -107,6 +107,8 @@ export async function riders(): Promise<Rider[]> {
 }
 
 // ---- live GPS of delivery logins (ops/admin) ----
+/** Delivery and stock point logins (for who has which route / who runs the stock point). */
+export const staff = () => call<(Rider & { role: string })[]>('GET', '/users/staff');
 export type RiderSpot = { user_id: number; name: string; at: number; lat: number; lng: number; acc: number | null; today: number };
 export const riderSpots = () => call<RiderSpot[]>('GET', '/track/latest');
 /** Today's GPS trail of every delivery login: points are [at, lat, lng, accuracy m]. `from` = start of the day on this phone. */

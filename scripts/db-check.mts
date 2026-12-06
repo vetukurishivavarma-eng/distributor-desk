@@ -1013,6 +1013,33 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.setRequest(shop.id, day, [{ product: P(), qty: 1 }], D.nextOrderNo(shop.id, day));
   assert.deepEqual(D.dayOrderOf(shop.id, day, at).map((l) => l.qty), [1], 'only the new order');
 }
+// 1.31.0 each route's bills go to its rider; stock point sales to the stock point person; vans out until delivered
+{
+  D.setRole('admin', 9); D.setWorkDay(Date.now());
+  const day = D.workDay();
+  const [van, desk] = D.retailers();
+  D.syncSql.run("UPDATE retailers SET route = 'Ajay Van' WHERE id = ?", van.id); D.syncSql.run("UPDATE retailers SET route = '' WHERE id = ?", desk.id);
+  D.setRouteRider('Ajay Van', { id: 41, name: 'Ajay' }); D.setPointPerson({ id: 42, name: 'Deepika' });
+  assert.deepEqual(D.routeRider('Ajay Van'), { id: 41, name: 'Ajay' });
+  assert.ok(D.routeRiders().some((r) => r.route === 'Ajay Van' && r.who?.name === 'Ajay'));
+  const pid = D.saveProduct({ name: 'Rider milk 24x500 ml Pouch', code: 'RIDCP01', unit: '500 ml', category: 'Milk', price: 1, mrp: 1, stock: 100, low_at: 0 });
+  const P = () => D.products().find((x) => x.id === pid)!;
+  D.setRole('ops', 9);
+  const before = D.vansOut(day);
+  const o = D.placeOrder(van.id, [{ product: P(), qty: 5 }], 'from orders');
+  assert.deepEqual([D.order(o)!.assigned_to, D.order(o)!.assigned_name], [41, 'Ajay'], 'van bill goes to the route rider');
+  assert.equal(D.vansOut(day).left, before.left + 1, 'van out until delivered');
+  D.setRole('stock', 9);
+  const sale = D.stockPointSale(desk.id, [{ product: P(), qty: 2 }], { mode: 'Cash', amount: 2 });
+  assert.deepEqual([D.order(sale.id)!.counter, D.order(sale.id)!.assigned_name], [1, 'Deepika'], 'stock point sale with the stock point person');
+  assert.equal(D.vansOut(day).left, before.left + 1, 'a stock point sale is not a van');
+  D.setRole('ops', 9);
+  D.assignOrders([o], 0, ''); assert.equal(D.assignByRoute(day) >= 1, true); assert.equal(D.order(o)!.assigned_to, 41, 'give back to route rider');
+  D.markDelivered(o, {}, 41);
+  assert.equal(D.vansOut(day).left, before.left, 'delivered: van done');
+  assert.throws(() => D.setRouteRider('Ajay Van', null), /Admin only|cannot do this/);
+  D.setRole('admin', 9); D.setRouteRider('Ajay Van', null); assert.equal(D.routeRider('Ajay Van'), null);
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);

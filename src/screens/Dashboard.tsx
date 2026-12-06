@@ -84,7 +84,7 @@ function Tile({ label, value, sub, tone = C.ink, onPress }: { label: string; val
 }
 
 const COLS = [
-  ['opening', 'Opening'], ['morning', 'Morning count'], ['routes', '− Routes'], ['counter', '− Counter sale'], ['returned', '+ Returned'],
+  ['opening', 'Opening'], ['morning', 'Morning count'], ['routes', '− Routes'], ['counter', '− Stock point sale'], ['returned', '+ Returned'],
   ['leaked', '+ Leaked'], ['total', '= Stock point'], ['closing', 'Closing → next day opening'],
 ] as const;
 
@@ -96,7 +96,7 @@ export default function StockPointStock() {
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <ScrollView contentContainerStyle={s.pad}>
         <DateBar />
-        <Text style={s.sub}>Stock point = morning physical count − all routes − counter sales + returned + leaked packets. Closing is the final shelf count when saved, else the stock point stock without leaked packets; it is the next day's opening.</Text>
+        <Text style={s.sub}>Stock point = morning physical count − all routes − stock point sales + returned + leaked packets. Closing is the final shelf count when saved, else the stock point stock without leaked packets; it is the next day's opening.</Text>
         <ScrollView horizontal>
           <View>
             <View style={[s.row, { gap: 0, borderBottomWidth: 1, borderColor: C.line, paddingBottom: 6, alignItems: 'flex-end' }]}>
