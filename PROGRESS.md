@@ -1188,6 +1188,8 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   leaked held; the good stock does not change (same 'leak' entry, counted = -packets). The 30-day list shows them as "+N Found leaked"
   (1.37.0 showed such an entry as "−-2").
 - db-check: found leaked +2 held, good stock unchanged, listed as in; cleared again.
+- Stock point Home (client): removed "Did not match today: check on the shelf" and "Stock: system vs last count" (search + every product).
+  The steps still show how many did not match in the morning check / final count.
 
 ## 1.37.0 — Leaked packets stay in the physical stock until replaced or destroyed (released 6-Dec-2026)
 - Client 6-Dec-2026: "Leak packets also should be mentioned in physical stock till replacement or destroy".
