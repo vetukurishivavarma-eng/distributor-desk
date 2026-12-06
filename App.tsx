@@ -49,6 +49,7 @@ import Ask from './src/screens/Ask';
 import { session, onSession } from './src/cloud'; // also starts auto cloud backup
 import { startAutoUpdate } from './src/update';
 import { startSync } from './src/sync';
+import LiveBar from './src/LiveBar';
 
 // Website on a big screen: up to 1280 px wide (screens lay their cards out in two columns there, see ui Grid / TwoCol).
 const WEB_FRAME: ViewStyle = Platform.OS === 'web' ? { flex: 1, width: '100%', maxWidth: 1280, alignSelf: 'center', borderLeftWidth: 1, borderRightWidth: 1, borderColor: '#E6DFD0' } : { flex: 1 };
@@ -94,6 +95,7 @@ export default function App() {
       <KeyboardAvoidingView behavior="padding" style={WEB_FRAME}>
       <StatusBar style="dark" />
       {updating ? <Text style={{ backgroundColor: C.blue, color: '#fff', textAlign: 'center', paddingTop: 36, paddingBottom: 8, fontWeight: '700' }}>{updating}</Text> : null}
+      {who ? <LiveBar /> : null}
       {!who ? <Login /> : <NavigationContainer theme={theme}>
         <Stack.Navigator screenOptions={{ headerStyle: { backgroundColor: C.bg }, headerShadowVisible: false, headerTitleStyle: { fontWeight: '800', color: C.ink }, headerTintColor: C.blue }}>
           <Stack.Screen name="Tabs" component={Tabs} options={{ headerShown: false }} />

@@ -65,3 +65,33 @@ export async function chat(body, { fetchTimeout = 60_000 } = {}) {
   console.error('chat: every model failed', tried);
   throw err(503, 'The free AI models are busy or out of today\'s quota. Try again in a few minutes.');
 }
+
+// ---- the chatbot on LIVE data (1.36.0): the server keeps an in-memory copy of desk_rows (the app's own tables and logic,
+// server/askcore.mjs built from src/), brought up to date from the database before every question. Nothing comes from a phone.
+let core = null, loading = null;
+const loadCore = () => (loading ??= import('./askcore.mjs').then((m) => (core = m)));
+let refreshing = null;
+async function refresh(pool) {
+  await loadCore();
+  // one refresh at a time; questions that arrive meanwhile wait for it
+  return (refreshing ??= (async () => {
+    try {
+      for (;;) {
+        const { rows } = await pool.query('SELECT t, k, d, ts, deleted, seq FROM desk_rows WHERE seq > $1 AND t = ANY($2::text[]) ORDER BY seq LIMIT 5000', [core.at(), core.TABLES]);
+        core.apply(rows.map((r) => ({ t: r.t, k: r.k, d: r.deleted ? null : r.d, ts: Number(r.ts), seq: Number(r.seq) })));
+        if (rows.length < 5000) break;
+      }
+      return core.at();
+    } finally { refreshing = null; }
+  })());
+}
+
+/** POST /ai/ask {question, history:[{q,a}]}: refresh from the database, then the question loop (look-ups run here). */
+export async function askLive(pool, b) {
+  const question = String(b?.question ?? '').trim().slice(0, 1000);
+  if (!question) throw err(400, 'Type a question.');
+  const history = (Array.isArray(b?.history) ? b.history : []).slice(-4).map((h) => ({ q: String(h?.q ?? '').slice(0, 1000), a: String(h?.a ?? '').slice(0, 2000) }));
+  const seq = await refresh(pool);
+  const r = await core.ask(question, history, (body) => chat(body));
+  return { ...r, asOf: seq, at: Date.now() };
+}

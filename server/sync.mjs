@@ -34,7 +34,28 @@ export async function initSync(pool) {
       FROM desk_users u WHERE r.t = 'orders' AND NOT r.deleted AND r.d IS NOT NULL AND NOT (r.d ? 'by_name') AND u.id = r.by_user`);
     await c.query('COMMIT');
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
+  await bump(pool);
 }
+
+// ---- live (1.36.0): phones keep one "wait" request open; the moment any phone saves, every waiting phone is told and pulls.
+// The newest seq is kept in memory (one server instance), so waiting costs no database work.
+let head = 0;
+const waiters = new Set();
+export async function bump(pool) {
+  head = Number((await pool.query('SELECT COALESCE(MAX(seq), 0) s FROM desk_rows')).rows[0].s);
+  for (const w of waiters) w();
+}
+/** GET /sync/wait?since=n: answers at once when there is something newer than n, else when something is saved, else after ~25 s. */
+export function wait(since, ms = 25_000) {
+  const n = Number(since) || 0;
+  if (head > n) return Promise.resolve({ seq: head });
+  return new Promise((resolve) => {
+    const done = () => { clearTimeout(t); waiters.delete(done); resolve({ seq: head }); };
+    const t = setTimeout(done, ms);
+    waiters.add(done);
+  });
+}
+export const waiting = () => waiters.size;
 
 /** A new phone install gets its own number: row ids it creates are n * 1e9 + counter, so ids never collide between phones. */
 export async function newDevice(pool, me) {
@@ -88,6 +109,7 @@ export async function push(pool, me, body) {
         [ch.t, ch.k, del ? null : JSON.stringify(d), ts, del, me.id]);
     }
     await c.query('COMMIT');
+    if (changes.length > rejected.length) await bump(pool);
     return { ok: true, rejected, stale };
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
 }

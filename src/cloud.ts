@@ -108,8 +108,10 @@ export async function riders(): Promise<Rider[]> {
 
 // ---- live GPS of delivery logins (ops/admin) ----
 /** Delivery and stock point logins (for who has which route / who runs the stock point). */
-// admin chatbot (Ask): one model turn through the server (keys stay on the server); the app runs the look-ups itself
-export const aiChat = (body: { messages: unknown[]; tools: unknown[] }) => call<{ model?: string; message: any }>('POST', '/ai/chat', body);
+// admin chatbot (Ask): answered on the server from the live database (the server looks the data up and calls the free model)
+export type AskStep = { tool: string; args: string; rows?: number; error?: string };
+export const aiAsk = (question: string, history: { q: string; a: string }[]) =>
+  call<{ answer: string; steps: AskStep[]; model?: string; asOf: number; at: number }>('POST', '/ai/ask', { question, history });
 export const staff = () => call<(Rider & { role: string })[]>('GET', '/users/staff');
 export type RiderSpot = { user_id: number; name: string; at: number; lat: number; lng: number; acc: number | null; today: number };
 export const riderSpots = () => call<RiderSpot[]>('GET', '/track/latest');

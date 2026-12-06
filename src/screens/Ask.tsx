@@ -4,9 +4,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { C, s } from '../ui';
 import * as cloud from '../cloud';
-import { ask, Step } from '../assistant';
 
-type Turn = { q: string; a: string; steps: Step[]; model?: string; error?: boolean };
+type Step = cloud.AskStep;
+type Turn = { q: string; a: string; steps: Step[]; model?: string; at?: number; error?: boolean };
 
 const IDEAS = [
   "What was yesterday's profit and why?",
@@ -19,26 +19,25 @@ const IDEAS = [
 
 const LABEL: Record<string, string> = { run_sql: 'Looked up the data', day_tally: 'Day tally', period_tally: 'Week / month tally', shop_dues: 'Shop dues' };
 
-/** Ask about the business (admin): a free open-source AI looks the answer up in this phone's own data (read-only). */
+/** Ask about the business (admin): answered on the server from the LIVE database by a free open-source AI (read-only look-ups). */
 export default function Ask() {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [q, setQ] = useState('');
-  const [busy, setBusy] = useState<Step[] | null>(null);
+  const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<number | null>(null);
   const scroll = useRef<ScrollView>(null);
 
   const go = async (text = q) => {
     const question = text.trim();
     if (!question || busy) return;
-    setQ(''); setBusy([]);
-    const steps: Step[] = [];
+    setQ(''); setBusy(true);
     try {
-      const r = await ask(question, turns.filter((t) => !t.error), (body) => cloud.aiChat(body), (st) => { steps.push(st); setBusy([...steps]); });
-      setTurns((t) => [...t, { q: question, a: r.answer, steps: r.steps, model: r.model }]);
+      const r = await cloud.aiAsk(question, turns.filter((t) => !t.error).map(({ q, a }) => ({ q, a })));
+      setTurns((t) => [...t, { q: question, a: r.answer, steps: r.steps, model: r.model, at: r.at }]);
     } catch (e: any) {
-      setTurns((t) => [...t, { q: question, a: e?.message ?? String(e), steps, error: true }]);
+      setTurns((t) => [...t, { q: question, a: e?.message ?? String(e), steps: [], error: true }]);
     } finally {
-      setBusy(null);
+      setBusy(false);
       setTimeout(() => scroll.current?.scrollToEnd({ animated: true }), 50);
     }
   };
@@ -51,7 +50,7 @@ export default function Ask() {
           {!turns.length && !busy && (
             <View style={[s.card, { gap: 8 }]}>
               <Text style={s.h2}>Ask about your business</Text>
-              <Text style={s.sub}>Ask in plain words. A free open-source AI looks the answer up in this phone's data (it can only read, never change anything) and uses the same numbers as the Tally screen.</Text>
+              <Text style={s.sub}>Ask in plain words. A free open-source AI looks the answer up in the live server data (everyone's entries, up to the moment you ask). It can only read, never change anything, and uses the same numbers as the Tally screen.</Text>
               <View style={{ gap: 8, marginTop: 4 }}>
                 {IDEAS.map((t) => (
                   <Pressable key={t} onPress={() => go(t)} accessibilityRole="button"
@@ -82,7 +81,7 @@ export default function Ask() {
                     {st.error && <Text style={[s.sub, { color: C.red }]}>{st.error}</Text>}
                   </View>
                 ))}
-                {t.model && open === i && <Text style={[s.sub, { fontSize: 12 }]}>Model: {t.model}</Text>}
+                {t.at && <Text style={[s.sub, { fontSize: 12 }]}>From the live server data at {new Date(t.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}{open === i && t.model ? ` · ${t.model}` : ''}</Text>}
               </View>
             </View>
           ))}
@@ -90,7 +89,7 @@ export default function Ask() {
           {busy && (
             <View style={[s.card, s.row, { gap: 10 }]}>
               <ActivityIndicator color={C.blue} />
-              <Text style={s.sub}>{busy.length ? `${LABEL[busy[busy.length - 1].tool] ?? 'Looking'}… (${busy.length})` : 'Thinking…'}</Text>
+              <Text style={s.sub}>Looking it up in the live server data…</Text>
             </View>
           )}
         </ScrollView>

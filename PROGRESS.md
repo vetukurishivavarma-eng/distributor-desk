@@ -1181,6 +1181,21 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.36.0 — Live data for every login; the chatbot reads the live server database
+- Client 6-Dec-2026: "It should read from db, nothing should be offline on a specific phone and later we sync" and "same with all accounts, data should be from live server updated".
+- Every login (phone and website): a change is sent to the server at once (0.3 s after the last tap), and while the app is on screen it keeps
+  one "wait" request open to the server (/sync/wait). The moment anyone saves, the server answers every waiting phone and they pull, so all
+  screens show everyone's entries within about a second (browser test: 0.8 s). Before: pulled every 3 minutes, sent 3 s after a change.
+  A full round every minute stays as a safety net. The server keeps the newest seq in memory, so waiting costs no database work.
+- Warning bar on every screen, only when a phone is NOT live: red "No connection to the server. Showing data from <time>. N entries not sent
+  yet: others cannot see them." / amber when entries take more than 15 s to go up. Tap to retry. Entries are never lost: they go up when the
+  connection is back.
+- Chatbot (Ask) now answers on the SERVER from the live database: the server keeps an in-memory copy of desk_rows (the app's own tables and
+  tally logic, bundled from src/ into server/askcore.mjs by scripts/build-ask.sh), brought up to date from the database before every question.
+  The look-ups and the model calls both run on the server; the answer shows "From the live server data at <time>". The old /ai/chat route is gone.
+- Server runs on Indian time (TZ Asia/Kolkata unless set) so days match the app. Needs Node 22.13+ (node:sqlite).
+- db-check: the chatbot sees a product another phone just saved without this phone syncing; /sync/wait wakes at once on another phone's save.
+
 ## 1.35.0 — Ask about your business (admin chatbot, free open-source AI) (released 6-Dec-2026)
 - Client 6-Dec-2026: a chatbot that answers the admin's questions from the app's data, using free open-source models only.
 - Home (admin only): "Ask about your business". Type a question in plain words or tap an idea (yesterday's profit, who owes most, top products, diesel this month, this week vs last week, stock short).

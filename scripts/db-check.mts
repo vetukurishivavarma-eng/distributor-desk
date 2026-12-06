@@ -1166,25 +1166,48 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal(seen[0].messages[0].role, 'system');
   assert.ok((D.db.getFirstSync('SELECT COUNT(*) n FROM products') as any).n === n, 'nothing deleted');
 
-  // server: no key -> 503 with a clear message; with a key the call goes to Groq (mocked here) and the answer comes back
-  const res0 = await fetch(base + '/ai/chat', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tok}` }, body: JSON.stringify({ messages: [{ role: 'user', content: 'hi' }] }) });
+  // 1.36.0 the chatbot runs on the SERVER, on the live database: no key -> 503; with a key the look-ups run on the server's copy
+  await E.syncOnce(D.syncSql, tr);
+  const ask = (question: string, t = tok) => fetch(base + '/ai/ask', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${t}` }, body: JSON.stringify({ question, history: [] }) });
+  const res0 = await ask('hi');
   assert.equal(res0.status, 503); assert.match((await res0.json()).error, /GROQ_API_KEY/);
-  const real = globalThis.fetch; let sent: any = null;
+  const real = globalThis.fetch; const sent: any[] = [];
   process.env.GROQ_API_KEY = 'test-key';
   (globalThis as any).fetch = async (u: any, o: any) => {
-    if (String(u).includes('api.groq.com')) { sent = { u: String(u), auth: o.headers.authorization, body: JSON.parse(o.body) };
-      return new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'Hello from Groq' } }] }), { status: 200 }); }
-    return real(u, o); };
+    if (!String(u).includes('api.groq.com')) return real(u, o);
+    const body = JSON.parse(o.body); sent.push({ auth: o.headers.authorization, body });
+    const tool = body.messages.find((m: any) => m.role === 'tool');
+    const message = tool ? { role: 'assistant', content: `Products: ${JSON.parse(tool.content)[0].n}` }
+      : { role: 'assistant', content: null, tool_calls: [{ id: 'q1', type: 'function', function: { name: 'run_sql', arguments: JSON.stringify({ sql: "SELECT COUNT(*) n FROM products WHERE name NOT LIKE 'Ask live%'" }) } }] };
+    return new Response(JSON.stringify({ choices: [{ message }] }), { status: 200 }); };
   try {
-    const j = await api('POST', '/ai/chat', { messages: [{ role: 'system', content: 's' }, { role: 'user', content: 'hi' }], tools: A.TOOLS }, tok);
-    assert.equal(j.message.content, 'Hello from Groq'); assert.equal(j.model, 'openai/gpt-oss-120b');
-    assert.equal(sent.auth, 'Bearer test-key'); assert.equal(sent.body.tools.length, A.TOOLS.length); assert.equal(sent.body.messages.length, 2);
+    const serverCount = async () => Number((await pool.query("SELECT COUNT(*) n FROM desk_rows WHERE t = 'products' AND NOT deleted AND d->>'name' NOT LIKE 'Ask live%'")).rows[0].n);
+    const j1 = await (await ask('How many products?')).json();
+    assert.equal(j1.answer, `Products: ${await serverCount()}`); assert.equal(j1.model, 'openai/gpt-oss-120b');
+    assert.equal(sent[0].auth, 'Bearer test-key'); assert.ok(sent[0].body.tools.length >= 4); assert.equal(j1.steps[0].tool, 'run_sql');
+    // another phone saves a product: the very next question sees it, although THIS phone has not synced
+    const pid = 777000123;
+    await api('POST', '/sync/push', { changes: [{ t: 'products', k: String(pid), ts: Date.now(), d: { id: pid, code: 'LIVE1', name: 'Live new product', category: 'Milk', unit: '1 L', price: 50, mrp: 50, low_at: 0, updated_at: Date.now(), cost: 45, per_crate: 12 } }] }, tok);
+    const j2 = await (await ask('How many products now?')).json();
+    assert.equal(j2.answer, `Products: ${await serverCount()}`);
+    assert.equal(Number(j2.answer.split(': ')[1]), Number(j1.answer.split(': ')[1]) + 1, 'the new product is counted straight away');
+    assert.ok(j2.asOf > j1.asOf);
     // a non-admin login cannot use it
-    const u = await api('POST', '/users', { username: 'askops', password: 'secret12', name: 'Ops', role: 'ops' }, tok);
+    await api('POST', '/users', { username: 'askops', password: 'secret12', name: 'Ops', role: 'ops' }, tok);
     const otok = (await api('POST', '/auth/login', { username: 'askops', password: 'secret12' })).token;
-    const r403 = await real(base + '/ai/chat', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${otok}` }, body: JSON.stringify({ messages: [{ role: 'user', content: 'hi' }] }) });
-    assert.equal(r403.status, 403); void u;
+    assert.equal((await ask('hi', otok)).status, 403);
+    assert.equal((await real(base + '/ai/chat', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tok}` }, body: '{}' })).status, 404, 'no direct model route');
   } finally { (globalThis as any).fetch = real; delete process.env.GROQ_API_KEY; }
+
+  // live sync: /sync/wait answers at once when behind, and wakes a waiting phone the moment another phone saves
+  const head = (await api('GET', '/sync/wait?since=0', undefined, tok)).seq;
+  assert.ok(head > 0);
+  const t0 = Date.now();
+  const waiting = api('GET', `/sync/wait?since=${head}`, undefined, tok);
+  await new Promise((r) => setTimeout(r, 300));
+  await api('POST', '/sync/push', { changes: [{ t: 'settings', k: 'live-test', ts: Date.now(), d: { k: 'live-test', v: '1' } }] }, tok);
+  const woke = await waiting;
+  assert.ok(woke.seq > head, 'woken with the new seq'); assert.ok(Date.now() - t0 < 3000, 'woken at once, not after the 25 s wait');
 }
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');

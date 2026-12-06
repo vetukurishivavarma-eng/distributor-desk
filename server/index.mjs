@@ -19,6 +19,8 @@ import { extname, join, normalize } from 'node:path';
 import { pdfText, ocrPdf, pagesForAi } from './pages.mjs';
 import { parseBills, parseRows, summarize } from './parse.mjs';
 
+// the business runs on Indian time: day boundaries (tally, today's rider trails) are IST days
+process.env.TZ ||= 'Asia/Kolkata';
 const { DATABASE_URL, APP_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY, PORT = 8080 } = process.env;
 if (!DATABASE_URL) throw new Error('DATABASE_URL must be set');
 // Free models only. Speed comes from (1) a compact row answer instead of JSON (6-14 s instead of 60-110 s per model,
@@ -360,7 +362,7 @@ const server = http.createServer(async (req, res) => {
       return res.writeHead(200, { 'content-type': PAGE[path][0], 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer',
         'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'" }).end(PAGE[path][1]);
     }
-    const known = fn || del || retry || crates || (req.method === 'GET' && path === '/app/apk') || path.startsWith('/auth/') || path.startsWith('/users') || path.startsWith('/sync/') || path.startsWith('/admin/') || path.startsWith('/track') || path === '/route/trip' || path.startsWith('/bank/') || path === '/history/stock' || path === '/ai/chat';
+    const known = fn || del || retry || crates || (req.method === 'GET' && path === '/app/apk') || path.startsWith('/auth/') || path.startsWith('/users') || path.startsWith('/sync/') || path.startsWith('/admin/') || path.startsWith('/track') || path === '/route/trip' || path.startsWith('/bank/') || path === '/history/stock' || path === '/ai/ask';
     if (!known) throw httpErr(404, 'Not found');
     const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress).split(',')[0].trim();
     const authBody = async () => await body(req, 20e3);
@@ -397,11 +399,17 @@ const server = http.createServer(async (req, res) => {
     if (upd && req.method === 'DELETE') return json(res, 200, await auth.deleteUser(pool, +upd[1], me));
     if (path === '/sync/device' && req.method === 'POST') return json(res, 200, await sync.newDevice(pool, me));
     if (path === '/sync/push' && req.method === 'POST') return json(res, 200, await sync.push(pool, me, await body(req, 10e6)));
+    if (path === '/sync/wait' && req.method === 'GET') {
+      const since = new URL(req.url, 'http://x').searchParams.get('since');
+      let gone = false; req.on('close', () => { gone = true; });
+      const r = await sync.wait(since);
+      return gone ? undefined : json(res, 200, r);
+    }
     if (path === '/sync/pull' && req.method === 'GET') { const q = new URL(req.url, 'http://x').searchParams; return json(res, 200, await sync.pull(pool, q.get('since'), q.get('limit'), q.get('v'))); }
     if (path === '/history/stock' && req.method === 'GET') { const q = new URL(req.url, 'http://x').searchParams;
       return json(res, 200, await stockHistory(pool, q.get('product'), Math.min(60, Math.max(1, Number(q.get('days')) || 7)))); }
-    // admin chatbot: one model turn (the app runs the look-ups itself and sends the results back)
-    if (path === '/ai/chat' && req.method === 'POST') return json(res, 200, await aichat.chat(await body(req, 400e3)));
+    // admin chatbot: answered on the server from the LIVE database (look-ups and model calls both here)
+    if (path === '/ai/ask' && req.method === 'POST') return json(res, 200, await aichat.askLive(pool, await body(req, 50e3)));
     if (path === '/admin/backups' && req.method === 'GET') return json(res, 200, await admin.listBackups(pool));
     if (path === '/admin/backups' && req.method === 'POST') return json(res, 200, await admin.backupNow(pool, 'manual'));
     // everything the server keeps, as one file to save (admin page: "Download full backup")
@@ -411,9 +419,9 @@ const server = http.createServer(async (req, res) => {
         'content-disposition': `attachment; filename="distributor-desk-full-backup-${new Date().toISOString().slice(0, 10)}.json"` }).end(body);
     }
     const rst = req.method === 'POST' && path.match(/^\/admin\/backups\/(\d+)\/restore$/);
-    if (rst) return json(res, 200, await admin.restore(pool, +rst[1]));
+    if (rst) { const r = await admin.restore(pool, +rst[1]); await sync.bump(pool); return json(res, 200, r); }
     if (path === '/admin/app' && req.method === 'POST') return json(res, 200, await admin.uploadApk(pool, req));
-    if (path === '/admin/clear' && req.method === 'POST') return json(res, 200, await admin.clearAll(pool));
+    if (path === '/admin/clear' && req.method === 'POST') { const r = await admin.clearAll(pool); await sync.bump(pool); return json(res, 200, r); }
     if (crates) return json(res, 200, await billCrates(+crates[1]));
     if (!fn && !del && !retry && path !== '/app/apk') throw httpErr(404, 'Not found');
     if (path === '/app/apk') {
