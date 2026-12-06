@@ -1117,7 +1117,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   bill + difference; closing: the count), a green ✓✓ symbol, a green border and "Saved ✓ · Received 408 (17 cr) · 72 more than
   bill · Extra from GCMMF · Type to change". Typing over it saves a new figure as before. db.countsSaved(day, morning).
 
-## 1.29.5 (6-Dec-2026): Amul Taaza 2x6 L Pouch in packets of 6 L, 2 a crate
+## 1.29.5 (6-Dec-2026): Amul Taaza 2x6 L Pouch in packets of 6 L, 2 a crate (released 6-Dec-2026)
 - Client: "for 6 litre packets a crate means 2 packets". The item mixed units: GCMMF bills added packets (a 3-crate bill = 6),
   while shop bills, the standing order, rates and counts were in litres (₹52/L, 36 L), so its stock was wrong. Answer: packets.
 - Live data (scratchpad six.mjs, JSON backup first, desk_history, seq): product unit "6 L", per_crate 2, price ₹312 (52 x 6),
