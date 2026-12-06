@@ -22,7 +22,7 @@ const pkts = (rows: LoadRow[], k: 'loaded' | 'kept' | 'back') => `${sumOf(rows, 
  * so "Left in godown" is the live leftover: yesterday's closing + today's bill - what went out + what came back.
  */
 export default function Dispatch({ navigation }: any) {
-  const [d] = useData(() => ({ orders: db.dispatchOrders(db.workDay()).filter((o) => !o.counter), products: db.products() })); // stock point sales never go on a van
+  const [d] = useData(() => ({ orders: db.dispatchOrders(db.workDay()).filter((o) => !o.counter), products: db.products(), leaked: db.stockPointBoard(db.workDay()).rows.filter((r) => r.leaked > 0) })); // stock point sales never go on a van
   const [rs, setRs] = useState<cloud.Rider[]>(cloud.cachedRiders);
   const [route, setRoute] = useState('');
   const [pick, setPick] = useState<number[] | null>(null);
@@ -72,7 +72,7 @@ export default function Dispatch({ navigation }: any) {
                   <Text style={[s.t, { fontWeight: '700', color: pid ? C.ink : C.red }]}>{pid ? nameOf(pid) : 'Not assigned'}</Text>
                   {os.length > 0 && <Pill tone={done === os.length ? 'green' : 'blue'} text={`${done}/${os.length} delivered`} />}
                 </View>
-                <Text style={s.sub}>{os.length ? `Out: ${pkts(rows, 'loaded')}${done ? ` · kept ${pkts(rows, 'kept')} · back ${pkts(rows, 'back')}` : ''}` : 'Nothing today'}</Text>
+                <Text style={s.sub}>{os.length ? `Out: ${pkts(rows, 'loaded')}${done ? ` · kept ${pkts(rows, 'kept')} · ${pkts(rows, 'back')} back to stock point` : ''}` : 'Nothing today'}</Text>
                 {pid > 0 && (() => {
                   const sp = spots.find((x) => x.user_id === pid);
                   if (!sp) return <Text style={s.sub}>Location: not shared yet</Text>;
@@ -142,6 +142,13 @@ export default function Dispatch({ navigation }: any) {
           <Text style={s.sub}>What the stock point has to sell now; unsold packets add back as riders mark deliveries.</Text>
           <Text style={s.sub}>Stock in the app right now: what went out on bills is off, what came back unsold is in. Updates as riders mark deliveries.</Text>
           {!left.length && <Text style={s.sub}>Nothing left.</Text>}
+          {d.leaked.length > 0 && <Text style={[s.label, { color: C.red, marginTop: 4 }]}>Leaked packets brought back (kept apart, not for sale)</Text>}
+          {d.leaked.map((p) => (
+            <View key={'L' + p.id} style={[s.row, { justifyContent: 'space-between' }]}>
+              <Text style={[s.t, { flex: 1, fontSize: 14 }]}>{p.name} <Text style={s.sub}>{packTag(p)}</Text></Text>
+              <Text style={[s.t, s.num, { fontWeight: '700', color: C.red }]}>{p.leaked}</Text>
+            </View>
+          ))}
           {left.map((p) => (
             <View key={p.id} style={[s.row, { justifyContent: 'space-between' }]}>
               <Text style={[s.t, { flex: 1, fontSize: 14 }]}>{p.name} <Text style={s.sub}>{packTag(p)}</Text></Text>
@@ -211,10 +218,10 @@ export function MyDeliveries({ navigation }: any) {
               <View key={r.key} style={[s.row, { justifyContent: 'space-between' }]}>
                 <Text style={[s.t, { flex: 1, fontSize: 14 }]}>{r.name} <Text style={s.sub}>{packTag(r)}</Text></Text>
                 <Text style={[s.sub, s.num]}>{r.loaded} loaded</Text>
-                {r.back > 0 && <Text style={[s.num, { color: C.red, fontWeight: '700', fontSize: 13 }]}>  {r.back} back</Text>}
+                {r.back > 0 && <Text style={[s.num, { color: C.red, fontWeight: '700', fontSize: 13 }]}>  {r.back} to stock point</Text>}
               </View>
             ))}
-            {done === d.orders.length && <Text style={[s.t, { color: C.green, fontWeight: '700' }]}>All done. Bring back {pkts(rows, 'back')} to the godown.</Text>}
+            {done === d.orders.length && <Text style={[s.t, { color: C.green, fontWeight: '700' }]}>All done. Hand over {pkts(rows, 'back')} (unsold and leaked) at the stock point.</Text>}
           </View>
           {d.orders.map((o) => {
             const back = o.lines.reduce((a, l) => a + l.returned, 0);

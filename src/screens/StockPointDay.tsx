@@ -23,11 +23,13 @@ export default function StockPointDay({ navigation }: any) {
           {g.morning ? <Row k={g.morning < 0 ? '− Morning check: short' : '+ Morning check: extra'} v={`${Math.abs(g.morning)}`} tone={g.morning < 0 ? C.red : C.green} /> : null}
           {g.adjusted ? <Row k={g.adjusted < 0 ? '− Corrections (admin)' : '+ Corrections (admin)'} v={`${Math.abs(g.adjusted)}`} /> : null}
           <Row k="− Given to vans (shop bills)" v={`${x.toVans}`} tone={C.red} />
-          <Row k="+ Back from vans / returns" v={`${g.back}`} tone={C.green} />
+          <Row k="+ Back from vans / returns (good)" v={`${g.back}`} tone={C.green} />
           <Row k="− Sold here (retail)" v={`${x.retailQty}`} tone={C.red} />
           {g.damaged ? <Row k="− Damaged" v={`${g.damaged}`} tone={C.red} /> : null}
           {g.counted ? <Row k={g.counted < 0 ? '− Closing count: short' : '+ Closing count: extra'} v={`${Math.abs(g.counted)}`} tone={g.counted < 0 ? C.red : C.green} /> : null}
           <Row k="= Closing stock" v={`${g.closing}`} big />
+          {g.leaked ? <Row k="Leaked packets brought back (kept apart, not for sale)" v={`${g.leaked}`} tone={C.red} /> : null}
+          {g.leakedItems.map((x) => <Row key={x.name + x.unit} k={`   ${x.name} ${x.unit} · leaked`} v={`${x.qty}`} tone={C.red} />)}
           <Text style={s.sub}>A morning check or closing count is the stock: the shelf count is taken as correct.</Text>
         </Section>
         <Section icon="storefront-outline" title="Retail sales here">

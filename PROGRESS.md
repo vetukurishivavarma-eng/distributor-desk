@@ -1147,4 +1147,8 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Stock point sale (was "Sale at stock point") is independent: any time, vans out or not (client: "after the vans the stock point
   is the sale point" = what is not loaded is the stock point's to sell). No vans-out warning. Home step 5b "Stock point sale".
   db.vansOut kept (tested) for reports. Labels: bill pill, dashboard column "− Stock point sale".
-- Tests: db-check route rider block (auto assign, stock point person, vans out until delivered, admin only).
+- Everything brought back (good unsold and leaked) shows at the stock point only: stock point card "+ Came back (good)" and
+  "Leaked packets brought back (kept apart, not for sale)" with per product (stockPointsDay godown.leaked / leakedItems from
+  stockPointBoard), same on Stock point today and in Load the vans "Left in stock point now". Vans show "To stock point", not
+  their own "Back"; the rider is told to hand over unsold and leaked at the stock point.
+- Tests: db-check route rider block (auto assign, stock point person, vans out until delivered, admin only). Leaked shown at the stock point.

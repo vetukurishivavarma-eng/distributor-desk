@@ -49,11 +49,12 @@ export default function StockPoints({ navigation }: any) {
           <Line k="+ Received (GCMMF bill)" v={n(g.received)} tone={C.green} />
           {g.adjusted ? <Line k={g.adjusted < 0 ? '− Stock corrections (admin)' : '+ Stock corrections (admin)'} v={n(Math.abs(g.adjusted))} tone={g.adjusted < 0 ? C.red : C.green} /> : null}
           {g.morning ? <Line k={g.morning < 0 ? '− Morning check: short' : '+ Morning check: extra'} v={n(Math.abs(g.morning))} tone={g.morning < 0 ? C.red : C.green} /> : null}
-          <Line k="+ Came back from vans / shops" v={n(g.back)} tone={C.green} />
+          <Line k="+ Came back from vans / shops (good)" v={n(g.back)} tone={C.green} />
           <Line k="− Went out (vans + counter)" v={n(g.out)} tone={C.red} />
           {g.damaged ? <Line k="− Damaged" v={n(g.damaged)} tone={C.red} /> : null}
           {g.counted ? <Line k={g.counted < 0 ? '− Short on shelf count' : '+ Extra on shelf count'} v={n(Math.abs(g.counted))} tone={g.counted < 0 ? C.red : C.green} /> : null}
           <Line k="= Closing stock" v={n(g.closing)} bold />
+          {g.leaked ? <Line k="Leaked packets brought back (kept apart, not for sale)" v={n(g.leaked)} tone={C.red} /> : null}
           <Text style={s.sub}>Stock value at landing price: {inr(g.value)}</Text>
           {db.isAdmin() && <Pressable onPress={() => navigation.navigate('PickLocation', {})} hitSlop={6}>
             <Text style={{ color: C.blue, fontWeight: '700' }}>{d.loc ? 'Stock point location saved · correct ›' : 'Save stock point location (vans start here) ›'}</Text>
@@ -68,6 +69,12 @@ export default function StockPoints({ navigation }: any) {
               <Text style={[s.t, s.num, { fontWeight: '700' }]}>{x.qty}</Text>
             </View>
           )) : <Text style={s.sub}>Nothing in stock.</Text>)}
+          {open === MAIN_POINT && g.leakedItems.map((x) => (
+            <View key={'L' + x.name + x.unit} style={[s.row, { justifyContent: 'space-between', paddingVertical: 3 }]}>
+              <Text style={[s.t, { flex: 1, fontSize: 14 }]} numberOfLines={1}>{x.name} <Text style={s.sub}>{packTag(x)} · leaked</Text></Text>
+              <Text style={[s.t, s.num, { fontWeight: '700', color: C.red }]}>{x.qty}</Text>
+            </View>
+          ))}
         </View>
 
         {/* the vans */}
@@ -87,9 +94,9 @@ function Van({ p, open, toggle, onRoute, onMap }: { p: Point; open: boolean; tog
         <View style={s.row}><Ionicons name="bus-outline" size={20} color={C.blue} /><Text style={s.h2}>{p.name}</Text></View>
         <Pill tone={!p.orders ? 'blue' : done ? 'green' : 'butter'} text={p.orders ? `${p.delivered}/${p.orders} delivered` : 'No orders'} />
       </View>
-      <Text style={s.sub}>{p.shops} shop{p.shops === 1 ? '' : 's'}</Text>
+      <Text style={s.sub}>{p.shops} shop{p.shops === 1 ? '' : 's'}{p.back ? ` · what came back (good or leaked) is in ${MAIN_POINT}` : ''}</Text>
       <View style={[s.row, { justifyContent: 'space-between' }]}>
-        <Small label="Out" value={n(p.loaded)} /><Small label="Kept" value={n(p.kept)} /><Small label="Back" value={n(p.back)} /><Small label="On van" value={n(p.onVan)} warn={p.onVan > 0 && done} />
+        <Small label="Out" value={n(p.loaded)} /><Small label="Kept" value={n(p.kept)} /><Small label="To stock point" value={n(p.back)} /><Small label="On van" value={n(p.onVan)} warn={p.onVan > 0 && done} />
       </View>
       <View style={[s.row, { justifyContent: 'space-between' }]}>
         <Small label="Sales" value={inr(p.sales)} /><Small label="Collected" value={inr(p.collected)} /><Small label="Dues" value={inr(p.dues)} />
@@ -102,7 +109,7 @@ function Van({ p, open, toggle, onRoute, onMap }: { p: Point; open: boolean; tog
       {open && (p.rows.length ? p.rows.map((r) => (
         <View key={r.key} style={[s.row, { paddingVertical: 3 }]}>
           <Text style={[s.t, { flex: 1, fontSize: 14 }]} numberOfLines={1}>{r.name} <Text style={s.sub}>{packTag(r)}</Text></Text>
-          <Text style={[s.sub, s.num]}>out {r.loaded} · kept {r.kept} · back {r.back}</Text>
+          <Text style={[s.sub, s.num]}>out {r.loaded} · kept {r.kept}{r.back ? ` · ${r.back} to stock point` : ''}</Text>
         </View>
       )) : <Text style={s.sub}>Nothing went out on this van.</Text>)}
     </View>

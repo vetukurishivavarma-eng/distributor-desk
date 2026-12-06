@@ -982,7 +982,10 @@ export function stockPointsDay(day: number) {
     countValue: round2(st.reduce((a, r) => a + r.cnt * (r.p.cost || 0), 0)),
     value: round2(st.reduce((a, r) => a + Math.max(r.closing, 0) * (r.p.cost || 0), 0)),
     items: st.filter((r) => r.closing > 0).map((r) => ({ name: r.p.name, unit: r.p.unit, qty: r.closing })) };
-  return { ...sp, godown };
+  // client 6-Dec-2026: everything brought back from the vans, good or leaked, is shown at the stock point only (leaked kept apart, not for sale)
+  const lb = stockPointBoard(day).rows.filter((r) => r.leaked > 0);
+  const leaked = { qty: Math.round(lb.reduce((a, r) => a + r.leaked, 0) * 1000) / 1000, items: lb.map((r) => ({ name: r.name, unit: r.unit, qty: r.leaked })) };
+  return { ...sp, godown: { ...godown, leaked: leaked.qty, leakedItems: leaked.items } };
 }
 
 /** Profit for orders/returns made in [from, to). See profitReport in logic.ts for how returns and damage count. */

@@ -942,6 +942,7 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal(b.sellable, 46 - 30 - 4 + 3); assert.equal(b.total, b.sellable + 2, 'leaked packets kept apart, added to the total');
   assert.equal(b.closing, b.sellable, 'no final count: closing = sellable stock');
   assert.equal(P().stock, b.sellable, "the app's stock agrees");
+  assert.equal(D.stockPointsDay(day).godown.leakedItems.find((x) => x.name.startsWith('Board milk'))!.qty, 2, 'leaked shown at the stock point');
   D.setRole('stock', 9); D.saveShelfCount([{ id: pid, qty: 14 }], false); // tonight's final count
   b = D.stockPointBoard(day).rows.find((x) => x.id === pid)!;
   assert.deepEqual([b.closing, b.finalCounted], [14, true], 'closing = the final count');
