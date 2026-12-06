@@ -53,7 +53,7 @@ const NOTES = `Notes on the data (Amul / GCMMF milk distributor; money in Indian
 - returns: packets that came back from a shop (credit = qty * price; reason e.g. Unsold, Leak, Damaged; restock=1 put back on the shelf).
 - payments: money collected from shops (mode Cash / UPI / Bank / Cheque...). A shop's due = opening_due + SUM(orders.total) - SUM(payments.amount) - SUM(returns.qty*price); prefer the shop_dues tool.
 - products: price = selling rate, cost = landing cost, stock = packets in stock now, per_crate = packets per crate.
-- stock_moves: kind recv = received from GCMMF, mcount = morning check, count = closing count (qty = counted - expected, counted = what was counted; reason Extra / Not traceable / Leak / Extra from GCMMF), adj = correction, leak = leaked packets cleared (qty 0, counted = packets, reason Replaced by GCMMF / Destroyed).
+- stock_moves: kind recv = received from GCMMF, mcount = morning check, count = closing count (qty = counted - expected, counted = what was counted; reason Extra / Not traceable / Leak / Extra from GCMMF), adj = correction, leak = leaked packets (qty 0, counted = packets out with reason Sent to GCMMF / Destroyed / Replaced by GCMMF (old), counted < 0 = found leaked; reason Received from GCMMF = good packets GCMMF gave back for leaked ones: counted 0, qty = packets added to the good stock).
 - Leaked packets held (kept apart, not for sale, still in the physical stock) = returns with a leak reason and restock=0 + shelf counts short with reason Leak - stock_moves kind leak; use the leaked_held tool.
 - purchases = GCMMF bills received. indent = what was ordered from GCMMF per day. requests = shops' orders for a delivery date.
 - gcmmf (one row per day k): balance = money in the GCMMF account, cash = cash in hand, bank = money in bank, expenses = that day's expense total (typed at day end).
@@ -68,7 +68,7 @@ export const TOOLS = [
     parameters: { type: 'object', properties: { date: { type: 'string', description: 'YYYY-MM-DD' } }, required: ['date'] } } },
   { type: 'function', function: { name: 'period_tally', description: 'Tally of a date range (a week, a month): the days added up, plus a day-by-day list and the investment / returns. to is inclusive.',
     parameters: { type: 'object', properties: { from: { type: 'string', description: 'YYYY-MM-DD' }, to: { type: 'string', description: 'YYYY-MM-DD (inclusive)' } }, required: ['from', 'to'] } } },
-  { type: 'function', function: { name: 'leaked_held', description: 'Leaked packets held now per product (kept apart at the stock point, not for sale, until GCMMF replaces them or they are destroyed), and the last 30 days in / out.',
+  { type: 'function', function: { name: 'leaked_held', description: 'Leaked packets held now per product (kept apart at the stock point, not for sale, until sent to GCMMF or destroyed), leaked packets with GCMMF still waiting for replacement, and the last 30 days in / out.',
     parameters: { type: 'object', properties: {} } } },
   { type: 'function', function: { name: 'shop_dues', description: 'Every shop with money still due now (largest first): name, route, due, credit limit, crates with the shop, last bill date. Also the total due.',
     parameters: { type: 'object', properties: { route: { type: 'string', description: 'Only this route (optional)' } } } } },
@@ -106,7 +106,8 @@ export function runTool(name: string, args: Record<string, unknown>): { text: st
   if (name === 'leaked_held') {
     const day = db.workDay(), list = db.leakedList(day);
     return { text: fit({ total_held: round2(list.reduce((a, x) => a + x.held, 0)), products: list.map((x) => ({ product: x.name, unit: x.unit, held: x.held })),
-      last_30_days: db.leakLog(day - 30 * 86400e3, day + 86400e3).slice(0, 60).map((e) => ({ date: db.dayKey(e.at), product: e.name, packets: e.kind === 'in' ? e.qty : -e.qty, how: e.how })) }), rows: list.length };
+      with_gcmmf_waiting: db.withGcmmf().map((x) => ({ product: x.name, unit: x.unit, waiting: x.waiting })),
+      last_30_days: db.leakLog(day - 30 * 86400e3, day + 86400e3).slice(0, 60).map((e) => ({ date: db.dayKey(e.at), product: e.name, packets: e.kind === 'out' ? -e.qty : e.qty, how: e.how })) }), rows: list.length };
   }
   throw new Error(`Unknown tool ${name}`);
 }

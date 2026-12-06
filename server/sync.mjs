@@ -123,7 +123,16 @@ const live = async (c, t, k) => (await c.query('SELECT d FROM desk_rows WHERE t 
 async function checkLinked(c, me, t, k, d) {
   if (me.role === 'stock') {
     // the stock point login counts the shelf: count rows only; a product row it sends (its phone's stock cache) changes nothing
-    if (t === 'stock_moves') return d.kind === 'count' || d.kind === 'mcount' ? d : d.kind === 'leak' ? { ...d, qty: 0 } : 'The stock point login can only save shelf counts and leaked packets cleared.';
+    // leaked packets: sent to GCMMF / destroyed / found change no stock (qty 0); good packets GCMMF gives back for them (1.37.2) are stock in
+    if (t === 'stock_moves') {
+      if (d.kind === 'count' || d.kind === 'mcount') return d;
+      if (d.kind !== 'leak') return 'The stock point login can only save shelf counts and leaked packets.';
+      if (d.reason === 'Received from GCMMF') {
+        const q = Number(d.qty);
+        return q > 0 && q <= 100000 ? { ...d, counted: 0 } : 'Packets received from GCMMF must be more than 0.';
+      }
+      return { ...d, qty: 0 };
+    }
     // sale at the stock point (1.26.2): new counter bills, their lines and the money received; never changing an existing one
     if (t === 'orders' || t === 'order_items' || t === 'payments') {
       if (await live(c, t, k)) return 'The stock point login cannot change an existing bill or payment.';

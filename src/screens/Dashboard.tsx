@@ -88,7 +88,7 @@ function Tile({ label, value, sub, tone = C.ink, onPress }: { label: string; val
 }
 
 const COLS = [
-  ['opening', 'Opening'], ['morning', 'Morning count'], ['routes', '− Routes'], ['counter', '− Uttamam stock point sale'], ['returned', '+ Returned'],
+  ['opening', 'Opening'], ['morning', 'Morning count'], ['routes', '− Routes'], ['counter', '− Uttamam stock point sale'], ['returned', '+ Returned'], ['fromGcmmf', '+ From GCMMF (leaked replaced)'],
   ['sellable', '= Good stock (for sale)'], ['held', '+ Leaked held'], ['physical', '= Physical stock'], ['closing', 'Closing → next day opening'],
 ] as const;
 
@@ -100,7 +100,7 @@ export default function StockPointStock() {
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <ScrollView contentContainerStyle={s.pad}>
         <DateBar />
-        <Text style={s.sub}>Good stock = morning physical count − all routes − Uttamam stock point sales + returned. Leaked packets held stay in the physical stock (kept apart, not for sale) until GCMMF replaces them or they are destroyed: physical stock = good + leaked held. Closing (good packets) is the final shelf count when saved, else the good stock; it is the next day's opening.</Text>
+        <Text style={s.sub}>Good stock = morning physical count − all routes − Uttamam stock point sales + returned + good packets GCMMF gave back for leaked ones. Leaked packets held stay in the physical stock (kept apart, not for sale) until sent to GCMMF or destroyed: physical stock = good + leaked held. Closing (good packets) is the final shelf count when saved, else the good stock; it is the next day's opening.</Text>
         <ScrollView horizontal>
           <View>
             <View style={[s.row, { gap: 0, borderBottomWidth: 1, borderColor: C.line, paddingBottom: 6, alignItems: 'flex-end' }]}>

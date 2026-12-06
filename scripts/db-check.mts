@@ -1229,10 +1229,10 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   const goodBefore = (D.db.getFirstSync('SELECT stock FROM products WHERE id = ?', pid) as any).stock;
   // stock point clears: 7 replaced by GCMMF, then more than held refused, then 3 destroyed
   D.setRole('stock', 10);
-  D.clearLeak(pid, 7, 'Replaced by GCMMF');
+  D.clearLeak(pid, 7, 'Sent to GCMMF');
   assert.equal(D.leakHeld().get(pid), 3);
   assert.throws(() => D.clearLeak(pid, 4, 'Destroyed'), /Only 3/);
-  assert.throws(() => D.clearLeak(pid, 1, 'Sold'), /Replaced by GCMMF or Destroyed/);
+  assert.throws(() => D.clearLeak(pid, 1, 'Sold'), /Sent to GCMMF or Destroyed/);
   D.clearLeak(pid, 3, 'Destroyed');
   assert.equal(D.leakHeld().get(pid) ?? 0, 0);
   assert.ok(!D.leakedList(day).some((x) => x.id === pid));
@@ -1247,6 +1247,20 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.ok(D.leakLog(day, day + 86400e3).some((e) => e.name === 'Leak test milk 500 ml' && e.kind === 'in' && e.qty === 2 && e.how === 'Found leaked'));
   D.clearLeak(pid, 2, 'Destroyed');
   assert.equal(D.leakHeld().get(pid) ?? 0, 0);
+  // 1.37.2 the 7 sent to GCMMF wait for replacement; GCMMF gives back 5, then 3 (1 extra): good stock +8 that day, waiting never below 0
+  assert.equal(D.withGcmmf().find((x) => x.id === pid)!.waiting, 7);
+  const sell0 = D.stockPointBoard(day).rows.find((r) => r.id === pid)!.sellable;
+  D.receiveFromGcmmf(pid, 5);
+  assert.equal(D.withGcmmf().find((x) => x.id === pid)!.waiting, 2);
+  D.receiveFromGcmmf(pid, 3);
+  assert.ok(!D.withGcmmf().some((x) => x.id === pid), 'nothing waiting once given back (extra included)');
+  assert.equal((D.db.getFirstSync('SELECT stock FROM products WHERE id = ?', pid) as any).stock, goodBefore + 8, 'good stock up by every packet given back');
+  const bb = D.stockPointBoard(day).rows.find((r) => r.id === pid)!;
+  assert.equal(bb.fromGcmmf, 8); assert.equal(bb.sellable, sell0 + 8);
+  assert.equal(D.gcmmfBack(day, day + 86400e3), 8);
+  assert.equal(D.leakHeld().get(pid) ?? 0, 0, 'packets from GCMMF are good stock, not leaked held');
+  assert.ok(D.leakLog(day, day + 86400e3).some((e) => e.name === 'Leak test milk 500 ml' && e.kind === 'good' && e.qty === 3));
+  assert.throws(() => D.receiveFromGcmmf(pid, 0), /how many/);
   void good0;
   D.setRole('ops', 9);
   // server: a stock point login may save 'leak' entries (qty forced to 0, so it can never change stock), not other stock entries
@@ -1258,6 +1272,10 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal(Number((await pool.query("SELECT d->>'qty' q FROM desk_rows WHERE t = 'stock_moves' AND k = '990000077'")).rows[0].q), 0);
   const r2 = await api('POST', '/sync/push', { changes: [{ t: 'stock_moves', k: '990000078', ts: Date.now(), d: { id: 990000078, product_id: pid, kind: 'recv', qty: 50, created_at: Date.now(), counted: null, reason: '', saved_at: null } }] }, st);
   assert.equal(r2.rejected.length, 1);
+  const r3 = await api('POST', '/sync/push', { changes: [{ t: 'stock_moves', k: '990000079', ts: Date.now(), d: { id: 990000079, product_id: pid, kind: 'leak', qty: 4, created_at: Date.now(), counted: 9, reason: 'Received from GCMMF', saved_at: Date.now() } }] }, st);
+  assert.equal(r3.rejected.length, 0);
+  const g79 = (await pool.query("SELECT d FROM desk_rows WHERE t = 'stock_moves' AND k = '990000079'")).rows[0].d;
+  assert.equal(Number(g79.qty), 4); assert.equal(Number(g79.counted), 0, 'received from GCMMF never changes leaked held');
 }
 // 1.37.0 packing list per auto for the stock point: shop orders before bills, bills once made, other routes not shown
 {

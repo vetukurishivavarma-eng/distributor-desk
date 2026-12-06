@@ -1181,6 +1181,18 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.37.2 — Leaked packets: Sent to GCMMF, then good packets received from GCMMF
+- Client: replacement comes after a few days; first the leaked packets are sent to GCMMF. Any packets given back go into the physical stock that day.
+- Leaked packets screen: "Replaced by GCMMF" is now "Sent to GCMMF" (the packets leave the physical stock), next to Destroyed.
+- New "With GCMMF: waiting for replacement" list (db.withGcmmf: sent − received per product). Tap → packets given back →
+  "Received from GCMMF": a 'leak' stock entry with reason Received from GCMMF, counted 0, qty = packets, so the good stock goes up
+  that day (db.receiveFromGcmmf). Extra packets are allowed; the waiting count never goes below 0.
+- Uttamam stock point stock: new "+ From GCMMF (leaked replaced)" column (after the morning check it is added to the good stock);
+  Stock point today shows it apart from admin corrections. 30-day log shows "+N good".
+- Server: the stock login may save a Received from GCMMF entry with qty > 0 (counted forced to 0); other leaked entries stay qty 0.
+- Live: Deepika's 2 x 120 g curd marked "Replaced by GCMMF" on 6-Dec are relabelled "Sent to GCMMF" (waiting for replacement).
+- db-check: sent → waiting, received (with extra) → good stock and board up, waiting 0; server allows the received entry.
+
 ## 1.37.1 — Add leaked packets (found outside a shelf count) (released 6-Dec-2026)
 - Client 6-Dec-2026: 2 leaked packets of 120 g curd (Amul Masti Dahi Pouch 90x120 gm) to add, extra to the 54 good packets of today's final
   count. Done directly in live (a 'leak' entry, qty 0, counted -2, reason "Found leaked", saved with desk_history): leaked held 2, good stock 54.

@@ -11,7 +11,7 @@ const time = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: 'num
 
 /** The Uttamam stock point's own day: its stock (in, to vans, back, sold here, closing) and its retail sales. Stock login, ops and admin. */
 export default function StockPointDay({ navigation }: any) {
-  const [d] = useData(() => { const day = db.workDay(); return { day, x: db.stockPointStatement(day), held: db.leakedList(day) }; });
+  const [d] = useData(() => { const day = db.workDay(); return { day, x: db.stockPointStatement(day), held: db.leakedList(day), back: db.gcmmfBack(day, day + 86400e3) }; });
   const held = Math.round(d.held.reduce((a, x) => a + x.held, 0) * 1000) / 1000;
   const x = d.x, g = x.g;
   return (
@@ -22,7 +22,8 @@ export default function StockPointDay({ navigation }: any) {
           <Row k="Opening (last night's closing)" v={`${g.opening}`} />
           <Row k="+ GCMMF bill received" v={`${g.received}`} tone={C.green} />
           {g.morning ? <Row k={g.morning < 0 ? '− Morning check: short' : '+ Morning check: extra'} v={`${Math.abs(g.morning)}`} tone={g.morning < 0 ? C.red : C.green} /> : null}
-          {g.adjusted ? <Row k={g.adjusted < 0 ? '− Corrections (admin)' : '+ Corrections (admin)'} v={`${Math.abs(g.adjusted)}`} /> : null}
+          {d.back ? <Row k="+ Good packets from GCMMF (leaked replaced)" v={`${d.back}`} tone={C.green} /> : null}
+          {Math.abs(g.adjusted - d.back) > 1e-9 ? <Row k={g.adjusted - d.back < 0 ? '− Corrections (admin)' : '+ Corrections (admin)'} v={`${Math.round(Math.abs(g.adjusted - d.back) * 1000) / 1000}`} /> : null}
           <Row k="− Given to vans (shop bills)" v={`${x.toVans}`} tone={C.red} />
           <Row k="+ Back from vans / returns (good)" v={`${g.back}`} tone={C.green} />
           <Row k="− Sold here (retail)" v={`${x.retailQty}`} tone={C.red} />
@@ -33,8 +34,8 @@ export default function StockPointDay({ navigation }: any) {
           {g.leakedItems.map((x) => <Row key={x.name + x.unit} k={`   ${x.name} ${x.unit} · leaked`} v={`${x.qty}`} tone={C.red} />)}
           <Row k="+ Leaked packets held (kept apart, not for sale)" v={`${held}`} tone={held ? C.red : C.ink} />
           <Row k="= Physical stock (good + leaked held)" v={`${Math.round((g.closing + held) * 1000) / 1000}`} big />
-          {held > 0 && <Btn small kind="ghost" icon="water-outline" title={`Leaked packets held (${held}): replaced / destroyed ›`} onPress={() => navigation.navigate('LeakedStock')} />}
-          <Text style={s.sub}>A morning check or closing count is the stock of good packets: the shelf count is taken as correct. Leaked packets stay in the physical stock until GCMMF replaces them or they are destroyed.</Text>
+          {held > 0 && <Btn small kind="ghost" icon="water-outline" title={`Leaked packets held (${held}): sent to GCMMF / destroyed ›`} onPress={() => navigation.navigate('LeakedStock')} />}
+          <Text style={s.sub}>A morning check or closing count is the stock of good packets: the shelf count is taken as correct. Leaked packets stay in the physical stock until sent to GCMMF or destroyed; good packets GCMMF gives back go into the good stock that day.</Text>
         </Section>
         <RetailSales x={x} navigation={navigation} />
       </ScrollView>

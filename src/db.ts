@@ -643,6 +643,7 @@ export function stockPointBoard(day: number) {
   const rets = db.getAllSync<{ p: number; qty: number; restock: number; reason: string; at: number; shop: number | null }>(`SELECT product_id p, qty, restock, reason, created_at at,
     retailer_id shop FROM returns WHERE product_id IS NOT NULL AND created_at >= ? AND created_at < ?`, day, to);
   const heldNow = leakHeld(to);
+  const gb = db.getAllSync<{ p: number; qty: number; at: number }>("SELECT product_id p, qty, created_at at FROM stock_moves WHERE kind = 'leak' AND reason = ? AND created_at >= ? AND created_at < ?", GCMMF_BACK, day, to);
   const rows = products().map((p) => {
     const r = rep.get(p.id), m = mc.get(p.id), f = fc.get(p.id), from = m?.at ?? -1, until = f?.at ?? Infinity;
     const live = (t: number) => t >= from && t < until; // after the morning check, before the final count
@@ -653,15 +654,16 @@ export function stockPointBoard(day: number) {
     const routes = sum(mine.filter((x) => !x.counter)), counter = sum(mine.filter((x) => x.counter));
     const returned = r3(sum(back.filter((x) => x.shop != null && x.restock)) - sum(back.filter((x) => x.shop == null))); // less damaged at the stock point
     const leaked = sum(back.filter((x) => x.shop != null && !x.restock && /leak/i.test(x.reason)));
-    const sellable = r3(morning - routes - counter + returned);
+    const fromGcmmf = sum(gb.filter((x) => x.p === p.id && live(x.at))); // good packets given back for leaked ones (before the morning check they are in it)
+    const sellable = r3(morning - routes - counter + returned + fromGcmmf);
     const held = heldNow.get(p.id) ?? 0; // leaked packets held: physical stock, not for sale
     return { id: p.id, held, physical: r3(sellable + held), name: p.name, unit: p.unit, per_crate: p.per_crate, cost: p.cost ?? 0, category: p.category, opening, recv, checked: !!m, morning,
-      routes, counter, returned, leaked, sellable, total: r3(sellable + leaked), closing: f ? f.counted : sellable, finalCounted: !!f };
+      routes, counter, returned, fromGcmmf, leaked, sellable, total: r3(sellable + leaked), closing: f ? f.counted : sellable, finalCounted: !!f };
   });
-  const active = rows.filter((x) => [x.opening, x.morning, x.routes, x.counter, x.returned, x.leaked, x.sellable, x.closing, x.held].some((v) => v !== 0));
-  const add = (k: 'opening' | 'morning' | 'routes' | 'counter' | 'returned' | 'leaked' | 'sellable' | 'total' | 'closing' | 'held' | 'physical') => r3(active.reduce((a, x) => a + x[k], 0));
+  const active = rows.filter((x) => [x.opening, x.morning, x.routes, x.counter, x.returned, x.fromGcmmf, x.leaked, x.sellable, x.closing, x.held].some((v) => v !== 0));
+  const add = (k: 'opening' | 'morning' | 'routes' | 'counter' | 'returned' | 'fromGcmmf' | 'leaked' | 'sellable' | 'total' | 'closing' | 'held' | 'physical') => r3(active.reduce((a, x) => a + x[k], 0));
   return { rows: active, value: round2(active.reduce((a, x) => a + x.sellable * x.cost, 0)),
-    totals: { opening: add('opening'), morning: add('morning'), routes: add('routes'), counter: add('counter'), returned: add('returned'), leaked: add('leaked'),
+    totals: { opening: add('opening'), morning: add('morning'), routes: add('routes'), counter: add('counter'), returned: add('returned'), fromGcmmf: add('fromGcmmf'), leaked: add('leaked'),
       sellable: add('sellable'), total: add('total'), closing: add('closing'), held: add('held'), physical: add('physical') }, checked: active.some((x) => x.checked) };
 }
 // ---- packing per auto (client 6-Dec-2026) ----
@@ -695,8 +697,11 @@ export function autoPackLists(day = workDay()) {
 // A leaked packet stays in the PHYSICAL stock (kept apart, not for sale) until GCMMF replaces it or it is destroyed.
 // In: leaked packets brought back from shops (a return with a leak reason, not put back on the shelf) and shelf counts short with the
 // reason Leak (netted per product, day and count, so a count put right the same day does not add any). Out: a 'leak' stock entry
-// (qty 0, so the good stock never changes; counted = packets; reason = Replaced by GCMMF / Destroyed).
-export const LEAK_OUT = ['Replaced by GCMMF', 'Destroyed'] as const;
+// (qty 0, so the good stock never changes; counted = packets; reason = Sent to GCMMF / Destroyed; 'Replaced by GCMMF' in 1.37.x).
+// 1.37.2 (client): leaked packets are first SENT to GCMMF; the good packets GCMMF gives back days later are a 'leak' entry with
+// reason Received from GCMMF, counted 0 and qty = packets: they go INTO the good (and physical) stock that day, extra ones included.
+export const LEAK_OUT = ['Sent to GCMMF', 'Destroyed'] as const;
+export const GCMMF_SENT = 'Sent to GCMMF', GCMMF_BACK = 'Received from GCMMF';
 export function leakHeld(at = dayEnd() + 1) {
   const r3 = (n: number) => Math.round(n * 1000) / 1000, m = new Map<number, number>();
   const add = (p: number, q: number) => m.set(p, r3((m.get(p) ?? 0) + q));
@@ -717,10 +722,10 @@ export function leakedList(day = workDay()) {
   const h = leakHeld(dayStart(day) + DAY);
   return products().filter((p) => (h.get(p.id) ?? 0) > 1e-9).map((p) => ({ id: p.id, name: p.name, unit: p.unit, per_crate: p.per_crate, cost: p.cost ?? 0, held: h.get(p.id)! }));
 }
-/** GCMMF replaced / the stock point destroyed leaked packets: they leave the physical stock. */
+/** Leaked packets sent to GCMMF / destroyed: they leave the physical stock (sent ones wait for GCMMF's good packets: withGcmmf). */
 export function clearLeak(productId: number, qty: number, how: string) {
   need('stock');
-  if (!(LEAK_OUT as readonly string[]).includes(how)) throw new Error('Choose Replaced by GCMMF or Destroyed.');
+  if (!(LEAK_OUT as readonly string[]).includes(how)) throw new Error('Choose Sent to GCMMF or Destroyed.');
   const held = leakHeld(dayEnd() + 1).get(productId) ?? 0; // the whole working day: a closing count is dated 23:59:59
   if (!(qty > 0)) throw new Error('Type how many packets.');
   if (qty > held + 1e-9) throw new Error(`Only ${held} leaked packets of this product are held.`);
@@ -739,6 +744,37 @@ export function addLeak(productId: number, qty: number) {
   move(productId, 'leak', 0, at, -Math.round(qty * 1000) / 1000, 'Found leaked');
   changed();
 }
+/** Leaked packets sent to GCMMF and not yet given back as good packets, per product (extra packets given back never go below 0). */
+export function withGcmmf() {
+  const r3 = (n: number) => Math.round(n * 1000) / 1000;
+  const rows = db.getAllSync<{ p: number; sent: number; back: number; last: number }>(`SELECT product_id p, SUM(CASE WHEN reason = ? THEN counted ELSE 0 END) sent,
+    SUM(CASE WHEN reason = ? THEN qty ELSE 0 END) back, MAX(CASE WHEN reason = ? THEN created_at END) last FROM stock_moves WHERE kind = 'leak' GROUP BY product_id`, GCMMF_SENT, GCMMF_BACK, GCMMF_SENT);
+  const P = new Map(products().map((p) => [p.id, p]));
+  return rows.map((r) => ({ ...r, waiting: r3(r.sent - r.back) })).filter((r) => r.waiting > 1e-9 && P.has(r.p))
+    .map((r) => { const p = P.get(r.p)!; return { id: p.id, name: p.name, unit: p.unit, per_crate: p.per_crate, waiting: r.waiting, last: r.last }; })
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+/** Good packets GCMMF gave back for leaked ones (any number, extra included): added to the good stock now, like a stock-in. */
+export function receiveFromGcmmf(productId: number, qty: number) {
+  need('stock');
+  if (!(qty > 0) || !Number.isFinite(qty)) throw new Error('Type how many packets GCMMF gave back.');
+  if (!products().some((p) => p.id === productId)) throw new Error('Product not found.');
+  const at = stamp(); assertOpen(at);
+  const q = Math.round(qty * 1000) / 1000;
+  db.withTransactionSync(() => {
+    db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', q, productId);
+    move(productId, 'leak', q, at, 0, GCMMF_BACK);
+    // today's final count already saved (dated 23:59:59, later than now): the packets came after it, so they go on top of what was counted,
+    // or that count (the stock by construction) would take them off again
+    const c = db.getFirstSync<{ id: number }>("SELECT id FROM stock_moves WHERE product_id = ? AND kind = 'count' AND counted IS NOT NULL AND created_at > ? AND created_at < ? ORDER BY created_at DESC, id DESC LIMIT 1",
+      productId, at, dayStart(at) + DAY);
+    if (c) db.runSync('UPDATE stock_moves SET counted = ROUND(counted + ?, 3) WHERE id = ?', q, c.id);
+  });
+  changed();
+}
+/** Good packets received from GCMMF for leaked ones over [from, to) (in the stock entries they sit with the corrections). */
+export const gcmmfBack = (from: number, to: number) => Math.round(db.getFirstSync<{ q: number }>(
+  "SELECT COALESCE(SUM(qty), 0) q FROM stock_moves WHERE kind = 'leak' AND reason = ? AND created_at >= ? AND created_at < ?", GCMMF_BACK, from, to)!.q * 1000) / 1000;
 /** Leaked packets in and out over [from, to), newest first. */
 export function leakLog(from: number, to: number) {
   const ins = db.getAllSync<{ at: number; name: string; unit: string; qty: number; who: string }>(`SELECT x.created_at at, p.name, p.unit, x.qty, r.name who FROM returns x
@@ -754,9 +790,12 @@ export function leakLog(from: number, to: number) {
   const shelf = [...g.values()].filter((o) => o.net < -1e-9 && o.leak > 0)
     .map((o) => ({ at: o.at, name: o.name, unit: o.unit, qty: Math.round(Math.min(-o.net, o.leak) * 1000) / 1000, kind: 'in' as const, how: 'Found leaked in a shelf count' }));
   const outs = db.getAllSync<{ at: number; name: string; unit: string; qty: number; how: string }>(`SELECT m.created_at at, p.name, p.unit, m.counted qty, m.reason how FROM stock_moves m
-    JOIN products p ON p.id = m.product_id WHERE m.kind = 'leak' AND m.created_at >= ? AND m.created_at < ?`, from, to)
+    JOIN products p ON p.id = m.product_id WHERE m.kind = 'leak' AND m.reason <> ? AND m.created_at >= ? AND m.created_at < ?`, GCMMF_BACK, from, to)
     .map((x) => (x.qty < 0 ? { ...x, qty: -x.qty, kind: 'in' as const, how: x.how || 'Found leaked' } : { ...x, kind: 'out' as const })); // counted < 0 = found (in)
-  return [...ins, ...shelf, ...outs].sort((a, b) => b.at - a.at);
+  const back = db.getAllSync<{ at: number; name: string; unit: string; qty: number; how: string }>(`SELECT m.created_at at, p.name, p.unit, m.qty, m.reason how FROM stock_moves m
+    JOIN products p ON p.id = m.product_id WHERE m.kind = 'leak' AND m.reason = ? AND m.created_at >= ? AND m.created_at < ?`, GCMMF_BACK, from, to)
+    .map((x) => ({ ...x, kind: 'good' as const, how: 'Good packets received from GCMMF (added to good stock)' }));
+  return [...ins, ...shelf, ...outs, ...back].sort((a, b) => b.at - a.at);
 }
 /** The dashboard's money for a day: sales, collected, pending (older + this day's), and the balances last typed in Close the day. */
 export function dashMoney(day: number) {
