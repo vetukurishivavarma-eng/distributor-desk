@@ -109,32 +109,31 @@ export default function Home({ navigation }: any) {
               <Step n={2.5} label="2b" icon="list-outline" title="Today's orders" done={first.length > 0}
                 sub={first.length ? `${first.length} shop${first.length === 1 ? '' : 's'} (taken last night)${extra.length ? ` · ${extra.length} new order${extra.length === 1 ? '' : 's'}` : ''} · tap to change or add a new order` : 'No orders yet: tap to take them'}
                 onPress={() => go('Requests', { day: d.day })} />); })()}
-            <Step n={3} icon="cart-outline" title="Sales: vans + stock point" done={T.orders > 0}
-              sub={T.orders ? [vanBills ? `Vans ${vanBills} bill${vanBills === 1 ? '' : 's'} · ${inr(T.sales - (main?.sales ?? 0))}` : '',
-                direct ? `Stock point ${direct} · ${inr(main!.sales)}` : ''].filter(Boolean).join('  |  ')
-                : 'Standing orders by route, or a bill below (choose stock point or van on the bill)'} onPress={() => go('Route')} />
+            <Step n={3} icon="bus-outline" title="Load the vans" done={vanBills > 0 && d.assigned >= vanBills}
+              sub={vanBills ? `${vanBills} van bill${vanBills === 1 ? '' : 's'} · ${d.assigned} given to the route riders` : 'Make the bills from today\'s orders: each route\'s bills go to its rider'} onPress={() => go('Dispatch')} />
             <View style={s.row}>
-              <Btn small kind="butter" icon="add-circle" title="New bill for a shop" onPress={() => go('NewOrder', {})} style={{ flex: 1.3, paddingVertical: 14 }} />
-              <Btn small kind="ghost" icon="wallet-outline" title="Dues" onPress={() => go('Dues', { tab: 'prev' })} style={{ flex: 1 }} />
+              <Btn small kind="butter" icon="receipt-outline" title="Make bills from today's orders" onPress={() => go('Route')} style={{ flex: 1.4, paddingVertical: 14 }} />
+              <Btn small kind="ghost" icon="add-circle-outline" title="One shop's bill" onPress={() => go('NewOrder', {})} style={{ flex: 1 }} />
             </View>
+            <Step n={4} icon="checkmark-done-outline" title="Deliveries & returns" done={T.orders > 0 && T.delivered === T.orders}
+              sub={T.orders ? `${T.delivered}/${T.orders} delivered · ${T.back} packets back` : 'After loading'} onPress={() => go('StockPoints')} />
+            <Step n={5} icon="cart-outline" title="Sales" done={T.orders > 0 && T.delivered === T.orders}
+              sub={T.orders ? [`Sale booked ${inr(d.book.sales - d.book.returns)}${d.book.returns ? ` (after ${inr(d.book.returns)} returns)` : ''}`,
+                vanBills ? `vans ${inr(T.sales - (main?.sales ?? 0))}` : '', direct ? `stock point ${inr(main!.sales)}` : ''].filter(Boolean).join(' · ')
+                : 'After deliveries and returns: the sale booked (vans + stock point)'} onPress={() => go('Reports', { tab: 'Sales' })} />
             <View style={s.row}>
               <Btn small kind="ghost" icon="storefront-outline" title="Stock point sale" onPress={() => go('StockSale')} style={{ flex: 1 }} />
               <Btn small kind="ghost" icon="cube-outline" title="Stock point today" onPress={() => go('StockPointDay')} style={{ flex: 1 }} />
+              <Btn small kind="ghost" icon="wallet-outline" title="Dues" onPress={() => go('Dues', { tab: 'prev' })} style={{ flex: 1 }} />
             </View>
-            <Step n={4} icon="bus-outline" title="Load the vans" done={vanBills > 0 && d.assigned >= vanBills}
-              sub={vanBills ? `${d.assigned} of ${vanBills} van bills given to a driver (each route's rider by itself)` : 'After the bills: each route\'s bills go to its rider'} onPress={() => go('Dispatch')} />
-            <Step n={5} icon="checkmark-done-outline" title="Deliveries & returns" done={T.orders > 0 && T.delivered === T.orders}
-              sub={T.orders ? `${T.delivered}/${T.orders} delivered · ${T.back} packets back` : 'After loading'} onPress={() => go('StockPoints')} />
-            <Step n={5.5} label="5b" icon="storefront-outline" title="Stock point sale" done={direct > 0}
-              sub={direct ? `${direct} sale${direct === 1 ? '' : 's'} · ${inr(main!.sales)}` : 'Any time: sells what stays at the stock point after the vans are loaded'}
-              onPress={() => go('StockSale')} />
+
             <Step n={6} icon="wallet-outline" title="Collections" done={false}
               sub={`${inr(d.collected)} collected · ${inr(d.split.today)} of this day's bills to collect`} onPress={() => go('Reports', { tab: 'Day book' })} />
             <Step n={6.5} label="6b" icon="swap-horizontal-outline" title="Collections vs bank transfers" done={!!d.bank?.list.length && !d.bank.diff}
               sub={d.bank?.list.length ? (d.bank.diff ? `${inr(Math.abs(d.bank.diff))} ${d.bank.diff > 0 ? 'not transferred yet' : 'more than collected'}` : 'Matches ✓') : 'Collections put in the bank and sent on to GCMMF / HDFC'}
               onPress={() => go('BankCheck')} />
-            <Step n={6.7} label="6c" icon="calculator-outline" title="Day tally: profit & loss" done={false}
-              sub="Sale booked → collection → where it went → profit → realised profit → the business (complete after steps 7-9)" onPress={() => go('DayTally')} />
+            <Step n={6.7} label="6c" icon="calculator-outline" title="Tally: profit & loss" done={false}
+              sub="Day, week, month: sale booked → collection → where it went → profit → realised → the business" onPress={() => go('DayTally')} />
             <Step n={7} icon="file-tray-full-outline" title="Final stock on shelf" done={d.counts.length > 0}
               sub={d.counts.length ? `${d.counts.length} products counted${short ? ` · ${-short} short` : ''}${extra ? ` · ${extra} extra` : ''}` : 'Count the shelf after the vans are back'}
               onPress={() => go('ShelfStock')} />

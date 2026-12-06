@@ -1191,5 +1191,8 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Website responsive: the frame is up to 1280 px (was a 640 px column); ui useWide / Grid / TwoCol: on a wide window Home has
   the dashboard on the left and the day's steps on the right; Tally, Close the day, Business as on date, Expenses and the vans
   on Stock points lay their cards in two columns; sheets open as a centred box. Phones and narrow windows unchanged.
+- Home flow (client): 2b Today's orders → 3 Load the vans (with "Make bills from today's orders" / "One shop's bill") →
+  4 Deliveries & returns → 5 Sales (was "Sales: vans + stock point", step 3): sale booked after returns, vans / stock point,
+  buttons Stock point sale / Stock point today / Dues (the separate 5b step folded into it) → 6 Collections → 6b → 6c Tally.
 - Tests: db-check period block (one day = day tally, week = sum of days, nothing after the working date); browser at 1440, 820,
   390 px: no sideways scroll, month in ~0.6 s.
