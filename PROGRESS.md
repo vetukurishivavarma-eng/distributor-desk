@@ -1181,6 +1181,12 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.37.7 — Delivery Home: Shop locations instead of Today's route
+- Client: remove Today's route for delivery users; give the retailers' saved locations instead, for any confusion.
+- Delivery Home button "Today's route" → "Shop locations" (new screen ShopLocations): search; "My shops today" (shops of my orders)
+  first, then the other shops with a saved location; tap → Google Maps navigation (Android) / directions page. Shops without a
+  saved location are named at the end ("ask the office"). Route & navigation on My deliveries stays.
+
 ## 1.37.6 — Riders confirm the load they received (released 6-Dec-2026)
 - Client: My load needs a button to confirm the quantity received, or else type what differs.
 - My load (delivery login): "Received all ✓", or "Some quantity is different" → type what was received per product → "Save what

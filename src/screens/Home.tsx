@@ -159,7 +159,7 @@ export default function Home({ navigation }: any) {
         {!d.ops && <>
           {d.mine && <Text style={[s.sub, { textAlign: 'center' }]}>{d.mine.orders ? `${d.mine.delivered} of ${d.mine.orders} orders delivered today` : 'No orders given to you today yet'}</Text>}
           <Btn icon="bicycle-outline" kind="butter" title="My deliveries" onPress={() => go('MyDeliveries')} style={{ paddingVertical: 18 }} />
-          <Btn icon="map-outline" title="Today's route" onPress={() => go('Route')} style={{ paddingVertical: 18 }} />
+          <Btn icon="location-outline" title="Shop locations" onPress={() => go('ShopLocations')} style={{ paddingVertical: 18 }} />
           {canUploadBills() && <Btn icon="document-text-outline" kind="ghost" title="Upload GCMMF bill" onPress={() => go('Bills')} style={{ paddingVertical: 16 }} />}
         </>}
       </ScrollView>
