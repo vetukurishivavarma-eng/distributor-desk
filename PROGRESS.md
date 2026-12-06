@@ -1125,3 +1125,14 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   counts typed in litres / 6 (today's 36 -> 6). GCMMF bill entries were packets already.
 - Price list import: a "per litre" row for an item kept in packs of N litres is taken x N (price, MRP, cost) and per crate / N;
   the pack stays (logic diffProducts). Test in check.ts.
+
+## 1.30.0 (6-Dec-2026): orders taken the day before, new orders kept apart
+- Client: a day's orders are decided the night before, after the closing stock count; on the day they can be changed, and
+  morning exceptions or new orders are added without disturbing the first order.
+- Home: step 7b "Orders for tomorrow (date)" after the final shelf count (standing orders filled in), step 2b "Today's orders"
+  (taken last night, tap to change or add a new order). Requests screen is now "Orders": the order-1 list per shop
+  (+ new order on each row, Another shop) and a separate "New orders" section (Add a new order, time and who added it).
+- Data: requests key k = day for order 1, day#n for new orders 2, 3, ... (db reqKey, requestOf, nextOrderNo, setRequest(n),
+  dayRequests rows with n/at/by, ordersSaved). A new order starts empty and can be deleted; order 1 is never changed by it.
+  Bills and vans: dayOrderOf = order 1 (or standing) + new orders; a bill made after a new order picks only later new orders.
+- Tests: db-check orders block; browser check (new order for Satish Kirana listed apart, order 1 still 10 pkts).

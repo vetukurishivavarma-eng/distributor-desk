@@ -273,12 +273,35 @@ export function saveRetailer(r: RetailerSave) {
 
 // ---- shops' requests (the day before) -> GCMMF indent -> bill vs indent ----
 /** A shop's request for the delivery day starting at `day` (same shape as a standing order). */
-export const requestOf = (rid: number, day: number) => db.getAllSync<Saved>('SELECT product_id, qty FROM requests WHERE k = ? AND retailer_id = ?', dayKey(day), rid);
-/** Replace a shop's request for a delivery day. Ops/admin; a previous (frozen) day is locked like any other entry. */
-export function setRequest(rid: number, day: number, lines: { product: Product; qty: number }[]) {
+/**
+ * Orders for a delivery day (client 6-Dec-2026): order 1 = taken the night before (key "YYYY-MM-DD"); a NEW order for the same shop
+ * that day (morning exceptions, new orders) is kept apart as order 2, 3... (key "YYYY-MM-DD#2"), so it never changes order 1.
+ */
+export const reqKey = (day: number, n = 1) => (n > 1 ? `${dayKey(day)}#${n}` : dayKey(day));
+export const requestOf = (rid: number, day: number, n = 1) => db.getAllSync<Saved>('SELECT product_id, qty FROM requests WHERE k = ? AND retailer_id = ?', reqKey(day, n), rid);
+/** The next order number for a shop's new order that day (2, 3, ...). */
+export const nextOrderNo = (rid: number, day: number) => 1 + Math.max(1, ...db.getAllSync<{ k: string }>('SELECT DISTINCT k FROM requests WHERE k LIKE ? AND retailer_id = ?', dayKey(day) + '#%', rid)
+  .map((r) => Number(r.k.split('#')[1]) || 1));
+/**
+ * Everything a shop ordered for that day, added together (its bill starts from it): order 1 (or its standing order when it is due that
+ * day and no order 1 was saved) + its new orders. `after`: only new orders saved after that moment (the shop was billed already).
+ */
+export function dayOrderOf(rid: number, day: number, after = 0): Saved[] {
+  const sum = new Map<number, number>();
+  const add = (xs: Saved[]) => { for (const l of xs) if (l.product_id != null) sum.set(l.product_id, round2((sum.get(l.product_id) ?? 0) + l.qty)); };
+  if (!after) {
+    const first = requestOf(rid, day);
+    if (first.length) add(first);
+    else { const r = db.getFirstSync<{ route_days: number }>('SELECT route_days FROM retailers WHERE id = ?', rid); if (r && onDay(r.route_days, dayStart(day) + 12 * 3600e3)) add(standingOf(rid)); }
+  }
+  add(db.getAllSync<Saved>('SELECT product_id, qty FROM requests WHERE k LIKE ? AND retailer_id = ? AND updated_at > ?', dayKey(day) + '#%', rid, after));
+  return [...sum].map(([product_id, qty]) => ({ product_id, qty }));
+}
+/** Replace one of a shop's orders for a delivery day (order 1 by default; empty lines = that order removed). Ops/admin; a frozen day is locked. */
+export function setRequest(rid: number, day: number, lines: { product: Product; qty: number }[], n = 1) {
   need('ops');
   assertOpen(dayStart(day) + 12 * 3600e3);
-  const k = dayKey(day), now = Date.now();
+  const k = reqKey(day, n), now = Date.now();
   db.withTransactionSync(() => {
     db.runSync('DELETE FROM requests WHERE k = ? AND retailer_id = ?', k, rid);
     for (const l of lines) if (l.qty > 0) db.runSync('INSERT INTO requests(k, retailer_id, product_id, qty, updated_at, by_name) VALUES (?,?,?,?,?,?)', k, rid, l.product.id, l.qty, now, editor);
@@ -314,14 +337,24 @@ export function dayRequests(day: number) {
   const req = new Map<number, Saved[]>();
   for (const r of db.getAllSync<{ rid: number; product_id: number; qty: number }>('SELECT retailer_id rid, product_id, qty FROM requests WHERE k = ?', k))
     req.set(r.rid, [...(req.get(r.rid) ?? []), { product_id: r.product_id, qty: r.qty }]);
+  const extra = new Map<string, { rid: number; n: number; at: number; by: string; lines: Saved[] }>(); // new orders: shop + order no.
+  for (const r of db.getAllSync<{ k: string; rid: number; product_id: number; qty: number; at: number; by: string }>('SELECT k, retailer_id rid, product_id, qty, updated_at at, by_name by FROM requests WHERE k LIKE ?', k + '#%')) {
+    const key = `${r.rid}|${r.k}`, e = extra.get(key) ?? { rid: r.rid, n: Number(r.k.split('#')[1]) || 2, at: r.at, by: r.by, lines: [] };
+    e.lines.push({ product_id: r.product_id, qty: r.qty }); e.at = Math.max(e.at, r.at); extra.set(key, e);
+  }
   const st = new Map<number, Saved[]>();
   for (const r of db.getAllSync<{ rid: number; product_id: number; qty: number }>('SELECT retailer_id rid, product_id, qty FROM standing'))
     st.set(r.rid, [...(st.get(r.rid) ?? []), { product_id: r.product_id, qty: r.qty }]);
-  return db.getAllSync<{ id: number; name: string; area: string; route: string; route_days: number }>('SELECT id, name, area, route, route_days FROM retailers ORDER BY route, route_seq, name')
-    .flatMap((r) => {
-      const asked = req.has(r.id), lines = asked ? req.get(r.id)! : onDay(r.route_days, noon) ? st.get(r.id) ?? [] : [];
-      return lines.length ? [{ ...r, asked, lines, items: lines.length, packets: Math.round(lines.reduce((a, l) => a + l.qty, 0) * 1000) / 1000 }] : [];
-    });
+  const shops = db.getAllSync<{ id: number; name: string; area: string; route: string; route_days: number }>('SELECT id, name, area, route, route_days FROM retailers ORDER BY route, route_seq, name');
+  const pk = (lines: Saved[]) => Math.round(lines.reduce((a, l) => a + l.qty, 0) * 1000) / 1000;
+  const first = shops.flatMap((r) => {
+    const asked = req.has(r.id), lines = asked ? req.get(r.id)! : onDay(r.route_days, noon) ? st.get(r.id) ?? [] : [];
+    return lines.length ? [{ ...r, n: 1, at: 0, by: '', asked, lines, items: lines.length, packets: pk(lines) }] : [];
+  });
+  const byId = new Map(shops.map((r) => [r.id, r]));
+  const extras = [...extra.values()].filter((e) => byId.has(e.rid)).sort((a, b) => a.at - b.at)
+    .map((e) => ({ ...byId.get(e.rid)!, n: e.n, at: e.at, by: e.by, asked: true, lines: e.lines, items: e.lines.length, packets: pk(e.lines) }));
+  return [...first, ...extras];
 }
 /** Shops that take something on that delivery day (request or standing order), with how many items / packets. */
 export const requestShops = (day: number) => dayRequests(day);
@@ -1543,6 +1576,10 @@ export const paymentById = (id: number) => db.getFirstSync<Payment>('SELECT * FR
 export const returnById = (id: number) => db.getFirstSync<Return>('SELECT * FROM returns WHERE id = ?', id) ?? null;
 export const crateById = (id: number) => db.getFirstSync<Crate>('SELECT * FROM crates WHERE id = ?', id) ?? null;
 /** Shops that got an order on the day starting at `day` (that day only). */
+/** Shops with an order saved for that day (order 1 or a new order). */
+export const ordersSaved = (day: number) => db.getFirstSync<{ n: number }>("SELECT COUNT(DISTINCT retailer_id) n FROM requests WHERE k = ? OR k LIKE ?", dayKey(day), dayKey(day) + '#%')!.n;
+/** When a shop was last billed on that day (0 = not billed that day). */
+export const lastBillAt = (rid: number, day: number) => db.getFirstSync<{ t: number | null }>('SELECT MAX(created_at) t FROM orders WHERE retailer_id = ? AND created_at >= ? AND created_at < ?', rid, day, day + DAY)?.t ?? 0;
 export const orderedOn = (day: number) => new Set(db.getAllSync<{ id: number }>('SELECT DISTINCT retailer_id id FROM orders WHERE created_at >= ? AND created_at < ?', day, day + DAY).map((r) => r.id));
 /** All shops' dues as they stood at `at` (opening dues + orders - payments - returns up to then). */
 /** Every shop's due at moment `at` (opening + bills - payments - shop returns before it). */

@@ -107,7 +107,7 @@ export default function App() {
           <Stack.Screen name="Corrections" component={CorrectionsLog} options={{ title: 'Corrections log' }} />
           <Stack.Screen name="StockPoints" component={StockPoints} options={{ title: 'Stock points' }} />
           <Stack.Screen name="Dispatch" component={Dispatch} options={{ title: 'Load the vans' }} />
-          <Stack.Screen name="Requests" component={Requests} options={{ title: "Shops' requests" }} />
+          <Stack.Screen name="Requests" component={Requests} options={{ title: 'Orders' }} />
           <Stack.Screen name="PasteOrders" component={PasteOrders} options={{ title: 'Order from WhatsApp' }} />
           <Stack.Screen name="StockHistory" component={StockHistory} options={{ title: 'Stock history' }} />
           <Stack.Screen name="StockSale" component={StockSale} options={{ title: 'Sale at stock point' }} />

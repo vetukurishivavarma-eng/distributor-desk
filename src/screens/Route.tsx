@@ -81,7 +81,8 @@ export function RouteOrders({ navigation, route: nav }: any) {
     // the working date's weekday (like Today's route); shops that already have a bill that day are left out (no double bills)
     const shops = routeToday(db.retailers(), nav.params.route, db.workDay() + 12 * 3600e3).filter((r) => !done.has(r.id));
     // what the shop asked for that day (request) comes first, else its standing order
-    return { ps, shops: shops.map((r) => { const rq = db.requestOf(r.id, db.workDay()); return { r, req: rq.length > 0, lines: linesFrom(rq.length ? rq : db.standingOf(r.id), ps) }; }).filter((x) => x.lines.length) };
+    // all of the shop's orders for the day added together (order 1 taken the night before + its new orders), else its standing order
+    return { ps, shops: shops.map((r) => { const wd = db.workDay(); return { r, req: db.requestOf(r.id, wd).length > 0 || db.nextOrderNo(r.id, wd) > 2, lines: linesFrom(db.dayOrderOf(r.id, wd), ps) }; }).filter((x) => x.lines.length) };
   });
   // qty[rid][pid] as typed; off = shops left out of this run
   const [qty, setQty] = useState<Record<number, Record<number, string>>>(() =>

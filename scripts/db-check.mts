@@ -985,6 +985,34 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.setRole('delivery', 9); assert.equal(L1.inr(120), '₹ —', 'a route login sees no amounts');
   D.setRole('ops', 9); assert.equal(L1.inr(120), '₹120');
 }
+// 1.30.0 orders for a day: order 1 taken the night before; new orders kept apart (order 2, 3...); the bill adds them up
+{
+  D.setRole('ops', 9); D.setWorkDay(Date.now());
+  const day = D.workDay(), tmr = day + 864e5;
+  const pid = D.saveProduct({ name: 'Order milk 24x500 ml Pouch', code: 'ORDCP01', unit: '500 ml', category: 'Milk', price: 1, mrp: 1, stock: 100, low_at: 0 });
+  const P = () => D.products().find((x) => x.id === pid)!;
+  const shop = D.retailers()[2];
+  D.setRequest(shop.id, tmr, [{ product: P(), qty: 10 }]);                       // last night: order 1 for tomorrow
+  assert.equal(D.nextOrderNo(shop.id, tmr), 2);
+  D.setRequest(shop.id, tmr, [{ product: P(), qty: 3 }], D.nextOrderNo(shop.id, tmr)); // a new order on the day
+  D.setRequest(shop.id, tmr, [{ product: P(), qty: 2 }], D.nextOrderNo(shop.id, tmr)); // and another
+  assert.deepEqual(D.requestOf(shop.id, tmr).map((l) => l.qty), [10], 'order 1 untouched');
+  const rows = D.requestShops(tmr).filter((r) => r.id === shop.id);
+  assert.deepEqual(rows.map((r) => [r.n, r.packets]), [[1, 10], [2, 3], [3, 2]], 'order 1 + new orders listed apart');
+  assert.equal(D.dayOrderOf(shop.id, tmr).find((l) => l.product_id === pid)!.qty, 15, 'the bill adds them up');
+  assert.equal(D.indentDay(tmr).find((r) => r.id === pid)!.requested, 15, 'the indent counts every order');
+  assert.equal(D.ordersSaved(tmr) >= 1, true);
+  D.setRequest(shop.id, tmr, [], 3); // delete new order 2 (order no. 3)
+  assert.equal(D.dayOrderOf(shop.id, tmr).find((l) => l.product_id === pid)!.qty, 13);
+  // billed already today: a bill made later starts from the new orders saved after it only
+  D.setRequest(shop.id, day, [{ product: P(), qty: 4 }]);
+  D.placeOrder(shop.id, [{ product: P(), qty: 4 }], 'first bill');
+  const at = D.lastBillAt(shop.id, day);
+  assert.ok(at > 0); assert.deepEqual(D.dayOrderOf(shop.id, day, at), [], 'nothing new yet');
+  await new Promise((r) => setTimeout(r, 5));
+  D.setRequest(shop.id, day, [{ product: P(), qty: 1 }], D.nextOrderNo(shop.id, day));
+  assert.deepEqual(D.dayOrderOf(shop.id, day, at).map((l) => l.qty), [1], 'only the new order');
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);

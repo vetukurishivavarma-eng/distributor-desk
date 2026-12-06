@@ -23,20 +23,24 @@ export default function NewOrder({ navigation, route }: any) {
   const shop = data.rs.find((r) => r.id === rid);
   // request mode: a shop's request for a delivery day (taken the day before, goes into the GCMMF indent); not a bill either
   const reqDay: number | undefined = route.params?.request;
+  // which order of that day: 1 = taken the night before; 2, 3... = new orders kept apart; 'new' = add one more (client 6-Dec-2026)
+  const orderNo: number | 'new' = route.params?.order ?? 1;
   const standingMode = !!route.params?.standing || reqDay != null; // editing the shop's standing order / request, not placing a bill
   const [prefillFrom, setPrefillFrom] = useState<'request' | 'standing'>('standing');
   // Sold at the stock point (the shop collects it there) or sent on the shop's van. Home's "Sale at stock point" starts on the stock point.
   const [atPoint, setAtPoint] = useState<boolean>(!!route.params?.counter);
   const van = shop ? pointOf(shop.route) : MAIN_POINT; // MAIN_POINT = shop has no van route: always a stock point sale
-  const saved = useMemo(() => rid ? { standing: db.standingOf(rid), last: db.lastOrderOf(rid), request: db.requestOf(rid, reqDay ?? db.workDay()) } : null, [rid]); // eslint-disable-line react-hooks/exhaustive-deps
+  const saved = useMemo(() => rid ? { standing: db.standingOf(rid), last: db.lastOrderOf(rid), request: reqDay != null ? (orderNo === 'new' ? [] : db.requestOf(rid, reqDay, orderNo))
+    : db.dayOrderOf(rid, db.workDay(), db.lastBillAt(rid, db.workDay())) } : null, [rid]); // a bill: all that day's orders (only new ones once billed) // eslint-disable-line react-hooks/exhaustive-deps
   // what is typed in each quantity box, as typed ("1.", "" ...): the number pad only, no + / - buttons (client 5-Dec-2026)
   const [typed, setTyped] = useState<Record<number, string>>({});
   const fill = (from: db.Saved[]) => { setTyped({}); setQty(Object.fromEntries(linesFrom(from, data.ps).map((l) => [l.product.id, l.qty]))); };
   useEffect(() => {
-    if (reqDay != null) navigation.setOptions({ title: `Request for ${new Date(reqDay).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}` });
+    if (reqDay != null) navigation.setOptions({ title: `${orderNo === 'new' ? 'New order' : orderNo > 1 ? `New order ${orderNo - 1}` : 'Order'} for ${new Date(reqDay).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}` });
     else if (standingMode) navigation.setOptions({ title: 'Standing order' });
     // the shop's request for this day comes first (what they asked for), else its standing order; type over any quantity, or Clear
     if (saved && saved.request.length) { fill(saved.request); setPrefillFrom('request'); setPrefilled(reqDay == null); }
+    else if (reqDay != null && orderNo !== 1) { /* a new order starts empty: only what is added now */ }
     else if (saved && (standingMode || route.params?.fill === 'standing' || saved.standing.length)) { fill(saved.standing); setPrefillFrom('standing'); setPrefilled(saved.standing.length > 0 && !standingMode); }
   }, [saved]); // eslint-disable-line react-hooks/exhaustive-deps
   const usual = useMemo(() => new Set([...(saved?.standing ?? []), ...(saved?.last ?? [])].map((l) => l.product_id)), [saved]);
@@ -126,7 +130,7 @@ export default function NewOrder({ navigation, route }: any) {
             ))}
           </View>
         )}
-        {reqDay != null ? <Text style={s.sub}>What the shop asks for, for that day. It goes into the GCMMF indent, and the shop's bill that day starts from it.</Text>
+        {reqDay != null ? <Text style={s.sub}>{orderNo === 1 ? 'What the shop orders for that day (taken the night before). It goes into the GCMMF indent, and the shop\'s bill that day starts from it.' : 'A new order, kept apart: order 1 is not changed. It is added to the shop\'s bill that day.'}</Text>
           : standingMode ? <Text style={s.sub}>Quantities this shop takes on a normal day. Used by "Today's route" to make orders in one tap.</Text>
           : !lines.length && saved && (saved.standing.length > 0 || saved.last.length > 0) && (
           <View style={s.row}>
@@ -200,7 +204,12 @@ export default function NewOrder({ navigation, route }: any) {
             <Text style={[s.h1, s.num, { fontSize: 24 }]}>{inr(total)}</Text>
           </View>
           {reqDay != null
-            ? <Btn icon="checkmark-circle" title="Save request" onPress={() => { try { db.setRequest(shop.id, reqDay, lines); navigation.goBack(); } catch (e: any) { Alert.alert('Not saved', e.message); } }} />
+            ? <View style={[s.row, { gap: 8 }]}>
+                {typeof orderNo === 'number' && orderNo > 1 && <Btn small kind="danger" icon="trash-outline" title="Delete" onPress={() => Alert.alert('Delete this new order?', 'Order 1 and the other orders stay as they are.', [{ text: 'Keep', style: 'cancel' },
+                  { text: 'Delete', style: 'destructive', onPress: () => { try { db.setRequest(shop.id, reqDay, [], orderNo); navigation.goBack(); } catch (e: any) { Alert.alert('Not deleted', e.message); } } }])} />}
+                <Btn icon="checkmark-circle" title={orderNo === 1 ? 'Save order' : 'Save new order'} disabled={orderNo !== 1 && !lines.length} onPress={() => {
+                  try { db.setRequest(shop.id, reqDay, lines, orderNo === 'new' ? db.nextOrderNo(shop.id, reqDay) : orderNo); navigation.goBack(); } catch (e: any) { Alert.alert('Not saved', e.message); } }} />
+              </View>
             : standingMode
             ? <Btn icon="checkmark-circle" title="Save standing order" onPress={() => { db.setStanding(shop.id, lines); navigation.goBack(); }} />
             : <Btn icon="checkmark-circle" title="Save bill" disabled={!lines.length} busy={busy} onPress={place} />}

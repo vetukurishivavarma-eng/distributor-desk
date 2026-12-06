@@ -32,6 +32,7 @@ export default function Home({ navigation }: any) {
       below: ops ? db.belowZero(db.dayEnd()) : [], // stock below zero on the working date
       gcmmf: ops ? db.gcmmfRow(day) : null,
       indentNext: ops ? db.indentOf(day + DAY).size : 0,
+      orders: ops ? db.requestShops(day) : [], ordersNext: ops ? db.ordersSaved(day + DAY) : 0, // orders taken the night before / for tomorrow
       mine: db.isDelivery() ? db.myDay(day) : null, // a delivery login: only the orders given to it
     };
   });
@@ -102,6 +103,10 @@ export default function Home({ navigation }: any) {
             <Step n={2} icon="sunny-outline" title="Morning stock check" done={d.mcounts.length > 0}
               sub={d.mcounts.length ? (() => { const off = d.mcounts.filter((c) => c.diff).length; return off ? `${off} product${off === 1 ? '' : 's'} differed · corrected to the shelf` : `${d.mcounts.length} counted · all match`; })()
                 : 'After the bill: shelf should be yesterday\'s closing + bill'} onPress={() => go('ShelfStock', { morning: true })} />
+            {(() => { const first = d.orders.filter((o) => o.n === 1), extra = d.orders.filter((o) => o.n > 1); return (
+              <Step n={2.5} label="2b" icon="list-outline" title="Today's orders" done={first.length > 0}
+                sub={first.length ? `${first.length} shop${first.length === 1 ? '' : 's'} (taken last night)${extra.length ? ` · ${extra.length} new order${extra.length === 1 ? '' : 's'}` : ''} · tap to change or add a new order` : 'No orders yet: tap to take them'}
+                onPress={() => go('Requests', { day: d.day })} />); })()}
             <Step n={3} icon="cart-outline" title="Sales: vans + stock point" done={T.orders > 0}
               sub={T.orders ? [vanBills ? `Vans ${vanBills} bill${vanBills === 1 ? '' : 's'} · ${inr(T.sales - (main?.sales ?? 0))}` : '',
                 direct ? `Stock point ${direct} · ${inr(main!.sales)}` : ''].filter(Boolean).join('  |  ')
@@ -126,6 +131,9 @@ export default function Home({ navigation }: any) {
             <Step n={7} icon="file-tray-full-outline" title="Final stock on shelf" done={d.counts.length > 0}
               sub={d.counts.length ? `${d.counts.length} products counted${short ? ` · ${-short} short` : ''}${extra ? ` · ${extra} extra` : ''}` : 'Count the shelf after the vans are back'}
               onPress={() => go('ShelfStock')} />
+            <Step n={7.5} label="7b" icon="calendar-number-outline" title={`Orders for tomorrow (${new Date(d.day + DAY).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })})`} done={d.ordersNext > 0}
+              sub={d.ordersNext ? `${d.ordersNext} shop${d.ordersNext === 1 ? '' : 's'} ordered · tap to change` : 'After the closing count: take tomorrow\'s orders (standing orders filled in)'}
+              onPress={() => go('Requests', { day: d.day + DAY })} />
             <Step n={8} icon={d.closed ? 'lock-closed' : 'lock-closed-outline'} title="Close the day" done={d.closed}
               sub={d.closed ? 'Closed. Tap to see the day.' : 'Check stock and cash, then close'} onPress={() => go('DayClose')} />
             <Step n={9} icon="business-outline" title="GCMMF balance & crates" done={d.gcmmf?.balance != null}
