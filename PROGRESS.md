@@ -1181,6 +1181,24 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.37.0 — Leaked packets stay in the physical stock until replaced or destroyed
+- Client 6-Dec-2026: "Leak packets also should be mentioned in physical stock till replacement or destroy".
+- Leaked packets held (per product, running): IN = returns from shops with a leak reason not put back on the shelf + shelf counts short
+  with the reason Leak (netted per product / day / count, so a count put right the same day adds nothing); OUT = "Replaced by GCMMF" or
+  "Destroyed". Before, a leaked packet showed only on the day it came back.
+- New screen "Leaked packets held" (stock point Home step 6; links from the dashboard stock card and Stock point today): what is held per
+  product (crates + packets), tap a product to mark packets Replaced by GCMMF or Destroyed (never more than held), and 30 days of in / out.
+- Physical stock everywhere = good stock (for sale) + leaked held: Stock point stock table has "= Good stock (for sale)", "+ Leaked held",
+  "= Physical stock" columns; the dashboard card shows "+N leaked held" per product and in the total; Stock point today ends with
+  "+ Leaked packets held" and "= Physical stock". Shelf counts (morning and final) show "+N leaked held (kept apart: do not count here)":
+  the count stays good packets only, so stock and profit work as before.
+- Stored as a stock entry kind 'leak' with qty 0 (counted = packets, reason = how), so it can never change the good stock. The stock point
+  login may save it (server forces qty 0); no schema change. Product stock history shows it as "Leaked packets cleared".
+- Chatbot: new leaked_held look-up.
+- Live data: 3 leaked packets on record (returns of 5 Dec) show as held; mark them if they were already replaced or destroyed.
+- db-check: in from a shelf count (corrected count nets) and a shop return, physical = good + held, clear part / refuse more than held /
+  refuse other reasons, good stock unchanged, log netted; server accepts a stock login's 'leak' entry with qty 0 and refuses its 'recv'.
+
 ## 1.36.2 — Stock point login: no money figures (released 6-Dec-2026)
 - Client 6-Dec-2026: hide money figures for the stock point user.
 - Stock point Home: the money tiles (book / realised profit, sales, collected, pending dues, bank, cash in hand, GCMMF balance, crate

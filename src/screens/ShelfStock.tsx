@@ -41,7 +41,8 @@ export default function ShelfStock({ route }: any) {
       return r ? Math.round((r.opening + r.recv) * 1000) / 1000 : at.get(id) ?? fallback;
     };
     return { day, today: db.isWorkToday(), parts, billIn, mc, ps: db.products().map((p) => ({ ...p, stock: shelf(p.id, p.stock) })),
-      counted: new Map(db.shelfCountsOn(day, morning).map((c) => [c.product_id, c])), saved: db.countsSaved(day, morning), vanOpen: morning ? 0 : vanOpen };
+      counted: new Map(db.shelfCountsOn(day, morning).map((c) => [c.product_id, c])), saved: db.countsSaved(day, morning), vanOpen: morning ? 0 : vanOpen,
+      held: db.leakHeld(morning ? db.stamp() + 1 : db.dayEnd() + 1) };
   }, [morning]);
   const countWord = morning ? 'Morning check' : 'Shelf count';
   const [grp, setGrp] = useState<ProductGroup>('fresh');
@@ -215,6 +216,7 @@ export default function ShelfStock({ route }: any) {
                   <Text style={[s.t, { fontSize: 15 }]} numberOfLines={3}>{p.name}{packTag(p) ? <Text style={s.sub}> {packTag(p)}</Text> : null}</Text>
                   {!morning && <Text style={s.sub}>In app{d.today ? '' : ' that day'}: <Text style={{ fontWeight: '700', color: p.stock < 0 ? C.red : C.ink }}>{p.stock}</Text></Text>}
                   {!morning && c ? <Text style={s.sub}>{c.diff ? `${countWord} ${d.today ? 'today' : 'that day'}: app was ${c.diff > 0 ? `${c.diff} short of` : `${-c.diff} over`} the shelf, corrected` : `${countWord} ${d.today ? 'today' : 'that day'}: matched ✓`}</Text> : null}
+                  {(d.held.get(p.id) ?? 0) > 0 && <Text style={[s.sub, { color: C.red }]}>+ {d.held.get(p.id)} leaked held (kept apart: do not count here)</Text>}
                   {morning && <Text style={s.sub}>Opening <Text style={{ fontWeight: '700', color: C.ink }}>{op}</Text>{has ? <> · morning stock <Text style={{ fontWeight: '800', color: C.ink }}>{morningStock(p, qty)}</Text></> : d.mc.has(p.id) ? ` · morning stock ${p.stock}` : ''}</Text>}
                 </View>
                 {morning && (

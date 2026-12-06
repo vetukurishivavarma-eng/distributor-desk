@@ -186,9 +186,9 @@ export function applyPriceImport(changes: PriceChange[], added: ProductIn[], upd
 }
 
 /** Every stock change that isn't an order or a return is logged here, so the day-wise stock report adds up. */
-const move = (id: number, kind: 'recv' | 'adj' | 'count' | 'mcount', qty: number, at = stamp(), counted: number | null = null, reason = '') =>
+const move = (id: number, kind: 'recv' | 'adj' | 'count' | 'mcount' | 'leak', qty: number, at = stamp(), counted: number | null = null, reason = '') =>
   db.runSync('INSERT INTO stock_moves(id, product_id, kind, qty, created_at, counted, reason, saved_at) VALUES (?,?,?,?,?,?,?,?)', newId(), id, kind, qty, at, counted, reason,
-    kind === 'count' || kind === 'mcount' ? Date.now() : null); // a shelf count remembers when it was really saved
+    kind === 'count' || kind === 'mcount' || kind === 'leak' ? Date.now() : null); // a shelf count remembers when it was really saved
 
 /** `stock` = the "stock now" field (changing it on an existing product is a correction: admin only); `received` is added on top. */
 export function saveProduct(p: Pick<Product, 'name' | 'code' | 'unit' | 'category' | 'price' | 'mrp' | 'stock' | 'low_at'> & { id?: number; cost?: number }, received = 0) {
@@ -642,6 +642,7 @@ export function stockPointBoard(day: number) {
     JOIN orders o ON o.id = i.order_id WHERE i.product_id IS NOT NULL AND o.created_at >= ? AND o.created_at < ?`, day, to);
   const rets = db.getAllSync<{ p: number; qty: number; restock: number; reason: string; at: number; shop: number | null }>(`SELECT product_id p, qty, restock, reason, created_at at,
     retailer_id shop FROM returns WHERE product_id IS NOT NULL AND created_at >= ? AND created_at < ?`, day, to);
+  const heldNow = leakHeld(to);
   const rows = products().map((p) => {
     const r = rep.get(p.id), m = mc.get(p.id), f = fc.get(p.id), from = m?.at ?? -1, until = f?.at ?? Infinity;
     const live = (t: number) => t >= from && t < until; // after the morning check, before the final count
@@ -653,14 +654,70 @@ export function stockPointBoard(day: number) {
     const returned = r3(sum(back.filter((x) => x.shop != null && x.restock)) - sum(back.filter((x) => x.shop == null))); // less damaged at the stock point
     const leaked = sum(back.filter((x) => x.shop != null && !x.restock && /leak/i.test(x.reason)));
     const sellable = r3(morning - routes - counter + returned);
-    return { id: p.id, name: p.name, unit: p.unit, per_crate: p.per_crate, cost: p.cost ?? 0, category: p.category, opening, recv, checked: !!m, morning,
+    const held = heldNow.get(p.id) ?? 0; // leaked packets held: physical stock, not for sale
+    return { id: p.id, held, physical: r3(sellable + held), name: p.name, unit: p.unit, per_crate: p.per_crate, cost: p.cost ?? 0, category: p.category, opening, recv, checked: !!m, morning,
       routes, counter, returned, leaked, sellable, total: r3(sellable + leaked), closing: f ? f.counted : sellable, finalCounted: !!f };
   });
-  const active = rows.filter((x) => [x.opening, x.morning, x.routes, x.counter, x.returned, x.leaked, x.sellable, x.closing].some((v) => v !== 0));
-  const add = (k: 'opening' | 'morning' | 'routes' | 'counter' | 'returned' | 'leaked' | 'sellable' | 'total' | 'closing') => r3(active.reduce((a, x) => a + x[k], 0));
+  const active = rows.filter((x) => [x.opening, x.morning, x.routes, x.counter, x.returned, x.leaked, x.sellable, x.closing, x.held].some((v) => v !== 0));
+  const add = (k: 'opening' | 'morning' | 'routes' | 'counter' | 'returned' | 'leaked' | 'sellable' | 'total' | 'closing' | 'held' | 'physical') => r3(active.reduce((a, x) => a + x[k], 0));
   return { rows: active, value: round2(active.reduce((a, x) => a + x.sellable * x.cost, 0)),
     totals: { opening: add('opening'), morning: add('morning'), routes: add('routes'), counter: add('counter'), returned: add('returned'), leaked: add('leaked'),
-      sellable: add('sellable'), total: add('total'), closing: add('closing') }, checked: active.some((x) => x.checked) };
+      sellable: add('sellable'), total: add('total'), closing: add('closing'), held: add('held'), physical: add('physical') }, checked: active.some((x) => x.checked) };
+}
+// ---- leaked packets held (client 6-Dec-2026) ----
+// A leaked packet stays in the PHYSICAL stock (kept apart, not for sale) until GCMMF replaces it or it is destroyed.
+// In: leaked packets brought back from shops (a return with a leak reason, not put back on the shelf) and shelf counts short with the
+// reason Leak (netted per product, day and count, so a count put right the same day does not add any). Out: a 'leak' stock entry
+// (qty 0, so the good stock never changes; counted = packets; reason = Replaced by GCMMF / Destroyed).
+export const LEAK_OUT = ['Replaced by GCMMF', 'Destroyed'] as const;
+export function leakHeld(at = dayEnd() + 1) {
+  const r3 = (n: number) => Math.round(n * 1000) / 1000, m = new Map<number, number>();
+  const add = (p: number, q: number) => m.set(p, r3((m.get(p) ?? 0) + q));
+  for (const r of db.getAllSync<{ p: number; q: number }>(`SELECT product_id p, SUM(qty) q FROM returns WHERE product_id IS NOT NULL AND retailer_id IS NOT NULL
+      AND restock = 0 AND LOWER(reason) LIKE '%leak%' AND created_at < ? GROUP BY product_id`, at)) add(r.p, r.q);
+  const g = new Map<string, { p: number; net: number; leak: number }>();
+  for (const x of db.getAllSync<{ p: number; kind: string; qty: number; reason: string; at: number }>(
+    "SELECT product_id p, kind, qty, reason, created_at at FROM stock_moves WHERE kind IN ('count', 'mcount') AND created_at < ?", at)) {
+    const k = `${x.p}|${dayStart(x.at)}|${x.kind}`, o = g.get(k) ?? { p: x.p, net: 0, leak: 0 };
+    o.net += x.qty; if (x.qty < 0 && /leak/i.test(x.reason)) o.leak += -x.qty; g.set(k, o);
+  }
+  for (const o of g.values()) if (o.net < -1e-9 && o.leak > 0) add(o.p, Math.min(-o.net, o.leak));
+  for (const r of db.getAllSync<{ p: number; q: number }>("SELECT product_id p, SUM(counted) q FROM stock_moves WHERE kind = 'leak' AND created_at < ? GROUP BY product_id", at)) add(r.p, -r.q);
+  return m;
+}
+/** Products with leaked packets held now (or at the end of `day`). */
+export function leakedList(day = workDay()) {
+  const h = leakHeld(dayStart(day) + DAY);
+  return products().filter((p) => (h.get(p.id) ?? 0) > 1e-9).map((p) => ({ id: p.id, name: p.name, unit: p.unit, per_crate: p.per_crate, cost: p.cost ?? 0, held: h.get(p.id)! }));
+}
+/** GCMMF replaced / the stock point destroyed leaked packets: they leave the physical stock. */
+export function clearLeak(productId: number, qty: number, how: string) {
+  need('stock');
+  if (!(LEAK_OUT as readonly string[]).includes(how)) throw new Error('Choose Replaced by GCMMF or Destroyed.');
+  const held = leakHeld(dayEnd() + 1).get(productId) ?? 0; // the whole working day: a closing count is dated 23:59:59
+  if (!(qty > 0)) throw new Error('Type how many packets.');
+  if (qty > held + 1e-9) throw new Error(`Only ${held} leaked packets of this product are held.`);
+  const at = stamp(); assertOpen(at);
+  move(productId, 'leak', 0, at, Math.round(qty * 1000) / 1000, how);
+  changed();
+}
+/** Leaked packets in and out over [from, to), newest first. */
+export function leakLog(from: number, to: number) {
+  const ins = db.getAllSync<{ at: number; name: string; unit: string; qty: number; who: string }>(`SELECT x.created_at at, p.name, p.unit, x.qty, r.name who FROM returns x
+    JOIN products p ON p.id = x.product_id JOIN retailers r ON r.id = x.retailer_id WHERE x.restock = 0 AND LOWER(x.reason) LIKE '%leak%' AND x.created_at >= ? AND x.created_at < ?`, from, to)
+    .map((x) => ({ ...x, kind: 'in' as const, how: `Back from ${x.who}` }));
+  // shelf counts short with the reason Leak, netted per product, day and count (a count put right the same day shows the true number)
+  const g = new Map<string, { at: number; name: string; unit: string; net: number; leak: number }>();
+  for (const x of db.getAllSync<{ at: number; name: string; unit: string; qty: number; reason: string; p: number; kind: string }>(`SELECT m.created_at at, p.name, p.unit, m.qty, m.reason,
+      m.product_id p, m.kind FROM stock_moves m JOIN products p ON p.id = m.product_id WHERE m.kind IN ('count', 'mcount') AND m.created_at >= ? AND m.created_at < ? ORDER BY m.created_at`, from, to)) {
+    const k = `${x.p}|${dayStart(x.at)}|${x.kind}`, o = g.get(k) ?? { at: x.at, name: x.name, unit: x.unit, net: 0, leak: 0 };
+    o.net += x.qty; if (x.qty < 0 && /leak/i.test(x.reason)) o.leak += -x.qty; o.at = x.at; g.set(k, o);
+  }
+  const shelf = [...g.values()].filter((o) => o.net < -1e-9 && o.leak > 0)
+    .map((o) => ({ at: o.at, name: o.name, unit: o.unit, qty: Math.round(Math.min(-o.net, o.leak) * 1000) / 1000, kind: 'in' as const, how: 'Found leaked in a shelf count' }));
+  const outs = db.getAllSync<{ at: number; name: string; unit: string; qty: number; how: string }>(`SELECT m.created_at at, p.name, p.unit, m.counted qty, m.reason how FROM stock_moves m
+    JOIN products p ON p.id = m.product_id WHERE m.kind = 'leak' AND m.created_at >= ? AND m.created_at < ?`, from, to).map((x) => ({ ...x, kind: 'out' as const }));
+  return [...ins, ...shelf, ...outs].sort((a, b) => b.at - a.at);
 }
 /** The dashboard's money for a day: sales, collected, pending (older + this day's), and the balances last typed in Close the day. */
 export function dashMoney(day: number) {

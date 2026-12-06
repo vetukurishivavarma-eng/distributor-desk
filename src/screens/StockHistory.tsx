@@ -21,7 +21,7 @@ type History = { product: { id: string; name: string; unit: string }; stock: num
 const time = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
 const date = (t: number) => new Date(t).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
 const sign = (v: number) => (v > 0 ? `+${v}` : `${v}`);
-const KIND: Record<string, string> = { recv: 'GCMMF bill (stock in)', mcount: 'Morning check', count: 'Final count', adj: 'Stock corrected', bill: 'Bill',
+const KIND: Record<string, string> = { recv: 'GCMMF bill (stock in)', mcount: 'Morning check', count: 'Final count', adj: 'Stock corrected', leak: 'Leaked packets cleared', bill: 'Bill',
   return: 'Return from shop', damage: 'Damaged (godown)' };
 const what = (d: any) => (d ? `${KIND[d.kind] ?? d.kind}${d.counted != null ? ` · counted ${d.counted}` : ` · ${sign(Number(d.qty))}`}` : '');
 

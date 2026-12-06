@@ -26,7 +26,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
   const m = d.m, today = db.dayKey(d.day);
   const bal = (v: number | null, k: string | null, money = true) => (v == null ? 'Not typed' : (money ? inr(v) : String(v)));
   const old = (k: string | null) => (k && k !== today ? `as on ${ddmm(k)}` : undefined);
-  const fresh = d.b.rows.filter((x) => groupOf(x.category) === 'fresh' || x.total !== 0);
+  const fresh = d.b.rows.filter((x) => groupOf(x.category) === 'fresh' || x.total !== 0 || x.held !== 0);
   const money = !db.isStockUser(); // the stock point login sees stock only, no money (client 6-Dec-2026)
   return (
     <View style={{ gap: 10 }}>
@@ -57,18 +57,19 @@ export function Dashboard({ navigation }: { navigation: any }) {
           <Text style={[s.label, { flex: 1 }]}>Product</Text>
           <Text style={[s.label, { width: 92, textAlign: 'right' }]}>Stock point</Text>
         </View>
+        {d.b.totals.held > 0 && <Pressable onPress={() => navigation.navigate('LeakedStock')} accessibilityRole="button"><Text style={{ color: C.red, fontWeight: '700' }}>{d.b.totals.held} leaked packets held (kept apart, not for sale) ›</Text></Pressable>}
         {fresh.length ? fresh.map((x) => (
           <View key={x.id} style={[s.row, { paddingVertical: 3 }]}>
             <Text style={[s.t, { flex: 1, fontSize: 14 }]} numberOfLines={2}>{x.name}{packTag(x) ? <Text style={s.sub}> {packTag(x)}</Text> : null}</Text>
             <View style={{ width: 92, alignItems: 'flex-end' }}>
               <Text style={[s.t, s.num, { fontWeight: '800', color: x.sellable < 0 ? C.red : C.ink }]}>{x.sellable}</Text>
               {crt(x.sellable, x.per_crate) ? <Text style={[s.sub, { fontSize: 11 }]}>{crt(x.sellable, x.per_crate)}</Text> : null}
-              {x.leaked ? <Text style={[s.sub, { fontSize: 11, color: C.red }]}>+{x.leaked} leaked</Text> : null}
+              {x.held ? <Text style={[s.sub, { fontSize: 11, color: C.red }]}>+{x.held} leaked held</Text> : null}
             </View>
           </View>
         )) : <Text style={s.sub}>No stock yet.</Text>}
         <View style={[s.row, { borderTopWidth: 1, borderColor: C.line, paddingTop: 6 }]}>
-          <Text style={[s.t, { flex: 1, fontWeight: '800' }]}>Total {d.b.totals.leaked ? <Text style={[s.sub, { color: C.red }]}>(+{d.b.totals.leaked} leaked)</Text> : null}</Text>
+          <Text style={[s.t, { flex: 1, fontWeight: '800' }]}>Total good {d.b.totals.held ? <Text style={[s.sub, { color: C.red }]}>(+{d.b.totals.held} leaked held = {d.b.totals.physical} physical)</Text> : null}</Text>
           <Text style={[s.t, s.num, { fontWeight: '800' }]}>{d.b.totals.sellable} pkts{money ? ` · ${inr(d.b.value)}` : ''}</Text>
         </View>
       </View>
@@ -88,7 +89,7 @@ function Tile({ label, value, sub, tone = C.ink, onPress }: { label: string; val
 
 const COLS = [
   ['opening', 'Opening'], ['morning', 'Morning count'], ['routes', '− Routes'], ['counter', '− Stock point sale'], ['returned', '+ Returned'],
-  ['leaked', '+ Leaked'], ['total', '= Stock point'], ['closing', 'Closing → next day opening'],
+  ['sellable', '= Good stock (for sale)'], ['held', '+ Leaked held'], ['physical', '= Physical stock'], ['closing', 'Closing → next day opening'],
 ] as const;
 
 /** Every product, how its stock point stock is made, and the closing that becomes the next day's opening. */
@@ -99,7 +100,7 @@ export default function StockPointStock() {
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <ScrollView contentContainerStyle={s.pad}>
         <DateBar />
-        <Text style={s.sub}>Stock point = morning physical count − all routes − stock point sales + returned + leaked packets. Closing is the final shelf count when saved, else the stock point stock without leaked packets; it is the next day's opening.</Text>
+        <Text style={s.sub}>Good stock = morning physical count − all routes − stock point sales + returned. Leaked packets held stay in the physical stock (kept apart, not for sale) until GCMMF replaces them or they are destroyed: physical stock = good + leaked held. Closing (good packets) is the final shelf count when saved, else the good stock; it is the next day's opening.</Text>
         <ScrollView horizontal>
           <View>
             <View style={[s.row, { gap: 0, borderBottomWidth: 1, borderColor: C.line, paddingBottom: 6, alignItems: 'flex-end' }]}>
@@ -111,7 +112,7 @@ export default function StockPointStock() {
                 <Text style={[s.t, { width: 150, fontSize: 13 }]} numberOfLines={3}>{x.name}{packTag(x) ? ` ${packTag(x)}` : ''}</Text>
                 {COLS.map(([k]) => (
                   <View key={k} style={{ width: W, alignItems: 'flex-end' }}>
-                    <Text style={[s.num, { fontSize: 14, fontWeight: k === 'total' || k === 'closing' ? '800' : '500', color: k === 'leaked' && x[k] ? C.red : (x[k] as number) < 0 ? C.red : C.ink }]}>{x[k]}</Text>
+                    <Text style={[s.num, { fontSize: 14, fontWeight: k === 'physical' || k === 'closing' ? '800' : '500', color: k === 'held' && x[k] ? C.red : (x[k] as number) < 0 ? C.red : C.ink }]}>{x[k]}</Text>
                     {k === 'morning' && !x.checked ? <Text style={[s.sub, { fontSize: 10 }]}>not checked</Text> : null}
                     {k === 'closing' && x.finalCounted ? <Text style={[s.sub, { fontSize: 10, color: C.green }]}>counted</Text> : null}
                   </View>

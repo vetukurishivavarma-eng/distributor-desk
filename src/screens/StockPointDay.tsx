@@ -11,7 +11,8 @@ const time = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: 'num
 
 /** The stock point's own day: its stock (in, to vans, back, sold here, closing) and its retail sales. Stock login, ops and admin. */
 export default function StockPointDay({ navigation }: any) {
-  const [d] = useData(() => { const day = db.workDay(); return { day, x: db.stockPointStatement(day) }; });
+  const [d] = useData(() => { const day = db.workDay(); return { day, x: db.stockPointStatement(day), held: db.leakedList(day) }; });
+  const held = Math.round(d.held.reduce((a, x) => a + x.held, 0) * 1000) / 1000;
   const x = d.x, g = x.g;
   return (
     <SafeAreaView style={s.screen} edges={['bottom']}>
@@ -28,9 +29,12 @@ export default function StockPointDay({ navigation }: any) {
           {g.damaged ? <Row k="− Damaged" v={`${g.damaged}`} tone={C.red} /> : null}
           {g.counted ? <Row k={g.counted < 0 ? '− Closing count: short' : '+ Closing count: extra'} v={`${Math.abs(g.counted)}`} tone={g.counted < 0 ? C.red : C.green} /> : null}
           <Row k="= Closing stock" v={`${g.closing}`} big />
-          {g.leaked ? <Row k="Leaked packets brought back (kept apart, not for sale)" v={`${g.leaked}`} tone={C.red} /> : null}
+          {g.leaked ? <Row k="Leaked packets brought back today" v={`${g.leaked}`} tone={C.red} /> : null}
           {g.leakedItems.map((x) => <Row key={x.name + x.unit} k={`   ${x.name} ${x.unit} · leaked`} v={`${x.qty}`} tone={C.red} />)}
-          <Text style={s.sub}>A morning check or closing count is the stock: the shelf count is taken as correct.</Text>
+          <Row k="+ Leaked packets held (kept apart, not for sale)" v={`${held}`} tone={held ? C.red : C.ink} />
+          <Row k="= Physical stock (good + leaked held)" v={`${Math.round((g.closing + held) * 1000) / 1000}`} big />
+          {held > 0 && <Btn small kind="ghost" icon="water-outline" title={`Leaked packets held (${held}): replaced / destroyed ›`} onPress={() => navigation.navigate('LeakedStock')} />}
+          <Text style={s.sub}>A morning check or closing count is the stock of good packets: the shelf count is taken as correct. Leaked packets stay in the physical stock until GCMMF replaces them or they are destroyed.</Text>
         </Section>
         <Section icon="storefront-outline" title="Retail sales here">
           <Row k={`${x.retail.length} sale${x.retail.length === 1 ? '' : 's'}`} v={inr(x.sales)} big />

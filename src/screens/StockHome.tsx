@@ -58,6 +58,10 @@ export default function StockHome({ navigation }: any) {
           sub={d.counts.length ? `${d.counts.length} counted${fOff ? ` · ${fOff} did not match` : ' · all match'}` : 'After the vans are back: count the shelf'}
           onPress={() => go('ShelfStock')} />
 
+        <Step n={6} icon="water-outline" title="Leaked packets held" done={d.board.totals.held === 0}
+          sub={d.board.totals.held ? `${d.board.totals.held} kept apart (not for sale) · in the physical stock until replaced by GCMMF or destroyed` : 'None held · leaked packets from shops or the shelf show here'}
+          onPress={() => go('LeakedStock')} />
+
         <Dashboard navigation={navigation} />
 
         {d.below.length > 0 && (

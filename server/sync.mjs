@@ -123,7 +123,7 @@ const live = async (c, t, k) => (await c.query('SELECT d FROM desk_rows WHERE t 
 async function checkLinked(c, me, t, k, d) {
   if (me.role === 'stock') {
     // the stock point login counts the shelf: count rows only; a product row it sends (its phone's stock cache) changes nothing
-    if (t === 'stock_moves') return d.kind === 'count' || d.kind === 'mcount' ? d : 'The stock point login can only save shelf counts.';
+    if (t === 'stock_moves') return d.kind === 'count' || d.kind === 'mcount' ? d : d.kind === 'leak' ? { ...d, qty: 0 } : 'The stock point login can only save shelf counts and leaked packets cleared.';
     // sale at the stock point (1.26.2): new counter bills, their lines and the money received; never changing an existing one
     if (t === 'orders' || t === 'order_items' || t === 'payments') {
       if (await live(c, t, k)) return 'The stock point login cannot change an existing bill or payment.';

@@ -1209,6 +1209,48 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   const woke = await waiting;
   assert.ok(woke.seq > head, 'woken with the new seq'); assert.ok(Date.now() - t0 < 3000, 'woken at once, not after the 25 s wait');
 }
+// 1.37.0 leaked packets stay in the physical stock until replaced by GCMMF or destroyed
+{
+  D.setRole('ops', 9);
+  const day = D.workDay();
+  const pid = D.saveProduct({ name: 'Leak test milk 500 ml', code: 'LEAK01', unit: '500 ml', category: 'Milk', price: 30, mrp: 30, stock: 100, low_at: 0 });
+  const good0 = (D.db.getFirstSync('SELECT stock FROM products WHERE id = ?', pid) as any).stock;
+  assert.equal(D.leakHeld().get(pid) ?? 0, 0);
+  // found leaked in the closing count: short 6 with reason Leak -> 6 held; typed wrong first and put right the same day nets
+  D.saveShelfCount([{ id: pid, qty: 90, reason: 'Leak' }], false);
+  D.saveShelfCount([{ id: pid, qty: 94, reason: 'Leak' }], false);
+  assert.equal(D.leakHeld().get(pid), 6);
+  // brought back leaked from a shop (not put back on the shelf): +4
+  const rid = D.db.getFirstSync('SELECT id FROM retailers LIMIT 1') as any;
+  D.db.runSync("INSERT INTO returns(id, retailer_id, product_id, name, unit, qty, price, reason, restock, created_at) VALUES (?,?,?,?,?,?,?,?,0,?)", 990000001, rid.id, pid, 'Leak test milk 500 ml', '500 ml', 4, 30, 'Leak', D.stamp());
+  assert.equal(D.leakHeld().get(pid), 10);
+  const b = D.stockPointBoard(day).rows.find((r) => r.id === pid)!;
+  assert.equal(b.held, 10); assert.equal(b.physical, Math.round((b.sellable + 10) * 1000) / 1000);
+  const goodBefore = (D.db.getFirstSync('SELECT stock FROM products WHERE id = ?', pid) as any).stock;
+  // stock point clears: 7 replaced by GCMMF, then more than held refused, then 3 destroyed
+  D.setRole('stock', 10);
+  D.clearLeak(pid, 7, 'Replaced by GCMMF');
+  assert.equal(D.leakHeld().get(pid), 3);
+  assert.throws(() => D.clearLeak(pid, 4, 'Destroyed'), /Only 3/);
+  assert.throws(() => D.clearLeak(pid, 1, 'Sold'), /Replaced by GCMMF or Destroyed/);
+  D.clearLeak(pid, 3, 'Destroyed');
+  assert.equal(D.leakHeld().get(pid) ?? 0, 0);
+  assert.ok(!D.leakedList(day).some((x) => x.id === pid));
+  assert.equal((D.db.getFirstSync('SELECT stock FROM products WHERE id = ?', pid) as any).stock, goodBefore, 'good stock never changes when leaked packets leave');
+  const lg = D.leakLog(day, day + 86400e3).filter((e) => e.name === 'Leak test milk 500 ml');
+  assert.deepEqual(lg.map((e) => `${e.kind} ${e.qty}`).sort(), ['in 4', 'in 6', 'out 3', 'out 7']);
+  void good0;
+  D.setRole('ops', 9);
+  // server: a stock point login may save 'leak' entries (qty forced to 0, so it can never change stock), not other stock entries
+  await E.syncOnce(D.syncSql, tr);
+  await api('POST', '/users', { username: 'leakstock', password: 'secret12', name: 'Stock', role: 'stock' }, tok);
+  const st = (await api('POST', '/auth/login', { username: 'leakstock', password: 'secret12' })).token;
+  const r1 = await api('POST', '/sync/push', { changes: [{ t: 'stock_moves', k: '990000077', ts: Date.now(), d: { id: 990000077, product_id: pid, kind: 'leak', qty: 50, created_at: Date.now(), counted: 1, reason: 'Destroyed', saved_at: Date.now() } }] }, st);
+  assert.equal(r1.rejected.length, 0);
+  assert.equal(Number((await pool.query("SELECT d->>'qty' q FROM desk_rows WHERE t = 'stock_moves' AND k = '990000077'")).rows[0].q), 0);
+  const r2 = await api('POST', '/sync/push', { changes: [{ t: 'stock_moves', k: '990000078', ts: Date.now(), d: { id: 990000078, product_id: pid, kind: 'recv', qty: 50, created_at: Date.now(), counted: null, reason: '', saved_at: null } }] }, st);
+  assert.equal(r2.rejected.length, 1);
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);
