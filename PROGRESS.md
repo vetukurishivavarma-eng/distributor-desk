@@ -1181,7 +1181,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
-## 1.37.8 — Riders reminded of shops not marked delivered
+## 1.37.8 — Riders reminded of shops not marked delivered (released 6-Dec-2026)
 - Client asked why the app drains battery: mostly location sharing on rider phones, which stays on until every shop is marked
   delivered (or 9 pm). Reminder so riders mark the last shop:
 - Delivery Home and My deliveries: amber card "N shops not marked delivered" with the shop names ("location sharing (battery)
