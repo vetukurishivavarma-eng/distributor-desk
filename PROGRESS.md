@@ -1181,7 +1181,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
-## 1.36.0 — Live data for every login; the chatbot reads the live server database
+## 1.36.0 — Live data for every login; the chatbot reads the live server database (released 6-Dec-2026)
 - Client 6-Dec-2026: "It should read from db, nothing should be offline on a specific phone and later we sync" and "same with all accounts, data should be from live server updated".
 - Every login (phone and website): a change is sent to the server at once (0.3 s after the last tap), and while the app is on screen it keeps
   one "wait" request open to the server (/sync/wait). The moment anyone saves, the server answers every waiting phone and they pull, so all
