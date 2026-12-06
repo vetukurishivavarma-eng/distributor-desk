@@ -201,7 +201,13 @@ export function diffProducts(existing: Existing[], incoming: ProductIn[]): Price
 
   const changed: PriceChange[] = [];
   let unchanged = 0;
-  for (const [p, e, take] of pairs.sort((x, y) => incoming.indexOf(x[0]) - incoming.indexOf(y[0]))) {
+  for (const [p0, e, take] of pairs.sort((x, y) => incoming.indexOf(x[0]) - incoming.indexOf(y[0]))) {
+    // a price list "per litre" for an item the app keeps in packs of N litres (Taaza 2x6 L: packets of 6 L, client 6-Dec-2026):
+    // the sheet's per-litre figures x N, and the pack stays
+    const lit = (u: string) => { const m = String(u ?? '').trim().match(/^(\d+(?:\.\d+)?)\s*l$/i); return m ? +m[1] : 0; };
+    const k = norm(p0.unit) === norm('1 L') && lit(e.unit) > 1 ? lit(e.unit) : 1;
+    const p = k === 1 ? p0 : { ...p0, unit: e.unit, price: round2(p0.price * k), mrp: round2((p0.mrp || 0) * k), ...(p0.cost != null ? { cost: round2(p0.cost * k) } : {}),
+      ...(p0.perCrate ? { perCrate: Math.max(1, Math.round(p0.perCrate / k)) } : {}) };
     const newMrp = p.mrp || e.mrp;
     const newCost = p.cost ?? e.cost ?? 0, perCrate = p.perCrate ?? e.per_crate ?? 0;
     const newName = take && p.name.trim() && p.name.trim() !== e.name ? p.name.trim() : undefined;

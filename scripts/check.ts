@@ -56,6 +56,10 @@ const t2 = diffProducts(taaza, [
 assert.deepEqual(t2.changed.map((c) => [c.id, c.newPrice]), [[2, 54]]);
 assert.equal(t2.unchanged, 1);
 assert.equal(t2.added.length, 1);
+// a price list "per litre" for Taaza 2x6 L kept in packets of 6 L: x6, the pack stays (client 6-Dec-2026)
+const six = diffProducts([{ id: 7, code: 'TONIP14', name: 'Amul Taaza 2x6 L Pouch', unit: '6 L', price: 312, mrp: 0, cost: 308.4, per_crate: 2 }],
+  [{ code: 'TONIP14', name: 'Taaza 6L (per litre)', category: '', unit: '1 L', price: 53, mrp: 0, stock: null, cost: 51.4, perCrate: 12 }]);
+assert.deepEqual(six.changed.map((c) => [c.newPrice, c.newCost, c.perCrate, c.newUnit]), [[318, 308.4, 2, undefined]]);
 
 // Retailers
 const r = parseRetailers([['Shop Name', 'Mobile', 'Area', 'Opening Balance'], ['Sri Lakshmi Stores', 9876543210, 'MVP Colony', '1,200'], ['Bad', 'abc', '', ''], ['', '', '', '']]);
