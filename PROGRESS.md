@@ -1181,6 +1181,19 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.35.0 — Ask about your business (admin chatbot, free open-source AI)
+- Client 6-Dec-2026: a chatbot that answers the admin's questions from the app's data, using free open-source models only.
+- Home (admin only): "Ask about your business". Type a question in plain words or tap an idea (yesterday's profit, who owes most, top products, diesel this month, this week vs last week, stock short).
+- How it works: the AI never gets the database. It asks for look-ups and the app runs them on the phone's / website's own copy:
+  a READ-ONLY query (one SELECT only, and SQLite's query_only switched on, so nothing can ever be changed), the Day / Week / Month tally
+  (the same numbers as the Tally screen) and shop dues. Only the small result (at most 200 rows / 6,000 characters) goes to the model.
+  "How it was found" under each answer shows each look-up.
+- Server: new /ai/chat (admin login only) keeps the keys and forwards to Groq (openai/gpt-oss-120b, then llama-3.3-70b-versatile, then qwen3.8-27b).
+  When Groq is out of its free daily quota, OpenRouter's free open-source models (NVIDIA Nemotron, Google Gemma 4) take over with the existing OPENROUTER_API_KEY.
+  A model that fails rests 10 minutes. AI_CHAT env can change the list. Needs GROQ_API_KEY on Render (free key, console.groq.com).
+- db-check: write attempts refused (DELETE, UPDATE, PRAGMA, two statements, internal tables), the question loop with a failing look-up, the server
+  forwarding to Groq (mocked), and an ops login refused (403).
+
 ## 1.34.1 — Tally: a count put right the same day no longer shows as a big extra and a big short (released 6-Dec-2026)
 - Client photo, 6-Dec-2026: section 6 showed Stock extra ₹57,738 and Stock short ₹62,996. Most of it was one typing mistake: Paneer 15x200 gm entered as 675 at 07:05, put right to 45 at 07:08. That showed once as +630 extra and once as −630 short.
 - Now each product's counts on the day are added up first, so a mistake that was put right nets to nothing. Only the true difference is shown.

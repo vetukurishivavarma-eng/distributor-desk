@@ -17,6 +17,9 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      # admin chatbot (Ask): free key from console.groq.com; falls back to OPENROUTER_API_KEY free models
+      - key: GROQ_API_KEY
+        sync: false
       # bank alert emails for Collections vs bank (optional): the mailbox the Bank of India alerts are forwarded to
       - key: BANK_IMAP_USER
         sync: false

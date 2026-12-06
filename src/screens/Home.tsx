@@ -52,6 +52,7 @@ export default function Home({ navigation }: any) {
         <TwoCol left={<>
         {/* only this day's figures: older dues have their own screen (Dues) */}
         {d.ops && <Dashboard navigation={navigation} />}
+        {db.isAdmin() && <Btn kind="butter" icon="chatbubbles-outline" title="Ask about your business" onPress={() => go('Ask')} />}
         {!d.ops && <View style={s.row}>
           {/* a route login sees its orders, never amounts */}
           {d.mine ? <>

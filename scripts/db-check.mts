@@ -1129,6 +1129,63 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.ok(!b1.stockItems.some((x) => x.name.startsWith('Net paneer')), 'nets to nothing, no extra / short lines');
   assert.equal(Math.round((b1.stockLoss - b0.stockLoss) * 100) / 100, 0);
 }
+// 1.35.0 Ask (admin chatbot): look-ups are read-only, the loop runs tools here, the server forwards to the model (admin only)
+{
+  const A = await import('../src/assistant.ts');
+  D.setRole('admin', 9);
+  for (const bad of ['DELETE FROM orders', 'SELECT 1; DROP TABLE orders', 'UPDATE products SET price = 0', 'PRAGMA query_only = 0', 'SELECT * FROM outbox', "ATTACH 'x' AS y"])
+    assert.throws(() => A.runSql(bad), bad);
+  assert.equal(A.checkSql("SELECT name FROM products WHERE name LIKE '%delete%' -- note"), "SELECT name FROM products WHERE name LIKE '%delete%'");
+  const n = (A.runSql('SELECT COUNT(*) n FROM products').rows[0] as any).n;
+  assert.ok(n > 0);
+  // a write sneaking past the text check is still refused by query_only, and normal writes work again afterwards
+  D.db.execSync('PRAGMA query_only = 1');
+  assert.throws(() => D.db.runSync("INSERT INTO settings(k, v) VALUES ('x', 'y')"));
+  D.db.execSync('PRAGMA query_only = 0');
+  A.runSql('SELECT 1');
+  D.db.runSync("INSERT OR REPLACE INTO settings(k, v) VALUES ('ask-test', '1')");
+  assert.match(A.schemaText(), /orders\(id, retailer_id, total/);
+  assert.ok(!/outbox|sync_state/.test(A.schemaText()));
+  const today = D.dayKey(Date.now());
+  assert.match(A.runTool('day_tally', { date: today }).text, /"profit_loss"/);
+  assert.match(A.runTool('period_tally', { from: today, to: today }).text, /"by_day"/);
+  assert.match(A.runTool('shop_dues', {}).text, /"total_due"/);
+  assert.throws(() => A.runTool('day_tally', { date: 'yesterday' }));
+  // the loop: model asks for a query, then answers from the result; a failing look-up goes back as ERROR, not a crash
+  let calls = 0; const seen: any[] = [];
+  const send: any = async (b: any) => { seen.push(b); calls++;
+    if (calls === 1) return { model: 'm', message: { role: 'assistant', content: '', tool_calls: [
+      { id: 'a', type: 'function', function: { name: 'run_sql', arguments: JSON.stringify({ sql: 'SELECT COUNT(*) n FROM products' }) } },
+      { id: 'b', type: 'function', function: { name: 'run_sql', arguments: JSON.stringify({ sql: 'DELETE FROM products' }) } }] } };
+    return { model: 'm', message: { role: 'assistant', content: `There are ${n} products.` } }; };
+  const r = await A.ask('How many products?', [], send);
+  assert.equal(r.answer, `There are ${n} products.`);
+  assert.equal(r.steps.length, 2); assert.ok(r.steps[1].error);
+  const toolMsgs = seen[1].messages.filter((m: any) => m.role === 'tool');
+  assert.equal(toolMsgs[0].content, JSON.stringify([{ n }])); assert.match(toolMsgs[1].content, /^ERROR/);
+  assert.equal(seen[0].messages[0].role, 'system');
+  assert.ok((D.db.getFirstSync('SELECT COUNT(*) n FROM products') as any).n === n, 'nothing deleted');
+
+  // server: no key -> 503 with a clear message; with a key the call goes to Groq (mocked here) and the answer comes back
+  const res0 = await fetch(base + '/ai/chat', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tok}` }, body: JSON.stringify({ messages: [{ role: 'user', content: 'hi' }] }) });
+  assert.equal(res0.status, 503); assert.match((await res0.json()).error, /GROQ_API_KEY/);
+  const real = globalThis.fetch; let sent: any = null;
+  process.env.GROQ_API_KEY = 'test-key';
+  (globalThis as any).fetch = async (u: any, o: any) => {
+    if (String(u).includes('api.groq.com')) { sent = { u: String(u), auth: o.headers.authorization, body: JSON.parse(o.body) };
+      return new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'Hello from Groq' } }] }), { status: 200 }); }
+    return real(u, o); };
+  try {
+    const j = await api('POST', '/ai/chat', { messages: [{ role: 'system', content: 's' }, { role: 'user', content: 'hi' }], tools: A.TOOLS }, tok);
+    assert.equal(j.message.content, 'Hello from Groq'); assert.equal(j.model, 'openai/gpt-oss-120b');
+    assert.equal(sent.auth, 'Bearer test-key'); assert.equal(sent.body.tools.length, A.TOOLS.length); assert.equal(sent.body.messages.length, 2);
+    // a non-admin login cannot use it
+    const u = await api('POST', '/users', { username: 'askops', password: 'secret12', name: 'Ops', role: 'ops' }, tok);
+    const otok = (await api('POST', '/auth/login', { username: 'askops', password: 'secret12' })).token;
+    const r403 = await real(base + '/ai/chat', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${otok}` }, body: JSON.stringify({ messages: [{ role: 'user', content: 'hi' }] }) });
+    assert.equal(r403.status, 403); void u;
+  } finally { (globalThis as any).fetch = real; delete process.env.GROQ_API_KEY; }
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);

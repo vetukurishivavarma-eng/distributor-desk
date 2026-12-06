@@ -1,7 +1,7 @@
 // Distributor Desk cloud: keeps phone backups in Postgres and reads supplier bills (PDF).
 // Bills are read by CODE first (PDF text layer, else OCR + a GCMMF parser that must prove every number);
 // free AI models are only called when the code cannot prove the bill.
-// Env: DATABASE_URL, OPENROUTER_API_KEY, GEMINI_API_KEY, PORT. Optional APP_KEY: only lets old (login-less) app versions
+// Env: DATABASE_URL, OPENROUTER_API_KEY, GEMINI_API_KEY, GROQ_API_KEY (admin chatbot, chat.mjs), PORT. Optional APP_KEY: only lets old (login-less) app versions
 // download the update; remove it once every phone is on the login version.
 import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
@@ -11,6 +11,7 @@ import * as track from './track.mjs';
 import * as bankmail from './bankmail.mjs';
 import * as route from './route.mjs';
 import * as admin from './admin.mjs';
+import * as aichat from './chat.mjs';
 import * as migrate from './migrate.mjs';
 import { stockHistory } from './history.mjs';
 import { readFileSync, existsSync, statSync } from 'node:fs';
@@ -286,8 +287,8 @@ const httpErr = (status, message) => Object.assign(new Error(message), { status 
 const okPublish = (k) => { const P = process.env.PUBLISH_KEY; return !!P && P.length >= 32 && typeof k === 'string' && k.length === P.length && timingSafeEqual(Buffer.from(k), Buffer.from(P)); };
 const okKey = (k) => !!APP_KEY && typeof k === 'string' && k.length === APP_KEY.length && timingSafeEqual(Buffer.from(k), Buffer.from(APP_KEY));
 // Who may call what. The old access key still opens the two update routes (so 1.3.x phones can fetch the login version).
-const ACCESS = { backup: ['admin'], bills: ['admin', 'ops'], users: ['admin'], staff: ['admin', 'ops'], admin: ['admin'], app: ['admin', 'ops', 'delivery', 'stock', 'partner'], history: ['admin', 'ops', 'stock'] }; // /sync/*: any role, checked per table
-const area = (path) => path === '/users/delivery' || path === '/users/staff' || path === '/track/latest' || path === '/track/today' ? 'staff' : path.startsWith('/bills') || path.startsWith('/bank/') ? 'bills' : path.startsWith('/backup') ? 'backup' : path.startsWith('/users') ? 'users' : path.startsWith('/admin/') ? 'admin' : path.startsWith('/history/') ? 'history' : 'app';
+const ACCESS = { backup: ['admin'], bills: ['admin', 'ops'], users: ['admin'], staff: ['admin', 'ops'], admin: ['admin'], app: ['admin', 'ops', 'delivery', 'stock', 'partner'], history: ['admin', 'ops', 'stock'], ai: ['admin'] }; // /sync/*: any role, checked per table
+const area = (path) => path === '/users/delivery' || path === '/users/staff' || path === '/track/latest' || path === '/track/today' ? 'staff' : path.startsWith('/bills') || path.startsWith('/bank/') ? 'bills' : path.startsWith('/backup') ? 'backup' : path.startsWith('/users') ? 'users' : path.startsWith('/admin/') ? 'admin' : path.startsWith('/history/') ? 'history' : path.startsWith('/ai/') ? 'ai' : 'app';
 
 async function body(req, limit) {
   const chunks = []; let n = 0;
@@ -359,7 +360,7 @@ const server = http.createServer(async (req, res) => {
       return res.writeHead(200, { 'content-type': PAGE[path][0], 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer',
         'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'" }).end(PAGE[path][1]);
     }
-    const known = fn || del || retry || crates || (req.method === 'GET' && path === '/app/apk') || path.startsWith('/auth/') || path.startsWith('/users') || path.startsWith('/sync/') || path.startsWith('/admin/') || path.startsWith('/track') || path === '/route/trip' || path.startsWith('/bank/') || path === '/history/stock';
+    const known = fn || del || retry || crates || (req.method === 'GET' && path === '/app/apk') || path.startsWith('/auth/') || path.startsWith('/users') || path.startsWith('/sync/') || path.startsWith('/admin/') || path.startsWith('/track') || path === '/route/trip' || path.startsWith('/bank/') || path === '/history/stock' || path === '/ai/chat';
     if (!known) throw httpErr(404, 'Not found');
     const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress).split(',')[0].trim();
     const authBody = async () => await body(req, 20e3);
@@ -399,6 +400,8 @@ const server = http.createServer(async (req, res) => {
     if (path === '/sync/pull' && req.method === 'GET') { const q = new URL(req.url, 'http://x').searchParams; return json(res, 200, await sync.pull(pool, q.get('since'), q.get('limit'), q.get('v'))); }
     if (path === '/history/stock' && req.method === 'GET') { const q = new URL(req.url, 'http://x').searchParams;
       return json(res, 200, await stockHistory(pool, q.get('product'), Math.min(60, Math.max(1, Number(q.get('days')) || 7)))); }
+    // admin chatbot: one model turn (the app runs the look-ups itself and sends the results back)
+    if (path === '/ai/chat' && req.method === 'POST') return json(res, 200, await aichat.chat(await body(req, 400e3)));
     if (path === '/admin/backups' && req.method === 'GET') return json(res, 200, await admin.listBackups(pool));
     if (path === '/admin/backups' && req.method === 'POST') return json(res, 200, await admin.backupNow(pool, 'manual'));
     // everything the server keeps, as one file to save (admin page: "Download full backup")

@@ -45,6 +45,7 @@ import StockHome from './src/screens/StockHome';
 import StockPointStock from './src/screens/Dashboard';
 import DayTally from './src/screens/DayTally';
 import Expenses from './src/screens/Expenses';
+import Ask from './src/screens/Ask';
 import { session, onSession } from './src/cloud'; // also starts auto cloud backup
 import { startAutoUpdate } from './src/update';
 import { startSync } from './src/sync';
@@ -119,6 +120,7 @@ export default function App() {
           <Stack.Screen name="StockPointStock" component={StockPointStock} options={{ title: 'Stock point stock' }} />
           <Stack.Screen name="DayTally" component={DayTally} options={{ title: 'Tally: profit & loss' }} />
           <Stack.Screen name="Expenses" component={Expenses} options={{ title: 'Expenses' }} />
+          <Stack.Screen name="Ask" component={Ask} options={{ title: 'Ask about the business' }} />
           <Stack.Screen name="BusinessAsOf" component={BusinessAsOf} options={{ title: 'Business as on date' }} />
           <Stack.Screen name="GcmmfAccount" component={GcmmfAccount} options={{ title: 'GCMMF account' }} />
           <Stack.Screen name="BankCheck" component={BankCheck} options={{ title: 'Collections vs bank' }} />
