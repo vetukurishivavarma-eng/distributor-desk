@@ -139,6 +139,8 @@ export default function Home({ navigation }: any) {
             <Step n={7.5} label="7b" icon="calendar-number-outline" title={`Orders for tomorrow (${new Date(d.day + DAY).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })})`} done={d.ordersNext > 0}
               sub={d.ordersNext ? `${d.ordersNext} shop${d.ordersNext === 1 ? '' : 's'} ordered · tap to change` : 'After the closing count: take tomorrow\'s orders (standing orders filled in)'}
               onPress={() => go('Requests', { day: d.day + DAY })} />
+            <Step n={7.8} label="7c" icon="receipt-outline" title="Expenses" done={d.gcmmf?.expenses != null}
+              sub={d.gcmmf?.expenses != null ? `${inr(d.gcmmf.expenses)}${d.gcmmf.exp_note ? ` · ${d.gcmmf.exp_note}` : ''}` : 'Diesel, salary, rent, loading… paid from cash or bank'} onPress={() => go('Expenses')} />
             <Step n={8} icon={d.closed ? 'lock-closed' : 'lock-closed-outline'} title="Close the day" done={d.closed}
               sub={d.closed ? 'Closed. Tap to see the day.' : 'Check stock and cash, then close'} onPress={() => go('DayClose')} />
             <Step n={9} icon="business-outline" title="GCMMF balance & crates" done={d.gcmmf?.balance != null}

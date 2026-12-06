@@ -35,6 +35,8 @@ export const SPECS: Spec[] = [
   // shops' requests for a delivery date (taken the day before) and the GCMMF indent built from them (1.21.0)
   { t: 'requests', keys: ['k', 'retailer_id', 'product_id'], cols: ['k', 'retailer_id', 'product_id', 'qty', 'updated_at', 'by_name'] },
   { t: 'indent', keys: ['k', 'product_id'], cols: ['k', 'product_id', 'qty', 'updated_at', 'by_name'] },
+  // expenses by type (diesel, salary, rent, loading...) and paid from cash or bank (1.33.0); the day's total also goes into gcmmf.expenses
+  { t: 'expenses', keys: ['id'], cols: ['id', 'at', 'type', 'amount', 'note', 'by_name', 'paid_from'] },
   { t: 'rates', keys: ['retailer_id', 'product_id'], cols: ['retailer_id', 'product_id', 'price', 'updated_at', 'by_name'] },
 ];
 
@@ -103,6 +105,9 @@ CREATE TABLE IF NOT EXISTS indent(k TEXT NOT NULL, product_id INTEGER NOT NULL, 
 CREATE TABLE IF NOT EXISTS rates(
   retailer_id INTEGER NOT NULL REFERENCES retailers(id) ON DELETE CASCADE, product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
   price REAL NOT NULL, updated_at INTEGER NOT NULL, by_name TEXT NOT NULL DEFAULT '', PRIMARY KEY(retailer_id, product_id));
+CREATE TABLE IF NOT EXISTS expenses(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, type TEXT NOT NULL DEFAULT 'Other', amount REAL NOT NULL,
+  note TEXT NOT NULL DEFAULT '', by_name TEXT NOT NULL DEFAULT '', paid_from TEXT NOT NULL DEFAULT 'Cash');
+CREATE INDEX IF NOT EXISTS ix_expenses_at ON expenses(at);
 CREATE TABLE IF NOT EXISTS days(k TEXT PRIMARY KEY, closed_at INTEGER NOT NULL, by_name TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '');
 
 -- sync bookkeeping (never synced): the dirty list, the "applying a pull" flag, and small state (device number, id counter, cursor)
@@ -113,7 +118,7 @@ CREATE TABLE IF NOT EXISTS sync_state(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 `;
 
 /** Sent with every pull: the server only sends tables this version knows (2 = deliveries, 1.5.0). */
-export const SCHEMA_VERSION = 8; // 3 = edits (1.9.0), 4 = days (1.11.0), 5 = rates (1.16.0), 6 = gcmmf (1.18.0), 7 = transfers (1.19.0), 8 = requests + indent (1.21.0)
+export const SCHEMA_VERSION = 9; // 9 = expenses (1.33.0), 3 = edits (1.9.0), 4 = days (1.11.0), 5 = rates (1.16.0), 6 = gcmmf (1.18.0), 7 = transfers (1.19.0), 8 = requests + indent (1.21.0)
 
 /** Columns added after 1.4.x: phones that already have desk2.db get them with ALTER TABLE (CREATE TABLE IF NOT EXISTS skips them). */
 export const ADDED_COLUMNS: [table: string, col: string, def: string][] = [

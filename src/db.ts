@@ -1705,18 +1705,22 @@ export function dayTally(day: number) {
   for (const t of bk.list) out.set(t.to_acct, round2((out.get(t.to_acct) ?? 0) + t.amount));
   const sentOut = round2(bk.sent), toGcmmf = round2(out.get('GCMMF') ?? 0);
   const row = gcmmfRow(day), expenses = round2(row?.expenses ?? 0);
+  const exps = expensesOn(day);
+  const expBank = round2(exps.filter((x) => x.paid_from === 'Bank').reduce((a, x) => a + x.amount, 0)), expCash = round2(expenses - expBank);
+  const expBy = new Map<string, number>();
+  for (const x of exps) expBy.set(x.type, round2((expBy.get(x.type) ?? 0) + x.amount));
   const bills = round2(purchasesOn(day).reduce((a, p) => a + (p.total || 0), 0)); // GCMMF bills of the day (what they charge)
   const prevCash = cashAsOf(day - DAY), prevBank = bankAsOf(day - DAY), prevG = gcmmfBalanceAsOf(day - DAY);
   const typed = { cash: row?.cash ?? null, bank: row?.bank ?? null, gcmmf: row?.balance ?? null };
   const expect = {
-    cash: prevCash ? round2(prevCash.cash + m.cash - bk.deposited - expenses) : null, // expenses are paid from cash
-    bank: prevBank ? round2(prevBank.bank + bk.deposited + m.upi + m.other - sentOut) : null,
+    cash: prevCash ? round2(prevCash.cash + m.cash - bk.deposited - expCash) : null, // expenses paid in cash
+    bank: prevBank ? round2(prevBank.bank + bk.deposited + m.upi + m.other - sentOut - expBank) : null,
     gcmmf: prevG ? round2(prevG.balance + toGcmmf - bills) : null,
   };
   const diff = (a: number | null, b: number | null) => (a != null && b != null ? round2(a - b) : null);
   const money = {
     collected: m.total, cash: m.cash, upi: m.upi, other: m.other, deposited: bk.deposited, cashLeft: round2(m.cash - bk.deposited),
-    out: [...out].map(([acct, amount]) => ({ acct, amount })), sentOut, toGcmmf, gcmmfBills: bills, expenses, expNote: row?.exp_note ?? '',
+    out: [...out].map(([acct, amount]) => ({ acct, amount })), sentOut, toGcmmf, gcmmfBills: bills, expenses, expCash, expBank, expTypes: [...expBy].map(([type, amount]) => ({ type, amount })), expNote: row?.exp_note ?? '',
     pendingToday: round2(split.today), pendingOld: round2(split.prev), collectedOfToday: round2(Math.max(0, flow.booked - split.today)),
     prev: { cash: prevCash, bank: prevBank, gcmmf: prevG }, typed, expect,
     diff: { cash: diff(typed.cash, expect.cash), bank: diff(typed.bank, expect.bank), gcmmf: diff(typed.gcmmf, expect.gcmmf) },
@@ -1747,4 +1751,44 @@ export function dayTally(day: number) {
     days: biz.days, exact: biz.exact, roi: invested ? Math.round(((biz.profit - biz.expenses - biz.interest) / invested) * 1000) / 10 : null,
     perMonth: biz.days ? round2(((biz.profit - biz.expenses - biz.interest) / biz.days) * 30) : 0, should: biz.balance, actual: biz.actual, gap: biz.gap } : null;
   return { k, flow, money, pl, pos, inv };
+}
+
+// ---- expenses by type (client 6-Dec-2026: diesel, salary, rent, loading...) ----
+export const EXPENSE_TYPES = ['Diesel', 'Salary', 'Rent', 'Loading', 'Vehicle repair', 'Electricity', 'Phone / internet', 'Other'] as const;
+export const PAID_FROM = ['Cash', 'Bank'] as const;
+export type Expense = { id: number; at: number; type: string; amount: number; note: string; by_name: string; paid_from: string };
+export const expensesOn = (day: number) => db.getAllSync<Expense>('SELECT * FROM expenses WHERE at >= ? AND at < ? ORDER BY at', dayStart(day), dayStart(day) + DAY);
+/** The day's entries -> the day's total in gcmmf.expenses (what profit, Close the day and Business as on date read) and a short note. */
+function expenseTotal(day: number) {
+  const xs = expensesOn(day);
+  const by = new Map<string, number>();
+  for (const x of xs) by.set(x.type, round2((by.get(x.type) ?? 0) + x.amount));
+  saveGcmmf(day, { expenses: xs.length ? round2(xs.reduce((a, x) => a + x.amount, 0)) : null, exp_note: [...by].map(([t, v]) => `${t} ${v}`).join(', ') });
+}
+export function addExpense(day: number, type: string, amount: number, note: string, paidFrom: string = 'Cash') {
+  need('ops');
+  if (!(amount > 0) || !Number.isFinite(amount)) throw new Error('Type the amount.');
+  if (!type.trim()) throw new Error('Pick the type of expense.');
+  const at = dayStart(day) === today0() ? Date.now() : dayStart(day) + 12 * 3600e3;
+  assertOpen(at);
+  db.runSync('INSERT INTO expenses(id, at, type, amount, note, by_name, paid_from) VALUES (?,?,?,?,?,?,?)', newId(), at, type.trim(), round2(amount), note.trim(), editor, paidFrom === 'Bank' ? 'Bank' : 'Cash');
+  expenseTotal(day); // saves the day total and refreshes (changed)
+}
+export function deleteExpense(id: number) {
+  need('ops');
+  const x = db.getFirstSync<Expense>('SELECT * FROM expenses WHERE id = ?', id);
+  if (!x) return;
+  assertOpen(x.at);
+  db.runSync('DELETE FROM expenses WHERE id = ?', id);
+  expenseTotal(x.at);
+}
+/** Expenses over [from, to) by type, for the month view. Days typed the old way (one total, no entries) show as "Not split". */
+export function expensesByType(from: number, to: number) {
+  const rows = db.getAllSync<{ type: string; t: number; n: number }>('SELECT type, ROUND(SUM(amount), 2) t, COUNT(*) n FROM expenses WHERE at >= ? AND at < ? GROUP BY type ORDER BY t DESC', from, to);
+  const days = new Set(db.getAllSync<{ at: number }>('SELECT at FROM expenses WHERE at >= ? AND at < ?', from, to).map((r) => dayKey(r.at)));
+  const old = db.getAllSync<{ k: string; expenses: number }>('SELECT k, expenses FROM gcmmf WHERE expenses IS NOT NULL AND k >= ? AND k < ?', dayKey(from), dayKey(to))
+    .filter((r) => !days.has(r.k));
+  const notSplit = round2(old.reduce((a, r) => a + r.expenses, 0));
+  const list = [...rows, ...(notSplit ? [{ type: 'Not split (typed as one total)', t: notSplit, n: old.length }] : [])];
+  return { list, total: round2(list.reduce((a, r) => a + r.t, 0)) };
 }

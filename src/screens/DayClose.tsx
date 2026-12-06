@@ -65,7 +65,10 @@ export default function DayClose({ navigation }: any) {
               ? 'The money moved exactly by the day\'s net profit.'
               : 'Change today should equal the net profit. A difference means cash missing, stock short on the shelf, an expense not entered, a figure not typed for today, or an entry not made (a payment, a GCMMF bill, a transfer).'}</Text>
           </View>
-          {db.isOps() && <Btn small kind="ghost" icon="create-outline" title="Enter cash, bank, GCMMF balance, expenses" onPress={() => setEnter(true)} />}
+          {db.isOps() && <View style={s.row}>
+            <Btn small kind="ghost" icon="create-outline" title="Cash, bank, GCMMF balance" onPress={() => setEnter(true)} style={{ flex: 1 }} />
+            <Btn small kind="ghost" icon="receipt-outline" title="Expenses" onPress={() => navigation.navigate('Expenses')} style={{ flex: 1 }} />
+          </View>}
         </Section>
 
         <Section icon="cube-outline" title="2. Stock (packets)">
@@ -164,13 +167,12 @@ function Pos({ k, v, from, k0 }: { k: string; v: number; from: string | null; k0
 function EnterMoney({ day, row, onClose }: { day: number; row: db.GcmmfRow | null; onClose: () => void }) {
   const str = (v: number | null | undefined) => (v != null ? String(v) : '');
   const [cash, setCash] = useState(str(row?.cash)), [bank, setBank] = useState(str(row?.bank)), [bal, setBal] = useState(str(row?.balance));
-  const [exp, setExp] = useState(str(row?.expenses)), [note, setNote] = useState(row?.exp_note ?? '');
   const num = (t: string) => (t.trim() === '' ? null : Number(t.replace(/,/g, '')));
   const clean = (v: string) => v.replace(/[^0-9.,-]/g, '');
   const save = () => {
-    const x = { cash: num(cash), bank: num(bank), balance: num(bal), expenses: num(exp) };
+    const x = { cash: num(cash), bank: num(bank), balance: num(bal) };
     if (Object.values(x).some((v) => v != null && !Number.isFinite(v))) return Alert.alert('Check the numbers', 'Only numbers, please.');
-    try { db.saveGcmmf(day, { ...x, exp_note: note }); onClose(); } catch (e: any) { Alert.alert('Not saved', e.message); }
+    try { db.saveGcmmf(day, x); onClose(); } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
   return (
     <Sheet visible onClose={onClose} title="Day-end money">
@@ -178,9 +180,7 @@ function EnterMoney({ day, row, onClose }: { day: number; row: db.GcmmfRow | nul
       <Field label="Cash in hand (₹)" value={cash} onChangeText={(v) => setCash(clean(v))} keyboardType="numbers-and-punctuation" placeholder="counted cash with the business" />
       <Field label="In bank, all accounts (₹)" value={bank} onChangeText={(v) => setBank(clean(v))} keyboardType="numbers-and-punctuation" placeholder="e.g. BOI + Central Bank + HDFC" />
       <Field label="GCMMF balance (₹)" value={bal} onChangeText={(v) => setBal(clean(v))} keyboardType="numbers-and-punctuation" placeholder="from GCMMF statement; minus if we owe" />
-      <Field label="Expenses paid today (₹)" value={exp} onChangeText={(v) => setExp(clean(v))} keyboardType="numbers-and-punctuation" placeholder="diesel, salaries, rent, others" />
-      <Field label="Expenses: what for" value={note} onChangeText={setNote} placeholder="e.g. diesel 1200, helper 500" />
-      <Text style={s.sub}>Leave cash, bank or GCMMF empty if you do not know it: the last figure typed is used. Expenses are for this day only.</Text>
+      <Text style={s.sub}>Leave cash, bank or GCMMF empty if you do not know it: the last figure typed is used. Expenses are added by type on the Expenses screen.</Text>
       </ScrollView>
       <Btn icon="checkmark-circle" title="Save" onPress={save} />
     </Sheet>

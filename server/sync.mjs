@@ -3,14 +3,14 @@
 // Writes are serialized with an advisory lock so seq order == commit order and a puller can never skip a row.
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
 
-export const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_items', 'payments', 'returns', 'stock_moves', 'crates', 'standing', 'purchases', 'deliveries', 'edits', 'days', 'rates', 'gcmmf', 'topups', 'transfers', 'requests', 'indent'];
+export const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_items', 'payments', 'returns', 'stock_moves', 'crates', 'standing', 'purchases', 'deliveries', 'edits', 'days', 'rates', 'gcmmf', 'topups', 'transfers', 'requests', 'indent', 'expenses'];
 /** Schema version a phone needs before it can take a table (older phones would stop syncing on an unknown table). */
-const MIN_V = { deliveries: 2, edits: 3, days: 4, rates: 5, gcmmf: 6, topups: 6, transfers: 7, requests: 8, indent: 8 };
+const MIN_V = { deliveries: 2, edits: 3, days: 4, rates: 5, gcmmf: 6, topups: 6, transfers: 7, requests: 8, indent: 8, expenses: 9 };
 // Who may write which table, and which tables they may delete from (a delete is a tombstone row).
 const WRITE = { admin: TABLES, ops: TABLES.filter((t) => t !== 'settings' && t !== 'edits' && t !== 'topups'), // corrections log, partners' money: admin only
    delivery: ['payments', 'returns', 'crates', 'deliveries'],
    stock: ['stock_moves', 'products', 'orders', 'order_items', 'payments'], partner: [] }; // partner (investor): reads only // stock point: shelf counts + NEW counter sales (checked below)
-const DELETE = { admin: TABLES, ops: ['orders', 'order_items', 'crates', 'payments', 'standing', 'rates', 'transfers', 'requests', 'indent'], delivery: [], stock: [], partner: [] };
+const DELETE = { admin: TABLES, ops: ['orders', 'order_items', 'crates', 'payments', 'standing', 'rates', 'transfers', 'requests', 'indent', 'expenses'], delivery: [], stock: [], partner: [] };
 const MAX_CHANGES = 500;
 
 export async function initSync(pool) {

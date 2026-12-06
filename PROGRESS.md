@@ -1168,3 +1168,15 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   7 money at day end, change vs net profit, not explained · 8 invested (opening + top-ups), profit to date, − expenses −
   interest = net return, return %, a month, should be vs is there.
 - Tests: db-check day tally block (sale booked, book profit, expected cash, cash short, shelf short at landing price, realised).
+
+## 1.33.0 (6-Dec-2026): expenses by type (diesel, salary, rent, loading...), paid from cash or bank
+- New synced table expenses (id, at, type, amount, note, by_name, paid_from); SCHEMA_VERSION 9, server TABLES / MIN_V 9 / ops may
+  delete. A phone moving to a newer schema re-pulls everything once (syncengine pullAll, sync_state schema_v), so rows of a new
+  table saved before it upgraded are not missed.
+- Expenses screen (Home step 7c, Close the day, Day tally): types Diesel, Salary, Rent, Loading, Vehicle repair, Electricity,
+  Phone / internet, Other; amount, note, paid from Cash / Bank; this day's list (long-press delete) and the month by type with %.
+  The day's total and a note ("Diesel 1500, Salary 800") go into gcmmf.expenses / exp_note, so profit, Close the day and
+  Business as on date use it unchanged. Days typed the old way show as "Not split" in the month.
+- Day tally: expected cash takes off cash-paid expenses, expected bank the bank-paid ones; realised profit lists expenses by type.
+  Close the day's money sheet no longer has the expense fields (Expenses button instead).
+- Tests: db-check expenses block.

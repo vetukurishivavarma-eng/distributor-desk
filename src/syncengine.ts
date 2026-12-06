@@ -1,6 +1,6 @@
 // Sync engine: push the dirty rows (outbox), pull what changed on the server, apply it. No Expo imports: the phone and the Node tests
 // plug in their own SQLite (Sql) and server connection (Transport).
-import { SPECS, RECOMPUTE_STOCK_SQL, Spec, deriveCounts } from './schema';
+import { SPECS, RECOMPUTE_STOCK_SQL, Spec, deriveCounts, SCHEMA_VERSION } from './schema';
 
 export interface Sql {
   all<T = any>(sql: string, ...p: any[]): T[];
@@ -87,6 +87,10 @@ export async function pushAll(d: Sql, tr: Transport): Promise<{ pushed: number; 
 
 export async function pullAll(d: Sql, tr: Transport): Promise<number> {
   let n = 0;
+  // a phone that moved to a newer schema re-reads everything once: rows of a new table (e.g. expenses, 9) saved before it upgraded
+  // were hidden from its pulls, and its cursor is already past them
+  const sv = Number(getState(d, 'schema_v') ?? 0);
+  if (sv < SCHEMA_VERSION) { if (getState(d, 'cursor') != null) setState(d, 'cursor', '0'); setState(d, 'schema_v', String(SCHEMA_VERSION)); }
   for (;;) {
     const since = Number(getState(d, 'cursor') ?? 0);
     const r = await tr.pull(since);

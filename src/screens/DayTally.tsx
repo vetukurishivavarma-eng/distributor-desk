@@ -61,13 +61,14 @@ export default function DayTally({ navigation }: any) {
 
         <Section n="4" icon="git-compare-outline" title="Cash, bank and GCMMF: expected vs typed">
           <Check name="Cash in hand" prev={m.prev.cash ? { k: m.prev.cash.k, v: m.prev.cash.cash } : null}
-            moves={[['+ cash collected', m.cash], ['− put in the bank', -m.deposited], ['− expenses paid', -m.expenses]]} expect={m.expect.cash} typed={m.typed.cash} diff={m.diff.cash} />
+            moves={[['+ cash collected', m.cash], ['− put in the bank', -m.deposited], ['− expenses paid in cash', -m.expCash]]} expect={m.expect.cash} typed={m.typed.cash} diff={m.diff.cash} />
           <Check name="Bank (all accounts)" prev={m.prev.bank ? { k: m.prev.bank.k, v: m.prev.bank.bank } : null}
-            moves={[['+ cash put in', m.deposited], ['+ UPI / bank collections', m.upi + m.other], ['− sent out (GCMMF, HDFC…)', -m.sentOut]]} expect={m.expect.bank} typed={m.typed.bank} diff={m.diff.bank} />
+            moves={[['+ cash put in', m.deposited], ['+ UPI / bank collections', m.upi + m.other], ['− sent out (GCMMF, HDFC…)', -m.sentOut], ['− expenses paid from bank', -m.expBank]]} expect={m.expect.bank} typed={m.typed.bank} diff={m.diff.bank} />
           <Check name="GCMMF balance" prev={m.prev.gcmmf ? { k: m.prev.gcmmf.k, v: m.prev.gcmmf.balance } : null}
             moves={[['+ sent to GCMMF', m.toGcmmf], ['− GCMMF bills of the day', -m.gcmmfBills]]} expect={m.expect.gcmmf} typed={m.typed.gcmmf} diff={m.diff.gcmmf} />
           <Text style={s.sub}>Expected = yesterday's typed figure + today's entries. A difference is money not accounted for: cash short, a payment or transfer not entered, an expense not entered.</Text>
-          {ops && <Btn small kind="ghost" icon="create-outline" title="Type today's cash, bank, GCMMF balance, expenses" onPress={() => go('DayClose')} />}
+          {ops && <Btn small kind="ghost" icon="create-outline" title="Type today's cash, bank, GCMMF balance" onPress={() => go('DayClose')} />}
+          {ops && <Btn small kind="ghost" icon="receipt-outline" title="Add expenses (diesel, salary, rent, loading…)" onPress={() => go('Expenses')} />}
         </Section>
 
         <Section n="5" icon="trending-up-outline" title="Profit / loss (on the bills)" onPress={() => go('Reports', { tab: 'Profit' })}>
@@ -87,7 +88,9 @@ export default function DayTally({ navigation }: any) {
           <Row k="Cash difference" v={p.cashDiff == null ? 'Not typed' : signed(p.cashDiff)} tone={tone(p.cashDiff)} />
           <Row k="Bank difference" v={p.bankDiff == null ? 'Not typed' : signed(p.bankDiff)} tone={tone(p.bankDiff)} />
           <Row k="GCMMF balance difference (credit / debit adjustments)" v={p.gcmmfDiff == null ? 'Not typed' : signed(p.gcmmfDiff)} tone={tone(p.gcmmfDiff)} />
-          <Row k={`− Expenses${m.expNote ? ` (${m.expNote})` : ''}`} v={inr(p.expenses)} tone={p.expenses ? C.red : C.ink} />
+          <Row k="− Expenses" v={inr(p.expenses)} tone={p.expenses ? C.red : C.ink} onPress={() => go('Expenses')} />
+          {m.expTypes.length ? m.expTypes.map((x) => <Row key={x.type} k={`   ${x.type}`} v={inr(x.amount)} small />)
+            : m.expNote ? <Row k={`   ${m.expNote}`} v="" small /> : null}
           <Row k={p.realised < 0 ? '= Realised loss' : '= Realised profit'} v={inr(p.realised)} big tone={p.realised < 0 ? C.red : C.green} />
           <Text style={s.sub}>What the day really earned: the book profit, less stock lost on the shelf (at landing price), plus / minus GCMMF van extra or short, less money that did not reach cash or bank, less expenses. A later adjustment by GCMMF shows on the day it is made.</Text>
         </Section>

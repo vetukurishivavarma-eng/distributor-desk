@@ -1077,6 +1077,28 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.ok(t4.pl.stockLoss < b4, 'GCMMF short lowers the realised profit the same day');
   D.deleteOrder(o);
 }
+// 1.33.0 expenses by type, paid from cash or bank; the day's total feeds the tally
+{
+  D.setRole('ops', 9); D.setWorkDay(Date.now());
+  const day = D.workDay();
+  for (const x of D.expensesOn(day)) D.deleteExpense(x.id);
+  D.addExpense(day, 'Diesel', 1200, 'Ajay van');
+  D.addExpense(day, 'Salary', 800, 'helper', 'Bank');
+  D.addExpense(day, 'Diesel', 300, 'Murthy auto');
+  assert.equal(D.gcmmfRow(day)!.expenses, 2300, 'day total in the GCMMF day row');
+  assert.match(D.gcmmfRow(day)!.exp_note, /Diesel 1500/);
+  const t = D.dayTally(day);
+  assert.deepEqual([t.money.expCash, t.money.expBank], [1500, 800], 'cash vs bank expenses');
+  assert.equal(t.money.expTypes.find((x) => x.type === 'Diesel')!.amount, 1500);
+  const mo = D.expensesByType(day, day + 864e5);
+  assert.equal(mo.total, 2300); assert.equal(mo.list[0].type, 'Diesel');
+  assert.throws(() => D.addExpense(day, 'Rent', 0, ''), /amount/);
+  D.setRole('delivery', 9); assert.throws(() => D.addExpense(day, 'Rent', 10, ''), /cannot do this/); D.setRole('ops', 9);
+  D.deleteExpense(D.expensesOn(day).find((x) => x.type === 'Salary')!.id);
+  assert.equal(D.gcmmfRow(day)!.expenses, 1500);
+  for (const x of D.expensesOn(day)) D.deleteExpense(x.id);
+  assert.equal(D.gcmmfRow(day)!.expenses, null, 'no entries: no total');
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);
