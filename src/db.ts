@@ -1724,9 +1724,9 @@ export function dayTally(day: number) {
   // 7-8: book profit, then realised (stock mismatch at landing price, money mismatch, expenses)
   const cost = new Map(products().map((p) => [p.id, p.cost ?? 0]));
   const all = stockMismatch(day).map((x) => ({ ...x, value: round2(x.diff * (cost.get(x.product_id) ?? 0)) }));
-  // the GCMMF van sent more / less than its bill: settled with GCMMF (they bill the extra, you claim the short), not the business's profit or loss
+  // the GCMMF van sent more / less than its bill: profit / loss of THAT day (client 6-Dec-2026); a later adjustment by GCMMF shows on its own day
   const isG = (x: { kind: string; reason: string }) => x.kind === 'mcount' && /gcmmf/i.test(x.reason);
-  const mis = all.filter((x) => !isG(x)), gm = all.filter(isG);
+  const mis = all, gm = all.filter(isG);
   const gcmmfSettle = { extra: sum(gm.filter((x) => x.diff > 0).map((x) => x.value)), short: sum(gm.filter((x) => x.diff < 0).map((x) => -x.value)),
     extraQty: sum(gm.filter((x) => x.diff > 0).map((x) => x.diff)), shortQty: sum(gm.filter((x) => x.diff < 0).map((x) => -x.diff)) };
   const byReason = new Map<string, { qty: number; value: number }>();
@@ -1735,10 +1735,10 @@ export function dayTally(day: number) {
     const b = byReason.get(r) ?? { qty: 0, value: 0 }; b.qty = round2(b.qty + x.diff); b.value = round2(b.value + x.value); byReason.set(r, b);
   }
   const stockLoss = sum(mis.map((x) => x.value)); // negative = loss
-  const moneyDiff = round2((money.diff.cash ?? 0) + (money.diff.bank ?? 0));
+  const moneyDiff = round2((money.diff.cash ?? 0) + (money.diff.bank ?? 0) + (money.diff.gcmmf ?? 0)); // a GCMMF credit / debit (adjustment) counts on its day
   const realised = round2(pr.profit + stockLoss + moneyDiff - expenses);
   const pl = { sales: pr.sales, cost: pr.cost, gross: pr.gross, returnsLoss: pr.returnsLoss, damageLoss: pr.damageLoss, book: pr.profit, margin: pr.margin,
-    uncosted: pr.uncosted, stock: [...byReason].map(([reason, v]) => ({ reason, ...v })), stockLoss, gcmmfSettle, cashDiff: money.diff.cash, bankDiff: money.diff.bank,
+    uncosted: pr.uncosted, stock: [...byReason].map(([reason, v]) => ({ reason, ...v })), stockLoss, gcmmfSettle, cashDiff: money.diff.cash, bankDiff: money.diff.bank, gcmmfDiff: money.diff.gcmmf,
     moneyDiff, expenses, realised };
   // 9: the business: invested, profit, where the money is
   const biz = businessAsOf(day);

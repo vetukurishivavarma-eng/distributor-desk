@@ -1164,7 +1164,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   still with shops today / older · 4 expected vs typed: cash = last typed + cash collected − deposited − expenses; bank = last +
   deposited + UPI/bank − sent out; GCMMF = last + sent to GCMMF − the day's GCMMF bills; typed today − expected = short / more ·
   5 book profit (sales − landing cost − margin lost on returns − damaged) · 6 realised = book + shelf mismatch at landing price
-  (by reason; GCMMF van extra / short kept out: billed / claimed with GCMMF) + cash and bank differences − expenses ·
+  (by reason, GCMMF van extra / short included on that day; a later GCMMF adjustment shows on its own day) + cash, bank and GCMMF balance differences (a GCMMF credit / debit adjustment counts on its day) − expenses ·
   7 money at day end, change vs net profit, not explained · 8 invested (opening + top-ups), profit to date, − expenses −
   interest = net return, return %, a month, should be vs is there.
 - Tests: db-check day tally block (sale booked, book profit, expected cash, cash short, shelf short at landing price, realised).

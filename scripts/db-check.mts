@@ -1068,6 +1068,13 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   const t3 = D.dayTally(day);
   assert.equal(Math.round((t3.pl.stockLoss - t2.pl.stockLoss) * 100) / 100, -10, 'shelf short 1 at landing price 10');
   assert.equal(t3.pl.realised, Math.round((t3.pl.book + t3.pl.stockLoss + t3.pl.moneyDiff - t3.pl.expenses) * 100) / 100, 'realised');
+  // GCMMF van short on the morning check: a loss of that same day
+  D.receiveBill({ bill_no: 'TAL-1', supplier: 'GCMMF', bill_date: D.dayKey(day), total: 1 }, [{ productId: pid, units: 10 }]);
+  const b4 = D.dayTally(day).pl.stockLoss;
+  D.saveShelfCount([{ id: pid, qty: 8, reason: 'Short from GCMMF' } as any], true);
+  const t4 = D.dayTally(day);
+  assert.ok(t4.pl.stock.some((x) => /gcmmf/i.test(x.reason) && x.qty < 0), 'GCMMF short listed');
+  assert.ok(t4.pl.stockLoss < b4, 'GCMMF short lowers the realised profit the same day');
   D.deleteOrder(o);
 }
 console.log('db ok');

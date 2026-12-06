@@ -82,15 +82,14 @@ export default function DayTally({ navigation }: any) {
 
         <Section n="6" icon="shield-checkmark-outline" title="Realised profit / loss">
           <Row k="Book profit" v={inr(p.book)} />
-          {p.stock.map((x) => <Row key={x.reason} k={`${x.value < 0 ? '−' : '+'} Stock ${x.qty < 0 ? 'short' : 'extra'}: ${x.reason} (${Math.abs(x.qty)} pkts)`} v={inr(Math.abs(x.value))} tone={x.value < 0 ? C.red : C.green} />)}
+          {p.stock.map((x) => <Row key={x.reason} k={`${x.value < 0 ? '−' : '+'} ${/gcmmf/i.test(x.reason) ? x.reason : `Stock ${x.qty < 0 ? 'short' : 'extra'}: ${x.reason}`} (${Math.abs(x.qty)} pkts)`} v={inr(Math.abs(x.value))} tone={x.value < 0 ? C.red : C.green} />)}
           {!p.stock.length && <Row k="Stock mismatch" v="None" />}
-          {p.gcmmfSettle.extraQty ? <Row k={`Extra from GCMMF (${p.gcmmfSettle.extraQty} pkts): GCMMF will bill it, not profit`} v={inr(p.gcmmfSettle.extra)} small /> : null}
-          {p.gcmmfSettle.shortQty ? <Row k={`Short from GCMMF (${p.gcmmfSettle.shortQty} pkts): claim it from GCMMF`} v={inr(p.gcmmfSettle.short)} tone="#8A5A0B" small /> : null}
           <Row k="Cash difference" v={p.cashDiff == null ? 'Not typed' : signed(p.cashDiff)} tone={tone(p.cashDiff)} />
           <Row k="Bank difference" v={p.bankDiff == null ? 'Not typed' : signed(p.bankDiff)} tone={tone(p.bankDiff)} />
+          <Row k="GCMMF balance difference (credit / debit adjustments)" v={p.gcmmfDiff == null ? 'Not typed' : signed(p.gcmmfDiff)} tone={tone(p.gcmmfDiff)} />
           <Row k={`− Expenses${m.expNote ? ` (${m.expNote})` : ''}`} v={inr(p.expenses)} tone={p.expenses ? C.red : C.ink} />
           <Row k={p.realised < 0 ? '= Realised loss' : '= Realised profit'} v={inr(p.realised)} big tone={p.realised < 0 ? C.red : C.green} />
-          <Text style={s.sub}>What the day really earned: the book profit, less stock lost on the shelf (at landing price), less money that did not reach cash or bank, less expenses.</Text>
+          <Text style={s.sub}>What the day really earned: the book profit, less stock lost on the shelf (at landing price), plus / minus GCMMF van extra or short, less money that did not reach cash or bank, less expenses. A later adjustment by GCMMF shows on the day it is made.</Text>
         </Section>
 
         <Section n="7" icon="wallet-outline" title="The business at day end" onPress={() => go('DayClose')}>
