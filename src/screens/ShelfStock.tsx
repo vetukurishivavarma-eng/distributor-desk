@@ -41,7 +41,7 @@ export default function ShelfStock({ route }: any) {
       return r ? Math.round((r.opening + r.recv) * 1000) / 1000 : at.get(id) ?? fallback;
     };
     return { day, today: db.isWorkToday(), parts, billIn, mc, ps: db.products().map((p) => ({ ...p, stock: shelf(p.id, p.stock) })),
-      counted: new Map(db.shelfCountsOn(day, morning).map((c) => [c.product_id, c])), vanOpen: morning ? 0 : vanOpen };
+      counted: new Map(db.shelfCountsOn(day, morning).map((c) => [c.product_id, c])), saved: db.countsSaved(day, morning), vanOpen: morning ? 0 : vanOpen };
   }, [morning]);
   const countWord = morning ? 'Morning check' : 'Shelf count';
   const [grp, setGrp] = useState<ProductGroup>('fresh');
@@ -203,16 +203,19 @@ export default function ShelfStock({ route }: any) {
           const inBill = morning ? d.parts?.get(p.id)?.recv || 0 : 0, bill = split(inBill, per);
           const crates = crt[p.id] ?? '', loose = typed[p.id] ?? '';
           // what should be there, as a light grey hint in the boxes (not saved until typed)
-          const hint = split(Math.max(0, morning ? inBill : p.stock), per); // morning: the bill's packets
+          // saved already today: the boxes show what was SAVED (morning: received = bill + difference; closing: the count), in green
+          const sv = d.saved.get(p.id), savedQty = sv ? r3(morning ? inBill + sv.diff : sv.counted) : null;
+          const hintQty = savedQty ?? Math.max(0, morning ? inBill : p.stock), hint = split(hintQty, per);
+          const hintColor = savedQty != null ? C.green : '#C4C9CC';
           return (
-            <View style={[s.card, { paddingVertical: 10, paddingHorizontal: 10, gap: 6, borderColor: has ? (diff ? C.red : C.green) : C.line, borderWidth: has && diff ? 2 : 1,
+            <View style={[s.card, { paddingVertical: 10, paddingHorizontal: 10, gap: 6, borderColor: has ? (diff ? C.red : C.green) : savedQty != null ? C.green : C.line, borderWidth: has && diff ? 2 : 1,
               backgroundColor: has && diff ? C.redSoft : C.card }]}>
               <View style={[s.row, { gap: 6 }]}>
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text style={[s.t, { fontSize: 15 }]} numberOfLines={3}>{p.name}{packTag(p) ? <Text style={s.sub}> {packTag(p)}</Text> : null}</Text>
                   {!morning && <Text style={s.sub}>In app{d.today ? '' : ' that day'}: <Text style={{ fontWeight: '700', color: p.stock < 0 ? C.red : C.ink }}>{p.stock}</Text></Text>}
                   {!morning && c ? <Text style={s.sub}>{c.diff ? `${countWord} ${d.today ? 'today' : 'that day'}: app was ${c.diff > 0 ? `${c.diff} short of` : `${-c.diff} over`} the shelf, corrected` : `${countWord} ${d.today ? 'today' : 'that day'}: matched ✓`}</Text> : null}
-                  {morning && <Text style={s.sub}>Opening <Text style={{ fontWeight: '700', color: C.ink }}>{op}</Text>{has ? <> · morning stock <Text style={{ fontWeight: '800', color: C.ink }}>{morningStock(p, qty)}</Text></> : d.mc.has(p.id) ? ` · checked ✓ stock ${p.stock}` : ''}</Text>}
+                  {morning && <Text style={s.sub}>Opening <Text style={{ fontWeight: '700', color: C.ink }}>{op}</Text>{has ? <> · morning stock <Text style={{ fontWeight: '800', color: C.ink }}>{morningStock(p, qty)}</Text></> : d.mc.has(p.id) ? ` · morning stock ${p.stock}` : ''}</Text>}
                 </View>
                 {morning && (
                   <View style={{ width: 62, alignItems: 'center' }} accessibilityLabel={`GCMMF bill: ${inBill} packets`}>
@@ -224,12 +227,12 @@ export default function ShelfStock({ route }: any) {
                 )}
                 <View style={{ width: 132 }}>
                   <View style={[s.row, { gap: 6 }]}>
-                    <Ionicons name={has ? 'checkmark-circle' : 'create-outline'} size={18} color={has ? C.green : C.blue} accessibilityLabel={has ? 'Entered' : 'Type the count'} />
-                    {per > 0 ? <TextInput value={crates} placeholder={String(hint.crates)} placeholderTextColor="#C4C9CC" keyboardType="number-pad" selectTextOnFocus
+                    <Ionicons name={has ? 'checkmark-circle' : savedQty != null ? 'checkmark-done-circle' : 'create-outline'} size={18} color={has || savedQty != null ? C.green : C.blue} accessibilityLabel={has ? 'Entered' : savedQty != null ? 'Saved' : 'Type the count'} />
+                    {per > 0 ? <TextInput value={crates} placeholder={String(hint.crates)} placeholderTextColor={hintColor} keyboardType="number-pad" selectTextOnFocus
                       accessibilityLabel={'Crates counted: ' + p.name} onChangeText={(v) => setCrt((m) => ({ ...m, [p.id]: v.replace(/[^0-9]/g, '') }))}
                       style={[box, { width: 53, borderColor: crates ? C.butter : C.line, backgroundColor: crates ? C.butterSoft : '#fff' }]} />
                       : <View style={{ width: 53 }} />}
-                    <TextInput value={loose} placeholder={String(per > 0 ? hint.loose : Math.max(0, morning ? inBill : p.stock))} placeholderTextColor="#C4C9CC" keyboardType="decimal-pad" selectTextOnFocus
+                    <TextInput value={loose} placeholder={String(per > 0 ? hint.loose : hintQty)} placeholderTextColor={hintColor} keyboardType="decimal-pad" selectTextOnFocus
                       accessibilityLabel={'Packets counted: ' + p.name} onChangeText={(v) => setTyped((m) => ({ ...m, [p.id]: v.replace(/[^0-9.]/g, '') }))}
                       style={[box, { width: 53, borderColor: loose ? C.butter : C.line, backgroundColor: loose ? C.butterSoft : '#fff' }]} />
                   </View>
@@ -246,6 +249,15 @@ export default function ShelfStock({ route }: any) {
                     <Text style={{ fontSize: 13, fontWeight: '700', color: on ? '#fff' : C.ink }}>{r}</Text>
                   </Pressable>); })}
               </View>}
+              {!has && sv && savedQty != null && (
+                <View style={[s.row, { gap: 6, flexWrap: 'wrap' }]}>
+                  <Pill tone="green" text="Saved ✓" />
+                  <Text style={[s.sub, { fontSize: 12, color: C.green, fontWeight: '700' }]}>
+                    {morning ? `Received ${savedQty}${per ? ` (${hint.crates} cr${hint.loose ? ` + ${hint.loose}` : ''})` : ''}${sv.diff ? ` · ${sv.diff > 0 ? `${r3(sv.diff)} more` : `${r3(-sv.diff)} less`} than bill` : ' · as on bill'}` : `Counted ${savedQty}`}{sv.reason ? ` · ${sv.reason}` : ''}
+                  </Text>
+                  <Text style={[s.sub, { fontSize: 12 }]}>Type to change</Text>
+                </View>
+              )}
               {p.stock < 0 && !has && !morning && <Text style={[s.sub, { color: C.red }]}>Below zero: more was billed than the app knows came in. Is a GCMMF bill not added to stock?</Text>}
             </View>
           );

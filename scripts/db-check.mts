@@ -969,6 +969,7 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.receiveBill({ bill_no: 'EDT-2', supplier: 'GCMMF', bill_date: D.dayKey(Date.now()), total: 10 }, [{ productId: pid, units: 20 }]);
   D.saveShelfCount([{ id: pid, qty: 21, reason: 'Extra from GCMMF' }], true); // 1.29.3: more than the bill came: the reason is kept
   assert.equal(D.syncSql.first("SELECT reason FROM stock_moves WHERE kind = 'mcount' AND product_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1", pid).reason, 'Extra from GCMMF');
+  { const sv = D.countsSaved(D.workDay(), true).get(pid)!; assert.deepEqual([sv.diff, sv.reason, sv.counted], [1, 'Extra from GCMMF', 21], 'what was saved shows after saving (1.29.4)'); }
   D.syncSql.run("DELETE FROM stock_moves WHERE kind = 'mcount' AND product_id = ?", pid);
   D.saveShelfCount([{ id: pid, qty: 18 }], true);
   const mc = D.syncSql.first("SELECT id FROM stock_moves WHERE kind = 'mcount' AND product_id = ?", pid).id;

@@ -1125,6 +1125,11 @@ export function belowZero(at: number) {
     .filter((p) => p.stock < 0).sort((a, b) => a.stock - b.stock);
 }
 /** Products counted on the day starting at `day`: the latest count's difference per product (+ when). */
+/** What a day's morning check / final count saved per product: the difference from the app (morning: received - bill) and the reason given last. */
+export const countsSaved = (day: number, morning = false) => new Map(db.getAllSync<{ product_id: number; diff: number; reason: string; counted: number }>(
+  `SELECT product_id, SUM(qty) diff, (SELECT reason FROM stock_moves x WHERE x.product_id = m.product_id AND x.kind = m.kind AND x.created_at >= ? AND x.created_at < ? ORDER BY x.created_at DESC, x.rowid DESC LIMIT 1) reason,
+    (SELECT counted FROM stock_moves x WHERE x.product_id = m.product_id AND x.kind = m.kind AND x.created_at >= ? AND x.created_at < ? ORDER BY x.created_at DESC, x.rowid DESC LIMIT 1) counted
+   FROM stock_moves m WHERE kind = ? AND created_at >= ? AND created_at < ? GROUP BY product_id`, day, day + DAY, day, day + DAY, morning ? 'mcount' : 'count', day, day + DAY).map((r) => [r.product_id, r]));
 export const shelfCountsOn = (day: number, morning = false) => db.getAllSync<{ product_id: number; diff: number; at: number }>(
   `SELECT product_id, SUM(qty) diff, MAX(created_at) at FROM stock_moves WHERE kind = ? AND created_at >= ? AND created_at < ? GROUP BY product_id`,
   morning ? 'mcount' : 'count', day, day + DAY);
