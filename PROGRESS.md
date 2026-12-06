@@ -1181,7 +1181,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
-## 1.34.0 (6-Dec-2026): weekly and monthly tally; the website uses the whole screen
+## 1.34.0 (6-Dec-2026): weekly and monthly tally; the website uses the whole screen (released 6-Dec-2026)
 - Tally screen (was Day tally) has Day / Week / Month with ‹ › to move (week = Monday to Sunday). db.periodTally adds up each day
   (dayTally lite: no godown stock / money position / investment / dues split): orders, vans, sale booked (+ a day on average),
   collected, deposited, sent to GCMMF / HDFC, GCMMF bills, pending with shops at the start and end, cash / bank / GCMMF
