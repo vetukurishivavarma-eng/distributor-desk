@@ -1181,6 +1181,15 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.36.1 — Stock point login: its five jobs as clear steps on Home
+- Client 6-Dec-2026: the stock point login should get Morning stock check, Final stock on shelf, Stock point sale, Stock point today and
+  Stock point stock. All five existed and work for the stock role (browser test as a stock login: each opens, no errors), but "Stock point
+  stock" was only a small "Full table ›" link inside the dashboard card, and the steps came below the money tiles.
+- Stock point Home now starts with five numbered steps in the order of the day: 1 Morning stock check, 2 Stock point sale (today's sales and
+  ₹), 3 Stock point stock (packets now, opens the full table), 4 Stock point today (opening + received − vans + returns − sold = closing),
+  5 Final stock on shelf. The dashboard and the shelf checks follow below.
+- Live: Deepika (id 10) is a stock login and is the stock point person.
+
 ## 1.36.0 — Live data for every login; the chatbot reads the live server database (released 6-Dec-2026)
 - Client 6-Dec-2026: "It should read from db, nothing should be offline on a specific phone and later we sync" and "same with all accounts, data should be from live server updated".
 - Every login (phone and website): a change is sent to the server at once (0.3 s after the last tap), and while the app is on screen it keeps

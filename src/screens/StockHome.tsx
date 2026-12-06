@@ -21,7 +21,8 @@ export default function StockHome({ navigation }: any) {
   const [d] = useData(() => {
     const day = db.workDay();
     return { biz: db.getBiz(), day, products: db.products(), last: db.lastCounts(), off: db.stockMismatch(day),
-      counts: db.shelfCountsOn(day), mcounts: db.shelfCountsOn(day, true), below: db.belowZero(db.dayEnd()) };
+      counts: db.shelfCountsOn(day), mcounts: db.shelfCountsOn(day, true), below: db.belowZero(db.dayEnd()),
+      st: db.stockPointStatement(day), board: db.stockPointBoard(day) };
   });
   const [q, setQ] = useState('');
   const [onlyOff, setOnlyOff] = useState(false);
@@ -37,20 +38,27 @@ export default function StockHome({ navigation }: any) {
         <Text style={[s.h1, { fontSize: 24 }]} numberOfLines={1}>{d.biz.name}</Text>
         <Text style={s.sub}>Stock point</Text>
         <DateBar />
-        <Dashboard navigation={navigation} />
         <FinalCountGap day={d.day - DAY} />
         <WrongDayCount />
 
+        {/* the stock point's five jobs, in the order of the day (client 6-Dec-2026) */}
         <Step n={1} icon="sunny-outline" title="Morning stock check" done={d.mcounts.length > 0}
           sub={d.mcounts.length ? `${d.mcounts.length} counted${mOff ? ` · ${mOff} did not match` : ' · all match'}` : 'After the GCMMF bill: count what is on the shelf'}
           onPress={() => go('ShelfStock', { morning: true })} />
-        <Step n={2} icon="file-tray-full-outline" title="Final stock on shelf" done={d.counts.length > 0}
+        <Step n={2} icon="storefront-outline" title="Stock point sale" done={d.st.retail.length > 0}
+          sub={d.st.retail.length ? `${d.st.retail.length} sale${d.st.retail.length === 1 ? '' : 's'} today · ₹${Math.round(d.st.sales).toLocaleString('en-IN')} · tap to sell` : 'Sell to a shop or customer from the stock point, any time'}
+          onPress={() => go('StockSale')} />
+        <Step n={3} icon="cube-outline" title="Stock point stock" done={false}
+          sub={`${d.board.totals.sellable} packets at the stock point now${d.board.totals.leaked ? ` · ${d.board.totals.leaked} leaked` : ''} · every product`}
+          onPress={() => go('StockPointStock')} />
+        <Step n={4} icon="reader-outline" title="Stock point today" done={false}
+          sub="Opening + received − vans + returns − sold = closing; sales and cash received"
+          onPress={() => go('StockPointDay')} />
+        <Step n={5} icon="file-tray-full-outline" title="Final stock on shelf" done={d.counts.length > 0}
           sub={d.counts.length ? `${d.counts.length} counted${fOff ? ` · ${fOff} did not match` : ' · all match'}` : 'After the vans are back: count the shelf'}
           onPress={() => go('ShelfStock')} />
-        <View style={s.row}>
-          <Btn icon="storefront-outline" kind="butter" title="Stock point sale" onPress={() => go('StockSale')} style={{ flex: 1, paddingVertical: 16 }} />
-          <Btn icon="cube-outline" kind="ghost" title="Stock point today" onPress={() => go('StockPointDay')} style={{ flex: 1, paddingVertical: 16 }} />
-        </View>
+
+        <Dashboard navigation={navigation} />
 
         {d.below.length > 0 && (
           <View style={[s.card, { backgroundColor: C.redSoft, borderColor: '#F0C9B8', gap: 6 }]} accessibilityRole="alert">
