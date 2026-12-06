@@ -1126,7 +1126,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Price list import: a "per litre" row for an item kept in packs of N litres is taken x N (price, MRP, cost) and per crate / N;
   the pack stays (logic diffProducts). Test in check.ts.
 
-## 1.30.0 (6-Dec-2026): orders taken the day before, new orders kept apart
+## 1.30.0 (6-Dec-2026): orders taken the day before, new orders kept apart (released 6-Dec-2026)
 - Client: a day's orders are decided the night before, after the closing stock count; on the day they can be changed, and
   morning exceptions or new orders are added without disturbing the first order.
 - Home: step 7b "Orders for tomorrow (date)" after the final shelf count (standing orders filled in), step 2b "Today's orders"
