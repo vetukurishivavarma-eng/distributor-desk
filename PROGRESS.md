@@ -1181,7 +1181,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
-## 1.37.5 — Confirmed orders summary on the ops Home
+## 1.37.5 — Confirmed orders summary on the ops Home (released 6-Dec-2026)
 - Under step 7b, once the next day's orders are confirmed: "Mon, 7 Dec orders confirmed", when / by whom, shops and packets,
   each route (shops, packets) and the products (crates + packets; top 6, "All N products ›"). Tap opens the orders.
   Hidden while not confirmed or changed after confirming (7b then says so). db.ordersSummary.
