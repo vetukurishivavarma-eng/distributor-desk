@@ -1181,7 +1181,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
-## 1.35.0 — Ask about your business (admin chatbot, free open-source AI)
+## 1.35.0 — Ask about your business (admin chatbot, free open-source AI) (released 6-Dec-2026)
 - Client 6-Dec-2026: a chatbot that answers the admin's questions from the app's data, using free open-source models only.
 - Home (admin only): "Ask about your business". Type a question in plain words or tap an idea (yesterday's profit, who owes most, top products, diesel this month, this week vs last week, stock short).
 - How it works: the AI never gets the database. It asks for look-ups and the app runs them on the phone's / website's own copy:
