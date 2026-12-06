@@ -110,7 +110,10 @@ function DayBody({ navigation }: any) {
 
         <Section n="6" icon="shield-checkmark-outline" title="Realised profit / loss">
           <Row k="Book profit" v={inr(p.book)} />
-          {p.stock.map((x) => <Row key={x.reason} k={`${x.value < 0 ? '−' : '+'} ${/gcmmf/i.test(x.reason) ? x.reason : `Stock ${x.qty < 0 ? 'short' : 'extra'}: ${x.reason}`} (${Math.abs(x.qty)} pkts)`} v={inr(Math.abs(x.value))} tone={x.value < 0 ? C.red : C.green} />)}
+          {p.stock.map((x) => <React.Fragment key={x.reason}>
+            <Row k={`${x.value < 0 ? '−' : '+'} ${/gcmmf/i.test(x.reason) ? x.reason : `Stock ${x.qty < 0 ? 'short' : 'extra'}: ${x.reason}`} (${Math.abs(x.qty)} pkts)`} v={inr(Math.abs(x.value))} tone={x.value < 0 ? C.red : C.green} />
+            {p.stockItems.filter((i) => i.reason === x.reason).map((i) => <Row key={i.name + i.kind} k={`   ${i.name} ${i.diff > 0 ? '+' : '−'}${Math.abs(i.diff)} · ${i.kind === 'mcount' ? 'morning check' : 'closing count'}`} v={inr(Math.abs(i.value))} small />)}
+          </React.Fragment>)}
           {!p.stock.length && <Row k="Stock mismatch" v="None" />}
           <Row k="Cash difference" v={p.cashDiff == null ? 'Not typed' : signed(p.cashDiff)} tone={tone(p.cashDiff)} />
           <Row k="Bank difference" v={p.bankDiff == null ? 'Not typed' : signed(p.bankDiff)} tone={tone(p.bankDiff)} />

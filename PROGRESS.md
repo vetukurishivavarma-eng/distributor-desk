@@ -1181,6 +1181,13 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.34.1 — Tally: a count put right the same day no longer shows as a big extra and a big short
+- Client photo, 6-Dec-2026: section 6 showed Stock extra ₹57,738 and Stock short ₹62,996. Most of it was one typing mistake: Paneer 15x200 gm entered as 675 at 07:05, put right to 45 at 07:08. That showed once as +630 extra and once as −630 short.
+- Now each product's counts on the day are added up first, so a mistake that was put right nets to nothing. Only the true difference is shown.
+- Under each line (Extra from GCMMF, Not traceable...) the products are listed with how many packets and what it cost, and whether it came from the morning check or the closing count.
+- The realised profit was already right (it used the net figure); only the breakdown lines were too big.
+- db-check: a product typed wrong and put right the same day nets to zero.
+
 ## 1.34.0 (6-Dec-2026): weekly and monthly tally; the website uses the whole screen (released 6-Dec-2026)
 - Tally screen (was Day tally) has Day / Week / Month with ‹ › to move (week = Monday to Sunday). db.periodTally adds up each day
   (dayTally lite: no godown stock / money position / investment / dues split): orders, vans, sale booked (+ a day on average),

@@ -1737,16 +1737,27 @@ export function dayTally(day: number, lite = false) {
   const mis = all, gm = all.filter(isG);
   const gcmmfSettle = { extra: sum(gm.filter((x) => x.diff > 0).map((x) => x.value)), short: sum(gm.filter((x) => x.diff < 0).map((x) => -x.value)),
     extraQty: sum(gm.filter((x) => x.diff > 0).map((x) => x.diff)), shortQty: sum(gm.filter((x) => x.diff < 0).map((x) => -x.diff)) };
+  // one line per product and count (morning check / closing count): a product counted again the same day (a typing mistake put
+  // right) nets out instead of showing once as extra and once as short (client 6-Dec-2026: Paneer 675 typed, corrected to 45)
+  const net = new Map<string, { name: string; unit: string; kind: string; diff: number; value: number; reason: string; at: number }>();
+  for (const x of [...mis].sort((a, b) => a.at - b.at)) {
+    const k = `${x.product_id}|${x.kind}`, o = net.get(k) ?? { name: x.name, unit: x.unit, kind: x.kind, diff: 0, value: 0, reason: '', at: 0 };
+    o.diff = round2(o.diff + x.diff); o.value = round2(o.value + x.value); if (x.reason) o.reason = x.reason; o.at = x.at; net.set(k, o);
+  }
+  const items = [...net.values()].filter((x) => Math.abs(x.diff) > 1e-6).map((x) => {
+    // a reason given for the other direction (e.g. "Not traceable" but more in the end) does not fit: plain Extra / Not traceable
+    const fits = x.reason && (x.diff > 0 ? !/short|not traceable|leak/i.test(x.reason) : !/extra/i.test(x.reason));
+    return { ...x, reason: fits ? x.reason : x.diff > 0 ? 'Extra' : 'Not traceable' };
+  }).sort((a, b) => a.value - b.value);
   const byReason = new Map<string, { qty: number; value: number }>();
-  for (const x of mis) {
-    const r = x.diff > 0 ? (x.reason || 'Extra') : (x.reason || 'Not traceable');
-    const b = byReason.get(r) ?? { qty: 0, value: 0 }; b.qty = round2(b.qty + x.diff); b.value = round2(b.value + x.value); byReason.set(r, b);
+  for (const x of items) {
+    const b = byReason.get(x.reason) ?? { qty: 0, value: 0 }; b.qty = round2(b.qty + x.diff); b.value = round2(b.value + x.value); byReason.set(x.reason, b);
   }
   const stockLoss = sum(mis.map((x) => x.value)); // negative = loss
   const moneyDiff = round2((money.diff.cash ?? 0) + (money.diff.bank ?? 0) + (money.diff.gcmmf ?? 0)); // a GCMMF credit / debit (adjustment) counts on its day
   const realised = round2(pr.profit + stockLoss + moneyDiff - expenses);
   const pl = { sales: pr.sales, cost: pr.cost, gross: pr.gross, returnsLoss: pr.returnsLoss, damageLoss: pr.damageLoss, book: pr.profit, margin: pr.margin,
-    uncosted: pr.uncosted, stock: [...byReason].map(([reason, v]) => ({ reason, ...v })), stockLoss, gcmmfSettle, cashDiff: money.diff.cash, bankDiff: money.diff.bank, gcmmfDiff: money.diff.gcmmf,
+    uncosted: pr.uncosted, stock: [...byReason].map(([reason, v]) => ({ reason, ...v })), stockItems: items.map(({ name, unit, kind, diff, value, reason }) => ({ name, unit, kind, diff, value, reason })), stockLoss, gcmmfSettle, cashDiff: money.diff.cash, bankDiff: money.diff.bank, gcmmfDiff: money.diff.gcmmf,
     moneyDiff, expenses, realised };
   // 9: the business: invested, profit, where the money is
   const biz = lite ? null : businessAsOf(day);

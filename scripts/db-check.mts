@@ -1116,6 +1116,19 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal(wk.pl.realised, Math.round(wk.list.reduce((a, x) => a + x.realised, 0) * 100) / 100);
   assert.equal(D.periodTally(day + 864e5, day + 8 * 864e5).n, 0, 'nothing after the working date');
 }
+// 1.34.1 a product counted again the same day (typing mistake put right) nets out in the tally
+{
+  D.setRole('ops', 9); D.setWorkDay(Date.now());
+  const day = D.workDay();
+  const pid = D.saveProduct({ name: 'Net paneer 15x200 gm Carton', code: 'NETPN01', unit: '200 g', category: 'Milk', price: 95, mrp: 95, stock: 45, low_at: 0 });
+  D.syncSql.run('UPDATE products SET cost = 88 WHERE id = ?', pid);
+  const b0 = D.dayTally(day).pl;
+  D.saveShelfCount([{ id: pid, qty: 675 }], false); // typed crates as packets
+  D.saveShelfCount([{ id: pid, qty: 45 }], false);  // put right
+  const b1 = D.dayTally(day).pl;
+  assert.ok(!b1.stockItems.some((x) => x.name.startsWith('Net paneer')), 'nets to nothing, no extra / short lines');
+  assert.equal(Math.round((b1.stockLoss - b0.stockLoss) * 100) / 100, 0);
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);
