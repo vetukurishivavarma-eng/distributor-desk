@@ -1251,6 +1251,27 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   const r2 = await api('POST', '/sync/push', { changes: [{ t: 'stock_moves', k: '990000078', ts: Date.now(), d: { id: 990000078, product_id: pid, kind: 'recv', qty: 50, created_at: Date.now(), counted: null, reason: '', saved_at: null } }] }, st);
   assert.equal(r2.rejected.length, 1);
 }
+// 1.37.0 packing list per auto for the stock point: shop orders before bills, bills once made, other routes not shown
+{
+  D.setRole('ops', 9);
+  const day = D.workDay();
+  const pid = D.saveProduct({ name: 'Pack test curd 400 g', code: 'PACK01', unit: '400 g', category: 'Curd', price: 30, mrp: 30, stock: 500, low_at: 0 });
+  D.syncSql.run('UPDATE products SET per_crate = 24 WHERE id = ?', pid);
+  const Pp = D.products().find((p) => p.id === pid)!;
+  for (const [name, route] of [['Pack A', 'Pack Auto'], ['Pack B', 'Pack Auto'], ['Pack C', 'Pack Van']]) D.saveRetailer({ name, phone: '', area: '', code: name, opening_due: 0, credit_limit: 0, route, route_days: 0, route_seq: 1 });
+  const shop = (n: string) => D.retailers().find((r) => r.name === n)!;
+  D.setRequest(shop('Pack A').id, day, [{ product: Pp, qty: 30 }]);
+  D.setRequest(shop('Pack B').id, day, [{ product: Pp, qty: 20 }]);
+  D.setRequest(shop('Pack C').id, day, [{ product: Pp, qty: 99 }]);
+  let L = D.autoPackLists(day);
+  assert.ok(!L.some((a) => a.route === 'Pack Van'), 'only autos');
+  let a = L.find((x) => x.route === 'Pack Auto')!;
+  assert.equal(a.lines.find((x) => x.id === pid)!.qty, 50); assert.equal(a.orders, 2); assert.equal(a.bills, 0);
+  // Pack A billed with a changed qty: its bill counts, Pack B still from its order
+  D.placeOrder(shop('Pack A').id, [{ product: Pp, qty: 36 }], '');
+  a = D.autoPackLists(day).find((x) => x.route === 'Pack Auto')!;
+  assert.equal(a.lines.find((x) => x.id === pid)!.qty, 56); assert.equal(a.bills, 1); assert.equal(a.orders, 1); assert.equal(a.shops, 2);
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);

@@ -1198,6 +1198,10 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Stock point login (client): "Stock point today" removed from her Home; its "Retail sales here" (sales count and ₹, cash / UPI received,
   on credit, each sale, New sale) is shown on her Home instead. Steps now: 1 Morning stock check, 2 Stock point sale (+ retail sales here),
   3 Stock point stock (good + leaked held = physical), 4 Final stock on shelf, 5 Leaked packets held. Ops / admin keep Stock point today.
+- Packing per auto (client: "keep orders of Murthy and Ganesh here for morning check"; she packs auto-wise before they come): under the
+  Morning stock check, "Pack for Murthy Auto" and "Pack for Ganesh Auto" (every route named "... Auto"), each with the rider, packets,
+  products and shops; tap to open every product's total in crates + loose and packets. From the day's bills where made, else from the
+  shops' orders for the day (standing orders filled in). db-check: orders before bills, a bill replaces its shop's order, vans not shown.
 - Live data: 3 leaked packets on record (returns of 5 Dec) show as held; mark them if they were already replaced or destroyed.
 - db-check: in from a shelf count (corrected count nets) and a shop return, physical = good + held, clear part / refuse more than held /
   refuse other reasons, good stock unchanged, log netted; server accepts a stock login's 'leak' entry with qty 0 and refuses its 'recv'.

@@ -11,6 +11,7 @@ import FinalCountGap from './FinalCountGap';
 import WrongDayCount from './WrongDayCount';
 import { Step } from './Home';
 import { RetailSales } from './StockPointDay';
+import AutoPack from './AutoPack';
 
 const when = (t: number) => new Date(t).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
@@ -23,7 +24,7 @@ export default function StockHome({ navigation }: any) {
     const day = db.workDay();
     return { biz: db.getBiz(), day, products: db.products(), last: db.lastCounts(), off: db.stockMismatch(day),
       counts: db.shelfCountsOn(day), mcounts: db.shelfCountsOn(day, true), below: db.belowZero(db.dayEnd()),
-      st: db.stockPointStatement(day), board: db.stockPointBoard(day) };
+      st: db.stockPointStatement(day), board: db.stockPointBoard(day), pack: db.autoPackLists(day) };
   });
   const [q, setQ] = useState('');
   const [onlyOff, setOnlyOff] = useState(false);
@@ -46,6 +47,7 @@ export default function StockHome({ navigation }: any) {
         <Step n={1} icon="sunny-outline" title="Morning stock check" done={d.mcounts.length > 0}
           sub={d.mcounts.length ? `${d.mcounts.length} counted${mOff ? ` · ${mOff} did not match` : ' · all match'}` : 'After the GCMMF bill: count what is on the shelf'}
           onPress={() => go('ShelfStock', { morning: true })} />
+        <AutoPack lists={d.pack} />
         <Step n={2} icon="storefront-outline" title="Stock point sale" done={d.st.retail.length > 0}
           sub={d.st.retail.length ? `${d.st.retail.length} sale${d.st.retail.length === 1 ? '' : 's'} today · ₹${Math.round(d.st.sales).toLocaleString('en-IN')} · tap to sell` : 'Sell to a shop or customer from the stock point, any time'}
           onPress={() => go('StockSale')} />
