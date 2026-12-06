@@ -1185,6 +1185,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Client: the notification messages are not required; showing the not-delivered shops in the app is enough. The location
   notification is back to "Sharing location for deliveries · Stops by itself when all your shops are done." (Android needs this one
   notification while location is shared in the background) and is no longer restarted when the count changes.
+- Client: "Route & navigation" removed from My deliveries (riders use Shop locations on Home).
 
 ## 1.37.8 — Riders reminded of shops not marked delivered (released 6-Dec-2026)
 - Client asked why the app drains battery: mostly location sharing on rider phones, which stays on until every shop is marked

@@ -212,7 +212,6 @@ export function MyDeliveries({ navigation }: any) {
         )}
         {pending && loc === 'on' && <Pill tone="green" text="Sharing location with the office until all shops are done" />}
         <NotMarked shops={[...new Set(d.orders.filter((o) => !o.delivered_at).map((o) => o.shop))]} />
-        {pending && <Btn icon="navigate" kind="butter" title="Route & navigation" onPress={() => navigation.navigate('RoutePlan')} style={{ paddingVertical: 16 }} />}
         {!d.orders.length ? <Empty icon="bicycle-outline" title="Nothing to deliver yet" hint="When the office gives you orders they show here (they sync by themselves; pull in More → Sync now if you are in a hurry)." /> : <>
           <View style={[s.card, { gap: 6 }]}>
             <View style={[s.row, { justifyContent: 'space-between' }]}>
