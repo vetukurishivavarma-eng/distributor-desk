@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import * as db from '../db';
 import DateBar from './DateBar';
 import * as cloud from '../cloud';
@@ -210,6 +211,7 @@ export function MyDeliveries({ navigation }: any) {
           </View>
         )}
         {pending && loc === 'on' && <Pill tone="green" text="Sharing location with the office until all shops are done" />}
+        <NotMarked shops={[...new Set(d.orders.filter((o) => !o.delivered_at).map((o) => o.shop))]} />
         {pending && <Btn icon="navigate" kind="butter" title="Route & navigation" onPress={() => navigation.navigate('RoutePlan')} style={{ paddingVertical: 16 }} />}
         {!d.orders.length ? <Empty icon="bicycle-outline" title="Nothing to deliver yet" hint="When the office gives you orders they show here (they sync by themselves; pull in More → Sync now if you are in a hurry)." /> : <>
           <View style={[s.card, { gap: 6 }]}>
@@ -289,6 +291,22 @@ function LoadCheck({ rows, conf, edit, setEdit }: { rows: LoadRow[]; conf: Retur
         </>
       )}
     </View>
+  );
+}
+
+/** Rider reminder (client 6-Dec-2026): shops not marked delivered yet; location sharing stays on until every shop is marked. */
+export function NotMarked({ shops, onPress }: { shops: string[]; onPress?: () => void }) {
+  if (!shops.length) return null;
+  return (
+    <Pressable onPress={onPress} disabled={!onPress} style={[s.card, s.row, { gap: 10, backgroundColor: '#FFF6E5', borderColor: '#F2D9A6' }]} accessibilityRole={onPress ? 'button' : undefined}>
+      <Ionicons name="alert-circle" size={24} color="#8A5A0B" />
+      <View style={{ flex: 1 }}>
+        <Text style={{ fontSize: 16, fontWeight: '800', color: '#8A5A0B' }}>{shops.length} shop{shops.length === 1 ? '' : 's'} not marked delivered</Text>
+        <Text style={s.sub} numberOfLines={3}>{shops.join(', ')}</Text>
+        <Text style={[s.sub, { fontSize: 12 }]}>Mark each shop when done: location sharing (battery) stays on until all are marked.</Text>
+      </View>
+      {onPress ? <Text style={{ color: C.blue, fontWeight: '700' }}>Open ›</Text> : null}
+    </Pressable>
   );
 }
 

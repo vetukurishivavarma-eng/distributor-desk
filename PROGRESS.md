@@ -1181,6 +1181,14 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.37.8 — Riders reminded of shops not marked delivered
+- Client asked why the app drains battery: mostly location sharing on rider phones, which stays on until every shop is marked
+  delivered (or 9 pm). Reminder so riders mark the last shop:
+- Delivery Home and My deliveries: amber card "N shops not marked delivered" with the shop names ("location sharing (battery)
+  stays on until all are marked"); on Home it opens My deliveries.
+- The location notification (foreground service) now says "2 shops not marked delivered: A, B. Mark each shop so location
+  stops." It is started again with the new text whenever the count changes (track.notMarked / syncTracking).
+
 ## 1.37.7 — Delivery Home: Shop locations instead of Today's route (released 6-Dec-2026)
 - Client: remove Today's route for delivery users; give the retailers' saved locations instead, for any confusion.
 - Delivery Home button "Today's route" → "Shop locations" (new screen ShopLocations): search; "My shops today" (shops of my orders)

@@ -10,6 +10,8 @@ import DateBar from './DateBar';
 import { Dashboard } from './Dashboard';
 import FinalCountGap from './FinalCountGap';
 import WrongDayCount from './WrongDayCount';
+import * as track from '../track';
+import { NotMarked } from './Dispatch';
 import { DAY } from '../logic';
 
 /**
@@ -34,6 +36,7 @@ export default function Home({ navigation }: any) {
       indentNext: ops ? db.indentOf(day + DAY).size : 0,
       orders: ops ? db.requestShops(day) : [], ordersNext: ops ? db.ordersSaved(day + DAY) : 0, confNext: ops ? db.ordersConfirmed(day + DAY) : null, sumNext: ops ? db.ordersSummary(day + DAY) : null, // orders taken the night before / for tomorrow
       mine: db.isDelivery() ? db.myDay(day) : null, // a delivery login: only the orders given to it
+      left: db.isDelivery() ? track.notMarked() : [], // shops not marked delivered yet (reminder)
     };
   });
   const go = (screen: string, params?: object) => navigation.navigate(screen, params);
@@ -157,6 +160,7 @@ export default function Home({ navigation }: any) {
         </>} />
 
         {!d.ops && <>
+          <NotMarked shops={d.left} onPress={() => go('MyDeliveries')} />
           {d.mine && <Text style={[s.sub, { textAlign: 'center' }]}>{d.mine.orders ? `${d.mine.delivered} of ${d.mine.orders} orders delivered today` : 'No orders given to you today yet'}</Text>}
           <Btn icon="bicycle-outline" kind="butter" title="My deliveries" onPress={() => go('MyDeliveries')} style={{ paddingVertical: 18 }} />
           <Btn icon="location-outline" title="Shop locations" onPress={() => go('ShopLocations')} style={{ paddingVertical: 18 }} />
