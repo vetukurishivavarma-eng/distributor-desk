@@ -1101,7 +1101,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   (morning: bill + yesterday's stock; closing: the app's stock), split into crates + loose packets, instead of "—". A ✎ symbol
   before the boxes marks them as entries; it turns into a green ✓ once that product's count is typed. Untyped = not counted, as before.
 
-## 1.29.3 (6-Dec-2026): morning check = packets received from the GCMMF van, checked with the bill, with a reason
+## 1.29.3 (6-Dec-2026): morning check = packets received from the GCMMF van, checked with the bill, with a reason (released 6-Dec-2026)
 - Client: "physical stock received from the GCMMF van should be verified with the bill and entered manually, with the reason.
   Previous day's closing = today's opening. Morning stock = opening + physical received."
 - Morning check rows: Product (with "Opening N", and "morning stock N" once typed) | GCMMF bill (crates, packets) | Received
