@@ -1181,6 +1181,16 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.37.4 — Confirm orders in 7b; the stock point packs from confirmed orders only
+- Client: after taking the shops' orders in 7b, ops / admin press a final "Confirm orders for Mon, 7 Dec" (bottom of the orders
+  screen). Only then Deepika's Home shows the packing lists, headed "Mon, 7 Dec order · confirmed 9:15 pm by Prasad". Until then
+  (or when an order is changed after confirming) it shows "Mon, 7 Dec order: not yet confirmed".
+- Today's packing list is removed from Deepika's Home (only the next day's, confirmed).
+- Stored as a 'days' row with key "orders YYYY-MM-DD" (ops may write days; a day close uses the bare date key). db.ordersConfirmed
+  compares the latest requests.updated_at for that date with the confirmation time.
+- Home step 7b: done once confirmed; sub says confirmed / not yet confirmed / changed: confirm again.
+- db-check: confirm, change after → needs confirming again, re-confirm, the stock login cannot confirm.
+
 ## 1.37.3 — Packing lists from the orders taken in 7b: today's and tomorrow's, with the date (released 6-Dec-2026)
 - Each "Pack for <auto>" card says "Today's orders · Sun, 6 Dec · taken in 7b" under the heading.
 - Client: "7b should be taken for packing": the lists come only from the shops' orders (Home step 7b, standing orders filled in),

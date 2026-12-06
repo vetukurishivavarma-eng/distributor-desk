@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
@@ -29,7 +29,7 @@ const hm = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: 'numer
  */
 export default function Requests({ navigation, route }: any) {
   const [day, setDay] = useState<number>(route.params?.day ?? dayStart(Date.now()) + DAY);
-  const [d] = useData(() => ({ rows: db.requestShops(day) }), [day]);
+  const [d] = useData(() => ({ rows: db.requestShops(day), conf: db.ordersConfirmed(day) }), [day]);
   const first = d.rows.filter((r) => r.n === 1), extra = d.rows.filter((r) => r.n > 1);
   const ops = db.isOps();
   const row = (r: (typeof d.rows)[number]) => (
@@ -65,6 +65,15 @@ export default function Requests({ navigation, route }: any) {
         </View>
         <Text style={s.sub}>Morning exceptions and new orders for {dayLabel(day)}, kept apart from the orders above.</Text>
         {extra.length ? extra.map(row) : <Text style={s.sub}>No new orders.</Text>}
+
+        <View style={[s.card, { gap: 8, marginTop: 10, borderColor: d.conf && !d.conf.changed ? '#BFE3C9' : '#F2D9A6', backgroundColor: d.conf && !d.conf.changed ? '#EEF8F1' : '#FFF6E5' }]}>
+          <Text style={[s.h2, { color: d.conf && !d.conf.changed ? C.green : '#8A5A0B' }]}>
+            {d.conf && !d.conf.changed ? `Confirmed ✓ ${hm(d.conf.at)}${d.conf.by ? ` by ${d.conf.by}` : ''}` : d.conf?.changed ? 'Changed after confirming: confirm again' : 'Not yet confirmed'}
+          </Text>
+          <Text style={s.sub}>When all the orders for {dayLabel(day)} are taken, confirm them: the Uttamam stock point then gets the packing list for the autos. Until then it shows "not yet confirmed".</Text>
+          {ops && <Btn icon="checkmark-done" kind="primary" title={d.conf && !d.conf.changed ? `Confirm again for ${dayLabel(day)}` : `Confirm orders for ${dayLabel(day)}`}
+            onPress={() => { try { db.confirmOrders(day); } catch (e: any) { Alert.alert('Not confirmed', e.message); } }} />}
+        </View>
       </ScrollView>
     </SafeAreaView>
   );

@@ -1312,6 +1312,17 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   // tomorrow's orders taken today in 7b: their own list
   D.setRequest(shop('Pack B').id, day + 86400e3, [{ product: Pp, qty: 7 }]);
   assert.equal(D.autoPackLists(day + 86400e3).find((x) => x.route === 'Pack Auto')!.lines.find((x) => x.id === pid)!.qty, 7);
+  // 1.37.4 orders confirmed in 7b: not until pressed; changed after -> needs confirming again; never clashes with closing the day
+  const nx = day + 86400e3;
+  assert.equal(D.ordersConfirmed(nx), null);
+  D.confirmOrders(nx);
+  let cf = D.ordersConfirmed(nx)!; assert.ok(cf && !cf.changed);
+  assert.equal(D.dayClosed(nx), null, 'confirming orders is not closing the day');
+  await new Promise((r) => setTimeout(r, 5));
+  D.setRequest(shop('Pack B').id, nx, [{ product: Pp, qty: 8 }]);
+  assert.ok(D.ordersConfirmed(nx)!.changed, 'changed after confirming');
+  D.confirmOrders(nx); assert.ok(!D.ordersConfirmed(nx)!.changed);
+  D.setRole('stock', 10); assert.throws(() => D.confirmOrders(nx)); D.setRole('ops', 9);
 }
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');

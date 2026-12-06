@@ -666,6 +666,27 @@ export function stockPointBoard(day: number) {
     totals: { opening: add('opening'), morning: add('morning'), routes: add('routes'), counter: add('counter'), returned: add('returned'), fromGcmmf: add('fromGcmmf'), leaked: add('leaked'),
       sellable: add('sellable'), total: add('total'), closing: add('closing'), held: add('held'), physical: add('physical') }, checked: active.some((x) => x.checked) };
 }
+// ---- orders confirmed for a delivery day (client 6-Dec-2026) ----
+// After taking the shops' orders in Home step 7b, ops / admin press "Confirm orders": only then the stock point sees the packing lists.
+// Kept as a 'days' row with the key "orders <date>" (closed_at = when confirmed); a day close uses the bare date key, so they never meet.
+const confKey = (day: number) => `orders ${dayKey(day)}`;
+/** When the orders for a delivery day were confirmed, and whether any order was changed after that (then it needs confirming again). */
+export function ordersConfirmed(day: number) {
+  const r = db.getFirstSync<{ closed_at: number; by_name: string }>('SELECT closed_at, by_name FROM days WHERE k = ?', confKey(day));
+  if (!r) return null;
+  const k = dayKey(day);
+  const last = db.getFirstSync<{ t: number | null }>('SELECT MAX(updated_at) t FROM requests WHERE k = ? OR k LIKE ?', k, k + '#%')!.t ?? 0;
+  return { at: r.closed_at, by: r.by_name, changed: last > r.closed_at };
+}
+export function confirmOrders(day: number) {
+  need('ops');
+  const shops = dayRequests(day);
+  if (!shops.length) throw new Error('No orders for that day yet.');
+  const summary = JSON.stringify({ shops: new Set(shops.map((r) => r.id)).size, packets: Math.round(shops.reduce((a, r) => a + r.packets, 0) * 1000) / 1000 });
+  db.runSync('INSERT OR REPLACE INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', confKey(day), Date.now(), editor, summary);
+  changed();
+}
+
 // ---- packing per auto (client 6-Dec-2026) ----
 /**
  * What the stock point packs for each auto before it comes in: the routes named "... Auto" (Murthy Auto, Ganesh Auto). Per route, every

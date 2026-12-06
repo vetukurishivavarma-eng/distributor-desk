@@ -32,7 +32,7 @@ export default function Home({ navigation }: any) {
       below: ops ? db.belowZero(db.dayEnd()) : [], // stock below zero on the working date
       gcmmf: ops ? db.gcmmfRow(day) : null,
       indentNext: ops ? db.indentOf(day + DAY).size : 0,
-      orders: ops ? db.requestShops(day) : [], ordersNext: ops ? db.ordersSaved(day + DAY) : 0, // orders taken the night before / for tomorrow
+      orders: ops ? db.requestShops(day) : [], ordersNext: ops ? db.ordersSaved(day + DAY) : 0, confNext: ops ? db.ordersConfirmed(day + DAY) : null, // orders taken the night before / for tomorrow
       mine: db.isDelivery() ? db.myDay(day) : null, // a delivery login: only the orders given to it
     };
   });
@@ -138,8 +138,8 @@ export default function Home({ navigation }: any) {
             <Step n={7} icon="file-tray-full-outline" title="Final stock on shelf" done={d.counts.length > 0}
               sub={d.counts.length ? `${d.counts.length} products counted${short ? ` · ${-short} short` : ''}${extra ? ` · ${extra} extra` : ''}` : 'Count the shelf after the vans are back'}
               onPress={() => go('ShelfStock')} />
-            <Step n={7.5} label="7b" icon="calendar-number-outline" title={`Orders for tomorrow (${new Date(d.day + DAY).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })})`} done={d.ordersNext > 0}
-              sub={d.ordersNext ? `${d.ordersNext} shop${d.ordersNext === 1 ? '' : 's'} ordered · tap to change` : 'After the closing count: take tomorrow\'s orders (standing orders filled in)'}
+            <Step n={7.5} label="7b" icon="calendar-number-outline" title={`Orders for tomorrow (${new Date(d.day + DAY).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })})`} done={!!d.confNext && !d.confNext.changed}
+              sub={d.ordersNext ? `${d.ordersNext} shop${d.ordersNext === 1 ? '' : 's'} ordered · ${d.confNext && !d.confNext.changed ? 'confirmed ✓ (stock point has the packing list)' : d.confNext ? 'changed: confirm again' : 'not yet confirmed: confirm at the bottom'}` : 'After the closing count: take tomorrow\'s orders (standing orders filled in)'}
               onPress={() => go('Requests', { day: d.day + DAY })} />
             <Step n={7.8} label="7c" icon="receipt-outline" title="Expenses" done={d.gcmmf?.expenses != null}
               sub={d.gcmmf?.expenses != null ? `${inr(d.gcmmf.expenses)}${d.gcmmf.exp_note ? ` · ${d.gcmmf.exp_note}` : ''}` : 'Diesel, salary, rent, loading… paid from cash or bank'} onPress={() => go('Expenses')} />
