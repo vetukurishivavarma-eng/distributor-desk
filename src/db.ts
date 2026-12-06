@@ -702,6 +702,18 @@ export function autoPackLists(day = workDay()) {
 // reason Received from GCMMF, counted 0 and qty = packets: they go INTO the good (and physical) stock that day, extra ones included.
 export const LEAK_OUT = ['Sent to GCMMF', 'Destroyed'] as const;
 export const GCMMF_SENT = 'Sent to GCMMF', GCMMF_BACK = 'Received from GCMMF';
+/** Morning check extra with this reason (client 6-Dec-2026) = good packets GCMMF sent in place of leaked ones: they count as received from GCMMF. */
+export const LEAK_RETURN = 'Leaked packets return';
+/** Morning-check extras with the reason Leaked packets return, netted per product and day (a check put right the same day nets). */
+function leakReturns(from = 0, to = Number.MAX_SAFE_INTEGER) {
+  const g = new Map<string, { p: number; at: number; net: number; ret: number }>();
+  for (const x of db.getAllSync<{ p: number; qty: number; reason: string; at: number }>(
+    "SELECT product_id p, qty, reason, created_at at FROM stock_moves WHERE kind = 'mcount' AND created_at >= ? AND created_at < ? ORDER BY created_at", from, to)) {
+    const k = `${x.p}|${dayStart(x.at)}`, o = g.get(k) ?? { p: x.p, at: x.at, net: 0, ret: 0 };
+    o.net += x.qty; if (x.qty > 0 && x.reason === LEAK_RETURN) o.ret += x.qty; o.at = x.at; g.set(k, o);
+  }
+  return [...g.values()].filter((o) => o.net > 1e-9 && o.ret > 0).map((o) => ({ p: o.p, at: o.at, qty: Math.round(Math.min(o.net, o.ret) * 1000) / 1000 }));
+}
 export function leakHeld(at = dayEnd() + 1) {
   const r3 = (n: number) => Math.round(n * 1000) / 1000, m = new Map<number, number>();
   const add = (p: number, q: number) => m.set(p, r3((m.get(p) ?? 0) + q));
@@ -750,7 +762,9 @@ export function withGcmmf() {
   const rows = db.getAllSync<{ p: number; sent: number; back: number; last: number }>(`SELECT product_id p, SUM(CASE WHEN reason = ? THEN counted ELSE 0 END) sent,
     SUM(CASE WHEN reason = ? THEN qty ELSE 0 END) back, MAX(CASE WHEN reason = ? THEN created_at END) last FROM stock_moves WHERE kind = 'leak' GROUP BY product_id`, GCMMF_SENT, GCMMF_BACK, GCMMF_SENT);
   const P = new Map(products().map((p) => [p.id, p]));
-  return rows.map((r) => ({ ...r, waiting: r3(r.sent - r.back) })).filter((r) => r.waiting > 1e-9 && P.has(r.p))
+  const mret = new Map<number, number>();
+  for (const x of leakReturns()) mret.set(x.p, r3((mret.get(x.p) ?? 0) + x.qty));
+  return rows.map((r) => ({ ...r, waiting: r3(r.sent - r.back - (mret.get(r.p) ?? 0)) })).filter((r) => r.waiting > 1e-9 && P.has(r.p))
     .map((r) => { const p = P.get(r.p)!; return { id: p.id, name: p.name, unit: p.unit, per_crate: p.per_crate, waiting: r.waiting, last: r.last }; })
     .sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -795,7 +809,10 @@ export function leakLog(from: number, to: number) {
   const back = db.getAllSync<{ at: number; name: string; unit: string; qty: number; how: string }>(`SELECT m.created_at at, p.name, p.unit, m.qty, m.reason how FROM stock_moves m
     JOIN products p ON p.id = m.product_id WHERE m.kind = 'leak' AND m.reason = ? AND m.created_at >= ? AND m.created_at < ?`, GCMMF_BACK, from, to)
     .map((x) => ({ ...x, kind: 'good' as const, how: 'Good packets received from GCMMF (added to good stock)' }));
-  return [...ins, ...shelf, ...outs, ...back].sort((a, b) => b.at - a.at);
+  const P = new Map(products().map((p) => [p.id, p]));
+  const mret = leakReturns(from, to).filter((x) => P.has(x.p)).map((x) => ({ at: x.at, name: P.get(x.p)!.name, unit: P.get(x.p)!.unit, qty: x.qty, kind: 'good' as const,
+    how: 'Leaked packets return (extra in the morning check: good stock)' }));
+  return [...ins, ...shelf, ...outs, ...back, ...mret].sort((a, b) => b.at - a.at);
 }
 /** The dashboard's money for a day: sales, collected, pending (older + this day's), and the balances last typed in Close the day. */
 export function dashMoney(day: number) {

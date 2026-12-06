@@ -72,7 +72,7 @@ export default function ShelfStock({ route }: any) {
     if (qty == null) return [];
     return morning ? [{ p, qty, diff: r3(qty - billOf(p.id)), stock: morningStock(p, qty) }] : [{ p, qty, diff: r3(qty - p.stock), stock: qty }];
   }), [d.ps, typed, crt]); // eslint-disable-line react-hooks/exhaustive-deps
-  const reasonsFor = (diff: number) => (diff < 0 ? (morning ? [...db.SHORT_REASONS, 'Short from GCMMF'] : [...db.SHORT_REASONS]) : morning ? ['Extra from GCMMF'] : []);
+  const reasonsFor = (diff: number) => (diff < 0 ? (morning ? [...db.SHORT_REASONS, 'Short from GCMMF'] : [...db.SHORT_REASONS]) : morning ? ['Extra from GCMMF', db.LEAK_RETURN] : []);
   const reasonOf = (id: number, diff: number) => why[id] || (morning ? (diff > 0 ? 'Extra from GCMMF' : '') : diff < 0 ? 'Not traceable' : '');
   const short = r3(entered.reduce((a, x) => a + Math.min(x.diff, 0), 0));
   const extra = r3(entered.reduce((a, x) => a + Math.max(x.diff, 0), 0));

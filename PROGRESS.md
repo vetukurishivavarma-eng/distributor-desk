@@ -1192,6 +1192,10 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Server: the stock login may save a Received from GCMMF entry with qty > 0 (counted forced to 0); other leaked entries stay qty 0.
 - Live: Deepika's 2 x 120 g curd marked "Replaced by GCMMF" on 6-Dec are relabelled "Sent to GCMMF" (waiting for replacement).
 - db-check: sent → waiting, received (with extra) → good stock and board up, waiting 0; server allows the received entry.
+- Morning stock check: an extra now has a second reason, "Leaked packets return" (beside Extra from GCMMF): good packets GCMMF sent
+  with the morning load for leaked ones. Netted per product and day, they reduce "With GCMMF: waiting" and show as "+N good" in the
+  log; the stock itself is the count (no double add). Received from GCMMF on the Leaked packets screen is for packets given back later.
+- If today's final count is already saved, packets received from GCMMF after it are added on top of that count.
 
 ## 1.37.1 — Add leaked packets (found outside a shelf count) (released 6-Dec-2026)
 - Client 6-Dec-2026: 2 leaked packets of 120 g curd (Amul Masti Dahi Pouch 90x120 gm) to add, extra to the 54 good packets of today's final

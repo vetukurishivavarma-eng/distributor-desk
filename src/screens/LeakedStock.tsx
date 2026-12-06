@@ -106,7 +106,7 @@ export default function LeakedStock() {
               <View style={{ gap: 8 }}>
                 <Field label="Good packets GCMMF gave back" value={backQty} onChangeText={(v) => setBackQty(v.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" />
                 <Btn small kind="primary" icon="checkmark-circle-outline" title={`Received from GCMMF: add ${Number(backQty) || ''} to good stock`} disabled={!(Number(backQty) > 0)} onPress={() => receive(x.id)} />
-                <Text style={s.sub}>Type every packet given back, extra ones too: all of them go into today's good stock (physical stock goes up today).</Text>
+                <Text style={s.sub}>Type every packet given back, extra ones too: all of them go into today's good stock (physical stock goes up today). Came with the morning GCMMF load? Count them in the morning stock check as extra with the reason "Leaked packets return" instead (not here too).</Text>
               </View>
             )}
           </View>

@@ -1262,6 +1262,18 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.ok(D.leakLog(day, day + 86400e3).some((e) => e.name === 'Leak test milk 500 ml' && e.kind === 'good' && e.qty === 3));
   assert.throws(() => D.receiveFromGcmmf(pid, 0), /how many/);
   void good0;
+  // morning check extra with the reason Leaked packets return = good packets GCMMF sent for leaked ones: waiting goes down
+  {
+    D.setRole('ops', 9);
+    const q = D.saveProduct({ name: 'Leak return curd 120 g', code: 'LEAK02', unit: '120 g', category: 'Curd', price: 10, mrp: 10, stock: 50, low_at: 0 });
+    D.setRole('stock', 10);
+    D.addLeak(q, 3); D.clearLeak(q, 3, 'Sent to GCMMF');
+    assert.equal(D.withGcmmf().find((x) => x.id === q)!.waiting, 3);
+    D.saveShelfCount([{ id: q, qty: 52, reason: D.LEAK_RETURN }], true);
+    assert.equal(D.withGcmmf().find((x) => x.id === q)!.waiting, 1, '2 came back in the morning load');
+    assert.ok(D.leakLog(day, day + 86400e3).some((e) => e.name === 'Leak return curd 120 g' && e.kind === 'good' && e.qty === 2));
+    assert.equal((D.db.getFirstSync('SELECT stock FROM products WHERE id = ?', q) as any).stock, 52, 'the count is the stock: no double add');
+  }
   D.setRole('ops', 9);
   // server: a stock point login may save 'leak' entries (qty forced to 0, so it can never change stock), not other stock entries
   await E.syncOnce(D.syncSql, tr);
