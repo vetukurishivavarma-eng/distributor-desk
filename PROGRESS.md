@@ -1169,7 +1169,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   interest = net return, return %, a month, should be vs is there.
 - Tests: db-check day tally block (sale booked, book profit, expected cash, cash short, shelf short at landing price, realised).
 
-## 1.33.0 (6-Dec-2026): expenses by type (diesel, salary, rent, loading...), paid from cash or bank
+## 1.33.0 (6-Dec-2026): expenses by type (diesel, salary, rent, loading...), paid from cash or bank (released 6-Dec-2026)
 - New synced table expenses (id, at, type, amount, note, by_name, paid_from); SCHEMA_VERSION 9, server TABLES / MIN_V 9 / ops may
   delete. A phone moving to a newer schema re-pulls everything once (syncengine pullAll, sync_state schema_v), so rows of a new
   table saved before it upgraded are not missed.
