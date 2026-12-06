@@ -1181,7 +1181,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
-## 1.36.1 — Stock point login: its five jobs as clear steps on Home
+## 1.36.1 — Stock point login: its five jobs as clear steps on Home (released 6-Dec-2026)
 - Client 6-Dec-2026: the stock point login should get Morning stock check, Final stock on shelf, Stock point sale, Stock point today and
   Stock point stock. All five existed and work for the stock role (browser test as a stock login: each opens, no errors), but "Stock point
   stock" was only a small "Full table ›" link inside the dashboard card, and the steps came below the money tiles.
