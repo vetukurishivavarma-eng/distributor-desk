@@ -1181,7 +1181,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
-## 1.36.2 — Stock point login: no money figures
+## 1.36.2 — Stock point login: no money figures (released 6-Dec-2026)
 - Client 6-Dec-2026: hide money figures for the stock point user.
 - Stock point Home: the money tiles (book / realised profit, sales, collected, pending dues, bank, cash in hand, GCMMF balance, crate
   balance) and the "come from Close the day" note are not shown; the stock point stock card shows packets only (no ₹ value).
