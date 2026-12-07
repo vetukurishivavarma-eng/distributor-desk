@@ -1181,7 +1181,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
-## 1.38.3 — Bills from the confirmed orders (on confirm / one tap on Home)
+## 1.38.3 — Bills from the confirmed orders (on confirm / one tap on Home) (released 7-Dec-2026)
 - 7-Dec morning: riders saw nothing; 53 shops' orders were confirmed but no bills were made (riders see bills only).
 - Client: make bills on confirm. Bills need that morning's stock, so: confirming TODAY's orders also makes the bills (after a
   summary); orders confirmed the night before are billed next morning with one tap on Home ("Make N bills from the confirmed
