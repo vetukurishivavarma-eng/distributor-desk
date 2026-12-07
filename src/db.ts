@@ -306,7 +306,87 @@ export function setRequest(rid: number, day: number, lines: { product: Product; 
     db.runSync('DELETE FROM requests WHERE k = ? AND retailer_id = ?', k, rid);
     for (const l of lines) if (l.qty > 0) db.runSync('INSERT INTO requests(k, retailer_id, product_id, qty, updated_at, by_name) VALUES (?,?,?,?,?,?)', k, rid, l.product.id, l.qty, now, editor);
   });
+  let bill: BillSync = { kind: 'none', short: [] };
+  db.withTransactionSync(() => { bill = syncBillIn(rid, day); }); // 1.38.7: the shop's bill follows its order
   changed();
+  return bill;
+}
+/**
+ * 1.38.7 (client 7-Dec-2026: "once order modified, change bills accordingly"): make the shop's van bill of that day the same as its
+ * order (all its orders that day added together). Lines down: the packets go back to stock. Lines up / new products: only as far as
+ * today's stock goes (`short` lists the rest). Order removed: the bill is cancelled. Not changed: a delivered bill (or one with returns),
+ * a stock point sale, an extra-from-van bill, or a shop with more than one bill that day. `onlyDown`: only take lines down (pass 1 of
+ * matchBills, so stock is freed before any bill takes more).
+ */
+export type BillSync = { kind: 'none' | 'same' | 'updated' | 'removed' | 'delivered' | 'many'; short: string[]; id?: number };
+function syncBillIn(rid: number, day: number, onlyDown = false): BillSync {
+  const bills = db.getAllSync<{ id: number; created_at: number }>('SELECT id, created_at FROM orders WHERE retailer_id = ? AND created_at >= ? AND created_at < ? AND counter = 0 AND note <> ?', rid, day, day + DAY, VAN_NOTE);
+  if (!bills.length) return { kind: 'none', short: [] };
+  if (bills.length > 1) return { kind: 'many', short: [] };
+  const { id, created_at } = bills[0];
+  if (db.getFirstSync('SELECT 1 FROM deliveries WHERE order_id = ? UNION ALL SELECT 1 FROM returns WHERE order_id = ?', id, id)) return { kind: 'delivered', short: [], id };
+  assertOpen(created_at);
+  const want = new Map<number, number>();
+  for (const l of dayOrderOf(rid, day)) if (l.product_id != null && l.qty > 0) want.set(l.product_id, round2((want.get(l.product_id) ?? 0) + l.qty));
+  const live = dayStart(day) === today0(), P = new Map(products().map((p) => [p.id, p])), own = ratesOf(rid);
+  const stockOf = (pid: number) => db.getFirstSync<{ stock: number }>('SELECT stock FROM products WHERE id = ?', pid)?.stock ?? 0;
+  const take = (pid: number, n: number) => db.runSync('UPDATE products SET stock = stock - ? WHERE id = ?', n, pid);
+  const short: string[] = [];
+  let changedAny = false;
+  for (const it of db.getAllSync<Item>('SELECT * FROM order_items WHERE order_id = ?', id)) {
+    if (it.product_id == null) continue; // a typed line (no product): left as it is
+    let w = want.get(it.product_id) ?? 0;
+    want.set(it.product_id, 0); // a second line of the same product goes
+    if (onlyDown) w = Math.min(w, it.qty);
+    if (w < it.qty - 1e-9) {
+      if (w <= 1e-9) db.runSync('DELETE FROM order_items WHERE id = ?', it.id); else db.runSync('UPDATE order_items SET qty = ? WHERE id = ?', round2(w), it.id);
+      take(it.product_id, -(it.qty - w)); changedAny = true;
+    } else if (w > it.qty + 1e-9) {
+      const add = live ? Math.min(w - it.qty, Math.max(0, stockOf(it.product_id))) : w - it.qty;
+      if (add < w - it.qty - 1e-9) short.push(`${pname(it)}: ordered ${w}, billed ${round2(it.qty + add)}`);
+      if (add > 1e-9) { db.runSync('UPDATE order_items SET qty = ? WHERE id = ?', round2(it.qty + add), it.id); take(it.product_id, add); changedAny = true; }
+    }
+  }
+  if (!onlyDown) for (const [pid, w] of want) {
+    const p = P.get(pid); if (!p || !(w > 0)) continue;
+    const add = live ? Math.min(w, Math.max(0, stockOf(pid))) : w;
+    if (add < w - 1e-9) short.push(`${pname(p)}: ordered ${w}, billed ${round2(add)}`);
+    if (add > 1e-9) { db.runSync('INSERT INTO order_items(id, order_id, product_id, name, unit, qty, price, cost) VALUES (?,?,?,?,?,?,?,?)', newId(), id, p.id, p.name, p.unit, round2(add), own.get(p.id) ?? p.price, p.cost ?? 0); take(p.id, add); changedAny = true; }
+  }
+  if (!changedAny) return { kind: 'same', short, id };
+  const left = db.getAllSync<Item>('SELECT * FROM order_items WHERE order_id = ?', id);
+  if (!left.length) { db.runSync('DELETE FROM crates WHERE order_id = ?', id); db.runSync('DELETE FROM orders WHERE id = ?', id); return { kind: 'removed', short, id }; }
+  db.runSync('UPDATE orders SET total = ? WHERE id = ?', round2(left.reduce((a, l) => a + l.qty * l.price, 0)), id);
+  return { kind: 'updated', short, id };
+}
+/** Shops of the day whose van bill is not the same as their order (product by product). */
+export function billMismatches(day: number) {
+  const P = new Map(products().map((p) => [p.id, p]));
+  const bills = db.getAllSync<{ id: number; rid: number; name: string; route: string; seq: number }>(`SELECT o.id, o.retailer_id rid, r.name, r.route, r.route_seq seq FROM orders o JOIN retailers r ON r.id = o.retailer_id
+    WHERE o.created_at >= ? AND o.created_at < ? AND o.counter = 0 AND o.note <> ? ORDER BY r.route, r.route_seq, r.name`, day, day + DAY, VAN_NOTE);
+  const out: { rid: number; name: string; route: string; delivered: boolean; diffs: { name: string; ordered: number; billed: number }[] }[] = [];
+  for (const b of bills) {
+    const got = new Map<number, number>();
+    for (const it of db.getAllSync<Item>('SELECT * FROM order_items WHERE order_id = ?', b.id)) if (it.product_id != null) got.set(it.product_id, round2((got.get(it.product_id) ?? 0) + it.qty));
+    const want = new Map<number, number>(); for (const l of dayOrderOf(b.rid, day)) if (l.product_id != null && l.qty > 0) want.set(l.product_id, round2((want.get(l.product_id) ?? 0) + l.qty));
+    const diffs = [...new Set([...want.keys(), ...got.keys()])].map((pid) => ({ name: P.get(pid) ? pname(P.get(pid)!) : '?', ordered: want.get(pid) ?? 0, billed: got.get(pid) ?? 0 }))
+      .filter((x) => Math.abs(x.ordered - x.billed) > 1e-9);
+    if (diffs.length) out.push({ rid: b.rid, name: b.name, route: b.route, delivered: !!db.getFirstSync('SELECT 1 FROM deliveries WHERE order_id = ? UNION ALL SELECT 1 FROM returns WHERE order_id = ?', b.id, b.id), diffs });
+  }
+  return out;
+}
+/** Make every van bill of the day the same as its order: first every bill that is too big comes down (stock back), then the rest go up
+ *  in route order as far as the stock goes. Returns per shop what happened. Ops/admin. */
+export function matchBills(day: number) {
+  need('ops');
+  const list = billMismatches(day).filter((x) => !x.delivered);
+  const res: { name: string; r: BillSync }[] = [];
+  db.withTransactionSync(() => {
+    const down = new Map(list.map((x) => [x.rid, syncBillIn(x.rid, day, true).kind]));
+    for (const x of list) { const r = syncBillIn(x.rid, day); const d0 = down.get(x.rid); res.push({ name: x.name, r: r.kind === 'none' && d0 === 'removed' ? { ...r, kind: 'removed' } : r.kind === 'same' && d0 === 'updated' ? { ...r, kind: 'updated' } : r }); }
+  });
+  changed();
+  return res;
 }
 /** Quick start for a delivery day: every shop due that weekday that has a standing order and no request yet gets its standing order
  *  as its request (then change only the shops that asked for something different). Returns how many shops were filled. */

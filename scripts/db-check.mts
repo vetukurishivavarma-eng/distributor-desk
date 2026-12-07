@@ -1421,6 +1421,15 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
       assert.deepEqual(ba.list.map((x) => `${x.name}#${x.n}`), ['Bill X#1', 'Bill X#2', 'Bill Y#1'], 'new order under its order 1');
       assert.deepEqual([ba.qty, ba.shops, po.same.length, po.same[0].name, po.sameQty], [18, 2, 1, 'Bill X', 6]); assert.ok(ba.list[0].billed && !ba.list[0].same); }
     D.setRequest(bx.id, day, [], 2); assert.equal(D.productOrders(day, bp).same.length, 0);
+    // 1.38.7 the bill follows the order
+    const stk = () => D.products().find((p) => p.id === bp)!.stock;
+    const billQty = (rid: number) => D.dispatchOrders(day).filter((o) => o.retailer_id === rid && !o.counter).flatMap((o) => o.lines).filter((l) => l.product_id === bp).reduce((a, l) => a + l.qty, 0);
+    assert.equal(D.setRequest(bx.id, day, [{ product: Bp, qty: 3 }]).kind, 'updated'); assert.deepEqual([billQty(bx.id), stk()], [3, 3], 'order down: bill down, stock back');
+    { const mm = D.billMismatches(day).filter((x) => x.name.startsWith('Bill ')); assert.deepEqual(mm.map((x) => [x.name, x.diffs[0].ordered, x.diffs[0].billed]), [['Bill Y', 6, 4]]); }
+    D.matchBills(day); assert.deepEqual([billQty(by.id), stk()], [6, 1], 'match: bill up from the stock');
+    assert.equal(D.billMismatches(day).filter((x) => x.name.startsWith('Bill ')).length, 0);
+    { const r = D.setRequest(bx.id, day, [{ product: Bp, qty: 9 }]); assert.equal(r.kind, 'updated'); assert.equal(r.short.length, 1, 'only as far as the stock goes'); assert.deepEqual([billQty(bx.id), stk()], [4, 0]); }
+    assert.equal(D.setRequest(by.id, day, []).kind, 'removed'); assert.equal(stk(), 6, 'order removed: bill cancelled, stock back');
   }
   { const sm = D.ordersSummary(nx); const pa = sm.routes.find((r) => r.route === 'Pack Auto')!;
     assert.ok(pa.shops >= 1 && pa.packets >= 8); assert.ok(sm.products.some((x) => x.id === pid)); assert.equal(sm.packets, Math.round(sm.routes.reduce((a, r) => a + r.packets, 0) * 1000) / 1000); }

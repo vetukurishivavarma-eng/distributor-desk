@@ -35,7 +35,7 @@ export default function Home({ navigation }: any) {
       below: ops ? db.belowZero(db.dayEnd()) : [], // stock below zero on the working date
       gcmmf: ops ? db.gcmmfRow(day) : null,
       indentNext: ops ? db.indentOf(day + DAY).size : 0,
-      orders: ops ? db.requestShops(day) : [], ordersNext: ops ? db.ordersSaved(day + DAY) : 0, confNext: ops ? db.ordersConfirmed(day + DAY) : null, sumNext: ops ? db.ordersSummary(day + DAY) : null, billNow: ops ? db.unbilledConfirmed(day) : null, vs: ops && day === db.workDay() ? db.ordersVsStock(day) : null, // orders taken the night before / for tomorrow
+      orders: ops ? db.requestShops(day) : [], ordersNext: ops ? db.ordersSaved(day + DAY) : 0, confNext: ops ? db.ordersConfirmed(day + DAY) : null, sumNext: ops ? db.ordersSummary(day + DAY) : null, billNow: ops ? db.unbilledConfirmed(day) : null, vs: ops && day === db.workDay() ? db.ordersVsStock(day) : null, mm: ops ? db.billMismatches(day).length : 0, // orders taken the night before / for tomorrow
       mine: db.isDelivery() ? db.myDay(day) : null, // a delivery login: only the orders given to it
       left: db.isDelivery() ? track.notMarked() : [], // shops not marked delivered yet (reminder)
     };
@@ -117,6 +117,7 @@ export default function Home({ navigation }: any) {
             {d.vs && d.vs.list.length > 0 && <OrdersVsStock vs={d.vs} onOpen={(id) => go('ProductOrders', { day: d.day, id })} />}
             <Step n={3} icon="bus-outline" title="Load the vans" done={vanBills > 0 && d.assigned >= vanBills}
               sub={vanBills ? `${vanBills} van bill${vanBills === 1 ? '' : 's'} · ${d.assigned} given to the route riders` : 'Make the bills from today\'s orders: each route\'s bills go to its rider'} onPress={() => go('Dispatch')} />
+            {d.mm > 0 && <Btn kind="danger" icon="alert-circle-outline" title={`${d.mm} bill${d.mm === 1 ? '' : 's'} not the same as the order: check and fix`} onPress={() => go('Requests', { day: d.day })} />}
             {d.billNow && d.billNow.bills.length > 0 && (
               <Btn icon="flash" kind="primary" title={`Make ${d.billNow.bills.length} bills from the confirmed orders`} onPress={() => makeBillsFlow(d.day)} style={{ paddingVertical: 16 }} />
             )}

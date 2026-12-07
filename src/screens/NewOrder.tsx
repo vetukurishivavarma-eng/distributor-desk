@@ -206,9 +206,9 @@ export default function NewOrder({ navigation, route }: any) {
           {reqDay != null
             ? <View style={[s.row, { gap: 8 }]}>
                 {typeof orderNo === 'number' && orderNo > 1 && <Btn small kind="danger" icon="trash-outline" title="Delete" onPress={() => Alert.alert('Delete this new order?', 'Order 1 and the other orders stay as they are.', [{ text: 'Keep', style: 'cancel' },
-                  { text: 'Delete', style: 'destructive', onPress: () => { try { db.setRequest(shop.id, reqDay, [], orderNo); navigation.goBack(); } catch (e: any) { Alert.alert('Not deleted', e.message); } } }])} />}
+                  { text: 'Delete', style: 'destructive', onPress: () => { try { const b = db.setRequest(shop.id, reqDay, [], orderNo); billSaid(b); navigation.goBack(); } catch (e: any) { Alert.alert('Not deleted', e.message); } } }])} />}
                 <Btn icon="checkmark-circle" title={orderNo === 1 ? 'Save order' : 'Save new order'} disabled={orderNo !== 1 && !lines.length} onPress={() => {
-                  try { db.setRequest(shop.id, reqDay, lines, orderNo === 'new' ? db.nextOrderNo(shop.id, reqDay) : orderNo); navigation.goBack(); } catch (e: any) { Alert.alert('Not saved', e.message); } }} />
+                  try { const b = db.setRequest(shop.id, reqDay, lines, orderNo === 'new' ? db.nextOrderNo(shop.id, reqDay) : orderNo); billSaid(b); navigation.goBack(); } catch (e: any) { Alert.alert('Not saved', e.message); } }} />
               </View>
             : standingMode
             ? <Btn icon="checkmark-circle" title="Save standing order" onPress={() => { db.setStanding(shop.id, lines); navigation.goBack(); }} />
@@ -261,4 +261,14 @@ function PastDayNote() {
       <Btn small kind="ghost" title="Today" onPress={() => { try { db.setWorkDay(Date.now()); } catch { /* not ops */ } }} />
     </View>
   );
+}
+
+/** After an order is saved (1.38.7): what happened to the shop's bill that day. */
+function billSaid(b: db.BillSync) {
+  const short = b.short.length ? `\n\nNot enough stock:\n${b.short.join('\n')}` : '';
+  if (b.kind === 'updated') Alert.alert('Bill changed too', `The shop's bill now matches the order.${short}`);
+  else if (b.kind === 'removed') Alert.alert('Bill cancelled', 'The order is empty, so the shop\'s bill was cancelled and the packets went back to stock.');
+  else if (b.kind === 'delivered') Alert.alert('Bill not changed', 'The order is saved, but the shop\'s bill is already delivered. Record a return or ask an admin to change the bill.');
+  else if (b.kind === 'many') Alert.alert('Bill not changed', 'The order is saved, but the shop has more than one bill today: change the bill by hand.');
+  else if (b.kind === 'same' && short) Alert.alert('Bill not changed', short.trim());
 }

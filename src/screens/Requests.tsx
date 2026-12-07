@@ -45,7 +45,7 @@ const hm = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: 'numer
  */
 export default function Requests({ navigation, route }: any) {
   const [day, setDay] = useState<number>(route.params?.day ?? dayStart(Date.now()) + DAY);
-  const [d] = useData(() => ({ rows: db.requestShops(day), conf: db.ordersConfirmed(day) }), [day]);
+  const [d] = useData(() => ({ rows: db.requestShops(day), conf: db.ordersConfirmed(day), mm: db.billMismatches(day) }), [day]);
   const first = d.rows.filter((r) => r.n === 1), extra = d.rows.filter((r) => r.n > 1);
   const ops = db.isOps();
   const row = (r: (typeof d.rows)[number]) => (
@@ -60,6 +60,7 @@ export default function Requests({ navigation, route }: any) {
         {r.n === 1 && <Text style={{ fontSize: 12, fontWeight: '700', color: r.asked ? '#8A5A0B' : C.sub }}>{r.asked ? 'changed' : 'standing order'}</Text>}
         {ops && r.n === 1 && <Text onPress={() => navigation.navigate('NewOrder', { request: day, retailerId: r.id, order: 'new' })} suppressHighlighting
           style={{ fontSize: 12, fontWeight: '700', color: C.blue, paddingTop: 4 }}>+ new order</Text>}
+        {ops && <Text style={{ fontSize: 12, fontWeight: '800', color: C.blue, paddingTop: 4 }}>Modify ›</Text>}
       </View>
     </Pressable>
   );
@@ -68,6 +69,7 @@ export default function Requests({ navigation, route }: any) {
       <ScrollView contentContainerStyle={{ padding: 16, gap: 8 }}>
         <DeliveryDay day={day} setDay={setDay} />
         <Text style={s.sub}>Orders for {dayLabel(day)}: taken the night before (each shop starts from its standing order). Tap a shop to change its order. A new order on the day is kept apart and does not change the first one. Everything adds up into the shop's bill and the GCMMF indent.</Text>
+        {ops && d.mm.length > 0 && <BillsDiffer day={day} mm={d.mm} />}
         {ops && <Btn icon="logo-whatsapp" kind="wa" title="Paste the order from WhatsApp" onPress={() => navigation.navigate('PasteOrders', { day })} />}
         <Btn icon="document-text-outline" title={`GCMMF indent for ${dayLabel(day)} ›`} onPress={() => navigation.navigate('Indent', { day })} />
         <Text style={[s.h2, { marginTop: 6 }]}>Orders ({first.length} shop{first.length === 1 ? '' : 's'} · {first.filter((x) => x.asked).length} changed)</Text>
@@ -94,5 +96,32 @@ export default function Requests({ navigation, route }: any) {
         </View>
       </ScrollView>
     </SafeAreaView>
+  );
+}
+
+/** 1.38.7: bills that are not the same as the orders, and one button to make them the same. */
+function BillsDiffer({ day, mm }: { day: number; mm: ReturnType<typeof db.billMismatches> }) {
+  const [all, setAll] = useState(false);
+  const open = mm.filter((x) => !x.delivered), shown = all ? mm : mm.slice(0, 5);
+  const run = () => {
+    try {
+      const res = db.matchBills(day);
+      const short = res.flatMap((x) => x.r.short.map((t) => `${x.name}: ${t}`));
+      Alert.alert('Bills changed', `${res.filter((x) => x.r.kind === 'updated' || x.r.kind === 'removed').length} bill(s) now match the orders.${short.length ? `\n\nNot enough stock:\n${short.slice(0, 12).join('\n')}${short.length > 12 ? `\n+ ${short.length - 12} more` : ''}` : ''}`);
+    } catch (e: any) { Alert.alert('Not changed', e.message); }
+  };
+  return (
+    <View style={[s.card, { gap: 6, borderColor: '#F0C9B8', backgroundColor: '#FFF7F3' }]}>
+      <Text style={[s.h2, { color: C.red }]}>{mm.length} bill{mm.length === 1 ? '' : 's'} not the same as the order</Text>
+      {shown.map((x) => (
+        <View key={x.rid} style={{ borderTopWidth: 1, borderColor: C.line, paddingTop: 4 }}>
+          <Text style={[s.t, { fontWeight: '700' }]}>{x.name} <Text style={s.sub}>{x.route}{x.delivered ? ' · delivered (not changed here)' : ''}</Text></Text>
+          <Text style={s.sub}>{x.diffs.map((y) => `${y.name}: order ${y.ordered}, bill ${y.billed}`).join(' · ')}</Text>
+        </View>
+      ))}
+      {mm.length > 5 && <Text onPress={() => setAll(!all)} suppressHighlighting style={{ color: C.blue, fontWeight: '700' }}>{all ? 'Show less' : `All ${mm.length} ›`}</Text>}
+      {open.length > 0 && <Btn icon="sync" kind="primary" title={`Make ${open.length} bill${open.length === 1 ? '' : 's'} the same as the orders`} onPress={() => Alert.alert('Change the bills?',
+        'Bills bigger than the order come down first (packets back to stock), then the others go up as far as the stock goes.', [{ text: 'Not now', style: 'cancel' }, { text: 'Change bills', onPress: run }])} />}
+    </View>
   );
 }

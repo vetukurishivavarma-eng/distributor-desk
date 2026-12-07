@@ -1181,6 +1181,19 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.38.7 — The bill follows the order (modify the order → the bill changes)
+- 7-Dec: bills made 9:59, then duplicate orders deleted 10:03 → bills kept the old quantities (24 shops' bills ≠ orders).
+- Client: "First order need to be taken and give modification button to modify. Once order modified, change bills accordingly."
+- Orders screen: "Modify ›" on every shop. Saving (or deleting) an order now also changes that shop's van bill of the day to the order:
+  lines down → packets back to stock; lines up / new products → as far as today's stock goes (says what is short); order empty → bill
+  cancelled. Not changed (and says so): delivered bill or one with returns, stock point sales, extra-from-van bills, a shop with 2+ bills.
+- Orders screen card "N bills not the same as the order" (shop, product: order vs bill) + "Make N bills the same as the orders":
+  bills too big come down first (stock back), then the rest go up in route order as far as the stock goes. Home shows a red
+  "N bills not the same as the order: check and fix" (opens the Orders screen).
+- db.setRequest returns the bill change; db.billMismatches(day), db.matchBills(day).
+- Live copy 7-Dec: 24 bills differ; Make the same → 22 match, left short: Srinu Paneer 15/12, Amul Police Station Gold 48/45, Curd 36/18.
+- db-check: order down → bill down + stock back; match → bill up from stock; only as far as stock; order removed → bill cancelled.
+
 ## 1.38.6 — One product's orders, shop by shop (tap a product in "Today's orders vs stock") (released 7-Dec-2026)
 - Client: "Where can we see the Taaza orders placed by all retailers" → "Yes, build it".
 - Home card "Today's orders vs stock": each product opens "Orders of one product": total ordered, billed / to bill / in stock / short,
