@@ -2,7 +2,7 @@
   "expo": {
     "name": "Distributor Desk",
     "slug": "distributor-desk",
-    "version": "1.39.4",
+    "version": "1.39.5",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "icon": "./assets/icon.png",
@@ -14,7 +14,7 @@
     },
     "android": {
       "package": "com.distributordesk.app",
-      "versionCode": 97,
+      "versionCode": 98,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive.png",
         "backgroundColor": "#1F4E79"
@@ -40,7 +40,8 @@
           "locationAlwaysAndWhenInUsePermission": "Shares your location with the office only while you have deliveries today.",
           "locationWhenInUsePermission": "Shares your location with the office only while you have deliveries today."
         }
-      ]
+      ],
+      "./plugins/withFontScaleCap"
     ],
     "web": {
       "bundler": "metro",
