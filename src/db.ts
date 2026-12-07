@@ -978,6 +978,67 @@ export function loadPlan(day: number) {
     return { ...x, from: mine.length ? 'bills' as const : 'orders' as const, expected, given, c, extra, packets: r3((given ? given.lines : expected).reduce((a, l) => a + l.qty, 0)) };
   }).filter((x) => x.expected.length || x.given).sort((a, b) => a.name.localeCompare(b.name));
 }
+// ---- vans back after delivery (1.40.0, client 7-Dec-2026: "add after delivery physical stock also to understand the leaks or differences") ----
+// When a van comes back, the stock point counts what is physically on it, per product: good packets and leaked packets.
+// Should come back = what the rider took (received on My load, else given, else the bills) - what the bills sold + what shops gave back.
+// Missing = should come back - good - leaked: packets lost or not accounted for on that van. Kept as a 'days' row
+// "back <date> <rider id>" (summary = {rider, lines}); like the load it changes no stock (bills and returns already did; the final shelf
+// count still sets the stock), it only shows WHERE a difference came from: on a van, or at the stock point (the final count).
+export type BackLine = { key: string; product_id: number | null; name: string; unit: string; per_crate: number; took: number; sold: number; returned: number; leakedRet: number; expected: number; good: number | null; leaked: number | null; missing: number | null };
+const backKey = (day: number, uid: number) => `back ${dayKey(day)} ${uid}`;
+export function vanBackSaved(day: number, uid: number) {
+  const r = db.getFirstSync<{ closed_at: number; by_name: string; summary: string }>('SELECT closed_at, by_name, summary FROM days WHERE k = ?', backKey(day, uid));
+  if (!r) return null;
+  let lines: { key: string; good: number; leaked: number }[] = []; try { lines = JSON.parse(r.summary).lines ?? []; } catch { /* bad row */ }
+  return { at: r.closed_at, by: r.by_name, lines };
+}
+export function vanBackPlan(day: number) {
+  const r3 = (n: number) => Math.round(n * 1000) / 1000;
+  const P = new Map(products().map((p) => [p.id, p]));
+  const keyOf = (pid: number | null, name: string, unit: string) => (pid != null ? `p${pid}` : `n${name}|${unit}`);
+  return loadPlan(day).map((x) => {
+    const m = new Map<string, BackLine>();
+    const get = (key: string, pid: number | null, name: string, unit: string) => {
+      let o = m.get(key);
+      if (!o) { const p = pid != null ? P.get(pid) : undefined; o = { key, product_id: pid, name: p?.name ?? name, unit: p?.unit ?? unit, per_crate: p?.per_crate ?? 0, took: 0, sold: 0, returned: 0, leakedRet: 0, expected: 0, good: null, leaked: null, missing: null }; m.set(key, o); }
+      return o;
+    };
+    const pidOf = (key: string) => (key.startsWith('p') ? Number(key.slice(1)) || null : null);
+    // what the rider took: received on My load, else what the stock point entered as given, else the bills
+    const os = dispatchOrders(day, x.uid).filter((o) => !o.counter);
+    if (x.c && x.c.lines.length) for (const l of x.c.lines) get(l.key, pidOf(l.key), l.name, l.unit).took += l.got;
+    else if (x.given) for (const l of x.given.lines) get(l.key, l.product_id, l.name, l.unit).took += l.qty;
+    else for (const o of os) for (const l of o.lines) get(keyOf(l.product_id, l.name, l.unit), l.product_id, l.name, l.unit).took += l.qty;
+    for (const o of os) for (const l of o.lines) get(keyOf(l.product_id, l.name, l.unit), l.product_id, l.name, l.unit).sold += l.qty;
+    // packets the shops gave back on this van: returns on the rider's bills, and returns that day from its routes' shops not tied to a bill
+    const ids = os.map((o) => o.id), routes = x.routes;
+    const rets = db.getAllSync<{ product_id: number | null; name: string; unit: string; qty: number; restock: number; reason: string; order_id: number | null; route: string | null }>(
+      `SELECT x.product_id, x.name, x.unit, x.qty, x.restock, x.reason, x.order_id, r.route FROM returns x LEFT JOIN retailers r ON r.id = x.retailer_id
+       WHERE x.created_at >= ? AND x.created_at < ? AND x.retailer_id IS NOT NULL`, day, day + DAY);
+    for (const t of rets) {
+      if (!(t.order_id != null ? ids.includes(t.order_id) : t.route != null && routes.includes(t.route))) continue;
+      const o = get(keyOf(t.product_id, t.name, t.unit), t.product_id, t.name, t.unit);
+      o.returned += t.qty; if (!t.restock && /leak/i.test(t.reason)) o.leakedRet += t.qty;
+    }
+    const saved = vanBackSaved(day, x.uid), sv = new Map((saved?.lines ?? []).map((l) => [l.key, l]));
+    const lines = [...m.values()].map((o) => {
+      const expected = r3(Math.max(0, o.took - o.sold) + o.returned), b = sv.get(o.key);
+      const good = saved ? b?.good ?? 0 : null, leaked = saved ? b?.leaked ?? 0 : null;
+      return { ...o, took: r3(o.took), sold: r3(o.sold), returned: r3(o.returned), leakedRet: r3(o.leakedRet), expected, good, leaked, missing: saved ? r3(expected - good! - leaked!) : null };
+    }).filter((o) => o.took || o.sold || o.returned || (o.good ?? 0) || (o.leaked ?? 0)).sort((a, b) => a.name.localeCompare(b.name));
+    const sum = (f: (l: BackLine) => number) => r3(lines.reduce((a, l) => a + f(l), 0));
+    return { uid: x.uid, name: x.name, routes: x.routes, saved, lines, bills: os.length, open: os.filter((o) => !o.delivered_at).length,
+      expected: sum((l) => l.expected), good: sum((l) => l.good ?? 0), leaked: sum((l) => l.leaked ?? 0),
+      missing: sum((l) => Math.max(0, l.missing ?? 0)), extra: sum((l) => Math.max(0, -(l.missing ?? 0))) };
+  }).filter((x) => x.lines.length);
+}
+export function saveVanBack(day: number, uid: number, rider: string, lines: { key: string; good: number; leaked: number }[]) {
+  need('stock');
+  if (lines.some((l) => !(l.good >= 0) || !(l.leaked >= 0) || !Number.isFinite(l.good) || !Number.isFinite(l.leaked))) throw new Error('Packets must be 0 or more.');
+  const clean = lines.map((l) => ({ key: l.key, good: Math.round(l.good * 1000) / 1000, leaked: Math.round(l.leaked * 1000) / 1000 }));
+  db.runSync('INSERT OR REPLACE INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', backKey(day, uid), Date.now(), editor, JSON.stringify({ rider, lines: clean }));
+  changed();
+}
 /**
  * 1.38.4 (client 7-Dec-2026: "show riders the orders before bills are made"): the orders of the shops on the rider's routes that have
  * no bill yet, read only, in route order (a shop's orders that day added together). They go away as their bills are made.

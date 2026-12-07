@@ -24,7 +24,7 @@ export default function StockHome({ navigation }: any) {
     const day = db.workDay();
     return { biz: db.getBiz(), day, off: db.stockMismatch(day),
       counts: db.shelfCountsOn(day), mcounts: db.shelfCountsOn(day, true), below: db.belowZero(db.dayEnd()),
-      st: db.stockPointStatement(day), board: db.stockPointBoard(day), pack: db.autoPackLists(day), confToday: db.ordersConfirmed(day), packNext: db.autoPackLists(day + DAY), conf: db.ordersConfirmed(day + DAY), checks: db.loadChecks(day) };
+      st: db.stockPointStatement(day), board: db.stockPointBoard(day), pack: db.autoPackLists(day), confToday: db.ordersConfirmed(day), packNext: db.autoPackLists(day + DAY), conf: db.ordersConfirmed(day + DAY), checks: db.loadChecks(day), back: db.vanBackPlan(day) };
   });
   const go = (screen: string, params?: object) => navigation.navigate(screen, params);
   const mOff = d.off.filter((m) => m.kind === 'mcount').length, fOff = d.off.filter((m) => m.kind === 'count').length;
@@ -55,6 +55,9 @@ export default function StockHome({ navigation }: any) {
         <Step n={3} icon="cube-outline" title="Uttamam stock point stock" done={false}
           sub={`${d.board.totals.sellable} good packets${d.board.totals.held ? ` + ${d.board.totals.held} leaked held = ${d.board.totals.physical} physical` : ''} · every product`}
           onPress={() => go('StockPointStock')} />
+        <Step n={3.5} label="3b" icon="bus-outline" title="After delivery: vans back" done={d.back.length > 0 && d.back.every((x) => !!x.saved)}
+          sub={d.back.length ? `${d.back.filter((x) => x.saved).length} of ${d.back.length} vans counted${d.back.some((x) => x.saved && (x.missing || x.leaked)) ? ` · ${Math.round(d.back.reduce((a, x) => a + x.missing, 0) * 1000) / 1000} missing, ${Math.round(d.back.reduce((a, x) => a + x.leaked, 0) * 1000) / 1000} leaked` : ''}` : 'When a van is back: count the good and leaked packets on it'}
+          onPress={() => go('VanBack')} />
         <Step n={4} icon="file-tray-full-outline" title="Final stock on shelf" done={d.counts.length > 0}
           sub={d.counts.length ? `${d.counts.length} counted${fOff ? ` · ${fOff} did not match` : ' · all match'}` : 'After the vans are back: count the shelf'}
           onPress={() => go('ShelfStock')} />

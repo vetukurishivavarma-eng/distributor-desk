@@ -1300,6 +1300,8 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   // 1.38.1 the stock point login may save "given <date> <id>" rows only
   const g1 = await api('POST', '/sync/push', { changes: [{ t: 'days', k: 'given 2026-12-06 7', ts: Date.now(), d: { k: 'given 2026-12-06 7', closed_at: Date.now(), by_name: 'Stock', summary: '{"lines":[]}' } }] }, st);
   assert.equal(g1.rejected.length, 0);
+  const g3 = await api('POST', '/sync/push', { changes: [{ t: 'days', k: 'back 2026-12-06 7', ts: Date.now(), d: { k: 'back 2026-12-06 7', closed_at: Date.now(), by_name: 'Stock', summary: '{"lines":[]}' } }] }, st);
+  assert.equal(g3.rejected.length, 0, '1.40.0 the stock point saves what came back on a van');
   const g2 = await api('POST', '/sync/push', { changes: [{ t: 'days', k: '2026-12-06', ts: Date.now(), d: { k: '2026-12-06', closed_at: Date.now(), by_name: 'Stock', summary: '' } }] }, st);
   assert.equal(g2.rejected.length, 1, 'the stock point cannot close a day');
   // 1.38.2 a delivery login may make only NEW "Extra from van" bills on itself, at the shop's rate
@@ -1393,6 +1395,18 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     assert.equal((D.db.getFirstSync("SELECT SUM(qty) q, MIN(reason) r FROM returns WHERE order_id = ?", L1) as any).r, 'Cancelled');
     assert.equal((D.db.getFirstSync("SELECT SUM(qty) q FROM returns WHERE order_id = ?", L1) as any).q, 5);
     D.setRole('ops', 9);
+    // 1.40.0 after delivery: what should come back on the van = took 20 - sold (12 + 5 + 2) + shop returns 5 = 6; counted 4 good + 1 leaked = 1 missing
+    { const vb = () => D.vanBackPlan(day).find((x) => x.uid === 601)!;
+      let x = vb(), l = x.lines.find((y) => y.key === `p${pid}`)!;
+      assert.deepEqual([l.took, l.sold, l.returned, l.expected, l.good, x.saved], [20, 19, 5, 6, null, null]);
+      D.setRole('delivery', 601); assert.throws(() => D.saveVanBack(day, 601, 'Load rider', [{ key: `p${pid}`, good: 4, leaked: 1 }]), /cannot do this/);
+      D.setRole('stock', 10); assert.throws(() => D.saveVanBack(day, 601, 'Load rider', [{ key: `p${pid}`, good: -1, leaked: 0 }]), /0 or more/);
+      const st0 = D.products().find((p) => p.id === pid)!.stock;
+      D.saveVanBack(day, 601, 'Load rider', [{ key: `p${pid}`, good: 4, leaked: 1 }]); D.setRole('ops', 9);
+      x = vb(); l = x.lines.find((y) => y.key === `p${pid}`)!;
+      assert.deepEqual([l.good, l.leaked, l.missing, x.missing, x.leaked], [4, 1, 1, 1, 1]); assert.ok(x.saved);
+      assert.equal(D.products().find((p) => p.id === pid)!.stock, st0, 'the van check changes no stock');
+      assert.equal(D.dayClosed(day), null, 'a van check is not a day close'); }
   }
   // 1.38.3 bills from the confirmed orders: only on the day; stock shared out in route order; never twice
   {

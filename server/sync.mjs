@@ -122,8 +122,8 @@ const live = async (c, t, k) => (await c.query('SELECT d FROM desk_rows WHERE t 
  */
 async function checkLinked(c, me, t, k, d) {
   if (me.role === 'stock') {
-    // load given to a rider (1.38.1): only "given <date> <rider id>" rows, never a day close or anything else in days
-    if (t === 'days') return /^given \d{4}-\d{2}-\d{2} \d+$/.test(String(k)) && d.k === k ? d : 'The stock point login can only save the load given to a rider.';
+    // load given to a rider (1.38.1) and what came back on the van (1.40.0): only "given|back <date> <rider id>" rows, never a day close
+    if (t === 'days') return /^(given|back) \d{4}-\d{2}-\d{2} \d+$/.test(String(k)) && d.k === k ? d : 'The stock point login can only save the load given to a rider and what came back.';
     // the stock point login counts the shelf: count rows only; a product row it sends (its phone's stock cache) changes nothing
     // leaked packets: sent to GCMMF / destroyed / found change no stock (qty 0); good packets GCMMF gives back for them (1.37.2) are stock in
     if (t === 'stock_moves') {

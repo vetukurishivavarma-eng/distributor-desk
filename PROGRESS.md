@@ -1505,3 +1505,11 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Each shop now shows "Today's order: …" (all its orders that day added up), "No order today", or "No order for today yet".
 - The yellow button is now "Make today's bills from the orders (N shops, all vans)": the same bill flow as Confirm orders (bills = the orders in full, wrong bills fixed).
 - The blue card says "N shops ordered today · M bills made". The pencil on each shop opens that shop's order for today to modify it.
+
+## 1.40.0 — After delivery: vans back (physical count, to find leaks and differences)
+- Client 7-Dec-2026: "Add after delivery physical stock also to understand the leaks or differences".
+- New screen "After delivery: vans back" (Home step 4b for ops/admin; stock point Home step 3b). For each rider, per product:
+  took (received on My load, else given, else bills) − sold on bills + shops gave back = should come back.
+- The stock point types the good and leaked packets physically on the van ("All came back as expected" fills it). Missing = should − good − leaked.
+- "Differences today" card: vans checked, missing on vans, leaked on vans, and shelf counts short at the stock point (by reason), with a link to the final shelf count.
+- Saved as a 'days' row "back <date> <rider id>"; changes no stock (the final shelf count still sets the stock). Server lets the stock point login save these rows.
