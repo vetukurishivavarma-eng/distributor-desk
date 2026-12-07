@@ -1416,6 +1416,11 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     { const v = D.ordersVsStock(day).list.find((x) => x.id === bp)!; assert.deepEqual([v.billed, v.toBill, v.short], [12, 0, 0], 'billed: nothing short'); }
     assert.ok(!D.billPlan(day).bills.some((b) => b.r.id === bx.id || b.r.id === by.id), 'never billed twice');
     assert.equal(D.products().find((p) => p.id === bp)!.stock, 0);
+    D.setRequest(bx.id, day, [{ product: Bp, qty: 6 }], 2); // the same order saved again
+    { const po = D.productOrders(day, bp); const ba = po.routes.find((r) => r.route === 'Bill Auto')!;
+      assert.deepEqual(ba.list.map((x) => `${x.name}#${x.n}`), ['Bill X#1', 'Bill X#2', 'Bill Y#1'], 'new order under its order 1');
+      assert.deepEqual([ba.qty, ba.shops, po.same.length, po.same[0].name, po.sameQty], [18, 2, 1, 'Bill X', 6]); assert.ok(ba.list[0].billed && !ba.list[0].same); }
+    D.setRequest(bx.id, day, [], 2); assert.equal(D.productOrders(day, bp).same.length, 0);
   }
   { const sm = D.ordersSummary(nx); const pa = sm.routes.find((r) => r.route === 'Pack Auto')!;
     assert.ok(pa.shops >= 1 && pa.packets >= 8); assert.ok(sm.products.some((x) => x.id === pid)); assert.equal(sm.packets, Math.round(sm.routes.reduce((a, r) => a + r.packets, 0) * 1000) / 1000); }

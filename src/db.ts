@@ -774,6 +774,28 @@ export function ordersVsStock(day: number) {
   return { list, shortCount: list.filter((x) => x.short > 0).length, shops: new Set(dayRequests(day).map((r) => r.id)).size };
 }
 
+/**
+ * 1.38.6 (client 7-Dec-2026: "where can we see the Taaza orders placed by all retailers"): every shop's order of one product for the
+ * day, in route order, each order separately (order 1 or the standing order, then new orders). `same`: a new order with the same
+ * quantity of this product as the shop's order 1 (maybe saved twice). `billed`: the shop has a bill that day.
+ */
+export function productOrders(day: number, pid: number) {
+  const done = orderedOn(day), reqs = dayRequests(day);
+  const qtyOf = (r: (typeof reqs)[number]) => r.lines.filter((l) => l.product_id === pid).reduce((a, l) => a + l.qty, 0);
+  const first = new Map(reqs.filter((r) => r.n === 1).map((r) => [r.id, qtyOf(r)]));
+  const rows = reqs.map((r) => ({ id: r.id, name: r.name, area: r.area, route: r.route || MAIN_POINT, n: r.n, at: r.at, by: r.by, qty: Math.round(qtyOf(r) * 1000) / 1000,
+    same: r.n > 1 && Math.abs((first.get(r.id) ?? -1) - qtyOf(r)) < 1e-9, billed: done.has(r.id) })).filter((x) => x.qty > 0);
+  // each shop's new orders right under its order 1 (dayRequests: orders 1 in route order, then new orders by time)
+  const ordered = rows.filter((x) => x.n === 1).flatMap((x) => [x, ...rows.filter((y) => y.n > 1 && y.id === x.id)]);
+  ordered.push(...rows.filter((y) => y.n > 1 && !ordered.includes(y)));
+  const routes = [...new Set(ordered.map((x) => x.route))].map((route) => {
+    const list = ordered.filter((x) => x.route === route);
+    return { route, list, qty: Math.round(list.reduce((a, x) => a + x.qty, 0) * 1000) / 1000, shops: new Set(list.map((x) => x.id)).size };
+  });
+  const r3 = (n: number) => Math.round(n * 1000) / 1000;
+  return { routes, qty: r3(rows.reduce((a, x) => a + x.qty, 0)), shops: new Set(rows.map((x) => x.id)).size, same: rows.filter((x) => x.same), sameQty: r3(rows.filter((x) => x.same).reduce((a, x) => a + x.qty, 0)) };
+}
+
 // ---- load received by the rider (client 6-Dec-2026) ----
 // On My load the delivery login confirms what it received from the stock point: "Received all" or the quantities that differ.
 // Kept as a 'days' row keyed "load <date> <user id>" (summary = JSON lines: what was loaded and what was received). It changes no

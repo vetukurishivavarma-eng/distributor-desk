@@ -1181,6 +1181,16 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.38.6 — One product's orders, shop by shop (tap a product in "Today's orders vs stock")
+- Client: "Where can we see the Taaza orders placed by all retailers" → "Yes, build it".
+- Home card "Today's orders vs stock": each product opens "Orders of one product": total ordered, billed / to bill / in stock / short,
+  then by route (route total, shops) every shop's order of it; a shop's new orders right under its order 1 (time, who added it).
+- A new order with the same quantity as the shop's order 1 is marked "Same as order 1" and listed at the top ("maybe saved twice").
+  Tap any order to open it (change or delete). Billed shops are marked.
+- db.productOrders(day, pid). Live 7-Dec Taaza 500 ml: 932 from 45 shops (Ajay Van 610, Ganesh Auto 154, Murthy Auto 159, stock
+  point 9); same-as-order-1: Suresh 48, GVR 10, Dwaraka 8, Kushi 10, Prudhvi 15 = 91.
+- db-check: new order under its order 1, marked same, gone once deleted.
+
 ## 1.38.5 — Today's orders vs stock, product by product (ops / admin Home) (released 7-Dec-2026)
 - Client: "Need to check product wise today's orders in ops and admin ... where can we find the differences". Before, only the
   "Make bills" preview listed the shortages.

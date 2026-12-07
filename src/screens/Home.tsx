@@ -114,7 +114,7 @@ export default function Home({ navigation }: any) {
               <Step n={2.5} label="2b" icon="list-outline" title="Today's orders" done={first.length > 0}
                 sub={first.length ? `${first.length} shop${first.length === 1 ? '' : 's'} (taken last night)${extra.length ? ` · ${extra.length} new order${extra.length === 1 ? '' : 's'}` : ''} · tap to change or add a new order` : 'No orders yet: tap to take them'}
                 onPress={() => go('Requests', { day: d.day })} />); })()}
-            {d.vs && d.vs.list.length > 0 && <OrdersVsStock vs={d.vs} />}
+            {d.vs && d.vs.list.length > 0 && <OrdersVsStock vs={d.vs} onOpen={(id) => go('ProductOrders', { day: d.day, id })} />}
             <Step n={3} icon="bus-outline" title="Load the vans" done={vanBills > 0 && d.assigned >= vanBills}
               sub={vanBills ? `${vanBills} van bill${vanBills === 1 ? '' : 's'} · ${d.assigned} given to the route riders` : 'Make the bills from today\'s orders: each route\'s bills go to its rider'} onPress={() => go('Dispatch')} />
             {d.billNow && d.billNow.bills.length > 0 && (
@@ -236,7 +236,7 @@ export function Step({ n, label, icon, title, sub, done, onPress }: { n: number;
 }
 
 /** Today's orders product by product against the stock (1.38.5): ordered, billed, still to bill, in stock, short. */
-function OrdersVsStock({ vs }: { vs: ReturnType<typeof db.ordersVsStock> }) {
+function OrdersVsStock({ vs, onOpen }: { vs: ReturnType<typeof db.ordersVsStock>; onOpen: (id: number) => void }) {
   const [all, setAll] = useState(false);
   const shown = all ? vs.list : vs.list.filter((x) => x.short > 0).slice(0, 8);
   const bad = vs.shortCount > 0;
@@ -246,15 +246,16 @@ function OrdersVsStock({ vs }: { vs: ReturnType<typeof db.ordersVsStock> }) {
         <Ionicons name={bad ? 'alert-circle' : 'checkmark-circle'} size={20} color={bad ? C.red : C.green} />
         <Text style={{ flex: 1, fontSize: 16, fontWeight: '800', color: C.ink }}>Today's orders vs stock</Text>
       </View>
-      <Text style={s.sub}>{vs.shops} shop{vs.shops === 1 ? '' : 's'} · {vs.list.length} product{vs.list.length === 1 ? '' : 's'} · {bad ? `${vs.shortCount} short: the stock does not cover the orders not billed yet` : 'the stock covers every order not billed yet'}</Text>
+      <Text style={s.sub}>{vs.shops} shop{vs.shops === 1 ? '' : 's'} · {vs.list.length} product{vs.list.length === 1 ? '' : 's'} · {bad ? `${vs.shortCount} short: the stock does not cover the orders not billed yet` : 'the stock covers every order not billed yet'} · tap a product for its shops</Text>
       {shown.map((x) => (
-        <View key={x.id} style={[s.row, { paddingVertical: 4, borderTopWidth: 1, borderColor: C.line, gap: 8 }]}>
+        <Pressable key={x.id} onPress={() => onOpen(x.id)} accessibilityRole="button" style={[s.row, { paddingVertical: 4, borderTopWidth: 1, borderColor: C.line, gap: 8 }]}>
           <View style={{ flex: 1 }}>
             <Text style={[s.t, { fontSize: 14, fontWeight: '700' }]} numberOfLines={1}>{x.name}{packTag(x) ? <Text style={s.sub}> {packTag(x)}</Text> : null}</Text>
             <Text style={s.sub}>ordered {x.ordered}{x.billed ? ` · billed ${x.billed}` : ''}{x.billed ? ` · to bill ${x.toBill}` : ''} · in stock {x.stock}</Text>
           </View>
           {x.short > 0 ? <Text style={[s.num, { color: C.red, fontWeight: '800', fontSize: 15 }]}>{x.short} short</Text> : <Text style={[s.num, { color: C.green, fontWeight: '700', fontSize: 13 }]}>OK</Text>}
-        </View>
+          <Ionicons name="chevron-forward" size={16} color={C.sub} />
+        </Pressable>
       ))}
       {(all || vs.list.length > shown.length) && <Text onPress={() => setAll(!all)} suppressHighlighting style={{ color: C.blue, fontWeight: '700', paddingTop: 4 }}>{all ? 'Show only the short ones' : `All ${vs.list.length} products ›`}</Text>}
     </View>

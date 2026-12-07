@@ -48,6 +48,7 @@ import Expenses from './src/screens/Expenses';
 import Ask from './src/screens/Ask';
 import LeakedStock from './src/screens/LeakedStock';
 import ShopLocations from './src/screens/ShopLocations';
+import ProductOrders from './src/screens/ProductOrders';
 import GiveLoad from './src/screens/GiveLoad';
 import { session, onSession } from './src/cloud'; // also starts auto cloud backup
 import { startAutoUpdate } from './src/update';
@@ -126,6 +127,7 @@ export default function App() {
           <Stack.Screen name="DayTally" component={DayTally} options={{ title: 'Tally: profit & loss' }} />
           <Stack.Screen name="Expenses" component={Expenses} options={{ title: 'Expenses' }} />
           <Stack.Screen name="LeakedStock" component={LeakedStock} options={{ title: 'Leaked packets held' }} />
+          <Stack.Screen name="ProductOrders" component={ProductOrders} options={{ title: 'Orders of one product' }} />
           <Stack.Screen name="ShopLocations" component={ShopLocations} options={{ title: 'Shop locations' }} />
           <Stack.Screen name="GiveLoad" component={GiveLoad} options={{ title: 'Load to riders' }} />
           <Stack.Screen name="Ask" component={Ask} options={{ title: 'Ask about the business' }} />
