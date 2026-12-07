@@ -1519,6 +1519,6 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - The morning check line said "morning stock" = opening + received − what today's bills already took out, so once the bills were made it showed a smaller number than counted.
 - It now says "Opening 0 · on shelf 97 · today's bills 97 · left 0". What is saved is unchanged (a count is saved as the stock at that moment, after the bills; every phone works stock out that way).
 
-## 1.40.2 — Shelf count: a grey hint in the crates box is never left out
+## 1.40.2 — Shelf count: a grey hint in the crates box is never left out (released 7-Dec-2026)
 - Client photo 7-Dec-2026 (Masti Dahi 12x1 Kg): the crates box showed a grey "8" (the hint from the earlier save), only the loose "1" was typed, so the count was 1 packet ("95 less than bill").
 - Typing in one box now fills the other box with the number it shows (crates or loose), so what you see is what is counted (8 cr + 1 = 97).
