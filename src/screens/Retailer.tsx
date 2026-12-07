@@ -108,14 +108,7 @@ export default function Retailer({ navigation, route }: any) {
           <Btn style={{ flex: 1 }} kind="ghost" icon="return-down-back-outline" title="Return / damage" onPress={() => setRet(true)} />
           <Btn style={{ flex: 1 }} kind="ghost" icon="file-tray-stacked-outline" title="Crates" onPress={() => setCrt(true)} />
         </View>
-        {db.isOps() && <Pressable onPress={() => navigation.navigate('NewOrder', { retailerId: r.id, standing: true })} style={[s.card, s.row, { paddingVertical: 10 }]}>
-          <Ionicons name="repeat-outline" size={20} color={C.blue} />
-          <View style={{ flex: 1 }}>
-            <Text style={s.t}>Standing order</Text>
-            <Text style={s.sub} numberOfLines={2}>{standing.length ? standing.map((l) => `${l.product.name} × ${l.qty}`).join(', ') : 'Not set. Tap to set the usual daily quantities.'}</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={16} color={C.sub} />
-        </Pressable>}
+        {/* 1.39.1: no standing orders (each day's order is copied from the day before, changed in Orders) */}
 
         <ShopRates rid={r.id} />
         <ShopLocation r={r} navigation={navigation} />

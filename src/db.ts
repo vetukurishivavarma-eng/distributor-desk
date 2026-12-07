@@ -283,6 +283,25 @@ export const requestOf = (rid: number, day: number, n = 1) => db.getAllSync<Save
 export const nextOrderNo = (rid: number, day: number) => 1 + Math.max(1, ...db.getAllSync<{ k: string }>('SELECT DISTINCT k FROM requests WHERE k LIKE ? AND retailer_id = ?', dayKey(day) + '#%', rid)
   .map((r) => Number(r.k.split('#')[1]) || 1));
 /**
+ * 1.39.1 (client 7-Dec-2026: "remove standing order, keep the order typed today to be replicated for tomorrow and change if required"):
+ * each shop's last order before `day` = everything it ordered on the latest earlier day it ordered something (order 1 + new orders),
+ * up to 30 days back. A "no order today" day is skipped (the shop goes back to its last real order). `from` = that day's key.
+ */
+export function lastOrders(day: number, rid?: number): Map<number, { from: string; lines: Saved[] }> {
+  const to = dayKey(day), since = dayKey(dayStart(day) - 30 * DAY);
+  const rows = db.getAllSync<{ rid: number; d: string; product_id: number; qty: number }>(`SELECT retailer_id rid, substr(k, 1, 10) d, product_id, SUM(qty) qty FROM requests
+    WHERE substr(k, 1, 10) < ? AND substr(k, 1, 10) >= ?${rid != null ? ' AND retailer_id = ?' : ''} GROUP BY rid, d, product_id HAVING SUM(qty) > 0 ORDER BY d DESC`, ...(rid != null ? [to, since, rid] : [to, since]));
+  const out = new Map<number, { from: string; lines: Saved[] }>();
+  for (const r of rows) { const o = out.get(r.rid); if (o && o.from !== r.d) continue; const x = o ?? { from: r.d, lines: [] }; x.lines.push({ product_id: r.product_id, qty: round2(r.qty) }); out.set(r.rid, x); }
+  return out;
+}
+/** Order 1 when nothing was typed for the day: the shop's last order (above), else (no order typed yet, the first days) its old standing order. */
+export const carriedOrderOf = (rid: number, day: number) => carriedOrder(rid, day);
+function carriedOrder(rid: number, day: number, last?: Map<number, { from: string; lines: Saved[] }>, standing?: Saved[]) {
+  const l = (last ?? lastOrders(day, rid)).get(rid);
+  return l ? { from: l.from, lines: l.lines } : { from: 'standing', lines: standing ?? standingOf(rid) };
+}
+/**
  * Everything a shop ordered for that day, added together (its bill starts from it): order 1 (or its standing order when it is due that
  * day and no order 1 was saved) + its new orders. `after`: only new orders saved after that moment (the shop was billed already).
  */
@@ -292,7 +311,7 @@ export function dayOrderOf(rid: number, day: number, after = 0): Saved[] {
   if (!after) {
     const first = requestOf(rid, day);
     if (first.length) add(first);
-    else { const r = db.getFirstSync<{ route_days: number }>('SELECT route_days FROM retailers WHERE id = ?', rid); if (r && onDay(r.route_days, dayStart(day) + 12 * 3600e3)) add(standingOf(rid)); }
+    else { const r = db.getFirstSync<{ route_days: number }>('SELECT route_days FROM retailers WHERE id = ?', rid); if (r && onDay(r.route_days, dayStart(day) + 12 * 3600e3)) add(carriedOrder(rid, day).lines); }
   }
   add(db.getAllSync<Saved>('SELECT product_id, qty FROM requests WHERE k LIKE ? AND retailer_id = ? AND updated_at > ?', dayKey(day) + '#%', rid, after));
   return [...sum].filter(([, qty]) => qty > 0).map(([product_id, qty]) => ({ product_id, qty })); // a "no order today" line (0) adds nothing
@@ -429,13 +448,15 @@ export function dayRequests(day: number) {
     st.set(r.rid, [...(st.get(r.rid) ?? []), { product_id: r.product_id, qty: r.qty }]);
   const shops = db.getAllSync<{ id: number; name: string; area: string; route: string; route_days: number }>('SELECT id, name, area, route, route_days FROM retailers ORDER BY route, route_seq, name');
   const pk = (lines: Saved[]) => Math.round(lines.reduce((a, l) => a + l.qty, 0) * 1000) / 1000;
+  const last = lastOrders(day);
   const first = shops.flatMap((r) => {
-    const asked = req.has(r.id), lines = asked ? req.get(r.id)!.filter((l) => l.qty > 0) : onDay(r.route_days, noon) ? st.get(r.id) ?? [] : [];
-    return lines.length || asked ? [{ ...r, n: 1, at: 0, by: '', asked, none: asked && !lines.length, lines, items: lines.length, packets: pk(lines) }] : []; // none: "no order today"
+    const asked = req.has(r.id), carried = !asked && onDay(r.route_days, noon) ? carriedOrder(r.id, day, last, st.get(r.id) ?? []) : null;
+    const lines = asked ? req.get(r.id)!.filter((l) => l.qty > 0) : carried?.lines ?? [];
+    return lines.length || asked ? [{ ...r, n: 1, at: 0, by: '', asked, none: asked && !lines.length, from: carried?.from ?? '', lines, items: lines.length, packets: pk(lines) }] : []; // none: "no order today"
   });
   const byId = new Map(shops.map((r) => [r.id, r]));
   const extras = [...extra.values()].filter((e) => byId.has(e.rid)).sort((a, b) => a.at - b.at)
-    .map((e) => ({ ...byId.get(e.rid)!, n: e.n, at: e.at, by: e.by, asked: true, none: false, lines: e.lines, items: e.lines.length, packets: pk(e.lines) }));
+    .map((e) => ({ ...byId.get(e.rid)!, n: e.n, at: e.at, by: e.by, asked: true, none: false, from: '', lines: e.lines, items: e.lines.length, packets: pk(e.lines) }));
   return [...first, ...extras];
 }
 /** Shops that take something on that delivery day (request or standing order), with how many items / packets. */

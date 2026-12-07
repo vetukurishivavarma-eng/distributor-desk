@@ -1181,6 +1181,18 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.39.1 — No standing orders: each day's order is copied from the last day (released together with 1.39.0)
+- Client 7-Dec: "It's better remove standing order, better to keep the order typed today to be replicated for tomorrow and change if
+  required and keep on doing the same."
+- A shop with nothing typed for a day starts from its last order: everything it ordered on the latest earlier day it ordered
+  (order 1 + new orders), up to 30 days back; a "No order today" day is skipped. Only a shop that never had an order typed falls back
+  to its old standing order (the first days). Bills, packing, loads, rider orders, orders vs stock all follow it.
+- Orders list: "typed" / "same as 7 Dec" / "old standing order". Order screen fills from the last order. Shop screen: the Standing
+  order card is gone.
+- db.lastOrders(day), carriedOrderOf(rid, day); dayRequests `from`.
+- Live 7-Dec: 17 shops typed today → tomorrow starts from them; 37 not typed yet (old standing order).
+- db-check: standing only at first, tomorrow = today's whole order, a change carries on, "no order" day skipped.
+
 ## 1.39.0 — "No order today" for a shop
 - Client 7-Dec: "Satish Mithilapuri have no order today what to do now". A shop with no saved order falls back to its standing order,
   and saving an empty order 1 did the same, so a shop could not be told "nothing today".

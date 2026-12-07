@@ -45,8 +45,8 @@ export function makeBillsFlow(day: number) {
 const hm = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
 
 /**
- * Orders for a delivery day (client 6-Dec-2026). Taken the night before, after the closing count (order 1 per shop: its standing order
- * until changed). On the day they show again to change; a NEW order (morning exception, new shop) is added apart as order 2, 3... and
+ * Orders for a delivery day (client 6-Dec-2026). Taken the night before, after the closing count (order 1 per shop: its last order,
+ * copied from the day before until changed (1.39.1, no standing orders). On the day they show again to change; a NEW order (morning exception, new shop) is added apart as order 2, 3... and
  * never changes order 1. All of a shop's orders add up into its bill that day and into the GCMMF indent.
  */
 export default function Requests({ navigation, route }: any) {
@@ -63,7 +63,7 @@ export default function Requests({ navigation, route }: any) {
       </View>
       <View style={{ alignItems: 'flex-end' }}>
         {r.none ? <Text style={{ fontSize: 13, fontWeight: '800', color: C.red }}>No order today</Text> : <Text style={[s.sub, s.num]}>{r.items} item{r.items === 1 ? '' : 's'} · {r.packets} pkts</Text>}
-        {r.n === 1 && !r.none && <Text style={{ fontSize: 12, fontWeight: '700', color: r.asked ? '#8A5A0B' : C.sub }}>{r.asked ? 'changed' : 'standing order'}</Text>}
+        {r.n === 1 && !r.none && <Text style={{ fontSize: 12, fontWeight: '700', color: r.asked ? '#8A5A0B' : C.sub }}>{r.asked ? 'typed' : r.from && r.from !== 'standing' ? `same as ${new Date(r.from + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}` : 'old standing order'}</Text>}
         {ops && r.n === 1 && <Text onPress={() => navigation.navigate('NewOrder', { request: day, retailerId: r.id, order: 'new' })} suppressHighlighting
           style={{ fontSize: 12, fontWeight: '700', color: C.blue, paddingTop: 4 }}>+ new order</Text>}
         {ops && <Text style={{ fontSize: 12, fontWeight: '800', color: C.blue, paddingTop: 4 }}>Modify ›</Text>}
@@ -74,12 +74,12 @@ export default function Requests({ navigation, route }: any) {
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <ScrollView contentContainerStyle={{ padding: 16, gap: 8 }}>
         <DeliveryDay day={day} setDay={setDay} />
-        <Text style={s.sub}>Orders for {dayLabel(day)}: taken the night before (each shop starts from its standing order). Tap a shop to change its order. A new order on the day is kept apart and does not change the first one. Everything adds up into the shop's bill and the GCMMF indent.</Text>
+        <Text style={s.sub}>Orders for {dayLabel(day)}: taken the night before. Each shop starts from its last order (the day before); tap Modify to change it, or "No order today". A new order on the day is kept apart and does not change the first one. Everything adds up into the shop's bill and the GCMMF indent.</Text>
         {ops && d.mm.length > 0 && <BillsDiffer day={day} mm={d.mm} />}
         {ops && <Btn icon="logo-whatsapp" kind="wa" title="Paste the order from WhatsApp" onPress={() => navigation.navigate('PasteOrders', { day })} />}
         <Btn icon="document-text-outline" title={`GCMMF indent for ${dayLabel(day)} ›`} onPress={() => navigation.navigate('Indent', { day })} />
-        <Text style={[s.h2, { marginTop: 6 }]}>Orders ({first.length} shop{first.length === 1 ? '' : 's'} · {first.filter((x) => x.asked).length} changed)</Text>
-        {first.length ? first.map(row) : <Text style={s.sub}>No shop is due on {dayLabel(day)} with a standing order.</Text>}
+        <Text style={[s.h2, { marginTop: 6 }]}>Orders ({first.length} shop{first.length === 1 ? '' : 's'} · {first.filter((x) => x.asked).length} typed)</Text>
+        {first.length ? first.map(row) : <Text style={s.sub}>No orders for {dayLabel(day)} yet.</Text>}
         {ops && <Pressable onPress={() => navigation.navigate('NewOrder', { request: day })} hitSlop={8} style={{ paddingVertical: 8 }}>
           <Text style={{ color: C.blue, fontWeight: '700' }}>Another shop (not due that day) ›</Text>
         </Pressable>}

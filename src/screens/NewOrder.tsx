@@ -30,7 +30,7 @@ export default function NewOrder({ navigation, route }: any) {
   // Sold at the Uttamam stock point (the shop collects it there) or sent on the shop's van. Home's "Sale at Uttamam stock point" starts on the Uttamam stock point.
   const [atPoint, setAtPoint] = useState<boolean>(!!route.params?.counter);
   const van = shop ? pointOf(shop.route) : MAIN_POINT; // MAIN_POINT = shop has no van route: always a Uttamam stock point sale
-  const saved = useMemo(() => rid ? { standing: db.standingOf(rid), last: db.lastOrderOf(rid), request: reqDay != null ? (orderNo === 'new' ? [] : db.requestOf(rid, reqDay, orderNo))
+  const saved = useMemo(() => rid ? { standing: reqDay != null && orderNo === 1 ? db.carriedOrderOf(rid, reqDay).lines : db.standingOf(rid), /* 1.39.1: order 1 starts from the shop's last order */ last: db.lastOrderOf(rid), request: reqDay != null ? (orderNo === 'new' ? [] : db.requestOf(rid, reqDay, orderNo))
     : db.dayOrderOf(rid, db.workDay(), db.lastBillAt(rid, db.workDay())) } : null, [rid]); // a bill: all that day's orders (only new ones once billed) // eslint-disable-line react-hooks/exhaustive-deps
   // what is typed in each quantity box, as typed ("1.", "" ...): the number pad only, no + / - buttons (client 5-Dec-2026)
   const [typed, setTyped] = useState<Record<number, string>>({});
@@ -140,7 +140,7 @@ export default function NewOrder({ navigation, route }: any) {
         )}
         {!standingMode && prefilled && lines.length > 0 && (
           <View style={[s.row, { backgroundColor: C.butterSoft, borderRadius: 10, padding: 8 }]}>
-            <Text style={[s.sub, { flex: 1, color: '#8A5A0B' }]}>Filled from this shop's {prefillFrom === 'request' ? 'request (asked the day before)' : 'standing order'}. Type over any quantity.</Text>
+            <Text style={[s.sub, { flex: 1, color: '#8A5A0B' }]}>Filled from this shop's {prefillFrom === 'request' ? 'order saved for this day' : 'last order'}. Type over any quantity.</Text>
             <Btn small kind="ghost" title="Clear" onPress={() => { setQty({}); setTyped({}); setPrefilled(false); }} />
           </View>
         )}

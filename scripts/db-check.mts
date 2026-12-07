@@ -1436,6 +1436,17 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     { const r = D.dayRequests(day).find((x) => x.id === bx.id)!; assert.ok(r.none && r.asked && r.packets === 0); }
     assert.ok(!D.billPlan(day).bills.some((b) => b.r.id === bx.id)); assert.ok(!D.ordersSummary(day).products.some((x) => x.id === bp && x.qty > 0));
     D.setRequest(bx.id, day, []); assert.ok(!D.dayRequests(day).find((x) => x.id === bx.id)?.none, 'undone'); D.setStanding(bx.id, []);
+    // 1.39.1 no standing orders: a day's order is copied from the last day the shop ordered (whole day), the standing order only at first
+    { D.saveRetailer({ name: 'Carry Z', phone: '', area: '', code: 'CZ', opening_due: 0, credit_limit: 0, route: 'Carry Route', route_days: 127, route_seq: 1 });
+      const z = D.retailers().find((r) => r.name === 'Carry Z')!; D.setStanding(z.id, [{ product: Bp, qty: 2 }]);
+      const q = (d: number) => D.dayOrderOf(z.id, d).find((l) => l.product_id === bp)?.qty ?? 0;
+      assert.equal(q(day), 2, 'nothing typed yet: the old standing order'); assert.equal(D.dayRequests(day).find((r) => r.id === z.id)!.from, 'standing');
+      D.setRequest(z.id, day, [{ product: Bp, qty: 5 }]); D.setRequest(z.id, day, [{ product: Bp, qty: 1 }], 2);
+      assert.equal(q(day + 86400e3), 6, "tomorrow = today's whole order"); { const r = D.dayRequests(day + 86400e3).find((x) => x.id === z.id)!; assert.ok(!r.asked && r.from === D.dayKey(day)); }
+      assert.equal(D.carriedOrderOf(z.id, day + 86400e3).lines[0].qty, 6);
+      D.setRequest(z.id, day + 86400e3, [{ product: Bp, qty: 3 }]); assert.equal(q(day + 2 * 86400e3), 3, 'changed tomorrow: the day after follows it');
+      D.setRequest(z.id, day + 2 * 86400e3, [], 1, true); assert.equal(q(day + 2 * 86400e3), 0); assert.equal(q(day + 3 * 86400e3), 3, '"no order" day skipped');
+      for (const d of [day, day + 86400e3, day + 2 * 86400e3]) { D.setRequest(z.id, d, []); D.setRequest(z.id, d, [], 2); } D.setStanding(z.id, []); }
   }
   { const sm = D.ordersSummary(nx); const pa = sm.routes.find((r) => r.route === 'Pack Auto')!;
     assert.ok(pa.shops >= 1 && pa.packets >= 8); assert.ok(sm.products.some((x) => x.id === pid)); assert.equal(sm.packets, Math.round(sm.routes.reduce((a, r) => a + r.packets, 0) * 1000) / 1000); }

@@ -538,6 +538,24 @@ LEFT JOIN (SELECT retailer_id, SUM(qty * price) t FROM returns WHERE retailer_id
 LEFT JOIN (SELECT retailer_id, SUM(given - taken) t FROM crates GROUP BY retailer_id) c ON c.retailer_id = r.id`;
 var withDue = (r) => ({ ...r, due: due(r.opening_due, r.ordered, r.paid, r.returned) });
 var retailers = () => db.getAllSync(RET_SQL + " ORDER BY r.name").map(withDue);
+function lastOrders(day, rid) {
+  const to = dayKey(day), since = dayKey(dayStart(day) - 30 * DAY);
+  const rows = db.getAllSync(`SELECT retailer_id rid, substr(k, 1, 10) d, product_id, SUM(qty) qty FROM requests
+    WHERE substr(k, 1, 10) < ? AND substr(k, 1, 10) >= ?${rid != null ? " AND retailer_id = ?" : ""} GROUP BY rid, d, product_id HAVING SUM(qty) > 0 ORDER BY d DESC`, ...rid != null ? [to, since, rid] : [to, since]);
+  const out = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    const o = out.get(r.rid);
+    if (o && o.from !== r.d) continue;
+    const x = o ?? { from: r.d, lines: [] };
+    x.lines.push({ product_id: r.product_id, qty: round2(r.qty) });
+    out.set(r.rid, x);
+  }
+  return out;
+}
+function carriedOrder(rid, day, last, standing) {
+  const l = (last ?? lastOrders(day, rid)).get(rid);
+  return l ? { from: l.from, lines: l.lines } : { from: "standing", lines: standing ?? standingOf(rid) };
+}
 function dayRequests(day) {
   const k = dayKey(day), noon = dayStart(day) + 12 * 36e5;
   const req = /* @__PURE__ */ new Map();
@@ -555,12 +573,14 @@ function dayRequests(day) {
     st.set(r.rid, [...st.get(r.rid) ?? [], { product_id: r.product_id, qty: r.qty }]);
   const shops = db.getAllSync("SELECT id, name, area, route, route_days FROM retailers ORDER BY route, route_seq, name");
   const pk = (lines) => Math.round(lines.reduce((a, l) => a + l.qty, 0) * 1e3) / 1e3;
+  const last = lastOrders(day);
   const first = shops.flatMap((r) => {
-    const asked = req.has(r.id), lines = asked ? req.get(r.id).filter((l) => l.qty > 0) : onDay(r.route_days, noon) ? st.get(r.id) ?? [] : [];
-    return lines.length || asked ? [{ ...r, n: 1, at: 0, by: "", asked, none: asked && !lines.length, lines, items: lines.length, packets: pk(lines) }] : [];
+    const asked = req.has(r.id), carried = !asked && onDay(r.route_days, noon) ? carriedOrder(r.id, day, last, st.get(r.id) ?? []) : null;
+    const lines = asked ? req.get(r.id).filter((l) => l.qty > 0) : carried?.lines ?? [];
+    return lines.length || asked ? [{ ...r, n: 1, at: 0, by: "", asked, none: asked && !lines.length, from: carried?.from ?? "", lines, items: lines.length, packets: pk(lines) }] : [];
   });
   const byId = new Map(shops.map((r) => [r.id, r]));
-  const extras = [...extra.values()].filter((e) => byId.has(e.rid)).sort((a, b) => a.at - b.at).map((e) => ({ ...byId.get(e.rid), n: e.n, at: e.at, by: e.by, asked: true, none: false, lines: e.lines, items: e.lines.length, packets: pk(e.lines) }));
+  const extras = [...extra.values()].filter((e) => byId.has(e.rid)).sort((a, b) => a.at - b.at).map((e) => ({ ...byId.get(e.rid), n: e.n, at: e.at, by: e.by, asked: true, none: false, from: "", lines: e.lines, items: e.lines.length, packets: pk(e.lines) }));
   return [...first, ...extras];
 }
 var requestShops = (day) => dayRequests(day);
@@ -720,6 +740,7 @@ function leakLog(from, to) {
   }));
   return [...ins, ...shelf, ...outs, ...back, ...mret].sort((a, b) => b.at - a.at);
 }
+var standingOf = (rid) => db.getAllSync("SELECT product_id, qty FROM standing WHERE retailer_id = ?", rid);
 var cratesBetween = (from, to) => db.getFirstSync("SELECT COALESCE(SUM(given),0) given, COALESCE(SUM(taken),0) taken FROM crates WHERE created_at >= ? AND created_at < ?", from, to);
 function orderLines(orderId) {
   return db.getAllSync(`SELECT i.*, COALESCE((SELECT SUM(r.qty) FROM returns r WHERE r.item_id = i.id), 0) returned
