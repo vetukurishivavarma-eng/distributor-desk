@@ -313,7 +313,7 @@ export function setRequest(rid: number, day: number, lines: { product: Product; 
 }
 /**
  * 1.38.7 (client 7-Dec-2026: "once order modified, change bills accordingly"): make the shop's van bill of that day the same as its
- * order (all its orders that day added together). Lines down: the packets go back to stock. Lines up / new products: only as far as
+ * order (all its orders that day added together). Lines down: the packets go back to stock. Lines up / new products: in full (1.38.9; `short` = more than the app's stock figure), as far as
  * today's stock goes (`short` lists the rest). Order removed: the bill is cancelled. Not changed: a delivered bill (or one with returns),
  * a stock point sale, an extra-from-van bill, or a shop with more than one bill that day. `onlyDown`: only take lines down (pass 1 of
  * matchBills, so stock is freed before any bill takes more).
@@ -342,15 +342,15 @@ function syncBillIn(rid: number, day: number, onlyDown = false): BillSync {
       if (w <= 1e-9) db.runSync('DELETE FROM order_items WHERE id = ?', it.id); else db.runSync('UPDATE order_items SET qty = ? WHERE id = ?', round2(w), it.id);
       take(it.product_id, -(it.qty - w)); changedAny = true;
     } else if (w > it.qty + 1e-9) {
-      const add = live ? Math.min(w - it.qty, Math.max(0, stockOf(it.product_id))) : w - it.qty;
-      if (add < w - it.qty - 1e-9) short.push(`${pname(it)}: ordered ${w}, billed ${round2(it.qty + add)}`);
+      const add = w - it.qty; // 1.38.9: the bill is the order in full
+      if (live && add > stockOf(it.product_id) + 1e-9) short.push(`${pname(it)}: more than the app's stock (${round2(Math.max(0, stockOf(it.product_id)))})`);
       if (add > 1e-9) { db.runSync('UPDATE order_items SET qty = ? WHERE id = ?', round2(it.qty + add), it.id); take(it.product_id, add); changedAny = true; }
     }
   }
   if (!onlyDown) for (const [pid, w] of want) {
     const p = P.get(pid); if (!p || !(w > 0)) continue;
-    const add = live ? Math.min(w, Math.max(0, stockOf(pid))) : w;
-    if (add < w - 1e-9) short.push(`${pname(p)}: ordered ${w}, billed ${round2(add)}`);
+    const add = w;
+    if (live && add > stockOf(pid) + 1e-9) short.push(`${pname(p)}: more than the app's stock (${round2(Math.max(0, stockOf(pid)))})`);
     if (add > 1e-9) { db.runSync('INSERT INTO order_items(id, order_id, product_id, name, unit, qty, price, cost) VALUES (?,?,?,?,?,?,?,?)', newId(), id, p.id, p.name, p.unit, round2(add), own.get(p.id) ?? p.price, p.cost ?? 0); take(p.id, add); changedAny = true; }
   }
   if (!changedAny) return { kind: 'same', short, id };
@@ -376,7 +376,7 @@ export function billMismatches(day: number) {
   return out;
 }
 /** Make every van bill of the day the same as its order: first every bill that is too big comes down (stock back), then the rest go up
- *  in route order as far as the stock goes. Returns per shop what happened. Ops/admin. */
+ *  to the order in full (1.38.9). Returns per shop what happened. Ops/admin. */
 export function matchBills(day: number) {
   need('ops');
   const list = billMismatches(day).filter((x) => !x.delivered);
@@ -654,7 +654,7 @@ export function vansOut(day: number) {
 export type Crates = { given: number; taken: number };
 const noCrates: Crates = { given: 0, taken: 0 };
 export type BillLine = { product: Product; qty: number; price?: number };
-function insertOrder(retailerId: number, lines0: BillLine[], note: string, cr: Crates, at: number, counter = false) {
+function insertOrder(retailerId: number, lines0: BillLine[], note: string, cr: Crates, at: number, counter = false, fromOrder = false) {
   // the rate: typed on the bill, else this shop's own rate, else the product's rate
   const own = ratesOf(retailerId);
   const lines = lines0.map((l) => ({ ...l, rate: l.price ?? own.get(l.product.id) ?? l.product.price }));
@@ -673,7 +673,7 @@ function insertOrder(retailerId: number, lines0: BillLine[], note: string, cr: C
     // only for today's bills: a bill entered later for a PAST day (the goods already went out) is never blocked by today's stock;
     // the next morning check (physical) is the stock (5-Dec-2026: back-entering 4 Dec's bills was blocked by 5 Dec's stock)
     const have = db.getFirstSync<{ stock: number }>('SELECT stock FROM products WHERE id = ?', p.id)?.stock ?? 0;
-    if (dayStart(at) === today0() && qty > have + 1e-9) throw new Error(`Not enough stock: ${pname(p)} has ${Math.max(0, Math.round(have * 1000) / 1000)}, this needs ${qty}. Add the GCMMF bill to stock first, or bill less.`);
+    if (!fromOrder && dayStart(at) === today0() && qty > have + 1e-9) throw new Error(`Not enough stock: ${pname(p)} has ${Math.max(0, Math.round(have * 1000) / 1000)}, this needs ${qty}. Add the GCMMF bill to stock first, or bill less.`);
     db.runSync('INSERT INTO order_items(id, order_id, product_id, name, unit, qty, price, cost) VALUES (?,?,?,?,?,?,?,?)', newId(), id, p.id, p.name, p.unit, qty, rate, p.cost ?? 0);
     db.runSync('UPDATE products SET stock = stock - ? WHERE id = ?', qty, p.id);
   }
@@ -770,7 +770,7 @@ export function confirmOrders(day: number) {
 /**
  * Bills from the confirmed orders (client 7-Dec-2026: "make bills on confirm"). Only on the delivery day itself (bills need that
  * morning's stock): every van-route shop with an order that day and no bill yet. Stock is shared out in route order; a product short
- * is billed only as far as the stock goes (listed in `short`). Shops over their credit limit are left out for ops (admin includes them).
+ * 1.38.9: billed in full, the order is what the rider takes; `short` lists products past the app's stock figure. Shops over their credit limit are left out for ops (admin includes them).
  */
 export function billPlan(day: number) {
   const done = orderedOn(day), P = new Map(products().map((p) => [p.id, p]));
@@ -786,9 +786,9 @@ export function billPlan(day: number) {
     const own = ratesOf(r.id);
     const lines: BillLine[] = [];
     for (const l of want) {
-      const p = P.get(l.product_id!)!, have = left.get(p.id) ?? 0, q = live ? Math.min(l.qty, have) : l.qty;
+      const p = P.get(l.product_id!)!, have = left.get(p.id) ?? 0, q = l.qty; // 1.38.9: the bill is the order in full (riders get what ops ordered)
       ordered.set(p.id, round2((ordered.get(p.id) ?? 0) + l.qty));
-      if (q < l.qty - 1e-9 && !short.has(p.id)) short.set(p.id, { name: pname(p), need: 0, billed: 0 });
+      if (live && q > have + 1e-9 && !short.has(p.id)) short.set(p.id, { name: pname(p), need: 0, billed: 0 }); // more than the app's stock figure
       if (q > 0) lines.push({ product: p, qty: round2(q) });
     }
     const total = round2(lines.reduce((a, l) => a + l.qty * (own.get(l.product.id) ?? l.product.price), 0));
@@ -809,7 +809,7 @@ export function makeBills(day: number) {
   if (!plan.bills.length) return plan;
   const at = dayStart(day) === today0() ? stamp() : dayStart(day) + 9 * 3600e3;
   assertOpen(at);
-  db.withTransactionSync(() => { for (const b of plan.bills) insertOrder(b.r.id, b.lines, '', noCrates, at); });
+  db.withTransactionSync(() => { for (const b of plan.bills) insertOrder(b.r.id, b.lines, '', noCrates, at, false, true); });
   changed();
   return plan;
 }

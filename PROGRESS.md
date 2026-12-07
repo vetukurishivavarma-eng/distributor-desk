@@ -1181,6 +1181,16 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.38.9 — Bills are the orders in full (riders get what ops ordered)
+- Client: "Riders should get the orders from ops or admin user ... The orders given by ops user should be flowed down to riders."
+  Murthy's van was loaded with the full orders (Taaza 149, Gold 104, Curd 96) but his bills were cut to the app's stock (last route).
+- Making bills (billPlan / makeBills), changing a bill to its order (setRequest, matchBills, Confirm again): the order in full, never
+  cut to the app's stock figure. Products past the app's stock are listed ("More than the app's stock: check the GCMMF bill and the
+  shelf count"); the app's stock may go below 0 until the count. A bill typed by hand (New bill) still checks the stock.
+- Live copy 7-Dec after Confirm again: all 24 bills = orders, Sahasra billed; Murthy's bills ≈ his van (Taaza 144+5 / 149, Gold
+  103 / 104, Curd 92 / 96). App stock then below 0: Taaza 500 ml -54, Curd -42, Gold -39, Taaza 180 ml -15, Shakti -12, Paneer -3.
+- db-check updated: order in full past the stock, said in `short`.
+
 ## 1.38.8 — Confirming the orders also makes the bills the same as the orders (released 7-Dec-2026)
 - Client: "With order confirmation". "Confirm orders" / "Confirm again" for today now (after a summary) first changes every bill
   already made that is not the same as the order (not delivered), then makes the new bills; says what was short. The Orders screen

@@ -1408,14 +1408,14 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     { const v = D.ordersVsStock(day).list.find((x) => x.id === bp)!; assert.deepEqual([v.ordered, v.billed, v.toBill, v.stock, v.short], [12, 0, 12, 10, 2], 'orders vs stock'); }
     const plan = D.billPlan(day);
     const px = plan.bills.find((b) => b.r.id === bx.id)!, py = plan.bills.find((b) => b.r.id === by.id)!;
-    assert.equal(px.lines[0].qty, 6); assert.equal(py.lines[0].qty, 4, 'what is left of the stock');
-    const sh = plan.short.find((x) => x.name.startsWith('Bill test lassi'))!; assert.deepEqual([sh.need, sh.billed], [12, 10]);
+    assert.equal(px.lines[0].qty, 6); assert.equal(py.lines[0].qty, 6, '1.38.9: the order in full, past the app stock');
+    const sh = plan.short.find((x) => x.name.startsWith('Bill test lassi'))!; assert.deepEqual([sh.need, sh.billed], [12, 12]);
     D.makeBills(day);
     assert.ok(D.orderedOn(day).has(bx.id) && D.orderedOn(day).has(by.id));
     assert.equal(D.riderOrders(day, 77).length, 0, 'gone once billed');
     { const v = D.ordersVsStock(day).list.find((x) => x.id === bp)!; assert.deepEqual([v.billed, v.toBill, v.short], [12, 0, 0], 'billed: nothing short'); }
     assert.ok(!D.billPlan(day).bills.some((b) => b.r.id === bx.id || b.r.id === by.id), 'never billed twice');
-    assert.equal(D.products().find((p) => p.id === bp)!.stock, 0);
+    assert.equal(D.products().find((p) => p.id === bp)!.stock, -2);
     D.setRequest(bx.id, day, [{ product: Bp, qty: 6 }], 2); // the same order saved again
     { const po = D.productOrders(day, bp); const ba = po.routes.find((r) => r.route === 'Bill Auto')!;
       assert.deepEqual(ba.list.map((x) => `${x.name}#${x.n}`), ['Bill X#1', 'Bill X#2', 'Bill Y#1'], 'new order under its order 1');
@@ -1424,12 +1424,12 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     // 1.38.7 the bill follows the order
     const stk = () => D.products().find((p) => p.id === bp)!.stock;
     const billQty = (rid: number) => D.dispatchOrders(day).filter((o) => o.retailer_id === rid && !o.counter).flatMap((o) => o.lines).filter((l) => l.product_id === bp).reduce((a, l) => a + l.qty, 0);
-    assert.equal(D.setRequest(bx.id, day, [{ product: Bp, qty: 3 }]).kind, 'updated'); assert.deepEqual([billQty(bx.id), stk()], [3, 3], 'order down: bill down, stock back');
-    { const mm = D.billMismatches(day).filter((x) => x.name.startsWith('Bill ')); assert.deepEqual(mm.map((x) => [x.name, x.diffs[0].ordered, x.diffs[0].billed]), [['Bill Y', 6, 4]]); }
-    D.matchBills(day); assert.deepEqual([billQty(by.id), stk()], [6, 1], 'match: bill up from the stock');
+    assert.equal(D.setRequest(bx.id, day, [{ product: Bp, qty: 3 }]).kind, 'updated'); assert.deepEqual([billQty(bx.id), stk()], [3, 1], 'order down: bill down, stock back');
     assert.equal(D.billMismatches(day).filter((x) => x.name.startsWith('Bill ')).length, 0);
-    { const r = D.setRequest(bx.id, day, [{ product: Bp, qty: 9 }]); assert.equal(r.kind, 'updated'); assert.equal(r.short.length, 1, 'only as far as the stock goes'); assert.deepEqual([billQty(bx.id), stk()], [4, 0]); }
-    assert.equal(D.setRequest(by.id, day, []).kind, 'removed'); assert.equal(stk(), 6, 'order removed: bill cancelled, stock back');
+    { const r = D.setRequest(bx.id, day, [{ product: Bp, qty: 9 }]); assert.equal(r.kind, 'updated'); assert.equal(r.short.length, 1, 'past the app stock: said'); assert.deepEqual([billQty(bx.id), stk()], [9, -5], 'the order in full'); }
+    D.setRequest(bx.id, day, [{ product: Bp, qty: 9 }], 2); assert.deepEqual([billQty(bx.id), D.billMismatches(day).filter((x) => x.name.startsWith('Bill ')).length], [18, 0], 'a new order goes onto the bill');
+    D.setRequest(bx.id, day, [], 2);
+    assert.equal(D.setRequest(by.id, day, []).kind, 'removed'); assert.equal(stk(), 1, 'order removed: bill cancelled, stock back');
   }
   { const sm = D.ordersSummary(nx); const pa = sm.routes.find((r) => r.route === 'Pack Auto')!;
     assert.ok(pa.shops >= 1 && pa.packets >= 8); assert.ok(sm.products.some((x) => x.id === pid)); assert.equal(sm.packets, Math.round(sm.routes.reduce((a, r) => a + r.packets, 0) * 1000) / 1000); }

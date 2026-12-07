@@ -265,10 +265,9 @@ function PastDayNote() {
 
 /** After an order is saved (1.38.7): what happened to the shop's bill that day. */
 function billSaid(b: db.BillSync) {
-  const short = b.short.length ? `\n\nNot enough stock:\n${b.short.join('\n')}` : '';
+  const short = b.short.length ? `\n\nMore than the app's stock (check the GCMMF bill and the shelf count):\n${b.short.join('\n')}` : '';
   if (b.kind === 'updated') Alert.alert('Bill changed too', `The shop's bill now matches the order.${short}`);
   else if (b.kind === 'removed') Alert.alert('Bill cancelled', 'The order is empty, so the shop\'s bill was cancelled and the packets went back to stock.');
   else if (b.kind === 'delivered') Alert.alert('Bill not changed', 'The order is saved, but the shop\'s bill is already delivered. Record a return or ask an admin to change the bill.');
   else if (b.kind === 'many') Alert.alert('Bill not changed', 'The order is saved, but the shop has more than one bill today: change the bill by hand.');
-  else if (b.kind === 'same' && short) Alert.alert('Bill not changed', short.trim());
 }

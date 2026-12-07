@@ -30,14 +30,14 @@ export function makeBillsFlow(day: number) {
     plan.bills.length ? `${plan.bills.length} new bill${plan.bills.length === 1 ? '' : 's'}, each to its route's rider.` : '',
     db.morningCheckPending() ? `\n${db.MORNING_WARN}` : '',
     plan.overCredit.length ? `\nLeft out, over the credit limit: ${plan.overCredit.join(', ')}` : '',
-    '\nWhere the stock is short, only what is there is billed.',
+    plan.short.length ? `\nMore than the app's stock (check the GCMMF bill and the shelf count):\n${plan.short.map((x) => `• ${x.name}`).join('\n')}` : '',
   ].filter(Boolean).join('\n');
   Alert.alert(`Bills for ${dayLabel(day)}`, lines, [{ text: 'Not now', style: 'cancel' }, { text: 'Make bills', onPress: () => {
     try {
       const m = fix.length ? db.matchBills(day) : [], r = plan.bills.length ? db.makeBills(day) : { bills: [], short: [] as { name: string; need: number; billed: number }[] };
-      const short = [...m.flatMap((x) => x.r.short.map((t) => `• ${x.name}: ${t}`)), ...r.short.map((x) => `• ${x.name}: ordered ${x.need}, billed ${x.billed}`)];
+      const short = [...new Set([...m.flatMap((x) => x.r.short.map((t) => `• ${t}`)), ...r.short.map((x) => `• ${x.name}`)])];
       Alert.alert('Bills done', [m.length ? `${m.length} bill${m.length === 1 ? '' : 's'} changed to the order.` : '', r.bills.length ? `${r.bills.length} new bill${r.bills.length === 1 ? '' : 's'} made.` : '', 'The riders see them now.',
-        short.length ? `\nNot enough stock:\n${short.slice(0, 12).join('\n')}${short.length > 12 ? `\n+ ${short.length - 12} more` : ''}` : ''].filter(Boolean).join('\n'));
+        short.length ? `\nMore than the app's stock (check the GCMMF bill and the shelf count):\n${short.slice(0, 12).join('\n')}${short.length > 12 ? `\n+ ${short.length - 12} more` : ''}` : ''].filter(Boolean).join('\n'));
     } catch (e: any) { Alert.alert('Bills not made', e.message); }
   } }]);
 }
@@ -112,8 +112,8 @@ function BillsDiffer({ day, mm }: { day: number; mm: ReturnType<typeof db.billMi
   const run = () => {
     try {
       const res = db.matchBills(day);
-      const short = res.flatMap((x) => x.r.short.map((t) => `${x.name}: ${t}`));
-      Alert.alert('Bills changed', `${res.filter((x) => x.r.kind === 'updated' || x.r.kind === 'removed').length} bill(s) now match the orders.${short.length ? `\n\nNot enough stock:\n${short.slice(0, 12).join('\n')}${short.length > 12 ? `\n+ ${short.length - 12} more` : ''}` : ''}`);
+      const short = [...new Set(res.flatMap((x) => x.r.short))];
+      Alert.alert('Bills changed', `${res.filter((x) => x.r.kind === 'updated' || x.r.kind === 'removed').length} bill(s) now match the orders.${short.length ? `\n\nMore than the app's stock (check the GCMMF bill and the shelf count):\n${short.slice(0, 12).join('\n')}${short.length > 12 ? `\n+ ${short.length - 12} more` : ''}` : ''}`);
     } catch (e: any) { Alert.alert('Not changed', e.message); }
   };
   return (
@@ -127,7 +127,7 @@ function BillsDiffer({ day, mm }: { day: number; mm: ReturnType<typeof db.billMi
       ))}
       {mm.length > 5 && <Text onPress={() => setAll(!all)} suppressHighlighting style={{ color: C.blue, fontWeight: '700' }}>{all ? 'Show less' : `All ${mm.length} ›`}</Text>}
       {open.length > 0 && <Btn icon="sync" kind="primary" title={`Make ${open.length} bill${open.length === 1 ? '' : 's'} the same as the orders`} onPress={() => Alert.alert('Change the bills?',
-        'Bills bigger than the order come down first (packets back to stock), then the others go up as far as the stock goes.', [{ text: 'Not now', style: 'cancel' }, { text: 'Change bills', onPress: run }])} />}
+        'Every bill becomes the same as its order (what ops ordered is what the rider takes).', [{ text: 'Not now', style: 'cancel' }, { text: 'Change bills', onPress: run }])} />}
     </View>
   );
 }
