@@ -295,16 +295,18 @@ export function dayOrderOf(rid: number, day: number, after = 0): Saved[] {
     else { const r = db.getFirstSync<{ route_days: number }>('SELECT route_days FROM retailers WHERE id = ?', rid); if (r && onDay(r.route_days, dayStart(day) + 12 * 3600e3)) add(standingOf(rid)); }
   }
   add(db.getAllSync<Saved>('SELECT product_id, qty FROM requests WHERE k LIKE ? AND retailer_id = ? AND updated_at > ?', dayKey(day) + '#%', rid, after));
-  return [...sum].map(([product_id, qty]) => ({ product_id, qty }));
+  return [...sum].filter(([, qty]) => qty > 0).map(([product_id, qty]) => ({ product_id, qty })); // a "no order today" line (0) adds nothing
 }
-/** Replace one of a shop's orders for a delivery day (order 1 by default; empty lines = that order removed). Ops/admin; a frozen day is locked. */
-export function setRequest(rid: number, day: number, lines: { product: Product; qty: number }[], n = 1) {
+/** Replace one of a shop's orders for a delivery day (order 1 by default; empty lines = that order removed, order 1 then falls back to the
+ *  standing order). `none` (1.39.0): order 1 = "no order today" (kept as one line of 0, so the standing order is not used). Ops/admin. */
+export function setRequest(rid: number, day: number, lines: { product: Product; qty: number }[], n = 1, none = false) {
   need('ops');
   assertOpen(dayStart(day) + 12 * 3600e3);
   const k = reqKey(day, n), now = Date.now();
   db.withTransactionSync(() => {
     db.runSync('DELETE FROM requests WHERE k = ? AND retailer_id = ?', k, rid);
     for (const l of lines) if (l.qty > 0) db.runSync('INSERT INTO requests(k, retailer_id, product_id, qty, updated_at, by_name) VALUES (?,?,?,?,?,?)', k, rid, l.product.id, l.qty, now, editor);
+    if (none && n === 1) { const pid = standingOf(rid)[0]?.product_id ?? products()[0]?.id; if (pid != null) db.runSync('INSERT INTO requests(k, retailer_id, product_id, qty, updated_at, by_name) VALUES (?,?,?,?,?,?)', k, rid, pid, 0, now, editor); }
   });
   let bill: BillSync = { kind: 'none', short: [] };
   db.withTransactionSync(() => { bill = syncBillIn(rid, day); }); // 1.38.7: the shop's bill follows its order
@@ -428,12 +430,12 @@ export function dayRequests(day: number) {
   const shops = db.getAllSync<{ id: number; name: string; area: string; route: string; route_days: number }>('SELECT id, name, area, route, route_days FROM retailers ORDER BY route, route_seq, name');
   const pk = (lines: Saved[]) => Math.round(lines.reduce((a, l) => a + l.qty, 0) * 1000) / 1000;
   const first = shops.flatMap((r) => {
-    const asked = req.has(r.id), lines = asked ? req.get(r.id)! : onDay(r.route_days, noon) ? st.get(r.id) ?? [] : [];
-    return lines.length ? [{ ...r, n: 1, at: 0, by: '', asked, lines, items: lines.length, packets: pk(lines) }] : [];
+    const asked = req.has(r.id), lines = asked ? req.get(r.id)!.filter((l) => l.qty > 0) : onDay(r.route_days, noon) ? st.get(r.id) ?? [] : [];
+    return lines.length || asked ? [{ ...r, n: 1, at: 0, by: '', asked, none: asked && !lines.length, lines, items: lines.length, packets: pk(lines) }] : []; // none: "no order today"
   });
   const byId = new Map(shops.map((r) => [r.id, r]));
   const extras = [...extra.values()].filter((e) => byId.has(e.rid)).sort((a, b) => a.at - b.at)
-    .map((e) => ({ ...byId.get(e.rid)!, n: e.n, at: e.at, by: e.by, asked: true, lines: e.lines, items: e.lines.length, packets: pk(e.lines) }));
+    .map((e) => ({ ...byId.get(e.rid)!, n: e.n, at: e.at, by: e.by, asked: true, none: false, lines: e.lines, items: e.lines.length, packets: pk(e.lines) }));
   return [...first, ...extras];
 }
 /** Shops that take something on that delivery day (request or standing order), with how many items / packets. */
@@ -823,6 +825,7 @@ export function ordersSummary(day: number) {
   const routes = new Map<string, { route: string; shops: Set<number>; packets: number }>();
   const prods = new Map<number, { id: number; name: string; unit: string; per_crate: number; qty: number }>();
   for (const r of reqs) {
+    if (!r.packets) continue; // "no order today"
     const k = r.route || MAIN_POINT, o = routes.get(k) ?? { route: k, shops: new Set<number>(), packets: 0 };
     o.shops.add(r.id); o.packets = r3(o.packets + r.packets); routes.set(k, o);
     for (const l of r.lines) { const p = l.product_id != null ? P.get(l.product_id) : undefined; if (!p) continue;
@@ -851,7 +854,7 @@ export function ordersVsStock(day: number) {
   }
   const list = [...m.values()].map((x) => ({ ...x, short: r3(Math.max(0, x.toBill - Math.max(0, x.stock))) }))
     .sort((a, b) => b.short - a.short || b.ordered - a.ordered);
-  return { list, shortCount: list.filter((x) => x.short > 0).length, shops: new Set(dayRequests(day).map((r) => r.id)).size };
+  return { list, shortCount: list.filter((x) => x.short > 0).length, shops: new Set(dayRequests(day).filter((r) => r.packets > 0).map((r) => r.id)).size };
 }
 
 /**

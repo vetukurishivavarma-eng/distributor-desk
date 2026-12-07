@@ -62,8 +62,8 @@ export default function Requests({ navigation, route }: any) {
         <Text style={s.sub} numberOfLines={1}>{r.n > 1 ? `added ${hm(r.at)}${r.by ? ` by ${r.by}` : ''}` : [r.route, r.area].filter(Boolean).join(' · ')}</Text>
       </View>
       <View style={{ alignItems: 'flex-end' }}>
-        <Text style={[s.sub, s.num]}>{r.items} item{r.items === 1 ? '' : 's'} · {r.packets} pkts</Text>
-        {r.n === 1 && <Text style={{ fontSize: 12, fontWeight: '700', color: r.asked ? '#8A5A0B' : C.sub }}>{r.asked ? 'changed' : 'standing order'}</Text>}
+        {r.none ? <Text style={{ fontSize: 13, fontWeight: '800', color: C.red }}>No order today</Text> : <Text style={[s.sub, s.num]}>{r.items} item{r.items === 1 ? '' : 's'} · {r.packets} pkts</Text>}
+        {r.n === 1 && !r.none && <Text style={{ fontSize: 12, fontWeight: '700', color: r.asked ? '#8A5A0B' : C.sub }}>{r.asked ? 'changed' : 'standing order'}</Text>}
         {ops && r.n === 1 && <Text onPress={() => navigation.navigate('NewOrder', { request: day, retailerId: r.id, order: 'new' })} suppressHighlighting
           style={{ fontSize: 12, fontWeight: '700', color: C.blue, paddingTop: 4 }}>+ new order</Text>}
         {ops && <Text style={{ fontSize: 12, fontWeight: '800', color: C.blue, paddingTop: 4 }}>Modify ›</Text>}

@@ -1430,6 +1430,12 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     D.setRequest(bx.id, day, [{ product: Bp, qty: 9 }], 2); assert.deepEqual([billQty(bx.id), D.billMismatches(day).filter((x) => x.name.startsWith('Bill ')).length], [18, 0], 'a new order goes onto the bill');
     D.setRequest(bx.id, day, [], 2);
     assert.equal(D.setRequest(by.id, day, []).kind, 'removed'); assert.equal(stk(), 1, 'order removed: bill cancelled, stock back');
+    // 1.39.0 "no order today": the standing order is not used, the bill goes
+    D.setStanding(bx.id, [{ product: Bp, qty: 2 }]);
+    assert.equal(D.setRequest(bx.id, day, [], 1, true).kind, 'removed'); assert.equal(D.dayOrderOf(bx.id, day).length, 0, 'no order: not the standing order');
+    { const r = D.dayRequests(day).find((x) => x.id === bx.id)!; assert.ok(r.none && r.asked && r.packets === 0); }
+    assert.ok(!D.billPlan(day).bills.some((b) => b.r.id === bx.id)); assert.ok(!D.ordersSummary(day).products.some((x) => x.id === bp && x.qty > 0));
+    D.setRequest(bx.id, day, []); assert.ok(!D.dayRequests(day).find((x) => x.id === bx.id)?.none, 'undone'); D.setStanding(bx.id, []);
   }
   { const sm = D.ordersSummary(nx); const pa = sm.routes.find((r) => r.route === 'Pack Auto')!;
     assert.ok(pa.shops >= 1 && pa.packets >= 8); assert.ok(sm.products.some((x) => x.id === pid)); assert.equal(sm.packets, Math.round(sm.routes.reduce((a, r) => a + r.packets, 0) * 1000) / 1000); }

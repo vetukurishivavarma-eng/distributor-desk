@@ -207,6 +207,8 @@ export default function NewOrder({ navigation, route }: any) {
             ? <View style={[s.row, { gap: 8 }]}>
                 {typeof orderNo === 'number' && orderNo > 1 && <Btn small kind="danger" icon="trash-outline" title="Delete" onPress={() => Alert.alert('Delete this new order?', 'Order 1 and the other orders stay as they are.', [{ text: 'Keep', style: 'cancel' },
                   { text: 'Delete', style: 'destructive', onPress: () => { try { const b = db.setRequest(shop.id, reqDay, [], orderNo); billSaid(b); navigation.goBack(); } catch (e: any) { Alert.alert('Not deleted', e.message); } } }])} />}
+                {orderNo === 1 && <Btn small kind="ghost" icon="close-circle-outline" title="No order today" onPress={() => Alert.alert(`${shop.name}: no order for this day?`, 'The shop gets nothing that day (its standing order is not used). Its bill, if made, is cancelled.', [{ text: 'Back', style: 'cancel' },
+                  { text: 'No order today', style: 'destructive', onPress: () => { try { const b = db.setRequest(shop.id, reqDay, [], 1, true); billSaid(b); navigation.goBack(); } catch (e: any) { Alert.alert('Not saved', e.message); } } }])} />}
                 <Btn icon="checkmark-circle" title={orderNo === 1 ? 'Save order' : 'Save new order'} disabled={orderNo !== 1 && !lines.length} onPress={() => {
                   try { const b = db.setRequest(shop.id, reqDay, lines, orderNo === 'new' ? db.nextOrderNo(shop.id, reqDay) : orderNo); billSaid(b); navigation.goBack(); } catch (e: any) { Alert.alert('Not saved', e.message); } }} />
               </View>

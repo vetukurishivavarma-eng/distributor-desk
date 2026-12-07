@@ -556,11 +556,11 @@ function dayRequests(day) {
   const shops = db.getAllSync("SELECT id, name, area, route, route_days FROM retailers ORDER BY route, route_seq, name");
   const pk = (lines) => Math.round(lines.reduce((a, l) => a + l.qty, 0) * 1e3) / 1e3;
   const first = shops.flatMap((r) => {
-    const asked = req.has(r.id), lines = asked ? req.get(r.id) : onDay(r.route_days, noon) ? st.get(r.id) ?? [] : [];
-    return lines.length ? [{ ...r, n: 1, at: 0, by: "", asked, lines, items: lines.length, packets: pk(lines) }] : [];
+    const asked = req.has(r.id), lines = asked ? req.get(r.id).filter((l) => l.qty > 0) : onDay(r.route_days, noon) ? st.get(r.id) ?? [] : [];
+    return lines.length || asked ? [{ ...r, n: 1, at: 0, by: "", asked, none: asked && !lines.length, lines, items: lines.length, packets: pk(lines) }] : [];
   });
   const byId = new Map(shops.map((r) => [r.id, r]));
-  const extras = [...extra.values()].filter((e) => byId.has(e.rid)).sort((a, b) => a.at - b.at).map((e) => ({ ...byId.get(e.rid), n: e.n, at: e.at, by: e.by, asked: true, lines: e.lines, items: e.lines.length, packets: pk(e.lines) }));
+  const extras = [...extra.values()].filter((e) => byId.has(e.rid)).sort((a, b) => a.at - b.at).map((e) => ({ ...byId.get(e.rid), n: e.n, at: e.at, by: e.by, asked: true, none: false, lines: e.lines, items: e.lines.length, packets: pk(e.lines) }));
   return [...first, ...extras];
 }
 var requestShops = (day) => dayRequests(day);

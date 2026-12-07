@@ -1181,6 +1181,15 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.39.0 — "No order today" for a shop
+- Client 7-Dec: "Satish Mithilapuri have no order today what to do now". A shop with no saved order falls back to its standing order,
+  and saving an empty order 1 did the same, so a shop could not be told "nothing today".
+- Order screen (order 1): "No order today" button (asks first). Kept as order 1 with one line of 0: the standing order is not used,
+  the shop gets no bill (a bill already made is cancelled, packets back), it is not in packing, loads, rider orders or the summaries.
+  The Orders list shows it in red "No order today"; Modify and save quantities to undo (or save it empty to go back to the standing order).
+- db: setRequest(..., none), dayOrderOf drops 0 lines, dayRequests `none`.
+- db-check: no order → not the standing order, bill cancelled, not billed, not in the summary; undone.
+
 ## 1.38.9 — Bills are the orders in full (riders get what ops ordered) (released 7-Dec-2026)
 - Client: "Riders should get the orders from ops or admin user ... The orders given by ops user should be flowed down to riders."
   Murthy's van was loaded with the full orders (Taaza 149, Gold 104, Curd 96) but his bills were cut to the app's stock (last route).
