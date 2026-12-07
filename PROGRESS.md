@@ -1181,7 +1181,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
-## 1.38.0 — Deepika sees today's confirmed order as well as tomorrow's
+## 1.38.0 — Deepika sees today's confirmed order as well as tomorrow's (released 7-Dec-2026)
 - Client: the stock point should also see today's order (1.37.4 showed only the next day's). Home now has today's packing
   lists ("Today · Mon, 7 Dec order · confirmed …") and then tomorrow's ("Tomorrow · …"), each only once confirmed in 7b,
   else "not yet confirmed" (today's orders can be confirmed on the orders screen with the Today chip).
