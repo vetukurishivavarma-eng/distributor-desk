@@ -9,7 +9,7 @@ const MIN_V = { deliveries: 2, edits: 3, days: 4, rates: 5, gcmmf: 6, topups: 6,
 // Who may write which table, and which tables they may delete from (a delete is a tombstone row).
 const WRITE = { admin: TABLES, ops: TABLES.filter((t) => t !== 'settings' && t !== 'edits' && t !== 'topups'), // corrections log, partners' money: admin only
    delivery: ['payments', 'returns', 'crates', 'deliveries', 'days'], // days: only its own "load <date> <id>" row (checked below)
-   stock: ['stock_moves', 'products', 'orders', 'order_items', 'payments'], partner: [] }; // partner (investor): reads only // stock point: shelf counts + NEW counter sales (checked below)
+   stock: ['stock_moves', 'products', 'orders', 'order_items', 'payments', 'days'], partner: [] }; // partner (investor): reads only // stock point: shelf counts + NEW counter sales (checked below)
 const DELETE = { admin: TABLES, ops: ['orders', 'order_items', 'crates', 'payments', 'standing', 'rates', 'transfers', 'requests', 'indent', 'expenses'], delivery: [], stock: [], partner: [] };
 const MAX_CHANGES = 500;
 
@@ -122,6 +122,8 @@ const live = async (c, t, k) => (await c.query('SELECT d FROM desk_rows WHERE t 
  */
 async function checkLinked(c, me, t, k, d) {
   if (me.role === 'stock') {
+    // load given to a rider (1.38.1): only "given <date> <rider id>" rows, never a day close or anything else in days
+    if (t === 'days') return /^given \d{4}-\d{2}-\d{2} \d+$/.test(String(k)) && d.k === k ? d : 'The stock point login can only save the load given to a rider.';
     // the stock point login counts the shelf: count rows only; a product row it sends (its phone's stock cache) changes nothing
     // leaked packets: sent to GCMMF / destroyed / found change no stock (qty 0); good packets GCMMF gives back for them (1.37.2) are stock in
     if (t === 'stock_moves') {

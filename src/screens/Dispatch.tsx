@@ -58,6 +58,7 @@ export default function Dispatch({ navigation }: any) {
       <ScrollView contentContainerStyle={s.pad}>
         <DateBar />
         <LoadChecks list={d.checks} />
+        <Btn small kind="ghost" icon="bicycle-outline" title="Load to riders (what the stock point gives) ›" onPress={() => navigation.navigate('GiveLoad')} />
         <View style={[s.card, { gap: 8 }]}>
           <View style={[s.row, { justifyContent: 'space-between' }]}>
             <Text style={s.h2}>Delivery</Text>
@@ -185,8 +186,8 @@ export default function Dispatch({ navigation }: any) {
 /** Delivery login: my orders, in route order. Mark each shop delivered; less than loaded = unsold, back into stock. */
 export function MyDeliveries({ navigation }: any) {
   const me = cloud.session()?.user;
-  const [d] = useData(() => { const orders = me ? db.dispatchOrders(db.workDay(), me.id) : [], rows = loads(orders).get(me?.id ?? -1) ?? [];
-    return { orders, conf: me ? db.loadConfirm(db.workDay(), me.id, rows.map((r) => ({ key: r.key, loaded: r.loaded }))) : null }; }, [me?.id]);
+  const [d] = useData(() => { const orders = me ? db.dispatchOrders(db.workDay(), me.id) : [], rl = me ? db.riderLoad(db.workDay(), me.id) : { given: null, rows: [] };
+    return { orders, rl, conf: me && rl.rows.length ? db.loadConfirm(db.workDay(), me.id, rl.rows.map((r) => ({ key: r.key, loaded: r.loaded }))) : null }; }, [me?.id]);
   const [edit, setEdit] = useState<Record<string, string> | null>(null);
   const [open, setOpen] = useState<db.DispatchOrder | null>(null);
   const [loc, setLoc] = useState<track.TrackState | null>(null);
@@ -199,6 +200,7 @@ export function MyDeliveries({ navigation }: any) {
       [{ text: 'Later' }, { text: 'Open settings', onPress: () => Linking.openSettings() }]);
   };
   const rows = loads(d.orders).get(me?.id ?? -1) ?? [];
+  const lrows = d.rl.rows as LoadRow[];
   const done = d.orders.filter((o) => o.delivered_at).length;
   return (
     <SafeAreaView style={s.screen} edges={['bottom']}>
@@ -212,6 +214,14 @@ export function MyDeliveries({ navigation }: any) {
         )}
         {pending && loc === 'on' && <Pill tone="green" text="Sharing location with the office until all shops are done" />}
         <NotMarked shops={[...new Set(d.orders.filter((o) => !o.delivered_at).map((o) => o.shop))]} />
+        {!d.orders.length && lrows.length > 0 && (
+          <View style={[s.card, { gap: 6 }]}>
+            <Text style={s.h2}>My load</Text>
+            {d.rl.given && <Text style={[s.sub, { fontWeight: '700' }]}>Load given by {d.rl.given.by || 'the stock point'} at {new Date(d.rl.given.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</Text>}
+            {lrows.map((r) => <View key={r.key} style={s.row}><Text style={[s.t, { flex: 1, fontSize: 14 }]}>{r.name} <Text style={s.sub}>{packTag(r)}</Text></Text><Text style={[s.sub, s.num]}>{r.loaded} given</Text></View>)}
+            <LoadCheck rows={lrows} conf={d.conf} edit={edit} setEdit={setEdit} />
+          </View>
+        )}
         {!d.orders.length ? <Empty icon="bicycle-outline" title="Nothing to deliver yet" hint="When the office gives you orders they show here (they sync by themselves; pull in More → Sync now if you are in a hurry)." /> : <>
           <View style={[s.card, { gap: 6 }]}>
             <View style={[s.row, { justifyContent: 'space-between' }]}>
@@ -225,7 +235,8 @@ export function MyDeliveries({ navigation }: any) {
                 {r.back > 0 && <Text style={[s.num, { color: C.red, fontWeight: '700', fontSize: 13 }]}>  {r.back} to Uttamam stock point</Text>}
               </View>
             ))}
-            <LoadCheck rows={rows} conf={d.conf} edit={edit} setEdit={setEdit} />
+            {d.rl.given && <Text style={[s.sub, { fontWeight: '700' }]}>Load given by {d.rl.given.by || 'the stock point'} at {new Date(d.rl.given.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}: {Math.round(lrows.reduce((a, r) => a + r.loaded, 0) * 1000) / 1000} packets</Text>}
+            <LoadCheck rows={lrows} conf={d.conf} edit={edit} setEdit={setEdit} />
             {done === d.orders.length && <Text style={[s.t, { color: C.green, fontWeight: '700' }]}>All done. Hand over {pkts(rows, 'back')} (unsold and leaked) at the Uttamam stock point.</Text>}
           </View>
           {d.orders.map((o) => {
@@ -321,11 +332,13 @@ export function LoadChecks({ list }: { list: ReturnType<typeof db.loadChecks> })
           <View key={x.uid} style={{ paddingVertical: 4, borderTopWidth: 1, borderColor: C.line, gap: 2 }}>
             <View style={s.row}>
               <Text style={[s.t, { flex: 1, fontWeight: '700' }]}>{x.name}{x.routes.length ? <Text style={s.sub}> · {x.routes.join(', ')}</Text> : null}</Text>
-              <Text style={{ fontWeight: '800', fontSize: 13, color: !ok ? C.sub : c.diffs.length ? '#8A5A0B' : C.green }}>
-                {!c ? 'not yet confirmed' : c.changed ? 'load changed: not re-confirmed' : c.diffs.length ? `${c.diffs.length} different` : 'received all ✓'}
+              <Text style={{ fontWeight: '800', fontSize: 13, color: !ok ? C.sub : c!.diffs.length ? '#8A5A0B' : C.green }}>
+                {!c ? 'rider not confirmed' : c.changed ? 'load changed: not re-confirmed' : c.diffs.length ? `${c.diffs.length} different` : 'received all ✓'}
               </Text>
             </View>
-            {ok && c.diffs.map((d) => <Text key={d.key} style={[s.sub, { color: '#8A5A0B' }]}>{d.name} {d.unit}: {d.loaded} on the list, {d.got} received ({d.got > d.loaded ? '+' : ''}{Math.round((d.got - d.loaded) * 1000) / 1000})</Text>)}
+            <Text style={s.sub}>{x.given ? `Load given ${new Date(x.given.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}${x.given.by ? ` by ${x.given.by}` : ''} · ${x.packets} packets` : 'Load not given yet by the stock point'}</Text>
+            {x.extra.length > 0 && <Text style={[s.sub, { color: C.blue }]}>Extra on the van (no bill yet): {x.extra.map((e) => `${e.name} ${e.unit} ${e.qty}`).join(', ')}</Text>}
+            {ok && c!.diffs.map((d) => <Text key={d.key} style={[s.sub, { color: '#8A5A0B' }]}>{d.name} {d.unit}: {d.loaded} given, {d.got} received ({d.got > d.loaded ? '+' : ''}{Math.round((d.got - d.loaded) * 1000) / 1000})</Text>)}
           </View>
         );
       })}

@@ -44,6 +44,9 @@ export default function StockHome({ navigation }: any) {
           onPress={() => go('ShelfStock', { morning: true })} />
         <AutoPack lists={d.pack} day={d.day} conf={d.confToday} />
         <AutoPack lists={d.packNext} day={d.day + DAY} conf={d.conf} />
+        <Step n={1.5} label="1b" icon="bicycle-outline" title="Load to riders" done={d.checks.length > 0 && d.checks.every((x) => !!x.given)}
+          sub={d.checks.length ? `${d.checks.filter((x) => x.given).length} of ${d.checks.length} given · ${d.checks.filter((x) => x.c && !x.c.changed).length} confirmed by the rider` : 'Enter what you hand each rider; the rider confirms it'}
+          onPress={() => go('GiveLoad')} />
         <LoadChecks list={d.checks} />
         <Step n={2} icon="storefront-outline" title="Uttamam stock point sale" done={d.st.retail.length > 0}
           sub={d.st.retail.length ? `${d.st.retail.length} sale${d.st.retail.length === 1 ? '' : 's'} today · ₹${Math.round(d.st.sales).toLocaleString('en-IN')} · tap to sell` : 'Sell to a shop or customer from the Uttamam stock point, any time'}

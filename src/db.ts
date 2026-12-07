@@ -728,15 +728,62 @@ export function confirmLoad(day: number, lines: LoadLine[]) {
   db.runSync('INSERT OR REPLACE INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', loadKey(day, me), Date.now(), editor, JSON.stringify({ lines: clean }));
   changed();
 }
+// ---- load given by the stock point (client 7-Dec-2026): Deepika enters what she hands each rider, the rider confirms it ----
+// A 'days' row keyed "given <date> <rider id>" (summary = {rider, lines}). Prefilled from the rider's bills that day, else from the
+// orders for the rider's routes; extra packets (to sell on the way) are typed on top. Changes no stock (see the load check above).
+export type GivenLine = { key: string; product_id: number | null; name: string; unit: string; per_crate: number; qty: number };
+const givenKey = (day: number, uid: number) => `given ${dayKey(day)} ${uid}`;
+export function loadGiven(day: number, uid: number) {
+  const r = db.getFirstSync<{ closed_at: number; by_name: string; summary: string }>('SELECT closed_at, by_name, summary FROM days WHERE k = ?', givenKey(day, uid));
+  if (!r) return null;
+  let lines: GivenLine[] = []; try { lines = JSON.parse(r.summary).lines ?? []; } catch { /* bad row */ }
+  return { at: r.closed_at, by: r.by_name, lines };
+}
+export function giveLoad(day: number, uid: number, rider: string, lines: GivenLine[]) {
+  need('stock');
+  const clean = lines.filter((l) => l.qty > 0).map((l) => ({ key: l.key, product_id: l.product_id, name: l.name, unit: l.unit, per_crate: l.per_crate ?? 0, qty: Math.round(l.qty * 1000) / 1000 }));
+  if (!clean.length) throw new Error('Type the packets given.');
+  if (lines.some((l) => !(l.qty >= 0) || !Number.isFinite(l.qty))) throw new Error('Packets must be 0 or more.');
+  db.runSync('INSERT OR REPLACE INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', givenKey(day, uid), Date.now(), editor, JSON.stringify({ rider, lines: clean }));
+  changed();
+}
+/** The list a rider confirms: what the stock point gave (when entered), else the rider's bills. */
+export function riderLoad(day: number, uid: number) {
+  const g = loadGiven(day, uid);
+  if (g) return { given: g, rows: g.lines.map((l) => ({ key: l.key, name: l.name, unit: l.unit, loaded: l.qty, kept: 0, back: 0 })) };
+  return { given: null, rows: loads(dispatchOrders(day, uid).filter((o) => !o.counter)).get(uid) ?? [] };
+}
+/** Riders the stock point loads today: every route's rider and anyone with van bills; what is expected (bills, else orders) and the status. */
+export function loadPlan(day: number) {
+  const os = dispatchOrders(day).filter((o) => !o.counter && o.assigned_to > 0);
+  const P = new Map(products().map((p) => [p.id, p]));
+  const riders = new Map<number, { uid: number; name: string; routes: string[] }>();
+  for (const { route, who } of routeRiders()) if (who && who.id > 0) { const x = riders.get(who.id) ?? { uid: who.id, name: who.name, routes: [] }; x.routes.push(route); riders.set(who.id, x); }
+  for (const o of os) { const x = riders.get(o.assigned_to) ?? { uid: o.assigned_to, name: o.assigned_name || 'Delivery', routes: [] }; if (o.route && !x.routes.includes(o.route)) x.routes.push(o.route); riders.set(o.assigned_to, x); }
+  const reqs = dayRequests(day);
+  const r3 = (n: number) => Math.round(n * 1000) / 1000;
+  return [...riders.values()].map((x) => {
+    const mine = os.filter((o) => o.assigned_to === x.uid);
+    const m = new Map<string, GivenLine>();
+    const add = (pid: number | null, name: string, unit: string, qty: number) => {
+      const p = pid != null ? P.get(pid) : undefined, key = pid != null ? `p${pid}` : `n${name}|${unit}`;
+      const o = m.get(key) ?? { key, product_id: pid, name: p?.name ?? name, unit: p?.unit ?? unit, per_crate: p?.per_crate ?? 0, qty: 0 }; o.qty = r3(o.qty + qty); m.set(key, o);
+    };
+    if (mine.length) for (const o of mine) for (const l of o.lines) add(l.product_id, l.name, l.unit, l.qty);
+    else for (const r of reqs.filter((r) => x.routes.includes(r.route))) for (const l of r.lines) { const p = l.product_id != null ? P.get(l.product_id) : undefined; add(l.product_id, p?.name ?? '?', p?.unit ?? '', l.qty); }
+    const expected = [...m.values()].filter((l) => l.qty > 0).sort((a, b) => a.name.localeCompare(b.name));
+    const billed = new Map<string, number>(); for (const o of mine) for (const l of o.lines) { const k = l.product_id != null ? `p${l.product_id}` : `n${l.name}|${l.unit}`; billed.set(k, r3((billed.get(k) ?? 0) + l.qty)); }
+    const given = loadGiven(day, x.uid), rl = riderLoad(day, x.uid);
+    const c = rl.rows.length ? loadConfirm(day, x.uid, rl.rows.map((r) => ({ key: r.key, loaded: r.loaded }))) : null;
+    // extra on the van: given more than the rider's bills (to sell on the way); before bills are made, more than the orders
+    const base = mine.length ? billed : new Map(expected.map((l) => [l.key, l.qty]));
+    const extra = given ? given.lines.map((l) => ({ key: l.key, name: l.name, unit: l.unit, qty: r3(l.qty - (base.get(l.key) ?? 0)) })).filter((e) => e.qty > 1e-9) : [];
+    return { ...x, from: mine.length ? 'bills' as const : 'orders' as const, expected, given, c, extra, packets: r3((given ? given.lines : expected).reduce((a, l) => a + l.qty, 0)) };
+  }).filter((x) => x.expected.length || x.given).sort((a, b) => a.name.localeCompare(b.name));
+}
 /** Every rider with a load on the day and their load check (for ops and the stock point). */
 export function loadChecks(day: number) {
-  const os = dispatchOrders(day).filter((o) => !o.counter && o.assigned_to > 0);
-  const L = loads(os);
-  return [...L.entries()].map(([uid, rows]) => {
-    const name = os.find((o) => o.assigned_to === uid)?.assigned_name || 'Delivery';
-    const c = loadConfirm(day, uid, rows.map((r) => ({ key: r.key, loaded: r.loaded })));
-    return { uid, name, routes: [...new Set(os.filter((o) => o.assigned_to === uid).map((o) => o.route))].filter(Boolean), packets: Math.round(rows.reduce((a, r) => a + r.loaded, 0) * 1000) / 1000, c };
-  }).sort((a, b) => a.name.localeCompare(b.name));
+  return loadPlan(day).map((x) => ({ uid: x.uid, name: x.name, routes: x.routes, packets: x.packets, c: x.c, given: x.given, extra: x.extra }));
 }
 
 // ---- packing per auto (client 6-Dec-2026) ----

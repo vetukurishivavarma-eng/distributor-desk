@@ -1181,6 +1181,18 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.38.1 — The stock point gives each rider's load; the rider confirms it
+- Client: extra stock is taken to sell on the way; the load is given by Deepika and confirmed by the rider.
+- Stock point Home step "1b Load to riders" (screen GiveLoad; ops reach it from Load the vans): every route's rider (and anyone with
+  van bills). Each starts from the rider's bills that day, else the confirmed orders of its routes; Deepika changes quantities and
+  adds products (extra), then "Load given to <rider>". Status: given / rider received all ✓ / N different / changed.
+- My load (rider) now confirms what Deepika gave ("Load given by Deepika at 6:10 am"), also before any bill is made.
+- "Loads received by riders" (ops, stock point) shows the load given and "Extra on the van (no bill yet)": given − bills
+  (before bills: − orders), so the office knows what to bill when the rider sells it.
+- Stored as 'days' rows "given <date> <rider id>"; the server lets the stock login write only those. No stock change.
+- db-check: plan from bills, give with 3 extra, rider must confirm again, rider confirms the given load, delivery cannot give;
+  server allows the stock login's given row, refuses a day close.
+
 ## 1.38.0 — Deepika sees today's confirmed order as well as tomorrow's (released 7-Dec-2026)
 - Client: the stock point should also see today's order (1.37.4 showed only the next day's). Home now has today's packing
   lists ("Today · Mon, 7 Dec order · confirmed …") and then tomorrow's ("Tomorrow · …"), each only once confirmed in 7b,

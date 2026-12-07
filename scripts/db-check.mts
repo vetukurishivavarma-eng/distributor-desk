@@ -1297,6 +1297,11 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal(p1.rejected.length, 0, 'own load check saved');
   const p2 = await api('POST', '/sync/push', { changes: [{ t: 'days', k: badK, ts: Date.now(), d: { k: badK, closed_at: Date.now(), by_name: 'Rider', summary: '' } }, { t: 'days', k: '2026-12-06', ts: Date.now(), d: { k: '2026-12-06', closed_at: Date.now(), by_name: 'Rider', summary: '' } }] }, dt);
   assert.equal(p2.rejected.length, 2, 'not another rider\'s, never a day close');
+  // 1.38.1 the stock point login may save "given <date> <id>" rows only
+  const g1 = await api('POST', '/sync/push', { changes: [{ t: 'days', k: 'given 2026-12-06 7', ts: Date.now(), d: { k: 'given 2026-12-06 7', closed_at: Date.now(), by_name: 'Stock', summary: '{"lines":[]}' } }] }, st);
+  assert.equal(g1.rejected.length, 0);
+  const g2 = await api('POST', '/sync/push', { changes: [{ t: 'days', k: '2026-12-06', ts: Date.now(), d: { k: '2026-12-06', closed_at: Date.now(), by_name: 'Stock', summary: '' } }] }, st);
+  assert.equal(g2.rejected.length, 1, 'the stock point cannot close a day');
 }
 // 1.37.0 packing list per auto for the stock point: the shops' orders (7b), other routes not shown; 1.37.3 bills never change it
 {
@@ -1348,6 +1353,21 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     const L1 = D.placeOrder(shop('Pack B').id, [{ product: Pp, qty: 5 }], ''); D.assignOrders([L1], 601, 'Load rider');
     assert.ok(D.loadChecks(day).find((x) => x.uid === 601)!.c!.changed, 'a bill added after confirming: check again');
     assert.equal(D.dayClosed(day), null, 'a load check is not a day close');
+    // 1.38.1 the stock point gives the load (bills + 3 extra), the rider confirms what was given
+    const pl = D.loadPlan(day).find((x) => x.uid === 601)!;
+    assert.equal(pl.from, 'bills'); assert.equal(pl.expected.find((l) => l.product_id === pid)!.qty, 17); assert.equal(pl.given, null);
+    D.setRole('stock', 10);
+    D.giveLoad(day, 601, 'Load rider', pl.expected.map((l) => ({ ...l, qty: l.product_id === pid ? l.qty + 3 : l.qty })));
+    D.setRole('ops', 9);
+    const pl2 = D.loadPlan(day).find((x) => x.uid === 601)!;
+    assert.ok(pl2.given); assert.deepEqual(pl2.extra.map((e) => e.qty), [3], '3 extra on the van');
+    assert.ok(pl2.c!.changed, 'the rider confirmed the bills, not what was given: confirm again');
+    D.setRole('delivery', 601);
+    const rl = D.riderLoad(day, 601); assert.equal(rl.rows.find((r) => r.key === `p${pid}`)!.loaded, 20);
+    D.confirmLoad(day, rl.rows.map((r) => ({ key: r.key, name: r.name, unit: r.unit, loaded: r.loaded, got: r.loaded })));
+    D.setRole('ops', 9);
+    const pl3 = D.loadPlan(day).find((x) => x.uid === 601)!; assert.ok(pl3.c && !pl3.c.changed && !pl3.c.diffs.length, 'rider received all that was given');
+    D.setRole('delivery', 601); assert.throws(() => D.giveLoad(day, 601, 'x', pl.expected), /cannot do this/); D.setRole('ops', 9);
   }
   { const sm = D.ordersSummary(nx); const pa = sm.routes.find((r) => r.route === 'Pack Auto')!;
     assert.ok(pa.shops >= 1 && pa.packets >= 8); assert.ok(sm.products.some((x) => x.id === pid)); assert.equal(sm.packets, Math.round(sm.routes.reduce((a, r) => a + r.packets, 0) * 1000) / 1000); }
