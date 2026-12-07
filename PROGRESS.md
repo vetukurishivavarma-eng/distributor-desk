@@ -1181,7 +1181,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
-## 1.38.4 — Riders see their shops' orders before the bills are made
+## 1.38.4 — Riders see their shops' orders before the bills are made (released 7-Dec-2026)
 - Client: "Show riders the orders before bills are made". My deliveries gets a card "Orders: bill not made yet": every shop on the
   rider's routes (route → rider in admin settings) with an order today and no bill yet, shop by shop with its products (order 1 or the
   standing order, plus new orders), in route order. Read only; says whether the office has confirmed the orders. A shop leaves the card
