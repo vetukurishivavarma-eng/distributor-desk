@@ -211,20 +211,20 @@ export default function NewOrder({ navigation, route }: any) {
             <TextInput value={cr.taken} onChangeText={(t) => setCr({ ...cr, taken: t.replace(/\D/g, '') })} placeholder="Crates back" keyboardType="number-pad" placeholderTextColor="#9AA2A5" style={crateIn} />
           </View>
         )}
+        {reqDay != null && shop && typeof orderNo === 'number' && <View style={[s.row, { gap: 8 }]}>
+                {typeof orderNo === 'number' && orderNo > 1 && <Btn small kind="danger" style={{ flex: 1 }} icon="trash-outline" title="Delete" onPress={() => Alert.alert('Delete this new order?', 'Order 1 and the other orders stay as they are.', [{ text: 'Keep', style: 'cancel' },
+                  { text: 'Delete', style: 'destructive', onPress: () => { try { const b = db.setRequest(shop.id, reqDay, [], orderNo); billSaid(b); navigation.goBack(); } catch (e: any) { Alert.alert('Not deleted', e.message); } } }])} />}
+                {orderNo === 1 && <Btn small kind="ghost" style={{ flex: 1 }} icon="close-circle-outline" title="No order today" onPress={() => Alert.alert(`${shop.name}: no order for this day?`, 'The shop gets nothing that day (its standing order is not used). Its bill, if made, is cancelled.', [{ text: 'Back', style: 'cancel' },
+                  { text: 'No order today', style: 'destructive', onPress: () => { try { const b = db.setRequest(shop.id, reqDay, [], 1, true); billSaid(b); navigation.goBack(); } catch (e: any) { Alert.alert('Not saved', e.message); } } }])} />}
+        </View>}
         <View style={s.row}>
           <View style={{ flex: 1 }}>
             <Text style={s.sub}>{lines.length} item{lines.length === 1 ? '' : 's'}</Text>
             <Text style={[s.h1, s.num, { fontSize: 24 }]}>{inr(total)}</Text>
           </View>
           {reqDay != null
-            ? <View style={[s.row, { gap: 8 }]}>
-                {typeof orderNo === 'number' && orderNo > 1 && <Btn small kind="danger" icon="trash-outline" title="Delete" onPress={() => Alert.alert('Delete this new order?', 'Order 1 and the other orders stay as they are.', [{ text: 'Keep', style: 'cancel' },
-                  { text: 'Delete', style: 'destructive', onPress: () => { try { const b = db.setRequest(shop.id, reqDay, [], orderNo); billSaid(b); navigation.goBack(); } catch (e: any) { Alert.alert('Not deleted', e.message); } } }])} />}
-                {orderNo === 1 && <Btn small kind="ghost" icon="close-circle-outline" title="No order today" onPress={() => Alert.alert(`${shop.name}: no order for this day?`, 'The shop gets nothing that day (its standing order is not used). Its bill, if made, is cancelled.', [{ text: 'Back', style: 'cancel' },
-                  { text: 'No order today', style: 'destructive', onPress: () => { try { const b = db.setRequest(shop.id, reqDay, [], 1, true); billSaid(b); navigation.goBack(); } catch (e: any) { Alert.alert('Not saved', e.message); } } }])} />}
-                <Btn icon="checkmark-circle" title={orderNo === 1 ? 'Save order' : 'Save new order'} disabled={orderNo !== 1 && !lines.length} onPress={() => {
+            ? <Btn icon="checkmark-circle" title={orderNo === 1 ? 'Save order' : 'Save new order'} disabled={orderNo !== 1 && !lines.length} onPress={() => {
                   try { const b = db.setRequest(shop.id, reqDay, lines, orderNo === 'new' ? db.nextOrderNo(shop.id, reqDay) : orderNo); billSaid(b); navigation.goBack(); } catch (e: any) { Alert.alert('Not saved', e.message); } }} />
-              </View>
             : standingMode
             ? <Btn icon="checkmark-circle" title="Save standing order" onPress={() => { db.setStanding(shop.id, lines); navigation.goBack(); }} />
             : <Btn icon="checkmark-circle" title="Save bill" disabled={!lines.length} busy={busy} onPress={place} />}
