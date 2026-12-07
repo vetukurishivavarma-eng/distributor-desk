@@ -753,6 +753,27 @@ export function ordersSummary(day: number) {
     products: [...prods.values()].filter((x) => x.qty > 0).sort((a, b) => b.qty - a.qty) };
 }
 
+/**
+ * 1.38.5 (client 7-Dec-2026: "product wise today's orders, where can we find the differences"): per product, what the shops ordered for
+ * the day, how much of it is billed (shops that have a bill that day), what is still to bill, the stock now and the shortfall
+ * (still to bill - stock). Products short first. The stock is today's live stock, so it is shown for today only.
+ */
+export function ordersVsStock(day: number) {
+  const r3 = (n: number) => Math.round(n * 1000) / 1000;
+  const done = orderedOn(day), P = new Map(products().map((p) => [p.id, p]));
+  const m = new Map<number, { id: number; name: string; unit: string; per_crate: number; ordered: number; billed: number; toBill: number; stock: number; short: number }>();
+  for (const r of dayRequests(day)) for (const l of r.lines) {
+    const p = l.product_id != null ? P.get(l.product_id) : undefined; if (!p || !(l.qty > 0)) continue;
+    const x = m.get(p.id) ?? { id: p.id, name: p.name, unit: p.unit, per_crate: p.per_crate, ordered: 0, billed: 0, toBill: 0, stock: r3(p.stock), short: 0 };
+    x.ordered = r3(x.ordered + l.qty);
+    if (done.has(r.id)) x.billed = r3(x.billed + l.qty); else x.toBill = r3(x.toBill + l.qty);
+    m.set(p.id, x);
+  }
+  const list = [...m.values()].map((x) => ({ ...x, short: r3(Math.max(0, x.toBill - Math.max(0, x.stock))) }))
+    .sort((a, b) => b.short - a.short || b.ordered - a.ordered);
+  return { list, shortCount: list.filter((x) => x.short > 0).length, shops: new Set(dayRequests(day).map((r) => r.id)).size };
+}
+
 // ---- load received by the rider (client 6-Dec-2026) ----
 // On My load the delivery login confirms what it received from the stock point: "Received all" or the quantities that differ.
 // Kept as a 'days' row keyed "load <date> <user id>" (summary = JSON lines: what was loaded and what was received). It changes no

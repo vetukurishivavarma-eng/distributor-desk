@@ -1405,6 +1405,7 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     D.setRole('admin', 9); D.setRouteRider('Bill Auto', { id: 77, name: 'Bill rider' }); D.setRole('ops', 9);
     { const ro = D.riderOrders(day, 77); assert.deepEqual(ro.map((r) => r.name), ['Bill X', 'Bill Y'], 'rider sees its route orders before bills'); assert.equal(ro[0].lines[0].qty, 6);
       assert.equal(D.riderOrders(day, 78).length, 0, 'another rider does not'); }
+    { const v = D.ordersVsStock(day).list.find((x) => x.id === bp)!; assert.deepEqual([v.ordered, v.billed, v.toBill, v.stock, v.short], [12, 0, 12, 10, 2], 'orders vs stock'); }
     const plan = D.billPlan(day);
     const px = plan.bills.find((b) => b.r.id === bx.id)!, py = plan.bills.find((b) => b.r.id === by.id)!;
     assert.equal(px.lines[0].qty, 6); assert.equal(py.lines[0].qty, 4, 'what is left of the stock');
@@ -1412,6 +1413,7 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     D.makeBills(day);
     assert.ok(D.orderedOn(day).has(bx.id) && D.orderedOn(day).has(by.id));
     assert.equal(D.riderOrders(day, 77).length, 0, 'gone once billed');
+    { const v = D.ordersVsStock(day).list.find((x) => x.id === bp)!; assert.deepEqual([v.billed, v.toBill, v.short], [12, 0, 0], 'billed: nothing short'); }
     assert.ok(!D.billPlan(day).bills.some((b) => b.r.id === bx.id || b.r.id === by.id), 'never billed twice');
     assert.equal(D.products().find((p) => p.id === bp)!.stock, 0);
   }

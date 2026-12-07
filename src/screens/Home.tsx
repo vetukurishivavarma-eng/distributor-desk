@@ -35,7 +35,7 @@ export default function Home({ navigation }: any) {
       below: ops ? db.belowZero(db.dayEnd()) : [], // stock below zero on the working date
       gcmmf: ops ? db.gcmmfRow(day) : null,
       indentNext: ops ? db.indentOf(day + DAY).size : 0,
-      orders: ops ? db.requestShops(day) : [], ordersNext: ops ? db.ordersSaved(day + DAY) : 0, confNext: ops ? db.ordersConfirmed(day + DAY) : null, sumNext: ops ? db.ordersSummary(day + DAY) : null, billNow: ops ? db.unbilledConfirmed(day) : null, // orders taken the night before / for tomorrow
+      orders: ops ? db.requestShops(day) : [], ordersNext: ops ? db.ordersSaved(day + DAY) : 0, confNext: ops ? db.ordersConfirmed(day + DAY) : null, sumNext: ops ? db.ordersSummary(day + DAY) : null, billNow: ops ? db.unbilledConfirmed(day) : null, vs: ops && day === db.workDay() ? db.ordersVsStock(day) : null, // orders taken the night before / for tomorrow
       mine: db.isDelivery() ? db.myDay(day) : null, // a delivery login: only the orders given to it
       left: db.isDelivery() ? track.notMarked() : [], // shops not marked delivered yet (reminder)
     };
@@ -114,6 +114,7 @@ export default function Home({ navigation }: any) {
               <Step n={2.5} label="2b" icon="list-outline" title="Today's orders" done={first.length > 0}
                 sub={first.length ? `${first.length} shop${first.length === 1 ? '' : 's'} (taken last night)${extra.length ? ` · ${extra.length} new order${extra.length === 1 ? '' : 's'}` : ''} · tap to change or add a new order` : 'No orders yet: tap to take them'}
                 onPress={() => go('Requests', { day: d.day })} />); })()}
+            {d.vs && d.vs.list.length > 0 && <OrdersVsStock vs={d.vs} />}
             <Step n={3} icon="bus-outline" title="Load the vans" done={vanBills > 0 && d.assigned >= vanBills}
               sub={vanBills ? `${vanBills} van bill${vanBills === 1 ? '' : 's'} · ${d.assigned} given to the route riders` : 'Make the bills from today\'s orders: each route\'s bills go to its rider'} onPress={() => go('Dispatch')} />
             {d.billNow && d.billNow.bills.length > 0 && (
@@ -231,5 +232,31 @@ export function Step({ n, label, icon, title, sub, done, onPress }: { n: number;
       </View>
       <Ionicons name="chevron-forward" size={22} color={C.sub} />
     </Pressable>
+  );
+}
+
+/** Today's orders product by product against the stock (1.38.5): ordered, billed, still to bill, in stock, short. */
+function OrdersVsStock({ vs }: { vs: ReturnType<typeof db.ordersVsStock> }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? vs.list : vs.list.filter((x) => x.short > 0).slice(0, 8);
+  const bad = vs.shortCount > 0;
+  return (
+    <View style={[s.card, { gap: 4, borderColor: bad ? '#F0C9B8' : '#BFE3C9', backgroundColor: bad ? '#FFF7F3' : '#F4FBF6' }]}>
+      <View style={s.row}>
+        <Ionicons name={bad ? 'alert-circle' : 'checkmark-circle'} size={20} color={bad ? C.red : C.green} />
+        <Text style={{ flex: 1, fontSize: 16, fontWeight: '800', color: C.ink }}>Today's orders vs stock</Text>
+      </View>
+      <Text style={s.sub}>{vs.shops} shop{vs.shops === 1 ? '' : 's'} · {vs.list.length} product{vs.list.length === 1 ? '' : 's'} · {bad ? `${vs.shortCount} short: the stock does not cover the orders not billed yet` : 'the stock covers every order not billed yet'}</Text>
+      {shown.map((x) => (
+        <View key={x.id} style={[s.row, { paddingVertical: 4, borderTopWidth: 1, borderColor: C.line, gap: 8 }]}>
+          <View style={{ flex: 1 }}>
+            <Text style={[s.t, { fontSize: 14, fontWeight: '700' }]} numberOfLines={1}>{x.name}{packTag(x) ? <Text style={s.sub}> {packTag(x)}</Text> : null}</Text>
+            <Text style={s.sub}>ordered {x.ordered}{x.billed ? ` · billed ${x.billed}` : ''}{x.billed ? ` · to bill ${x.toBill}` : ''} · in stock {x.stock}</Text>
+          </View>
+          {x.short > 0 ? <Text style={[s.num, { color: C.red, fontWeight: '800', fontSize: 15 }]}>{x.short} short</Text> : <Text style={[s.num, { color: C.green, fontWeight: '700', fontSize: 13 }]}>OK</Text>}
+        </View>
+      ))}
+      {(all || vs.list.length > shown.length) && <Text onPress={() => setAll(!all)} suppressHighlighting style={{ color: C.blue, fontWeight: '700', paddingTop: 4 }}>{all ? 'Show only the short ones' : `All ${vs.list.length} products ›`}</Text>}
+    </View>
   );
 }

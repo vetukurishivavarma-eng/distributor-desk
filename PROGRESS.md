@@ -1181,6 +1181,16 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.38.5 — Today's orders vs stock, product by product (ops / admin Home)
+- Client: "Need to check product wise today's orders in ops and admin ... where can we find the differences". Before, only the
+  "Make bills" preview listed the shortages.
+- Home (ops/admin, today), under step 2b: card "Today's orders vs stock": per product ordered, billed, still to bill, in stock now and
+  how many short (still to bill - stock). Shows the short products (red); "All N products" shows every product. Green when the stock
+  covers every order not billed yet.
+- db.ordersVsStock(day). Live 7-Dec (GCMMF bill and morning check done, no bills yet): 54 shops, 14 products, 9 short: Taaza 500 ml 164,
+  Masti Curd 450 g 98, Gold 500 ml 92, Taaza 180 ml 60, Shakti 36, Paneer 18, Gold Special 6, Masti Dahi bucket 6 kg 6, Taaza 6 L 6.
+- db-check: ordered 12 / stock 10 → 2 short; after billing → billed 12, nothing short.
+
 ## 1.38.4 — Riders see their shops' orders before the bills are made (released 7-Dec-2026)
 - Client: "Show riders the orders before bills are made". My deliveries gets a card "Orders: bill not made yet": every shop on the
   rider's routes (route → rider in admin settings) with an order today and no bill yet, shop by shop with its products (order 1 or the
