@@ -1513,3 +1513,8 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - The stock point types the good and leaked packets physically on the van ("All came back as expected" fills it). Missing = should − good − leaked.
 - "Differences today" card: vans checked, missing on vans, leaked on vans, and shelf counts short at the stock point (by reason), with a link to the final shelf count.
 - Saved as a 'days' row "back <date> <rider id>"; changes no stock (the final shelf count still sets the stock). Server lets the stock point login save these rows.
+
+## 1.40.1 — Morning stock check shows the shelf count, not the count less today's bills
+- Client 7-Dec-2026: "we got 8 crates through bill but our physical count is 97; entering 8 cr + 1 the total comes down" (Masti Dahi 12x1 Kg).
+- The morning check line said "morning stock" = opening + received − what today's bills already took out, so once the bills were made it showed a smaller number than counted.
+- It now says "Opening 0 · on shelf 97 · today's bills 97 · left 0". What is saved is unchanged (a count is saved as the stock at that moment, after the bills; every phone works stock out that way).

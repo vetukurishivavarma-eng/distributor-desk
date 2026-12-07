@@ -64,13 +64,16 @@ export default function ShelfStock({ route }: any) {
   // needs a reason. Morning stock = opening (last night's closing) + received (less anything billed / returned before the check).
   const morningStock = (p: { id: number }, received: number) => {
     const r = d.parts?.get(p.id);
-    return r3((r?.opening ?? 0) + received + (r?.adj ?? 0) + (r?.ret ?? 0) - (r?.out ?? 0) - (r?.dmg ?? 0));
+    return r3((r?.opening ?? 0) + received + (r?.adj ?? 0) - (r?.dmg ?? 0)); // 1.40.1: the shelf before the day's bills (8 cr + 1 = 97)
   };
+  // what the app's stock becomes: the shelf less what today's bills already took out (plus shop returns). A count is saved as the stock
+  // at that moment, so this is what is saved; the screen shows the shelf (97) and the bills apart, never just the net (0 / 96).
+  const billedOut = (id: number) => { const r = d.parts?.get(id); return r3((r?.out ?? 0) - (r?.ret ?? 0)); };
   const billOf = (id: number) => d.parts?.get(id)?.recv || 0;
   const entered = useMemo(() => d.ps.flatMap((p) => {
     const qty = countOf(p);
     if (qty == null) return [];
-    return morning ? [{ p, qty, diff: r3(qty - billOf(p.id)), stock: morningStock(p, qty) }] : [{ p, qty, diff: r3(qty - p.stock), stock: qty }];
+    return morning ? [{ p, qty, diff: r3(qty - billOf(p.id)), stock: r3(morningStock(p, qty) - billedOut(p.id)) }] : [{ p, qty, diff: r3(qty - p.stock), stock: qty }];
   }), [d.ps, typed, crt]); // eslint-disable-line react-hooks/exhaustive-deps
   const reasonsFor = (diff: number) => (diff < 0 ? (morning ? [...db.SHORT_REASONS, 'Short from GCMMF'] : [...db.SHORT_REASONS]) : morning ? ['Extra from GCMMF', db.LEAK_RETURN] : []);
   const reasonOf = (id: number, diff: number) => why[id] || (morning ? (diff > 0 ? 'Extra from GCMMF' : '') : diff < 0 ? 'Not traceable' : '');
@@ -217,7 +220,7 @@ export default function ShelfStock({ route }: any) {
                   {!morning && <Text style={s.sub}>In app{d.today ? '' : ' that day'}: <Text style={{ fontWeight: '700', color: p.stock < 0 ? C.red : C.ink }}>{p.stock}</Text></Text>}
                   {!morning && c ? <Text style={s.sub}>{c.diff ? `${countWord} ${d.today ? 'today' : 'that day'}: app was ${c.diff > 0 ? `${c.diff} short of` : `${-c.diff} over`} the shelf, corrected` : `${countWord} ${d.today ? 'today' : 'that day'}: matched ✓`}</Text> : null}
                   {(d.held.get(p.id) ?? 0) > 0 && <Text style={[s.sub, { color: C.red }]}>+ {d.held.get(p.id)} leaked held (kept apart: do not count here)</Text>}
-                  {morning && <Text style={s.sub}>Opening <Text style={{ fontWeight: '700', color: C.ink }}>{op}</Text>{has ? <> · morning stock <Text style={{ fontWeight: '800', color: C.ink }}>{morningStock(p, qty)}</Text></> : d.mc.has(p.id) ? ` · morning stock ${p.stock}` : ''}</Text>}
+                  {morning && <Text style={s.sub}>Opening <Text style={{ fontWeight: '700', color: C.ink }}>{op}</Text>{has ? <> · on shelf <Text style={{ fontWeight: '800', color: C.ink }}>{morningStock(p, qty)}</Text>{billedOut(p.id) ? ` · today's bills ${billedOut(p.id)} · left ${r3(morningStock(p, qty) - billedOut(p.id))}` : ''}</> : d.mc.has(p.id) && savedQty != null ? ` · on shelf ${morningStock(p, savedQty)}${billedOut(p.id) ? ` · today's bills ${billedOut(p.id)} · left ${p.stock}` : ''}` : ''}</Text>}
                 </View>
                 {morning && (
                   <View style={{ width: 62, alignItems: 'center' }} accessibilityLabel={`GCMMF bill: ${inBill} packets`}>
