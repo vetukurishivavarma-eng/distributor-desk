@@ -1181,7 +1181,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
-## 1.38.6 — One product's orders, shop by shop (tap a product in "Today's orders vs stock")
+## 1.38.6 — One product's orders, shop by shop (tap a product in "Today's orders vs stock") (released 7-Dec-2026)
 - Client: "Where can we see the Taaza orders placed by all retailers" → "Yes, build it".
 - Home card "Today's orders vs stock": each product opens "Orders of one product": total ordered, billed / to bill / in stock / short,
   then by route (route total, shops) every shop's order of it; a shop's new orders right under its order 1 (time, who added it).
