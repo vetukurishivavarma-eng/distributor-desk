@@ -1302,6 +1302,11 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal(g1.rejected.length, 0);
   const g3 = await api('POST', '/sync/push', { changes: [{ t: 'days', k: 'back 2026-12-06 7', ts: Date.now(), d: { k: 'back 2026-12-06 7', closed_at: Date.now(), by_name: 'Stock', summary: '{"lines":[]}' } }] }, st);
   assert.equal(g3.rejected.length, 0, '1.40.0 the stock point saves what came back on a van');
+  { const pk = '990000777', pn = Date.now();
+    const g4 = await api('POST', '/sync/push', { changes: [{ t: 'payments', k: pk, ts: pn, d: { id: 990000777, retailer_id: 1, amount: 50, mode: 'Cash', note: 'Sale at stock point', created_at: pn, by_name: 'Someone else' } }] }, st);
+    assert.equal(g4.rejected.length, 0);
+    const pr = (await pool.query("SELECT d FROM desk_rows WHERE t = 'payments' AND k = $1", [pk])).rows[0].d;
+    assert.equal(pr.by_name, 'Stock', '1.41.0 the server stamps who entered the payment (who holds the cash)'); }
   const g2 = await api('POST', '/sync/push', { changes: [{ t: 'days', k: '2026-12-06', ts: Date.now(), d: { k: '2026-12-06', closed_at: Date.now(), by_name: 'Stock', summary: '' } }] }, st);
   assert.equal(g2.rejected.length, 1, 'the stock point cannot close a day');
   // 1.38.2 a delivery login may make only NEW "Extra from van" bills on itself, at the shop's rate
@@ -1474,14 +1479,17 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   const cs = D.retailers().find((r) => r.name === 'Cash Shop')!, wd = D.workDay();
   const row = (n: string) => D.cashLedger(wd).people.find((x) => x.name === n)!;
   const c0 = row('Cash rider')?.closing ?? 0;
+  D.setEditor('Shyam prasad'); D.addPayment(cs.id, 300, 'Cash', ''); D.setEditor('');
+  assert.equal(row('Shyam prasad').collected, 300, 'whoever entered the payment holds the cash');
+  D.addCashMove('transfer', 'Shyam prasad', 'BOI', 300); assert.equal(row('Shyam prasad').closing, 0, 'sent to the bank by UPI');
   D.addPayment(cs.id, 1000, 'Cash', ''); D.addPayment(cs.id, 500, 'UPI', '');
-  assert.equal(row('Cash rider').closing, c0 + 1000, 'cash only, with the route rider');
-  const out0 = D.bankDay(wd).list.length, dep0 = D.bankDay(wd).deposited;
+  assert.equal(row('Cash rider').closing, c0 + 1000, 'no name (older app): with the route rider; cash only');
+  const out0 = D.bankDay(wd).list.length, dep0 = D.bankDay(wd).deposited - 300;
   D.addCashMove('handover', 'Cash rider', 'Point lady', 600, 'evening');
   assert.deepEqual([row('Cash rider').gave, row('Point lady').got, row('Cash rider').closing], [600, 600, c0 + 400]);
   assert.equal(D.bankDay(wd).list.length, out0, 'a hand-over is not a bank transfer out');
   D.addCashMove('transfer', 'Point lady', 'BOI', 600);
-  assert.equal(row('Point lady').banked, 600); assert.equal(D.bankDay(wd).deposited, Math.round((dep0 + 600) * 100) / 100, 'shows in Collections vs bank');
+  assert.equal(row('Point lady').banked, 600); assert.equal(D.bankDay(wd).deposited, Math.round((dep0 + 300 + 600) * 100) / 100, 'shows in Collections vs bank');
   assert.ok(D.cashLedger(wd).moves.some((t) => t.note.startsWith('Bank transfer')));
   assert.throws(() => D.addCashMove('handover', 'Cash rider', 'Cash rider', 10), /different person/);
   assert.throws(() => D.addCashMove('deposit', 'Cash rider', 'GCMMF', 10), /BOI or Central Bank/);

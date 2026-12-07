@@ -36,7 +36,7 @@ export default function CashHand() {
   const [to, setTo] = useState('');
   const [amt, setAmt] = useState('');
   const [note, setNote] = useState('');
-  const names = d.L.people.map((p) => p.name);
+  const names = d.L.everyone; // every person who can give / get cash (columns show only those with cash today)
   const held = (n: string) => d.L.people.find((p) => p.name === n)?.closing ?? 0;
   const pickFrom = (n: string) => { setFrom(n); const h = held(n); setAmt(h > 0 ? String(h) : ''); if (to === n) setTo(''); };
   const save = async () => {
@@ -56,7 +56,7 @@ export default function CashHand() {
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <ScrollView contentContainerStyle={s.pad} keyboardShouldPersistTaps="handled">
         <DateBar />
-        <Text style={s.sub}>Cash from a route's shops is with that route's rider; stock point sales are with {db.pointPerson()?.name ?? 'the stock point person'}. Enter each deposit, bank transfer or hand-over, until nobody holds cash.</Text>
+        <Text style={s.sub}>Cash is with the person who entered the payment. Enter each hand-over (to Prasad, Shyam…), bank deposit or UPI transfer to the bank, until nobody holds cash.</Text>
         {d.day < db.CASH_FROM ? <Text style={s.sub}>Cash in hand starts on 7 Dec 2026.</Text> : (
           <View style={[s.card, { padding: 0, overflow: 'hidden' }]}>
             <View style={{ flexDirection: 'row' }}>

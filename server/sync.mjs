@@ -93,6 +93,8 @@ export async function push(pool, me, body) {
         if (typeof why === 'string') { rejected.push({ ...ch, cur: cur ? rowOut(cur) : null, why }); continue; }
         d = why;
       }
+      // who entered a payment holds the cash (1.41.0): the server stamps the logged-in user's name on a new payment; an edit keeps it
+      if (!del && ch.t === 'payments') d = { ...d, by_name: cur && !cur.deleted && cur.d.by_name ? cur.d.by_name : String(me.name ?? '').slice(0, 60) };
       // Ops may edit a shop but never its credit limit (admin only): keep what the server has.
       if (!del && ch.t === 'retailers' && me.role !== 'admin') d = { ...d, credit_limit: cur && !cur.deleted ? cur.d.credit_limit ?? 0 : 0 };
       // A shop's saved location: ops may fill it in once; moving or clearing it is admin only.

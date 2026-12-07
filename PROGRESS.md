@@ -1525,8 +1525,9 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 
 ## 1.41.0 — Cash in hand (who holds the cash, until it reaches the bank)
 - Client 7-Dec-2026: "cash collected is deposited in the bank, transferred to the bank or handed over to someone within the users; keep the column for Deepika, Ganesh, Murthy".
-- New screen "Cash in hand" (Home step 6a, More). One column per person: the stock point person (Deepika) and each route's rider (Ajay, Ganesh, Murthy), plus anyone cash was handed to.
+- New screen "Cash in hand" (Home step 6a, More). One column per person who holds cash (Murthy, Ganesh, Prasad, Shyam, Deepika…), plus anyone cash was handed to.
 - Rows: in hand at start, cash collected, got from others, handed over, to bank, in hand now; "Cash with everyone" total.
-- Cash from a route's shops is with that route's rider; stock point sales are with the stock point person; else "Office".
+- Client: "whoever enters the payment collects the cash and gives it to Prasad or Shyam, or transfers it to the bank by UPI". Payments now record who entered them (payments.by_name; the server stamps the logged-in user on every new payment, an edit keeps it), and that person holds the cash. A payment with no name (older app) is with the route's rider / the stock point person. Columns show only people with cash that day.
+- Today's payments (from 7-Dec-2026) get their names from the server's record of who sent them (one-off, at release).
 - "Cash given": who gives → Deposited in bank / Transferred to bank (BOI, Central Bank) / Handed over (to a person, or a typed name) → amount. Deposits and transfers also show in Collections vs bank.
 - Saved in transfers (deposit with from_acct = person; new kind 'handover'); hand-overs are never counted as bank transfers out. Counted from 7-Dec-2026. Ops / admin enter it.
