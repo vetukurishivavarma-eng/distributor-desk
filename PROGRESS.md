@@ -1181,7 +1181,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
-## 1.39.3 — Order screen bottom bar tidied
+## 1.39.3 — Order screen bottom bar tidied (released 7-Dec-2026)
 - Client: "Unable modify now and showing badly". Since 1.39.0 the bottom bar held No order today + Save order + the total: the total
   wrapped onto 3 lines and the buttons were squeezed. Now "No order today" (order 1) / "Delete" (a new order) has its own row above;
   the total and Save order sit on one line.
