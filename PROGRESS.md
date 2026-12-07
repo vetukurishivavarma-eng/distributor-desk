@@ -1181,6 +1181,18 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.38.3 — Bills from the confirmed orders (on confirm / one tap on Home)
+- 7-Dec morning: riders saw nothing; 53 shops' orders were confirmed but no bills were made (riders see bills only).
+- Client: make bills on confirm. Bills need that morning's stock, so: confirming TODAY's orders also makes the bills (after a
+  summary); orders confirmed the night before are billed next morning with one tap on Home ("Make N bills from the confirmed
+  orders", under step 3), after the GCMMF bill and the morning check. A later day is refused.
+- db.billPlan: every van-route shop with an order that day and no bill; stock shared out in route order; a product short is billed
+  only as far as the stock goes and listed ("ordered 48, billed 30"); shops over the credit limit left out for ops (admin
+  includes them). db.makeBills: all in one go, each bill to its route's rider. Never twice (shops already billed are skipped).
+- Orders screen: "Make bills for the orders not billed yet" once today's orders are confirmed.
+- Website: "Not now" / "No" are marked as cancel, so the browser asks "OK = Make bills" (before, it asked "Not now?" first).
+- db-check: later day refused, 10 in stock for 6 + 6 → 6 and 4, short "ordered 12, billed 10", not billed twice.
+
 ## 1.38.2 — Riders: shop cancelled the order; shop took more (from the extra on the van) (released 7-Dec-2026)
 - Client: orders may be cancelled after the rider leaves; any increase or decrease must be recorded.
 - Decrease: the delivery sheet's − (kept less, back as unsold) as before, plus "Shop cancelled the order": everything back to the

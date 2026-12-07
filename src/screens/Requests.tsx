@@ -20,6 +20,22 @@ export function DeliveryDay({ day, setDay }: { day: number; setDay: (d: number) 
   );
 }
 
+/** Make the bills of the confirmed orders, after showing what will be billed, what is short and who is over the credit limit. */
+export function makeBillsFlow(day: number) {
+  const plan = db.billPlan(day);
+  if (!plan.bills.length) { Alert.alert('No bills to make', plan.overCredit.length ? `Over the credit limit: ${plan.overCredit.join(', ')}` : 'Every shop with an order already has a bill.'); return; }
+  const lines = [
+    `${plan.bills.length} bill${plan.bills.length === 1 ? '' : 's'}, each to its route's rider.`,
+    db.morningCheckPending() ? `\n${db.MORNING_WARN}` : '',
+    plan.short.length ? `\nShort in stock (billed only what is there):\n${plan.short.map((x) => `• ${x.name}: ordered ${x.need}, billed ${x.billed}`).join('\n')}` : '',
+    plan.overCredit.length ? `\nLeft out, over the credit limit: ${plan.overCredit.join(', ')}` : '',
+  ].filter(Boolean).join('\n');
+  Alert.alert(`Make bills for ${dayLabel(day)}?`, lines, [{ text: 'Not now', style: 'cancel' }, { text: 'Make bills', onPress: () => {
+    try { const r = db.makeBills(day); Alert.alert('Bills made', `${r.bills.length} bill${r.bills.length === 1 ? '' : 's'} made. The riders see them now.`); }
+    catch (e: any) { Alert.alert('Bills not made', e.message); }
+  } }]);
+}
+
 const hm = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
 
 /**
@@ -72,7 +88,9 @@ export default function Requests({ navigation, route }: any) {
           </Text>
           <Text style={s.sub}>When all the orders for {dayLabel(day)} are taken, confirm them: the Uttamam stock point then gets the packing list for the autos. Until then it shows "not yet confirmed".</Text>
           {ops && <Btn icon="checkmark-done" kind="primary" title={d.conf && !d.conf.changed ? `Confirm again for ${dayLabel(day)}` : `Confirm orders for ${dayLabel(day)}`}
-            onPress={() => { try { db.confirmOrders(day); } catch (e: any) { Alert.alert('Not confirmed', e.message); } }} />}
+            onPress={() => { try { db.confirmOrders(day); if (day === dayStart(Date.now())) makeBillsFlow(day); } catch (e: any) { Alert.alert('Not confirmed', e.message); } }} />}
+          {ops && <Text style={s.sub}>{day === dayStart(Date.now()) ? 'Confirming today\'s orders also makes the bills (you see the list first).' : `The bills are made on ${dayLabel(day)} morning with one tap on Home, after the GCMMF bill and the morning check.`}</Text>}
+          {ops && day === dayStart(Date.now()) && d.conf && !d.conf.changed && <Btn small kind="ghost" icon="receipt-outline" title="Make bills for the orders not billed yet" onPress={() => makeBillsFlow(day)} />}
         </View>
       </ScrollView>
     </SafeAreaView>

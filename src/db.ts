@@ -2,7 +2,7 @@ import { openDatabaseSync } from './sqlite'; // phone: expo-sqlite; website: sql
 import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION, deriveCounts } from './schema';
 import type { Sql } from './syncengine';
 import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct, pname } from './logic';
-import { setMoneyHidden, isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, splitModes, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart, loads } from './logic';
+import { setMoneyHidden, isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, splitModes, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart, loads, creditOver } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
 export const db = openDatabaseSync('desk2.db');
@@ -686,6 +686,55 @@ export function confirmOrders(day: number) {
   db.runSync('INSERT OR REPLACE INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', confKey(day), Date.now(), editor, summary);
   changed();
 }
+
+/**
+ * Bills from the confirmed orders (client 7-Dec-2026: "make bills on confirm"). Only on the delivery day itself (bills need that
+ * morning's stock): every van-route shop with an order that day and no bill yet. Stock is shared out in route order; a product short
+ * is billed only as far as the stock goes (listed in `short`). Shops over their credit limit are left out for ops (admin includes them).
+ */
+export function billPlan(day: number) {
+  const done = orderedOn(day), P = new Map(products().map((p) => [p.id, p]));
+  const left = new Map([...P.values()].map((p) => [p.id, Math.max(0, p.stock)]));
+  const live = dayStart(day) === today0(); // a past day's bills are never limited by today's stock
+  const shops = retailers().filter((r) => pointOf(r.route) !== MAIN_POINT && !done.has(r.id)).sort((a, b) => a.route.localeCompare(b.route) || a.route_seq - b.route_seq || a.name.localeCompare(b.name));
+  const bills: { r: RetailerRow; lines: BillLine[]; total: number }[] = [], overCredit: string[] = [];
+  const short = new Map<number, { name: string; need: number; billed: number }>();
+  const ordered = new Map<number, number>(); // every shop's order per product (the shortage list shows the total ordered)
+  for (const r of shops) {
+    const want = dayOrderOf(r.id, day).filter((l) => l.product_id != null && l.qty > 0 && P.has(l.product_id));
+    if (!want.length) continue;
+    const own = ratesOf(r.id);
+    const lines: BillLine[] = [];
+    for (const l of want) {
+      const p = P.get(l.product_id!)!, have = left.get(p.id) ?? 0, q = live ? Math.min(l.qty, have) : l.qty;
+      ordered.set(p.id, round2((ordered.get(p.id) ?? 0) + l.qty));
+      if (q < l.qty - 1e-9 && !short.has(p.id)) short.set(p.id, { name: pname(p), need: 0, billed: 0 });
+      if (q > 0) lines.push({ product: p, qty: round2(q) });
+    }
+    const total = round2(lines.reduce((a, l) => a + l.qty * (own.get(l.product.id) ?? l.product.price), 0));
+    if (!lines.length) continue;
+    if (!isAdmin() && creditOver(r.due, total, r.credit_limit) > 0) { overCredit.push(r.name); continue; }
+    for (const l of lines) left.set(l.product.id, round2((left.get(l.product.id) ?? 0) - l.qty));
+    bills.push({ r, lines, total });
+  }
+  for (const [id, sh] of short) sh.need = ordered.get(id) ?? 0;
+  for (const [id, sh] of short) sh.billed = round2(bills.reduce((a, b) => a + (b.lines.find((l) => l.product.id === id)?.qty ?? 0), 0));
+  return { day, bills, overCredit, short: [...short.values()], total: round2(bills.reduce((a, b) => a + b.total, 0)) };
+}
+/** Make the bills of billPlan in one go (all or nothing); each goes to its route's rider. */
+export function makeBills(day: number) {
+  need('ops');
+  if (dayStart(day) > today0()) throw new Error('Bills for a later day are made on that morning, after the GCMMF bill and the morning check.');
+  const plan = billPlan(day);
+  if (!plan.bills.length) return plan;
+  const at = dayStart(day) === today0() ? stamp() : dayStart(day) + 9 * 3600e3;
+  assertOpen(at);
+  db.withTransactionSync(() => { for (const b of plan.bills) insertOrder(b.r.id, b.lines, '', noCrates, at); });
+  changed();
+  return plan;
+}
+/** Confirmed orders of the day still without bills (for the ops Home button). */
+export const unbilledConfirmed = (day: number) => { const c = ordersConfirmed(day); return c && !c.changed ? billPlan(day) : null; };
 
 /** Orders for a delivery day per route (shops, packets) and per product, for the ops Home summary of confirmed orders. */
 export function ordersSummary(day: number) {

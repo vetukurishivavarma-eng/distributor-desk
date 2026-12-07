@@ -1394,6 +1394,23 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     assert.equal((D.db.getFirstSync("SELECT SUM(qty) q FROM returns WHERE order_id = ?", L1) as any).q, 5);
     D.setRole('ops', 9);
   }
+  // 1.38.3 bills from the confirmed orders: only on the day; stock shared out in route order; never twice
+  {
+    assert.throws(() => D.makeBills(nx), /later day/);
+    const bp = D.saveProduct({ name: 'Bill test lassi', code: 'BILL01', unit: '200 ml', category: 'Milk', price: 15, mrp: 15, stock: 10, low_at: 0 });
+    const Bp = D.products().find((p) => p.id === bp)!;
+    for (const [name, seq] of [['Bill X', 1], ['Bill Y', 2]] as const) D.saveRetailer({ name, phone: '', area: '', code: name, opening_due: 0, credit_limit: 0, route: 'Bill Auto', route_days: 0, route_seq: seq });
+    const bx = D.retailers().find((r) => r.name === 'Bill X')!, by = D.retailers().find((r) => r.name === 'Bill Y')!;
+    D.setRequest(bx.id, day, [{ product: Bp, qty: 6 }]); D.setRequest(by.id, day, [{ product: Bp, qty: 6 }]);
+    const plan = D.billPlan(day);
+    const px = plan.bills.find((b) => b.r.id === bx.id)!, py = plan.bills.find((b) => b.r.id === by.id)!;
+    assert.equal(px.lines[0].qty, 6); assert.equal(py.lines[0].qty, 4, 'what is left of the stock');
+    const sh = plan.short.find((x) => x.name.startsWith('Bill test lassi'))!; assert.deepEqual([sh.need, sh.billed], [12, 10]);
+    D.makeBills(day);
+    assert.ok(D.orderedOn(day).has(bx.id) && D.orderedOn(day).has(by.id));
+    assert.ok(!D.billPlan(day).bills.some((b) => b.r.id === bx.id || b.r.id === by.id), 'never billed twice');
+    assert.equal(D.products().find((p) => p.id === bp)!.stock, 0);
+  }
   { const sm = D.ordersSummary(nx); const pa = sm.routes.find((r) => r.route === 'Pack Auto')!;
     assert.ok(pa.shops >= 1 && pa.packets >= 8); assert.ok(sm.products.some((x) => x.id === pid)); assert.equal(sm.packets, Math.round(sm.routes.reduce((a, r) => a + r.packets, 0) * 1000) / 1000); }
 }

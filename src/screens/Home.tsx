@@ -12,6 +12,7 @@ import FinalCountGap from './FinalCountGap';
 import WrongDayCount from './WrongDayCount';
 import * as track from '../track';
 import { NotMarked } from './Dispatch';
+import { makeBillsFlow } from './Requests';
 import { DAY } from '../logic';
 
 /**
@@ -34,7 +35,7 @@ export default function Home({ navigation }: any) {
       below: ops ? db.belowZero(db.dayEnd()) : [], // stock below zero on the working date
       gcmmf: ops ? db.gcmmfRow(day) : null,
       indentNext: ops ? db.indentOf(day + DAY).size : 0,
-      orders: ops ? db.requestShops(day) : [], ordersNext: ops ? db.ordersSaved(day + DAY) : 0, confNext: ops ? db.ordersConfirmed(day + DAY) : null, sumNext: ops ? db.ordersSummary(day + DAY) : null, // orders taken the night before / for tomorrow
+      orders: ops ? db.requestShops(day) : [], ordersNext: ops ? db.ordersSaved(day + DAY) : 0, confNext: ops ? db.ordersConfirmed(day + DAY) : null, sumNext: ops ? db.ordersSummary(day + DAY) : null, billNow: ops ? db.unbilledConfirmed(day) : null, // orders taken the night before / for tomorrow
       mine: db.isDelivery() ? db.myDay(day) : null, // a delivery login: only the orders given to it
       left: db.isDelivery() ? track.notMarked() : [], // shops not marked delivered yet (reminder)
     };
@@ -115,6 +116,9 @@ export default function Home({ navigation }: any) {
                 onPress={() => go('Requests', { day: d.day })} />); })()}
             <Step n={3} icon="bus-outline" title="Load the vans" done={vanBills > 0 && d.assigned >= vanBills}
               sub={vanBills ? `${vanBills} van bill${vanBills === 1 ? '' : 's'} · ${d.assigned} given to the route riders` : 'Make the bills from today\'s orders: each route\'s bills go to its rider'} onPress={() => go('Dispatch')} />
+            {d.billNow && d.billNow.bills.length > 0 && (
+              <Btn icon="flash" kind="primary" title={`Make ${d.billNow.bills.length} bills from the confirmed orders`} onPress={() => makeBillsFlow(d.day)} style={{ paddingVertical: 16 }} />
+            )}
             <View style={s.row}>
               <Btn small kind="butter" icon="receipt-outline" title="Make bills from today's orders" onPress={() => go('Route')} style={{ flex: 1.4, paddingVertical: 14 }} />
               <Btn small kind="ghost" icon="add-circle-outline" title="One shop's bill" onPress={() => go('NewOrder', {})} style={{ flex: 1 }} />

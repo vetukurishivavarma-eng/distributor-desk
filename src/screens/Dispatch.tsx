@@ -409,7 +409,7 @@ export function MarkSheet({ o, userId, extras = [], onClose }: { o: db.DispatchO
     } catch (e: any) { Alert.alert('Could not save', e.message); } finally { setBusy(false); }
   };
   const cancelAll = () => Alert.alert('Order cancelled?', `${o.shop} cancelled the whole order: everything comes back to the Uttamam stock point and the shop is not charged.`,
-    [{ text: 'No' }, { text: 'Yes, cancelled', style: 'destructive', onPress: () => save(true) }]);
+    [{ text: 'No', style: 'cancel' }, { text: 'Yes, cancelled', style: 'destructive', onPress: () => save(true) }]);
   return (
     <Sheet visible onClose={onClose} title={o.shop}>
       <Text style={s.sub}>Set how many the shop kept. The rest is unsold: bring it back, it goes into stock and the shop is not charged for it.</Text>
