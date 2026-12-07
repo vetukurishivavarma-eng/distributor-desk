@@ -21,7 +21,7 @@ export default function Retailer({ navigation, route }: any) {
   const [pay, setPay] = useState(false);
   const [fix, setFix] = useState<LedgerEntry | null>(null); // admin correction of a ledger entry
   const [amt, setAmt] = useState('');
-  const [mode, setMode] = useState('Cash');
+  const [mode, setMode] = useState(''); // 1.41.0: no default, Cash or UPI is tapped every time (a UPI payment was saved as Cash)
   const [note, setNote] = useState('');
   const [edit, setEdit] = useState<db.Retailer | null>(null);
   const [ret, setRet] = useState(false);
@@ -47,8 +47,9 @@ export default function Retailer({ navigation, route }: any) {
   const savePay = () => {
     const a = Number(amt);
     if (!(a > 0)) return Alert.alert('Enter the amount received');
+    if (!mode) return Alert.alert('Cash or UPI?', 'Tap how the shop paid: Cash, UPI, Cheque or Bank.');
     db.addPayment(r.id, a, mode, note.trim());
-    setPay(false); setAmt(''); setNote('');
+    setPay(false); setAmt(''); setNote(''); setMode('');
     const left = r.due - a;
     Alert.alert('Payment recorded', `${inr(a)} received. Balance now ${inr(left)}.`, [
       { text: 'Done' },
@@ -129,6 +130,7 @@ export default function Retailer({ navigation, route }: any) {
 
       <Sheet visible={pay} onClose={() => setPay(false)} title={`Payment from ${r.name}`}>
         <Field label="Amount received ₹" value={amt} onChangeText={setAmt} keyboardType="decimal-pad" autoFocus selectTextOnFocus />
+        <Text style={[s.label, { color: mode ? C.sub : C.red }]}>How paid? (tap one)</Text>
         <View style={[s.row, { flexWrap: 'wrap' }]}>{MODES.map((m) => <Chip key={m} on={mode === m} text={m} onPress={() => setMode(m)} />)}</View>
         <Field label="Note" value={note} onChangeText={setNote} placeholder="Cheque no., UPI ref…" />
         <Btn icon="checkmark" title="Save payment" onPress={savePay} />

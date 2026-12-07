@@ -1345,6 +1345,20 @@ export function deletePayment(id: number) {
   if (p) assertOpen(p.created_at); // a previous day's payment: frozen
   db.runSync('DELETE FROM payments WHERE id = ?', id); changed();
 }
+/** 1.41.0 (client 7-Dec-2026: "22 payments received by Prasad might be cash or UPI"): ops switch a payment between Cash and UPI on an open day. */
+export function setPaymentMode(id: number, mode: 'Cash' | 'UPI') {
+  need('ops');
+  if (mode !== 'Cash' && mode !== 'UPI') throw new Error('Cash or UPI.');
+  const p = db.getFirstSync<{ created_at: number; mode: string }>('SELECT created_at, mode FROM payments WHERE id = ?', id);
+  if (!p) throw new Error('Payment not found.');
+  assertOpen(p.created_at); // a closed day: admin corrects it (Corrections)
+  if (p.mode === mode) return;
+  db.runSync('UPDATE payments SET mode = ? WHERE id = ?', mode, id); changed();
+}
+/** A day's payments (Cash / UPI to check), newest first, with the shop and who entered it. */
+export const paymentsOn = (day: number) => db.getAllSync<{ id: number; amount: number; mode: string; at: number; by: string; shop: string; route: string }>(
+  `SELECT p.id, p.amount, p.mode, p.created_at at, p.by_name by, r.name shop, r.route FROM payments p JOIN retailers r ON r.id = p.retailer_id
+   WHERE p.created_at >= ? AND p.created_at < ? ORDER BY p.created_at DESC`, day, day + DAY);
 export const paymentsOf = (rid: number) => db.getAllSync<Payment>('SELECT * FROM payments WHERE retailer_id = ? ORDER BY created_at DESC', rid);
 
 export function ageOf(r: RetailerRow) {

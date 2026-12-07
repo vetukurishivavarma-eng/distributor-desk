@@ -1495,6 +1495,12 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.throws(() => D.addCashMove('deposit', 'Cash rider', 'GCMMF', 10), /BOI or Central Bank/);
   D.setRole('delivery', 91); assert.throws(() => D.addCashMove('deposit', 'Cash rider', 'BOI', 10), /cannot do this/); D.setRole('ops', 9);
   assert.ok(D.cashPeople().includes('Point lady') && D.cashPeople().includes('Cash rider'));
+  // a payment saved as Cash that was UPI: switched, it leaves the cash in hand
+  { const pc = D.paymentsOn(wd).find((p) => p.amount === 1000 && p.shop === 'Cash Shop')!; const before = row('Cash rider').closing;
+    D.setPaymentMode(pc.id, 'UPI'); assert.equal(row('Cash rider').closing, before - 1000, 'UPI is not cash in hand');
+    assert.equal(D.paymentsOn(wd).find((p) => p.id === pc.id)!.mode, 'UPI');
+    D.setRole('delivery', 91); assert.throws(() => D.setPaymentMode(pc.id, 'Cash'), /cannot do this/); D.setRole('ops', 9);
+    D.setPaymentMode(pc.id, 'Cash'); assert.equal(row('Cash rider').closing, before); }
 }
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');

@@ -30,7 +30,8 @@ const LINES: { k: keyof db.CashRow; t: string }[] = [
  * the bank, or handed over to another person, until nobody holds any.
  */
 export default function CashHand() {
-  const [d] = useData(() => ({ day: db.workDay(), L: db.cashLedger(db.workDay()), ops: db.isOps() }));
+  const [d] = useData(() => ({ day: db.workDay(), L: db.cashLedger(db.workDay()), ops: db.isOps(), pays: db.paymentsOn(db.workDay()) }));
+  const [showPays, setShowPays] = useState(false);
   const [from, setFrom] = useState('');
   const [how, setHow] = useState<How>('deposit');
   const [to, setTo] = useState('');
@@ -103,6 +104,31 @@ export default function CashHand() {
                 style={{ fontSize: 15, color: C.ink, borderWidth: 1, borderColor: C.line, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8 }} />
             </View>
             <Btn icon="checkmark" title="Save" disabled={!from || !to || !(Number(amt) > 0)} onPress={save} />
+          </View>
+        )}
+
+        {d.ops && d.pays.length > 0 && (
+          <View style={[s.card, { gap: 6 }]}>
+            <Pressable onPress={() => setShowPays(!showPays)} style={s.row} accessibilityRole="button">
+              <View style={{ flex: 1 }}>
+                <Text style={s.h2}>Payments today: Cash or UPI?</Text>
+                <Text style={s.sub}>{d.pays.filter((p) => p.mode === 'Cash').length} cash {inr(d.pays.filter((p) => p.mode === 'Cash').reduce((a, p) => a + p.amount, 0))} · {d.pays.filter((p) => p.mode === 'UPI').length} UPI {inr(d.pays.filter((p) => p.mode === 'UPI').reduce((a, p) => a + p.amount, 0))} · tap to check and change</Text>
+              </View>
+              <Ionicons name={showPays ? 'chevron-up' : 'chevron-down'} size={20} color={C.blue} />
+            </Pressable>
+            {showPays && d.pays.map((p) => (
+              <View key={p.id} style={[s.row, { borderTopWidth: 1, borderColor: C.line, paddingTop: 6, gap: 6 }]}>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.t} numberOfLines={1}>{p.shop} <Text style={[s.num, { fontWeight: '800' }]}>{inr(p.amount)}</Text></Text>
+                  <Text style={s.sub} numberOfLines={1}>{hm(p.at)}{p.route ? ` · ${p.route}` : ''}{p.by ? ` · by ${p.by}` : ''}</Text>
+                </View>
+                {p.mode === 'Cash' || p.mode === 'UPI' ? (['Cash', 'UPI'] as const).map((m) => (
+                  <Pressable key={m} onPress={() => { try { db.setPaymentMode(p.id, m); } catch (e: any) { Alert.alert('Not changed', e.message); } }} accessibilityRole="radio" accessibilityState={{ selected: p.mode === m }}
+                    style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 99, borderWidth: 1, borderColor: p.mode === m ? C.blue : C.line, backgroundColor: p.mode === m ? C.blue : '#fff' }}>
+                    <Text style={{ fontWeight: '700', color: p.mode === m ? '#fff' : C.ink }}>{m}</Text>
+                  </Pressable>)) : <Text style={s.sub}>{p.mode}</Text>}
+              </View>
+            ))}
           </View>
         )}
 

@@ -1531,4 +1531,5 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Today's payments (from 7-Dec-2026) get their names from the server's record of who sent them (one-off, at release).
 - "Cash given": who gives → Deposited in bank / Transferred to bank (BOI, Central Bank) / Handed over (to a person, or a typed name) → amount. Deposits and transfers also show in Collections vs bank.
 - Saved in transfers (deposit with from_acct = person; new kind 'handover'); hand-overs are never counted as bank transfers out. Counted from 7-Dec-2026. Ops / admin enter it.
+- Also in 1.41.0: payments must be marked Cash or UPI (no default; a UPI payment had been saved as Cash), and "Payments today: Cash or UPI?" on Cash in hand lets ops switch each of the day's payments (setPaymentMode, open days only).
 - Also in 1.41.0 (client 7-Dec-2026: "give GCMMF scan and upload option to Deepika also"): the admin switch "can upload GCMMF bills" turned on for Deepika (live, 7-Dec); the stock point Home shows step 0 "GCMMF bill: scan or upload" for a login with that switch. The office (ops/admin) still checks the bill and adds it to stock.
