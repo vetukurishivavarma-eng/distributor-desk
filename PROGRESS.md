@@ -1181,6 +1181,13 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.39.4 — Order screen: the product boxes stay in view while typing
+- Client photos (7-Dec, small Android phone): with the number pad open, shop card + help text + tabs + search + bottom bar filled
+  what was left of the screen: the product list had no room, so the box being typed in could not be seen ("unable to modify").
+- While the keyboard is up: only the shop name (one line), the search and the product boxes; the help text, "Filled from" note,
+  tabs, van / stock point choice and the bottom bar (total, Save order) come back when the keyboard closes (Done on the last box,
+  or the phone's back key).
+
 ## 1.39.3 — Order screen bottom bar tidied (released 7-Dec-2026)
 - Client: "Unable modify now and showing badly". Since 1.39.0 the bottom bar held No order today + Save order + the total: the total
   wrapped onto 3 lines and the buttons were squeezed. Now "No order today" (order 1) / "Delete" (a new order) has its own row above;

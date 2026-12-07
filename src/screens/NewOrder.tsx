@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Text, View, Pressable, TextInput, Alert, Platform } from 'react-native';
+import { FlatList, Text, View, Pressable, TextInput, Alert, Platform, Keyboard } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
@@ -60,11 +60,15 @@ export default function NewOrder({ navigation, route }: any) {
   const set = (id: number, n: number) => setQty((m) => ({ ...m, [id]: Math.max(0, Math.round(n * 1000) / 1000) }));
   const typeQty = (id: number, v: string) => { const c = v.replace(/[^0-9.]/g, ''); setTyped((m) => ({ ...m, [id]: c })); set(id, Number(c) || 0); };
 
+  // 1.39.4 (client photo: with the number pad open the product list had no room left): while the keyboard is up, only the shop
+  // name, the search and the product boxes show; the help text, tabs and the bottom bar come back when it closes
+  const [kb, setKb] = useState(false);
+  useEffect(() => { const a = Keyboard.addListener('keyboardDidShow', () => setKb(true)), b = Keyboard.addListener('keyboardDidHide', () => setKb(false)); return () => { a.remove(); b.remove(); }; }, []);
   // 1.39.2 (client: "after typing in 1 box it is not going to next one"): Next on the keyboard goes to the next product's box
   const boxes = useRef(new Map<number, TextInput | null>()), listRef = useRef<FlatList<db.Product>>(null);
   const goNext = (i: number) => {
     const next = (list as db.Product[])[i + 1];
-    if (!next) { boxes.current.get((list as db.Product[])[i]?.id)?.blur(); return; }
+    if (!next) { boxes.current.get((list as db.Product[])[i]?.id)?.blur(); Keyboard.dismiss(); return; }
     const box = boxes.current.get(next.id);
     if (box) { box.focus(); listRef.current?.scrollToIndex({ index: i + 1, viewPosition: 0.35, animated: true }); return; }
     listRef.current?.scrollToIndex({ index: i + 1, viewPosition: 0.35, animated: false });
@@ -122,13 +126,13 @@ export default function NewOrder({ navigation, route }: any) {
   return (
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <View style={[s.pad, { paddingBottom: 8 }]}>
-        <Pressable onPress={() => route.params?.retailerId ? null : setRid(undefined)} style={[s.card, s.row, { paddingVertical: 10 }]}>
+        <Pressable onPress={() => route.params?.retailerId ? null : setRid(undefined)} style={[s.card, s.row, { paddingVertical: kb ? 6 : 10 }]}>
           <Ionicons name="storefront-outline" size={20} color={C.blue} />
-          <View style={{ flex: 1 }}><Text style={s.h2} numberOfLines={1}>{shop.name}</Text><Text style={s.sub}>Balance due {inr(shop.due)}{shop.credit_limit ? ` · limit ${inr(shop.credit_limit)}` : ''}{shop.crates ? ` · ${shop.crates} crates out` : ''}</Text></View>
+          <View style={{ flex: 1 }}><Text style={s.h2} numberOfLines={1}>{shop.name}</Text>{!kb && <Text style={s.sub}>Balance due {inr(shop.due)}{shop.credit_limit ? ` · limit ${inr(shop.credit_limit)}` : ''}{shop.crates ? ` · ${shop.crates} crates out` : ''}</Text>}</View>
           {!route.params?.retailerId && <Text style={{ color: C.blue, fontWeight: '700' }}>Change</Text>}
         </Pressable>
         {!standingMode && !db.isWorkToday() && <PastDayNote />}
-        {!standingMode && van !== MAIN_POINT && (
+        {!kb && !standingMode && van !== MAIN_POINT && (
           <View style={[s.row, { gap: 8 }]}>
             {[true, false].map((on) => (
               <Pressable key={String(on)} onPress={() => setAtPoint(on)} accessibilityRole="radio" accessibilityState={{ selected: atPoint === on }}
@@ -140,7 +144,7 @@ export default function NewOrder({ navigation, route }: any) {
             ))}
           </View>
         )}
-        {reqDay != null ? <Text style={s.sub}>{orderNo === 1 ? 'What the shop orders for that day (taken the night before). It goes into the GCMMF indent, and the shop\'s bill that day starts from it.' : 'A new order, kept apart: order 1 is not changed. It is added to the shop\'s bill that day.'}</Text>
+        {kb ? null : reqDay != null ? <Text style={s.sub}>{orderNo === 1 ? 'What the shop orders for that day (taken the night before). It goes into the GCMMF indent, and the shop\'s bill that day starts from it.' : 'A new order, kept apart: order 1 is not changed. It is added to the shop\'s bill that day.'}</Text>
           : standingMode ? <Text style={s.sub}>Quantities this shop takes on a normal day. Used by "Today's route" to make orders in one tap.</Text>
           : !lines.length && saved && (saved.standing.length > 0 || saved.last.length > 0) && (
           <View style={s.row}>
@@ -148,13 +152,13 @@ export default function NewOrder({ navigation, route }: any) {
             {saved.last.length > 0 && <Btn small style={{ flex: 1 }} kind="ghost" icon="copy-outline" title="Repeat last order" onPress={() => fill(saved.last)} />}
           </View>
         )}
-        {!standingMode && prefilled && lines.length > 0 && (
+        {!kb && !standingMode && prefilled && lines.length > 0 && (
           <View style={[s.row, { backgroundColor: C.butterSoft, borderRadius: 10, padding: 8 }]}>
             <Text style={[s.sub, { flex: 1, color: '#8A5A0B' }]}>Filled from this shop's {prefillFrom === 'request' ? 'order saved for this day' : 'last order'}. Type over any quantity.</Text>
             <Btn small kind="ghost" title="Clear" onPress={() => { setQty({}); setTyped({}); setPrefilled(false); }} />
           </View>
         )}
-        {!onlyCart && <View style={[s.row, { gap: 8 }]}>
+        {!kb && !onlyCart && <View style={[s.row, { gap: 8 }]}>
           {(['fresh', 'dairy'] as const).map((g) => (
             <Pressable key={g} onPress={() => setGrp(g)} accessibilityRole="tab" accessibilityState={{ selected: grp === g }}
               style={{ flex: 1, paddingVertical: 8, borderRadius: 10, alignItems: 'center', backgroundColor: grp === g ? C.blue : C.card, borderWidth: 1, borderColor: grp === g ? C.blue : C.line }}>
@@ -202,7 +206,7 @@ export default function NewOrder({ navigation, route }: any) {
         }} />
       {rateFor && <RateSheet p={rateFor} shop={shop} current={rateOf(rateFor)} own={data.own.get(rateFor.id)} onClose={() => setRateFor(null)}
         onBill={(price) => setBillRate((m) => { const x = { ...m }; if (price == null) delete x[rateFor.id]; else x[rateFor.id] = price; return x; })} />}
-      <View style={{ backgroundColor: C.card, borderTopWidth: 1, borderColor: C.line, padding: 14, gap: 10 }}>
+      <View style={{ backgroundColor: C.card, borderTopWidth: 1, borderColor: C.line, padding: 14, gap: 10, display: kb ? 'none' : 'flex' }}>
         {lines.length > 0 && !standingMode && <TextInput value={note} onChangeText={setNote} placeholder="Note (optional)" placeholderTextColor="#9AA2A5" style={{ fontSize: 15, color: C.ink, paddingVertical: 4 }} />}
         {lines.length > 0 && !standingMode && (
           <View style={s.row}>
