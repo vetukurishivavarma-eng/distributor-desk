@@ -1181,7 +1181,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
-## 1.38.9 — Bills are the orders in full (riders get what ops ordered)
+## 1.38.9 — Bills are the orders in full (riders get what ops ordered) (released 7-Dec-2026)
 - Client: "Riders should get the orders from ops or admin user ... The orders given by ops user should be flowed down to riders."
   Murthy's van was loaded with the full orders (Taaza 149, Gold 104, Curd 96) but his bills were cut to the app's stock (last route).
 - Making bills (billPlan / makeBills), changing a bill to its order (setRequest, matchBills, Confirm again): the order in full, never
