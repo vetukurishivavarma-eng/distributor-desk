@@ -759,7 +759,7 @@ export function loadPlan(day: number) {
   const P = new Map(products().map((p) => [p.id, p]));
   const riders = new Map<number, { uid: number; name: string; routes: string[] }>();
   for (const { route, who } of routeRiders()) if (who && who.id > 0) { const x = riders.get(who.id) ?? { uid: who.id, name: who.name, routes: [] }; x.routes.push(route); riders.set(who.id, x); }
-  for (const o of os) { const x = riders.get(o.assigned_to) ?? { uid: o.assigned_to, name: o.assigned_name || 'Delivery', routes: [] }; if (o.route && !x.routes.includes(o.route)) x.routes.push(o.route); riders.set(o.assigned_to, x); }
+  for (const o of os) { const x = riders.get(o.assigned_to) ?? { uid: o.assigned_to, name: o.assigned_name || 'Delivery', routes: [] }; if (o.route && o.note !== VAN_NOTE && !x.routes.includes(o.route)) x.routes.push(o.route); riders.set(o.assigned_to, x); } // selling extra to another route's shop does not take on that route
   const reqs = dayRequests(day);
   const r3 = (n: number) => Math.round(n * 1000) / 1000;
   return [...riders.values()].map((x) => {
