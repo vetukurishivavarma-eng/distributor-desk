@@ -35,7 +35,7 @@ export default function Home({ navigation }: any) {
       below: ops ? db.belowZero(db.dayEnd()) : [], // stock below zero on the working date
       gcmmf: ops ? db.gcmmfRow(day) : null,
       indentNext: ops ? db.indentOf(day + DAY).size : 0,
-      orders: ops ? db.requestShops(day) : [], ordersNext: ops ? db.ordersSaved(day + DAY) : 0, confNext: ops ? db.ordersConfirmed(day + DAY) : null, sumNext: ops ? db.ordersSummary(day + DAY) : null, billNow: ops ? db.unbilledConfirmed(day) : null, vs: ops && day === db.workDay() ? db.ordersVsStock(day) : null, mm: ops ? db.billMismatches(day).length : 0, back: ops ? db.vanBackPlan(day) : [], // orders taken the night before / for tomorrow
+      orders: ops ? db.requestShops(day) : [], ordersNext: ops ? db.ordersSaved(day + DAY) : 0, confNext: ops ? db.ordersConfirmed(day + DAY) : null, sumNext: ops ? db.ordersSummary(day + DAY) : null, billNow: ops ? db.unbilledConfirmed(day) : null, vs: ops && day === db.workDay() ? db.ordersVsStock(day) : null, mm: ops ? db.billMismatches(day).length : 0, back: ops ? db.vanBackPlan(day) : [], cash: ops ? db.cashLedger(day) : null, // orders taken the night before / for tomorrow
       mine: db.isDelivery() ? db.myDay(day) : null, // a delivery login: only the orders given to it
       left: db.isDelivery() ? track.notMarked() : [], // shops not marked delivered yet (reminder)
     };
@@ -142,6 +142,8 @@ export default function Home({ navigation }: any) {
 
             <Step n={6} icon="wallet-outline" title="Collections" done={false}
               sub={`${inr(d.collected)} collected · ${inr(d.split.today)} of this day's bills to collect`} onPress={() => go('Reports', { tab: 'Day book' })} />
+            <Step n={6.2} label="6a" icon="cash-outline" title="Cash in hand" done={!!d.cash && d.cash.people.some((x) => x.collected || x.opening) && Math.abs(d.cash.total) < 0.01}
+              sub={d.cash ? (d.cash.people.filter((x) => x.closing > 0.004).map((x) => `${x.name} ${inr(x.closing)}`).join(' · ') || 'Nobody holds cash') + ' · deposit / bank transfer / hand over' : ''} onPress={() => go('CashHand')} />
             <Step n={6.5} label="6b" icon="swap-horizontal-outline" title="Collections vs bank transfers" done={!!d.bank?.list.length && !d.bank.diff}
               sub={d.bank?.list.length ? (d.bank.diff ? `${inr(Math.abs(d.bank.diff))} ${d.bank.diff > 0 ? 'not transferred yet' : 'more than collected'}` : 'Matches ✓') : 'Collections put in the bank and sent on to GCMMF / HDFC'}
               onPress={() => go('BankCheck')} />

@@ -1522,3 +1522,11 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 ## 1.40.2 — Shelf count: a grey hint in the crates box is never left out (released 7-Dec-2026)
 - Client photo 7-Dec-2026 (Masti Dahi 12x1 Kg): the crates box showed a grey "8" (the hint from the earlier save), only the loose "1" was typed, so the count was 1 packet ("95 less than bill").
 - Typing in one box now fills the other box with the number it shows (crates or loose), so what you see is what is counted (8 cr + 1 = 97).
+
+## 1.41.0 — Cash in hand (who holds the cash, until it reaches the bank)
+- Client 7-Dec-2026: "cash collected is deposited in the bank, transferred to the bank or handed over to someone within the users; keep the column for Deepika, Ganesh, Murthy".
+- New screen "Cash in hand" (Home step 6a, More). One column per person: the stock point person (Deepika) and each route's rider (Ajay, Ganesh, Murthy), plus anyone cash was handed to.
+- Rows: in hand at start, cash collected, got from others, handed over, to bank, in hand now; "Cash with everyone" total.
+- Cash from a route's shops is with that route's rider; stock point sales are with the stock point person; else "Office".
+- "Cash given": who gives → Deposited in bank / Transferred to bank (BOI, Central Bank) / Handed over (to a person, or a typed name) → amount. Deposits and transfers also show in Collections vs bank.
+- Saved in transfers (deposit with from_acct = person; new kind 'handover'); hand-overs are never counted as bank transfers out. Counted from 7-Dec-2026. Ops / admin enter it.

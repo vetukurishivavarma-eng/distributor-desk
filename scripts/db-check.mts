@@ -1465,6 +1465,29 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   { const sm = D.ordersSummary(nx); const pa = sm.routes.find((r) => r.route === 'Pack Auto')!;
     assert.ok(pa.shops >= 1 && pa.packets >= 8); assert.ok(sm.products.some((x) => x.id === pid)); assert.equal(sm.packets, Math.round(sm.routes.reduce((a, r) => a + r.packets, 0) * 1000) / 1000); }
 }
+// 1.41.0 cash in hand: a route's cash is with its rider, stock point sales with the stock point person; deposit / transfer / hand over
+{
+  D.setRole('admin', 9);
+  D.saveRetailer({ name: 'Cash Shop', phone: '', area: '', code: 'CSH', opening_due: 0, credit_limit: 0, route: 'Cash Auto', route_days: 127, route_seq: 1 });
+  D.setRouteRider('Cash Auto', { id: 91, name: 'Cash rider' }); D.setPointPerson({ id: 92, name: 'Point lady' });
+  D.setRole('ops', 9);
+  const cs = D.retailers().find((r) => r.name === 'Cash Shop')!, wd = D.workDay();
+  const row = (n: string) => D.cashLedger(wd).people.find((x) => x.name === n)!;
+  const c0 = row('Cash rider')?.closing ?? 0;
+  D.addPayment(cs.id, 1000, 'Cash', ''); D.addPayment(cs.id, 500, 'UPI', '');
+  assert.equal(row('Cash rider').closing, c0 + 1000, 'cash only, with the route rider');
+  const out0 = D.bankDay(wd).list.length, dep0 = D.bankDay(wd).deposited;
+  D.addCashMove('handover', 'Cash rider', 'Point lady', 600, 'evening');
+  assert.deepEqual([row('Cash rider').gave, row('Point lady').got, row('Cash rider').closing], [600, 600, c0 + 400]);
+  assert.equal(D.bankDay(wd).list.length, out0, 'a hand-over is not a bank transfer out');
+  D.addCashMove('transfer', 'Point lady', 'BOI', 600);
+  assert.equal(row('Point lady').banked, 600); assert.equal(D.bankDay(wd).deposited, Math.round((dep0 + 600) * 100) / 100, 'shows in Collections vs bank');
+  assert.ok(D.cashLedger(wd).moves.some((t) => t.note.startsWith('Bank transfer')));
+  assert.throws(() => D.addCashMove('handover', 'Cash rider', 'Cash rider', 10), /different person/);
+  assert.throws(() => D.addCashMove('deposit', 'Cash rider', 'GCMMF', 10), /BOI or Central Bank/);
+  D.setRole('delivery', 91); assert.throws(() => D.addCashMove('deposit', 'Cash rider', 'BOI', 10), /cannot do this/); D.setRole('ops', 9);
+  assert.ok(D.cashPeople().includes('Point lady') && D.cashPeople().includes('Cash rider'));
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);

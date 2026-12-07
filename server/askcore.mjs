@@ -921,7 +921,7 @@ function bankDay(day) {
   const end = day + DAY;
   const modes = db.getAllSync("SELECT mode, ROUND(SUM(amount), 2) t FROM payments WHERE created_at >= ? AND created_at < ? GROUP BY mode ORDER BY t DESC", day, end);
   const all = db.getAllSync("SELECT * FROM transfers WHERE at >= ? AND at < ? ORDER BY at", day, end);
-  const list = all.filter((t) => t.kind !== "deposit"), deposits = all.filter((t) => t.kind === "deposit");
+  const list = all.filter((t) => t.kind !== "deposit" && t.kind !== "handover"), deposits = all.filter((t) => t.kind === "deposit");
   const collected = round2(modes.reduce((a, m) => a + m.t, 0)), sent = round2(list.reduce((a, t) => a + t.amount, 0));
   const cash = round2(modes.filter((m) => /cash/i.test(m.mode)).reduce((a, m) => a + m.t, 0));
   const deposited = round2(deposits.reduce((a, t) => a + t.amount, 0));
@@ -933,12 +933,12 @@ function bankDay(day) {
     const dsum = db.getFirstSync("SELECT COALESCE(SUM(amount), 0) t FROM transfers WHERE kind = 'deposit' AND at < ?", end).t;
     depCarried = round2(c - dsum);
   }
-  const first = db.getFirstSync("SELECT MIN(at) at FROM transfers WHERE kind != 'deposit'").at;
+  const first = db.getFirstSync("SELECT MIN(at) at FROM transfers WHERE kind NOT IN ('deposit', 'handover')").at;
   let carried = null, since = null;
   if (first != null && first < end) {
     since = dayStart(first);
     const c = db.getFirstSync("SELECT COALESCE(SUM(amount), 0) t FROM payments WHERE created_at >= ? AND created_at < ?", since, end).t;
-    const s = db.getFirstSync("SELECT COALESCE(SUM(amount), 0) t FROM transfers WHERE kind != 'deposit' AND at < ?", end).t;
+    const s = db.getFirstSync("SELECT COALESCE(SUM(amount), 0) t FROM transfers WHERE kind NOT IN ('deposit', 'handover') AND at < ?", end).t;
     carried = round2(c - s);
   }
   return {
@@ -957,6 +957,7 @@ function bankDay(day) {
     depSince
   };
 }
+var CASH_FROM = new Date(2026, 11, 7).getTime();
 function bizSetup() {
   const m = Object.fromEntries(db.getAllSync("SELECT k, v FROM settings WHERE k LIKE 'biz_%'").map((r) => [r.k, r.v]));
   const n = (k, d) => m[k] != null && m[k] !== "" && Number.isFinite(Number(m[k])) ? Number(m[k]) : d;
