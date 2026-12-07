@@ -1499,3 +1499,9 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   buttons Stock point sale / Stock point today / Dues (the separate 5b step folded into it) → 6 Collections → 6b → 6c Tally.
 - Tests: db-check period block (one day = day tally, week = sum of days, nothing after the working date); browser at 1440, 820,
   390 px: no sideways scroll, month in ~0.6 s.
+
+## 1.39.6 — Today's route shows today's orders, not standing orders
+- Client photo 7-Dec-2026: "Today's route" still showed "Usual: …" (old standing orders, e.g. Murali Nagar 240 when today's order is 360) and a yellow "Make standing orders (22 shops)" button.
+- Each shop now shows "Today's order: …" (all its orders that day added up), "No order today", or "No order for today yet".
+- The yellow button is now "Make today's bills from the orders (N shops, all vans)": the same bill flow as Confirm orders (bills = the orders in full, wrong bills fixed).
+- The blue card says "N shops ordered today · M bills made". The pencil on each shop opens that shop's order for today to modify it.

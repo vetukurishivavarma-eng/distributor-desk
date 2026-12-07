@@ -7,8 +7,9 @@ import DateBar from './DateBar';
 import { C, s, useData, Btn, Pill, Empty, ask } from '../ui';
 import { inr, round2, creditOver, routeToday, linesFrom, dayStart, WEEKDAYS, packTag } from '../logic';
 import { Chip } from './Retailers';
+import { makeBillsFlow } from './Requests';
 
-/** Today's beat: shops on the chosen route due today, in visit order, with what they owe and usually take. */
+/** Today's beat: shops on the chosen route due today, in visit order, with what they owe and today's order (1.39.6). */
 export default function Route({ navigation, route: nav }: any) {
   const [d] = useData(() => {
     const rs = db.retailers();
@@ -17,14 +18,25 @@ export default function Route({ navigation, route: nav }: any) {
       const mine = db.myShops(db.workDay()), mr = new Set(rs.filter((r) => mine.has(r.id)).map((r) => r.route));
       routes = routes.filter((r) => mr.has(r));
     }
-    return { rs, routes, usual: db.usualAll(), done: db.orderedOn(db.workDay()) };
+    // 1.39.6 (client 7-Dec-2026): each shop shows TODAY's order (no standing orders), and bills are made from those orders
+    const day = db.workDay(), names = new Map(db.products().map((p) => [p.id, p.name]));
+    const today = new Map<number, { none: boolean; lines: { name: string; qty: number }[] }>();
+    for (const x of db.dayRequests(day)) {
+      const t = today.get(x.id) ?? { none: false, lines: [] };
+      if (x.none) t.none = true;
+      for (const l of x.lines) if (l.qty > 0) { const nm = names.get(l.product_id!) ?? '?', o = t.lines.find((y) => y.name === nm); if (o) o.qty += l.qty; else t.lines.push({ name: nm, qty: l.qty }); }
+      if (t.lines.length) t.none = false;
+      today.set(x.id, t);
+    }
+    const live = dayStart(day) === dayStart(Date.now());
+    const toBill = live && db.isOps() ? db.billPlan(day).bills.length + db.billMismatches(day).filter((x) => !x.delivered).length : 0;
+    return { rs, routes, today, toBill, day, done: db.orderedOn(day) };
   });
   const [pick, setPick] = useState<string>(nav?.params?.route ?? ''); // opened from a van on Stock points
   const route = d.routes.includes(pick) ? pick : d.routes[0] ?? '';
   const now = db.workDay() + 12 * 3600e3; // the working date (Tally style), noon
   const shops = routeToday(d.rs, route, now);
   const due = shops.reduce((a, r) => a + Math.max(0, r.due), 0);
-  const pending = shops.filter((r) => !d.done.has(r.id) && d.usual.get(r.id)?.standing.length).length;
 
   if (!d.routes.length) return (
     <View style={s.screen}>
@@ -42,14 +54,13 @@ export default function Route({ navigation, route: nav }: any) {
         <View style={[s.card, { backgroundColor: C.blue, borderColor: C.blue, gap: 2 }]}>
           <Text style={[s.label, { color: '#BFD3E6' }]}>{WEEKDAYS[new Date(now).getDay()]} · {route}</Text>
           <Text style={[{ fontSize: 26, fontWeight: '800', color: '#fff' }, s.num]}>{shops.length} shops · {inr(due)} due</Text>
-          <Text style={{ color: '#BFD3E6' }}>{shops.filter((r) => d.done.has(r.id)).length} ordered today</Text>
+          <Text style={{ color: '#BFD3E6' }}>{shops.filter((r) => d.today.get(r.id)?.lines.length).length} shops ordered today · {shops.filter((r) => d.done.has(r.id)).length} bills made</Text>
         </View>
         <Btn small kind="ghost" icon="map-outline" title={`Route map & fastest order: ${route}`} onPress={() => navigation.navigate('RoutePlan', { route })} />
-        {db.isOps() && pending > 0 && <Btn kind="butter" icon="flash-outline" title={`Make standing orders (${pending} shops)`} onPress={() => navigation.navigate('RouteOrders', { route })} />}
+        {d.toBill > 0 && <Btn kind="butter" icon="receipt-outline" title={`Make today's bills from the orders (${d.toBill} shops, all vans)`} onPress={() => makeBillsFlow(d.day)} />}
         {shops.length === 0 && <Text style={s.sub}>No shop on this route is set for today.</Text>}
         {shops.map((r, i) => {
-          const u = d.usual.get(r.id);
-          const usual = u?.standing.length ? u.standing : u?.last ?? [];
+          const t = d.today.get(r.id);
           const done = d.done.has(r.id);
           return (
             <Pressable key={r.id} onPress={() => navigation.navigate('Retailer', { id: r.id })} style={[s.card, s.row, { paddingVertical: 10, opacity: done ? 0.6 : 1 }]}>
@@ -58,14 +69,14 @@ export default function Route({ navigation, route: nav }: any) {
               </View>
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={s.t} numberOfLines={1}>{r.name}</Text>
-                <Text style={s.sub} numberOfLines={2}>{usual.length ? (u?.standing.length ? 'Usual: ' : 'Last: ') + usual.map((l) => `${l.name} × ${l.qty}`).join(', ') : 'No usual order yet'}</Text>
+                <Text style={s.sub} numberOfLines={2}>{t?.lines.length ? "Today's order: " + t.lines.map((l) => `${l.name} × ${l.qty}`).join(', ') : t?.none ? 'No order today' : 'No order for today yet'}</Text>
                 <View style={[s.row, { gap: 6 }]}>
                   {r.due > 0 && <Pill tone="red" text={'Due ' + inr(r.due)} />}
                   {r.crates > 0 && <Pill tone="butter" text={`${r.crates} crates`} />}
                 </View>
               </View>
-              {db.isOps() && <Pressable onPress={() => navigation.navigate('NewOrder', { retailerId: r.id, fill: 'standing' })} hitSlop={8} accessibilityLabel={'Order for ' + r.name}
-                style={{ padding: 9, borderRadius: 10, backgroundColor: C.blueSoft }}><Ionicons name="cart-outline" size={20} color={C.blue} /></Pressable>}
+              {db.isOps() && <Pressable onPress={() => navigation.navigate('NewOrder', { request: d.day, retailerId: r.id, order: 1 })} hitSlop={8} accessibilityLabel={'Modify order for ' + r.name}
+                style={{ padding: 9, borderRadius: 10, backgroundColor: C.blueSoft }}><Ionicons name="create-outline" size={20} color={C.blue} /></Pressable>}
             </Pressable>
           );
         })}
