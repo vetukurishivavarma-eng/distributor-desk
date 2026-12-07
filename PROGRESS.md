@@ -1181,7 +1181,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
-## 1.38.2 — Riders: shop cancelled the order; shop took more (from the extra on the van)
+## 1.38.2 — Riders: shop cancelled the order; shop took more (from the extra on the van) (released 7-Dec-2026)
 - Client: orders may be cancelled after the rider leaves; any increase or decrease must be recorded.
 - Decrease: the delivery sheet's − (kept less, back as unsold) as before, plus "Shop cancelled the order": everything back to the
   stock point, shop not charged, returns with the reason Cancelled; the order shows "Cancelled / all back".
