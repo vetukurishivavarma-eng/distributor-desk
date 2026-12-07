@@ -1181,7 +1181,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
-## 1.38.5 — Today's orders vs stock, product by product (ops / admin Home)
+## 1.38.5 — Today's orders vs stock, product by product (ops / admin Home) (released 7-Dec-2026)
 - Client: "Need to check product wise today's orders in ops and admin ... where can we find the differences". Before, only the
   "Make bills" preview listed the shortages.
 - Home (ops/admin, today), under step 2b: card "Today's orders vs stock": per product ordered, billed, still to bill, in stock now and
