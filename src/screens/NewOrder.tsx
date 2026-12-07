@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Text, View, Pressable, TextInput, Alert } from 'react-native';
+import { FlatList, Text, View, Pressable, TextInput, Alert, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
@@ -60,6 +60,16 @@ export default function NewOrder({ navigation, route }: any) {
   const set = (id: number, n: number) => setQty((m) => ({ ...m, [id]: Math.max(0, Math.round(n * 1000) / 1000) }));
   const typeQty = (id: number, v: string) => { const c = v.replace(/[^0-9.]/g, ''); setTyped((m) => ({ ...m, [id]: c })); set(id, Number(c) || 0); };
 
+  // 1.39.2 (client: "after typing in 1 box it is not going to next one"): Next on the keyboard goes to the next product's box
+  const boxes = useRef(new Map<number, TextInput | null>()), listRef = useRef<FlatList<db.Product>>(null);
+  const goNext = (i: number) => {
+    const next = (list as db.Product[])[i + 1];
+    if (!next) { boxes.current.get((list as db.Product[])[i]?.id)?.blur(); return; }
+    const box = boxes.current.get(next.id);
+    if (box) { box.focus(); listRef.current?.scrollToIndex({ index: i + 1, viewPosition: 0.35, animated: true }); return; }
+    listRef.current?.scrollToIndex({ index: i + 1, viewPosition: 0.35, animated: false });
+    setTimeout(() => boxes.current.get(next.id)?.focus(), 120);
+  };
   const placing = useRef(false); // a fast double tap must not make the same bill twice
   const place = async () => {
     if (placing.current) return;
@@ -159,10 +169,11 @@ export default function NewOrder({ navigation, route }: any) {
           </Pressable>
         </View>
       </View>
-      <FlatList data={list as db.Product[]} keyExtractor={(p) => String(p.id)} keyboardShouldPersistTaps="handled" initialNumToRender={20} windowSize={7}
+      <FlatList ref={listRef} data={list as db.Product[]} keyExtractor={(p) => String(p.id)} keyboardShouldPersistTaps="handled" initialNumToRender={20} windowSize={7}
+        onScrollToIndexFailed={(e) => setTimeout(() => listRef.current?.scrollToIndex({ index: e.index, viewPosition: 0.35, animated: false }), 80)}
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16, gap: 8 }}
         ListEmptyComponent={<Empty icon="pricetags-outline" title={onlyCart ? 'Nothing added yet' : 'No products'} hint={onlyCart ? 'Type a quantity on a product to add it.' : 'Import the price list from the Products tab.'} />}
-        renderItem={({ item: p }) => {
+        renderItem={({ item: p, index }) => {
           const n = qty[p.id] || 0;
           return (
             <View style={[s.card, s.row, { paddingVertical: 10, borderColor: n ? C.blue : C.line }]}>
@@ -182,6 +193,8 @@ export default function NewOrder({ navigation, route }: any) {
               {/* type the quantity with the number pad, like the standing orders (no + / - buttons) */}
               <TextInput value={typed[p.id] ?? (n ? String(n) : '')} placeholder="—" placeholderTextColor="#B8BEC1"
                 keyboardType="decimal-pad" selectTextOnFocus accessibilityLabel={'Quantity of ' + p.name} onChangeText={(v) => typeQty(p.id, v)}
+                ref={(r) => { boxes.current.set(p.id, r); }} returnKeyType={index < (list as db.Product[]).length - 1 ? 'next' : 'done'} blurOnSubmit={false} onSubmitEditing={() => goNext(index)}
+                onFocus={(e) => { if (Platform.OS === 'web') { const el = ((e as any).nativeEvent?.target ?? e.target) as HTMLInputElement; setTimeout(() => el?.select?.(), 60); } }}
                 style={{ width: 80, textAlign: 'center', fontSize: 20, fontWeight: '800', color: C.ink, paddingVertical: 8, borderWidth: 1.5,
                   borderRadius: 10, borderColor: n ? C.butter : C.line, backgroundColor: n ? C.butterSoft : '#fff' }} />
             </View>
