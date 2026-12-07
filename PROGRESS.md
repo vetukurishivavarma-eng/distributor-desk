@@ -1181,7 +1181,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
-## 1.39.4 — Order screen: the product boxes stay in view while typing
+## 1.39.4 — Order screen: the product boxes stay in view while typing (released 7-Dec-2026)
 - Client photos (7-Dec, small Android phone): with the number pad open, shop card + help text + tabs + search + bottom bar filled
   what was left of the screen: the product list had no room, so the box being typed in could not be seen ("unable to modify").
 - While the keyboard is up: only the shop name (one line), the search and the product boxes; the help text, "Filled from" note,
