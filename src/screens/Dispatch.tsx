@@ -187,8 +187,11 @@ export default function Dispatch({ navigation }: any) {
 export function MyDeliveries({ navigation }: any) {
   const me = cloud.session()?.user;
   const [d] = useData(() => { const orders = me ? db.dispatchOrders(db.workDay(), me.id) : [], rl = me ? db.riderLoad(db.workDay(), me.id) : { given: null, rows: [] };
-    return { orders, rl, conf: me && rl.rows.length ? db.loadConfirm(db.workDay(), me.id, rl.rows.map((r) => ({ key: r.key, loaded: r.loaded }))) : null }; }, [me?.id]);
+    const ex = db.myVanExtra(), P = db.products();
+    const extras = [...ex.entries()].map(([key, qty]) => { const p = P.find((x) => `p${x.id}` === key); return p ? { p, qty } : null; }).filter(Boolean) as { p: db.Product; qty: number }[];
+    return { orders, rl, extras, shops: db.retailers(), conf: me && rl.rows.length ? db.loadConfirm(db.workDay(), me.id, rl.rows.map((r) => ({ key: r.key, loaded: r.loaded }))) : null }; }, [me?.id]);
   const [edit, setEdit] = useState<Record<string, string> | null>(null);
+  const [sell, setSell] = useState(false);
   const [open, setOpen] = useState<db.DispatchOrder | null>(null);
   const [loc, setLoc] = useState<track.TrackState | null>(null);
   const pending = d.orders.some((o) => !o.delivered_at);
@@ -222,6 +225,14 @@ export function MyDeliveries({ navigation }: any) {
             <LoadCheck rows={lrows} conf={d.conf} edit={edit} setEdit={setEdit} />
           </View>
         )}
+        {d.extras.length > 0 && (
+          <View style={[s.card, { gap: 6, borderColor: '#BFD7EE' }]}>
+            <Text style={s.h2}>Extra on your van</Text>
+            {d.extras.map((x) => <View key={x.p.id} style={s.row}><Text style={[s.t, { flex: 1, fontSize: 14 }]}>{x.p.name} <Text style={s.sub}>{packTag(x.p)}</Text></Text><Text style={[s.t, s.num, { fontWeight: '800', color: C.blue }]}>{x.qty}</Text></View>)}
+            <Text style={s.sub}>A shop on your list wants more: tap the shop and add it there. Another shop: sell it here.</Text>
+            <Btn small icon="add-circle-outline" title="Sell extra to a shop" onPress={() => setSell(true)} />
+          </View>
+        )}
         {!d.orders.length ? <Empty icon="bicycle-outline" title="Nothing to deliver yet" hint="When the office gives you orders they show here (they sync by themselves; pull in More → Sync now if you are in a hurry)." /> : <>
           <View style={[s.card, { gap: 6 }]}>
             <View style={[s.row, { justifyContent: 'space-between' }]}>
@@ -245,7 +256,7 @@ export function MyDeliveries({ navigation }: any) {
               <Pressable key={o.id} onPress={() => (o.delivered_at ? navigation.navigate('Order', { id: o.id }) : setOpen(o))} style={[s.card, { gap: 4 }]}>
                 <View style={[s.row, { justifyContent: 'space-between' }]}>
                   <Text style={[s.h2, { flex: 1 }]} numberOfLines={1}>{o.shop}</Text>
-                  {o.delivered_at ? <Pill tone={back ? 'butter' : 'green'} text={back ? `Delivered, ${back} back` : 'Delivered'} /> : <Pill text="To deliver" />}
+                  {o.delivered_at ? <Pill tone={back ? 'butter' : 'green'} text={back && back >= o.lines.reduce((a, l) => a + l.qty, 0) - 1e-9 ? 'Cancelled / all back' : back ? `Delivered, ${back} back` : o.note === db.VAN_NOTE ? 'Extra from van' : 'Delivered'} /> : <Pill text="To deliver" />}
                 </View>
                 <Text style={s.sub}>{[o.area, o.route].filter(Boolean).join(' · ')}</Text>
                 <Text style={[s.t, { fontSize: 14 }]}>{o.lines.map((l) => `${pname(l)} × ${l.qty}`).join(', ')}</Text>
@@ -254,7 +265,8 @@ export function MyDeliveries({ navigation }: any) {
           })}
         </>}
       </ScrollView>
-      {open && me && <MarkSheet o={open} userId={me.id} onClose={() => setOpen(null)} />}
+      {open && me && <MarkSheet o={open} userId={me.id} extras={d.extras} onClose={() => setOpen(null)} />}
+      {sell && <VanSaleSheet shops={d.shops} extras={d.extras} onClose={() => setSell(false)} />}
     </SafeAreaView>
   );
 }
@@ -320,6 +332,40 @@ export function NotMarked({ shops, onPress }: { shops: string[]; onPress?: () =>
   );
 }
 
+/** A shop not on my list buys from the extra on my van (client 7-Dec-2026). */
+function VanSaleSheet({ shops, extras, onClose }: { shops: db.RetailerRow[]; extras: { p: db.Product; qty: number }[]; onClose: () => void }) {
+  const [find, setFind] = useState('');
+  const [shop, setShop] = useState<db.RetailerRow | null>(null);
+  const [n, setN] = useState<Record<number, number>>({});
+  const total = Object.values(n).reduce((a, x) => a + x, 0);
+  const found = find.trim() ? shops.filter((r) => `${r.name} ${r.area} ${r.code}`.toLowerCase().includes(find.trim().toLowerCase())).slice(0, 6) : [];
+  const save = () => {
+    try { db.vanSale(shop!.id, extras.filter((x) => (n[x.p.id] ?? 0) > 0).map((x) => ({ product: x.p, qty: n[x.p.id] }))); onClose(); }
+    catch (e: any) { Alert.alert('Not saved', e.message); }
+  };
+  return (
+    <Sheet visible onClose={onClose} title="Sell extra to a shop">
+      {!shop ? <>
+        <TextInput value={find} onChangeText={setFind} placeholder="Shop name or area" placeholderTextColor={C.sub} autoFocus
+          style={{ borderWidth: 1, borderColor: C.line, borderRadius: 10, padding: 10, fontSize: 16, color: C.ink }} />
+        {found.map((r) => <Pressable key={r.id} onPress={() => setShop(r)} style={{ paddingVertical: 10, borderBottomWidth: 1, borderColor: C.line }}><Text style={s.t}>{r.name} <Text style={s.sub}>{r.area}</Text></Text></Pressable>)}
+      </> : <>
+        <Pressable onPress={() => setShop(null)}><Text style={[s.t, { fontWeight: '800' }]}>{shop.name} <Text style={s.sub}>· change</Text></Text></Pressable>
+        <ScrollView style={{ maxHeight: 320 }}>
+          {extras.map((x) => (
+            <View key={x.p.id} style={[s.row, { paddingVertical: 6, borderBottomWidth: 1, borderColor: C.line }]}>
+              <View style={{ flex: 1 }}><Text style={s.t}>{x.p.name} <Text style={s.sub}>{packTag(x.p)}</Text></Text><Text style={s.sub}>{x.qty} extra on the van</Text></View>
+              <Stepper label={x.p.name} value={n[x.p.id] ?? 0} onMinus={() => setN({ ...n, [x.p.id]: Math.max(0, (n[x.p.id] ?? 0) - 1) })} onPlus={() => setN({ ...n, [x.p.id]: Math.min(x.qty, (n[x.p.id] ?? 0) + 1) })} />
+            </View>
+          ))}
+        </ScrollView>
+        <Btn icon="checkmark-done" kind="primary" title={`Delivered ${total} extra to ${shop.name}`} disabled={!total} onPress={save} />
+        <Text style={s.sub}>A bill is made for {shop.name} at its rate and added to its due.</Text>
+      </>}
+    </Sheet>
+  );
+}
+
 /** Ops / stock point: each rider's load check for the day. */
 export function LoadChecks({ list }: { list: ReturnType<typeof db.loadChecks> }) {
   if (!list.length) return null;
@@ -346,15 +392,24 @@ export function LoadChecks({ list }: { list: ReturnType<typeof db.loadChecks> })
   );
 }
 
-export function MarkSheet({ o, userId, onClose }: { o: db.DispatchOrder; userId: number; onClose: () => void }) {
+export function MarkSheet({ o, userId, extras = [], onClose }: { o: db.DispatchOrder; userId: number; extras?: { p: db.Product; qty: number }[]; onClose: () => void }) {
   const [kept, setKept] = useState<Record<number, number>>(() => Object.fromEntries(o.lines.map((l) => [l.id, l.left])));
   const back = o.lines.reduce((a, l) => a + l.left - kept[l.id], 0);
+  const [more, setMore] = useState<Record<number, number>>({}); // extra from the van, by product id
+  const moreN = Object.values(more).reduce((a, n) => a + n, 0);
   const [busy, setBusy] = useState(false);
-  const save = async () => {
+  const save = async (cancel = false) => {
     setBusy(true);
     const pos = await track.stampPosition(); // proof of delivery; null if no permission / no fix
-    try { db.markDelivered(o.id, kept, userId, pos); onClose(); } catch (e: any) { Alert.alert('Could not save', e.message); } finally { setBusy(false); }
+    try {
+      db.markDelivered(o.id, cancel ? Object.fromEntries(o.lines.map((l) => [l.id, 0])) : kept, userId, pos, cancel ? db.CANCELLED : db.UNSOLD);
+      const add = extras.filter((x) => (more[x.p.id] ?? 0) > 0).map((x) => ({ product: x.p, qty: more[x.p.id] }));
+      if (!cancel && add.length) db.vanSale(o.retailer_id, add);
+      onClose();
+    } catch (e: any) { Alert.alert('Could not save', e.message); } finally { setBusy(false); }
   };
+  const cancelAll = () => Alert.alert('Order cancelled?', `${o.shop} cancelled the whole order: everything comes back to the Uttamam stock point and the shop is not charged.`,
+    [{ text: 'No' }, { text: 'Yes, cancelled', style: 'destructive', onPress: () => save(true) }]);
   return (
     <Sheet visible onClose={onClose} title={o.shop}>
       <Text style={s.sub}>Set how many the shop kept. The rest is unsold: bring it back, it goes into stock and the shop is not charged for it.</Text>
@@ -369,8 +424,22 @@ export function MarkSheet({ o, userId, onClose }: { o: db.DispatchOrder; userId:
               onPlus={() => setKept({ ...kept, [l.id]: Math.min(l.left, kept[l.id] + 1) })} />
           </View>
         ))}
+        {extras.length > 0 && <>
+          <Text style={[s.label, { marginTop: 10 }]}>Shop took more (from the extra on your van)</Text>
+          {extras.map((x) => (
+            <View key={x.p.id} style={[s.row, { paddingVertical: 6, borderBottomWidth: 1, borderColor: C.line }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={s.t}>{x.p.name} <Text style={s.sub}>{packTag(x.p)}</Text></Text>
+                <Text style={s.sub}>{x.qty} extra on the van</Text>
+              </View>
+              <Stepper label={x.p.name} value={more[x.p.id] ?? 0} onMinus={() => setMore({ ...more, [x.p.id]: Math.max(0, (more[x.p.id] ?? 0) - 1) })}
+                onPlus={() => setMore({ ...more, [x.p.id]: Math.min(x.qty, (more[x.p.id] ?? 0) + 1) })} />
+            </View>
+          ))}
+        </>}
       </ScrollView>
-      <Btn icon="checkmark-done" kind={back ? 'butter' : 'primary'} busy={busy} title={back ? `Delivered (${back} back as unsold)` : 'Delivered all'} onPress={save} />
+      <Btn icon="checkmark-done" kind={back ? 'butter' : 'primary'} busy={busy} title={`${back ? `Delivered (${back} back as unsold)` : 'Delivered all'}${moreN ? ` + ${moreN} extra` : ''}`} onPress={() => save()} />
+      <Btn icon="close-circle-outline" kind="danger" busy={busy} title="Shop cancelled the order" onPress={cancelAll} />
     </Sheet>
   );
 }

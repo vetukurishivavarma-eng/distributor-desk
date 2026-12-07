@@ -1181,6 +1181,20 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.38.2 — Riders: shop cancelled the order; shop took more (from the extra on the van)
+- Client: orders may be cancelled after the rider leaves; any increase or decrease must be recorded.
+- Decrease: the delivery sheet's − (kept less, back as unsold) as before, plus "Shop cancelled the order": everything back to the
+  stock point, shop not charged, returns with the reason Cancelled; the order shows "Cancelled / all back".
+- Increase: "Shop took more (from the extra on your van)" in the delivery sheet, and "Extra on your van" card → "Sell extra to a
+  shop" (any shop). db.vanSale makes a new bill for that shop at its rate (note "Extra from van"), on the rider, already delivered;
+  never more than the extra the stock point gave (db.myVanExtra).
+- Extra on the van = given − (the rider's bills + orders of its routes' shops not billed yet); an extra-from-van bill is on top of
+  the shop's order, not in place of it.
+- Server: a delivery login may write only NEW "Extra from van" bills on itself, lines at the shop's rate (or product rate);
+  never another bill or a change. Its bill comes before its lines in a push (same as the stock point's sales).
+- db-check: extra 3 → sell 2 → 1 left → selling 2 refused; cancel → returns reason Cancelled; server: van bill saved (line sent
+  first), wrong rate refused, other / changed bills refused.
+
 ## 1.38.1 — The stock point gives each rider's load; the rider confirms it (released 7-Dec-2026)
 - Client: extra stock is taken to sell on the way; the load is given by Deepika and confirmed by the rider.
 - Stock point Home step "1b Load to riders" (screen GiveLoad; ops reach it from Load the vans): every route's rider (and anyone with

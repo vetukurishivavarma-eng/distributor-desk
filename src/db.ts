@@ -769,14 +769,15 @@ export function loadPlan(day: number) {
       const p = pid != null ? P.get(pid) : undefined, key = pid != null ? `p${pid}` : `n${name}|${unit}`;
       const o = m.get(key) ?? { key, product_id: pid, name: p?.name ?? name, unit: p?.unit ?? unit, per_crate: p?.per_crate ?? 0, qty: 0 }; o.qty = r3(o.qty + qty); m.set(key, o);
     };
-    if (mine.length) for (const o of mine) for (const l of o.lines) add(l.product_id, l.name, l.unit, l.qty);
-    else for (const r of reqs.filter((r) => x.routes.includes(r.route))) for (const l of r.lines) { const p = l.product_id != null ? P.get(l.product_id) : undefined; add(l.product_id, p?.name ?? '?', p?.unit ?? '', l.qty); }
+    // the rider's bills, plus the orders of its routes' shops that have no bill yet (bills made later replace their orders)
+    const billedShops = new Set(mine.filter((o) => o.note !== VAN_NOTE).map((o) => o.retailer_id)); // an extra-from-van bill is on top of the shop's order
+    for (const o of mine) for (const l of o.lines) add(l.product_id, l.name, l.unit, l.qty);
+    for (const r of reqs.filter((r) => x.routes.includes(r.route) && !billedShops.has(r.id))) for (const l of r.lines) { const p = l.product_id != null ? P.get(l.product_id) : undefined; add(l.product_id, p?.name ?? '?', p?.unit ?? '', l.qty); }
     const expected = [...m.values()].filter((l) => l.qty > 0).sort((a, b) => a.name.localeCompare(b.name));
-    const billed = new Map<string, number>(); for (const o of mine) for (const l of o.lines) { const k = l.product_id != null ? `p${l.product_id}` : `n${l.name}|${l.unit}`; billed.set(k, r3((billed.get(k) ?? 0) + l.qty)); }
     const given = loadGiven(day, x.uid), rl = riderLoad(day, x.uid);
     const c = rl.rows.length ? loadConfirm(day, x.uid, rl.rows.map((r) => ({ key: r.key, loaded: r.loaded }))) : null;
-    // extra on the van: given more than the rider's bills (to sell on the way); before bills are made, more than the orders
-    const base = mine.length ? billed : new Map(expected.map((l) => [l.key, l.qty]));
+    // extra on the van: given more than the rider's bills + the orders not billed yet (to sell on the way)
+    const base = new Map(expected.map((l) => [l.key, l.qty]));
     const extra = given ? given.lines.map((l) => ({ key: l.key, name: l.name, unit: l.unit, qty: r3(l.qty - (base.get(l.key) ?? 0)) })).filter((e) => e.qty > 1e-9) : [];
     return { ...x, from: mine.length ? 'bills' as const : 'orders' as const, expected, given, c, extra, packets: r3((given ? given.lines : expected).reduce((a, l) => a + l.qty, 0)) };
   }).filter((x) => x.expected.length || x.given).sort((a, b) => a.name.localeCompare(b.name));
@@ -1126,6 +1127,37 @@ export function addOrderReturn(orderId: number, qtys: Record<number, number>, re
 
 // ---- dispatch: orders assigned to delivery logins, delivered / unsold ----
 export const UNSOLD = 'Unsold';
+/** The shop cancelled its order after the rider left (client 7-Dec-2026): everything comes back, the shop is not charged. */
+export const CANCELLED = 'Cancelled';
+export const VAN_NOTE = 'Extra from van';
+/** Extra packets on my van (given by the stock point beyond my bills), per product key. */
+export function myVanExtra(day = workDay()) {
+  const x = loadPlan(day).find((r) => r.uid === me);
+  return new Map((x?.extra ?? []).map((e) => [e.key, e.qty]));
+}
+/**
+ * A shop takes more than its bill (client 7-Dec-2026): the rider bills it from the extra on the van. A new bill for that shop at its
+ * rate (note "Extra from van"), on the rider and already delivered; it can never be more than the extra the stock point gave.
+ */
+export function vanSale(retailerId: number, lines: BillLine[]) {
+  if (!isDelivery() && !isOps()) throw new Error('Only a delivery login sells from its van.');
+  const day = workDay(), now = stamp();
+  assertOpen(now);
+  if (!lines.length || lines.some((l) => !(l.qty > 0))) throw new Error('Type how many packets.');
+  const extra = myVanExtra(day);
+  for (const l of lines) {
+    const have = extra.get(`p${l.product.id}`) ?? 0;
+    if (l.qty > have + 1e-9) throw new Error(have > 0 ? `Only ${have} extra ${pname(l.product)} on your van.` : `No extra ${pname(l.product)} on your van (the stock point gives extra on Load to riders).`);
+  }
+  let id = 0;
+  db.withTransactionSync(() => {
+    id = insertOrder(retailerId, lines.map((l) => ({ product: l.product, qty: l.qty })), VAN_NOTE, noCrates, now);
+    db.runSync('UPDATE orders SET assigned_to = ?, assigned_name = ? WHERE id = ?', me, editor, id);
+    db.runSync('INSERT INTO deliveries(id, order_id, user_id, at, lat, lng) VALUES (?,?,?,?,?,?)', newId(), id, me, now, null, null);
+  });
+  changed();
+  return id;
+}
 /** Ops: give orders to a delivery login (id 0 = take them back). Delivered orders stay where they are. */
 export function assignOrders(orderIds: number[], userId: number, userName: string) {
   need('ops');
@@ -1152,7 +1184,7 @@ export function dispatchOrders(from: number, onlyUser?: number): DispatchOrder[]
  * The shop kept `kept[lineId]` of each line; the rest comes back as an 'Unsold' return linked to the order (credited at the order's
  * rate, back into stock). Then the order is marked delivered. Once only.
  */
-export function markDelivered(orderId: number, kept: Record<number, number>, userId: number, pos: { lat: number; lng: number } | null = null) {
+export function markDelivered(orderId: number, kept: Record<number, number>, userId: number, pos: { lat: number; lng: number } | null = null, reason = UNSOLD) {
   const o = order(orderId);
   if (!o) throw new Error('Order not found.');
   if (db.getFirstSync('SELECT 1 FROM deliveries WHERE order_id = ?', orderId)) throw new Error('Already marked delivered.');
@@ -1162,7 +1194,7 @@ export function markDelivered(orderId: number, kept: Record<number, number>, use
     for (const l of lines) {
       const k = kept[l.id] ?? l.left;
       if (!(k >= 0) || k > l.left + 1e-9) throw new Error(`${l.name}: kept must be 0 to ${l.left}.`);
-      insertLinkedReturn(orderId, l, o.retailer_id, round2(l.left - k), UNSOLD, true, now);
+      insertLinkedReturn(orderId, l, o.retailer_id, round2(l.left - k), reason, true, now);
     }
     db.runSync('INSERT INTO deliveries(id, order_id, user_id, at, lat, lng) VALUES (?,?,?,?,?,?)', newId(), orderId, userId, now, pos?.lat ?? null, pos?.lng ?? null);
   });

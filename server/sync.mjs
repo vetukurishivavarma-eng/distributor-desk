@@ -8,7 +8,7 @@ export const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_ite
 const MIN_V = { deliveries: 2, edits: 3, days: 4, rates: 5, gcmmf: 6, topups: 6, transfers: 7, requests: 8, indent: 8, expenses: 9 };
 // Who may write which table, and which tables they may delete from (a delete is a tombstone row).
 const WRITE = { admin: TABLES, ops: TABLES.filter((t) => t !== 'settings' && t !== 'edits' && t !== 'topups'), // corrections log, partners' money: admin only
-   delivery: ['payments', 'returns', 'crates', 'deliveries', 'days'], // days: only its own "load <date> <id>" row (checked below)
+   delivery: ['payments', 'returns', 'crates', 'deliveries', 'days', 'orders', 'order_items'], // orders: only NEW "Extra from van" bills (checked below) // days: only its own "load <date> <id>" row (checked below)
    stock: ['stock_moves', 'products', 'orders', 'order_items', 'payments', 'days'], partner: [] }; // partner (investor): reads only // stock point: shelf counts + NEW counter sales (checked below)
 const DELETE = { admin: TABLES, ops: ['orders', 'order_items', 'crates', 'payments', 'standing', 'rates', 'transfers', 'requests', 'indent', 'expenses'], delivery: [], stock: [], partner: [] };
 const MAX_CHANGES = 500;
@@ -72,7 +72,7 @@ export async function push(pool, me, body) {
   const canWrite = WRITE[me.role] ?? [], canDelete = DELETE[me.role] ?? [];
   const rejected = [], stale = [];
   // a stock point login's sale: the bill before its lines (rows saved in the same millisecond can come in any order)
-  if (me.role === 'stock' && Array.isArray(changes)) { const rank = { orders: 0, order_items: 1 }; changes = [...changes].sort((a, b) => (rank[a?.t] ?? 2) - (rank[b?.t] ?? 2)); }
+  if ((me.role === 'stock' || me.role === 'delivery') && Array.isArray(changes)) { const rank = { orders: 0, order_items: 1 }; changes = [...changes].sort((a, b) => (rank[a?.t] ?? 2) - (rank[b?.t] ?? 2)); }
   const c = await pool.connect();
   try {
     await c.query('BEGIN');
@@ -145,6 +145,21 @@ async function checkLinked(c, me, t, k, d) {
     const p = await live(c, 'products', k);
     if (!p) return 'The stock point login cannot add products.';
     return { ...p, updated_at: d.updated_at ?? p.updated_at };
+  }
+  // extra sold from the van (1.38.2): a delivery login makes only NEW bills on itself, "Extra from van", at the shop's rate
+  if (me.role === 'delivery' && (t === 'orders' || t === 'order_items')) {
+    if (await live(c, t, k)) return 'A delivery login cannot change an existing bill.';
+    if (t === 'orders') {
+      if (d.note !== 'Extra from van' || Number(d.counter) !== 0) return 'A delivery login can only bill extra from its van.';
+      if (!(await live(c, 'retailers', d.retailer_id))) return 'Shop not found.';
+      return { ...d, assigned_to: me.id };
+    }
+    const o = await live(c, 'orders', d.order_id);
+    if (!o || o.note !== 'Extra from van' || Number(o.assigned_to) !== me.id) return 'Bill not found.';
+    const rate = await live(c, 'rates', `${o.retailer_id}:${d.product_id}`), p = await live(c, 'products', d.product_id);
+    const want = rate ? Number(rate.price) : p ? Number(p.price) : NaN;
+    if (!p || !(Math.abs(Number(d.price) - want) < 0.005)) return 'The rate must be the shop\'s rate.';
+    return Number(d.qty) > 0 ? d : 'Quantity must be more than 0.';
   }
   if (me.role === 'delivery' && t === 'days') {
     // load received (1.37.6): a delivery login writes only its own load check

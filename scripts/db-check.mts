@@ -1302,6 +1302,18 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal(g1.rejected.length, 0);
   const g2 = await api('POST', '/sync/push', { changes: [{ t: 'days', k: '2026-12-06', ts: Date.now(), d: { k: '2026-12-06', closed_at: Date.now(), by_name: 'Stock', summary: '' } }] }, st);
   assert.equal(g2.rejected.length, 1, 'the stock point cannot close a day');
+  // 1.38.2 a delivery login may make only NEW "Extra from van" bills on itself, at the shop's rate
+  const vid = 990000555, vnow = Date.now();
+  const vOrder = { id: vid, retailer_id: rid.id, total: 60, note: 'Extra from van', created_at: vnow, assigned_to: 1, assigned_name: 'Rider', counter: 0, by_name: 'Rider' };
+  const v1 = await api('POST', '/sync/push', { changes: [
+    { t: 'order_items', k: String(vid + 1), ts: vnow, d: { id: vid + 1, order_id: vid, product_id: pid, name: 'x', unit: '', qty: 2, price: 30, cost: 0 } },
+    { t: 'orders', k: String(vid), ts: vnow, d: vOrder }] }, dt);
+  assert.equal(v1.rejected.length, 0, 'van bill and its line (line sent first) saved');
+  assert.equal(Number((await pool.query("SELECT d->>'assigned_to' a FROM desk_rows WHERE t = 'orders' AND k = $1", [String(vid)])).rows[0].a), dvId, 'on the rider');
+  const v2 = await api('POST', '/sync/push', { changes: [{ t: 'order_items', k: String(vid + 2), ts: vnow, d: { id: vid + 2, order_id: vid, product_id: pid, name: 'x', unit: '', qty: 1, price: 1, cost: 0 } }] }, dt);
+  assert.equal(v2.rejected.length, 1, 'wrong rate refused');
+  const v3 = await api('POST', '/sync/push', { changes: [{ t: 'orders', k: String(vid + 9), ts: vnow, d: { ...vOrder, id: vid + 9, note: 'Big order' } }, { t: 'orders', k: String(vid), ts: vnow + 1, d: { ...vOrder, total: 1 } }] }, dt);
+  assert.equal(v3.rejected.length, 2, 'not other bills, never changing one');
 }
 // 1.37.0 packing list per auto for the stock point: the shops' orders (7b), other routes not shown; 1.37.3 bills never change it
 {
@@ -1368,6 +1380,19 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     D.setRole('ops', 9);
     const pl3 = D.loadPlan(day).find((x) => x.uid === 601)!; assert.ok(pl3.c && !pl3.c.changed && !pl3.c.diffs.length, 'rider received all that was given');
     D.setRole('delivery', 601); assert.throws(() => D.giveLoad(day, 601, 'x', pl.expected), /cannot do this/); D.setRole('ops', 9);
+    // 1.38.2 a shop takes more: billed from the van's extra (3), never more; a shop cancels: all back, reason Cancelled
+    D.setRole('delivery', 601);
+    assert.equal(D.myVanExtra(day).get(`p${pid}`), 3);
+    const vs = D.vanSale(shop('Pack C').id, [{ product: Pp, qty: 2 }]);
+    const vo = (D as any).dispatchOrders(day, 601).find((o: any) => o.id === vs);
+    assert.ok(vo && vo.delivered_at && vo.note === D.VAN_NOTE && vo.lines[0].qty === 2, 'van bill on the rider, delivered');
+    assert.equal(D.myVanExtra(day).get(`p${pid}`), 1, 'extra left on the van');
+    assert.throws(() => D.vanSale(shop('Pack C').id, [{ product: Pp, qty: 2 }]), /Only 1 extra/);
+    const ln = (D as any).orderLines(L1);
+    D.markDelivered(L1, Object.fromEntries(ln.map((l: any) => [l.id, 0])), 601, null, D.CANCELLED);
+    assert.equal((D.db.getFirstSync("SELECT SUM(qty) q, MIN(reason) r FROM returns WHERE order_id = ?", L1) as any).r, 'Cancelled');
+    assert.equal((D.db.getFirstSync("SELECT SUM(qty) q FROM returns WHERE order_id = ?", L1) as any).q, 5);
+    D.setRole('ops', 9);
   }
   { const sm = D.ordersSummary(nx); const pa = sm.routes.find((r) => r.route === 'Pack Auto')!;
     assert.ok(pa.shops >= 1 && pa.packets >= 8); assert.ok(sm.products.some((x) => x.id === pid)); assert.equal(sm.packets, Math.round(sm.routes.reduce((a, r) => a + r.packets, 0) * 1000) / 1000); }
