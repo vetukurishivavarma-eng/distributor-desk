@@ -1523,7 +1523,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Client photo 7-Dec-2026 (Masti Dahi 12x1 Kg): the crates box showed a grey "8" (the hint from the earlier save), only the loose "1" was typed, so the count was 1 packet ("95 less than bill").
 - Typing in one box now fills the other box with the number it shows (crates or loose), so what you see is what is counted (8 cr + 1 = 97).
 
-## 1.41.0 — Cash in hand (who holds the cash, until it reaches the bank)
+## 1.41.0 — Cash in hand (who holds the cash, until it reaches the bank) (released 7-Dec-2026)
 - Client 7-Dec-2026: "cash collected is deposited in the bank, transferred to the bank or handed over to someone within the users; keep the column for Deepika, Ganesh, Murthy".
 - New screen "Cash in hand" (Home step 6a, More). One column per person who holds cash (Murthy, Ganesh, Prasad, Shyam, Deepika…), plus anyone cash was handed to.
 - Rows: in hand at start, cash collected, got from others, handed over, to bank, in hand now; "Cash with everyone" total.
