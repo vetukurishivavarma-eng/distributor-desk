@@ -1500,13 +1500,13 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Tests: db-check period block (one day = day tally, week = sum of days, nothing after the working date); browser at 1440, 820,
   390 px: no sideways scroll, month in ~0.6 s.
 
-## 1.39.6 — Today's route shows today's orders, not standing orders
+## 1.39.6 — Today's route shows today's orders, not standing orders (released 7-Dec-2026)
 - Client photo 7-Dec-2026: "Today's route" still showed "Usual: …" (old standing orders, e.g. Murali Nagar 240 when today's order is 360) and a yellow "Make standing orders (22 shops)" button.
 - Each shop now shows "Today's order: …" (all its orders that day added up), "No order today", or "No order for today yet".
 - The yellow button is now "Make today's bills from the orders (N shops, all vans)": the same bill flow as Confirm orders (bills = the orders in full, wrong bills fixed).
 - The blue card says "N shops ordered today · M bills made". The pencil on each shop opens that shop's order for today to modify it.
 
-## 1.40.0 — After delivery: vans back (physical count, to find leaks and differences)
+## 1.40.0 — After delivery: vans back (physical count, to find leaks and differences) (released 7-Dec-2026)
 - Client 7-Dec-2026: "Add after delivery physical stock also to understand the leaks or differences".
 - New screen "After delivery: vans back" (Home step 4b for ops/admin; stock point Home step 3b). For each rider, per product:
   took (received on My load, else given, else bills) − sold on bills + shops gave back = should come back.
@@ -1514,7 +1514,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - "Differences today" card: vans checked, missing on vans, leaked on vans, and shelf counts short at the stock point (by reason), with a link to the final shelf count.
 - Saved as a 'days' row "back <date> <rider id>"; changes no stock (the final shelf count still sets the stock). Server lets the stock point login save these rows.
 
-## 1.40.1 — Morning stock check shows the shelf count, not the count less today's bills
+## 1.40.1 — Morning stock check shows the shelf count, not the count less today's bills (released 7-Dec-2026)
 - Client 7-Dec-2026: "we got 8 crates through bill but our physical count is 97; entering 8 cr + 1 the total comes down" (Masti Dahi 12x1 Kg).
 - The morning check line said "morning stock" = opening + received − what today's bills already took out, so once the bills were made it showed a smaller number than counted.
 - It now says "Opening 0 · on shelf 97 · today's bills 97 · left 0". What is saved is unchanged (a count is saved as the stock at that moment, after the bills; every phone works stock out that way).
