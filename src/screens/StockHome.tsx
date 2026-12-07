@@ -3,6 +3,7 @@ import { ScrollView, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
+import * as cloud from '../cloud';
 import { C, s, useData } from '../ui';
 import { DAY, packTag } from '../logic';
 import DateBar from './DateBar';
@@ -24,7 +25,7 @@ export default function StockHome({ navigation }: any) {
     const day = db.workDay();
     return { biz: db.getBiz(), day, off: db.stockMismatch(day),
       counts: db.shelfCountsOn(day), mcounts: db.shelfCountsOn(day, true), below: db.belowZero(db.dayEnd()),
-      st: db.stockPointStatement(day), board: db.stockPointBoard(day), pack: db.autoPackLists(day), confToday: db.ordersConfirmed(day), packNext: db.autoPackLists(day + DAY), conf: db.ordersConfirmed(day + DAY), checks: db.loadChecks(day), back: db.vanBackPlan(day) };
+      st: db.stockPointStatement(day), board: db.stockPointBoard(day), pack: db.autoPackLists(day), confToday: db.ordersConfirmed(day), packNext: db.autoPackLists(day + DAY), conf: db.ordersConfirmed(day + DAY), checks: db.loadChecks(day), back: db.vanBackPlan(day), billIn: db.stockPointsDay(day).godown.received };
   });
   const go = (screen: string, params?: object) => navigation.navigate(screen, params);
   const mOff = d.off.filter((m) => m.kind === 'mcount').length, fOff = d.off.filter((m) => m.kind === 'count').length;
@@ -39,6 +40,10 @@ export default function StockHome({ navigation }: any) {
         <WrongDayCount />
 
         {/* the Uttamam stock point's five jobs, in the order of the day (client 6-Dec-2026) */}
+        {/* 1.41.0 (client 7-Dec-2026): the stock point login scans / uploads the GCMMF bill too (admin switch "can upload GCMMF bills") */}
+        {cloud.canUploadBills() && <Step n={0.5} label="0" icon="document-text-outline" title="GCMMF bill: scan or upload" done={d.billIn > 0}
+          sub={d.billIn ? `${d.billIn} packets added to stock today · tap to scan another` : 'Scan the paper bill with the camera or pick the PDF; the office adds it to stock'}
+          onPress={() => go('Bills')} />}
         <Step n={1} icon="sunny-outline" title="Morning stock check" done={d.mcounts.length > 0}
           sub={d.mcounts.length ? `${d.mcounts.length} counted${mOff ? ` · ${mOff} did not match` : ' · all match'}` : 'After the GCMMF bill: count what is on the shelf'}
           onPress={() => go('ShelfStock', { morning: true })} />
