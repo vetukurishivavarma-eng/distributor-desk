@@ -1181,7 +1181,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
-## 1.39.2 — Typing orders: Next goes to the next box
+## 1.39.2 — Typing orders: Next goes to the next box (released 7-Dec-2026)
 - Client: "After typing in 1 box it is not going to next one. Make it some what user friendly."
 - Order / bill screen: each quantity box has Next on the keyboard (Enter on the website): it moves to the next product's box and
   scrolls it into view (Done on the last). Tapping a box selects what is in it, so typing replaces it (the website too).
