@@ -831,6 +831,28 @@ export function loadPlan(day: number) {
     return { ...x, from: mine.length ? 'bills' as const : 'orders' as const, expected, given, c, extra, packets: r3((given ? given.lines : expected).reduce((a, l) => a + l.qty, 0)) };
   }).filter((x) => x.expected.length || x.given).sort((a, b) => a.name.localeCompare(b.name));
 }
+/**
+ * 1.38.4 (client 7-Dec-2026: "show riders the orders before bills are made"): the orders of the shops on the rider's routes that have
+ * no bill yet, read only, in route order (a shop's orders that day added together). They go away as their bills are made.
+ */
+export function riderOrders(day: number, uid: number) {
+  const routes = new Set(routeRiders().filter((r) => r.who?.id === uid).map((r) => r.route));
+  if (!routes.size) return [];
+  const billed = new Set(dispatchOrders(day).filter((o) => !o.counter && o.note !== VAN_NOTE).map((o) => o.retailer_id));
+  const P = new Map(products().map((p) => [p.id, p]));
+  const m = new Map<number, { id: number; name: string; area: string; route: string; lines: { key: string; name: string; unit: string; qty: number }[] }>();
+  for (const r of dayRequests(day)) {
+    if (!routes.has(r.route) || billed.has(r.id)) continue;
+    const x = m.get(r.id) ?? { id: r.id, name: r.name, area: r.area, route: r.route, lines: [] };
+    for (const l of r.lines) {
+      const p = l.product_id != null ? P.get(l.product_id) : undefined, key = `p${l.product_id}`;
+      const o = x.lines.find((y) => y.key === key);
+      if (o) o.qty = Math.round((o.qty + l.qty) * 1000) / 1000; else x.lines.push({ key, name: p?.name ?? '?', unit: p?.unit ?? '', qty: l.qty });
+    }
+    m.set(r.id, x);
+  }
+  return [...m.values()].map((x) => ({ ...x, lines: x.lines.filter((l) => l.qty > 0) })).filter((x) => x.lines.length);
+}
 /** Every rider with a load on the day and their load check (for ops and the stock point). */
 export function loadChecks(day: number) {
   return loadPlan(day).map((x) => ({ uid: x.uid, name: x.name, routes: x.routes, packets: x.packets, c: x.c, given: x.given, extra: x.extra }));

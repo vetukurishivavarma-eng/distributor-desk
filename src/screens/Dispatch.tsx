@@ -189,7 +189,7 @@ export function MyDeliveries({ navigation }: any) {
   const [d] = useData(() => { const orders = me ? db.dispatchOrders(db.workDay(), me.id) : [], rl = me ? db.riderLoad(db.workDay(), me.id) : { given: null, rows: [] };
     const ex = db.myVanExtra(), P = db.products();
     const extras = [...ex.entries()].map(([key, qty]) => { const p = P.find((x) => `p${x.id}` === key); return p ? { p, qty } : null; }).filter(Boolean) as { p: db.Product; qty: number }[];
-    return { orders, rl, extras, shops: db.retailers(), conf: me && rl.rows.length ? db.loadConfirm(db.workDay(), me.id, rl.rows.map((r) => ({ key: r.key, loaded: r.loaded }))) : null }; }, [me?.id]);
+    return { orders, rl, extras, ask: me ? db.riderOrders(db.workDay(), me.id) : [], ordConf: db.ordersConfirmed(db.workDay()), shops: db.retailers(), conf: me && rl.rows.length ? db.loadConfirm(db.workDay(), me.id, rl.rows.map((r) => ({ key: r.key, loaded: r.loaded }))) : null }; }, [me?.id]);
   const [edit, setEdit] = useState<Record<string, string> | null>(null);
   const [sell, setSell] = useState(false);
   const [open, setOpen] = useState<db.DispatchOrder | null>(null);
@@ -233,7 +233,23 @@ export function MyDeliveries({ navigation }: any) {
             <Btn small icon="add-circle-outline" title="Sell extra to a shop" onPress={() => setSell(true)} />
           </View>
         )}
-        {!d.orders.length ? <Empty icon="bicycle-outline" title="Nothing to deliver yet" hint="When the office gives you orders they show here (they sync by themselves; pull in More → Sync now if you are in a hurry)." /> : <>
+        {d.ask.length > 0 && (
+          <View style={[s.card, { gap: 8, borderColor: '#F0D9A8' }]}>
+            <View style={[s.row, { justifyContent: 'space-between' }]}>
+              <Text style={[s.h2, { flex: 1 }]}>Orders: bill not made yet</Text>
+              <Pill tone="butter" text={`${d.ask.length} shop${d.ask.length === 1 ? '' : 's'}`} />
+            </View>
+            <Text style={s.sub}>{d.ordConf && !d.ordConf.changed ? `Confirmed by ${d.ordConf.by || 'the office'}. ` : 'Not confirmed yet: may still change. '}The office makes the bills; then they move to your list below to mark delivered.</Text>
+            {d.ask.map((r) => (
+              <View key={r.id} style={{ gap: 2, borderTopWidth: 1, borderColor: C.line, paddingTop: 6 }}>
+                <Text style={[s.t, { fontWeight: '700' }]} numberOfLines={1}>{r.name}</Text>
+                {!!(r.area || r.route) && <Text style={s.sub}>{[r.area, r.route].filter(Boolean).join(' · ')}</Text>}
+                <Text style={[s.t, { fontSize: 14 }]}>{r.lines.map((l) => `${pname(l)} × ${l.qty}`).join(', ')}</Text>
+              </View>
+            ))}
+          </View>
+        )}
+        {!d.orders.length ? (d.ask.length ? null : <Empty icon="bicycle-outline" title="Nothing to deliver yet" hint="When the office gives you orders they show here (they sync by themselves; pull in More → Sync now if you are in a hurry)." />) : <>
           <View style={[s.card, { gap: 6 }]}>
             <View style={[s.row, { justifyContent: 'space-between' }]}>
               <Text style={s.h2}>My load</Text>
