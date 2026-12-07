@@ -22,17 +22,23 @@ export function DeliveryDay({ day, setDay }: { day: number; setDay: (d: number) 
 
 /** Make the bills of the confirmed orders, after showing what will be billed, what is short and who is over the credit limit. */
 export function makeBillsFlow(day: number) {
-  const plan = db.billPlan(day);
-  if (!plan.bills.length) { Alert.alert('No bills to make', plan.overCredit.length ? `Over the credit limit: ${plan.overCredit.join(', ')}` : 'Every shop with an order already has a bill.'); return; }
+  // 1.38.8 (client 7-Dec-2026: "with order confirmation"): confirming also makes the bills already made the same as the orders
+  const fix = db.billMismatches(day).filter((x) => !x.delivered), plan = db.billPlan(day);
+  if (!plan.bills.length && !fix.length) { Alert.alert('Bills match the orders', plan.overCredit.length ? `Over the credit limit: ${plan.overCredit.join(', ')}` : 'Every shop with an order has a bill, the same as its order.'); return; }
   const lines = [
-    `${plan.bills.length} bill${plan.bills.length === 1 ? '' : 's'}, each to its route's rider.`,
+    fix.length ? `${fix.length} bill${fix.length === 1 ? '' : 's'} changed to the order: ${fix.slice(0, 8).map((x) => x.name).join(', ')}${fix.length > 8 ? ` + ${fix.length - 8} more` : ''}.` : '',
+    plan.bills.length ? `${plan.bills.length} new bill${plan.bills.length === 1 ? '' : 's'}, each to its route's rider.` : '',
     db.morningCheckPending() ? `\n${db.MORNING_WARN}` : '',
-    plan.short.length ? `\nShort in stock (billed only what is there):\n${plan.short.map((x) => `• ${x.name}: ordered ${x.need}, billed ${x.billed}`).join('\n')}` : '',
     plan.overCredit.length ? `\nLeft out, over the credit limit: ${plan.overCredit.join(', ')}` : '',
+    '\nWhere the stock is short, only what is there is billed.',
   ].filter(Boolean).join('\n');
-  Alert.alert(`Make bills for ${dayLabel(day)}?`, lines, [{ text: 'Not now', style: 'cancel' }, { text: 'Make bills', onPress: () => {
-    try { const r = db.makeBills(day); Alert.alert('Bills made', `${r.bills.length} bill${r.bills.length === 1 ? '' : 's'} made. The riders see them now.`); }
-    catch (e: any) { Alert.alert('Bills not made', e.message); }
+  Alert.alert(`Bills for ${dayLabel(day)}`, lines, [{ text: 'Not now', style: 'cancel' }, { text: 'Make bills', onPress: () => {
+    try {
+      const m = fix.length ? db.matchBills(day) : [], r = plan.bills.length ? db.makeBills(day) : { bills: [], short: [] as { name: string; need: number; billed: number }[] };
+      const short = [...m.flatMap((x) => x.r.short.map((t) => `• ${x.name}: ${t}`)), ...r.short.map((x) => `• ${x.name}: ordered ${x.need}, billed ${x.billed}`)];
+      Alert.alert('Bills done', [m.length ? `${m.length} bill${m.length === 1 ? '' : 's'} changed to the order.` : '', r.bills.length ? `${r.bills.length} new bill${r.bills.length === 1 ? '' : 's'} made.` : '', 'The riders see them now.',
+        short.length ? `\nNot enough stock:\n${short.slice(0, 12).join('\n')}${short.length > 12 ? `\n+ ${short.length - 12} more` : ''}` : ''].filter(Boolean).join('\n'));
+    } catch (e: any) { Alert.alert('Bills not made', e.message); }
   } }]);
 }
 
@@ -92,7 +98,7 @@ export default function Requests({ navigation, route }: any) {
           {ops && <Btn icon="checkmark-done" kind="primary" title={d.conf && !d.conf.changed ? `Confirm again for ${dayLabel(day)}` : `Confirm orders for ${dayLabel(day)}`}
             onPress={() => { try { db.confirmOrders(day); if (day === dayStart(Date.now())) makeBillsFlow(day); } catch (e: any) { Alert.alert('Not confirmed', e.message); } }} />}
           {ops && <Text style={s.sub}>{day === dayStart(Date.now()) ? 'Confirming today\'s orders also makes the bills (you see the list first).' : `The bills are made on ${dayLabel(day)} morning with one tap on Home, after the GCMMF bill and the morning check.`}</Text>}
-          {ops && day === dayStart(Date.now()) && d.conf && !d.conf.changed && <Btn small kind="ghost" icon="receipt-outline" title="Make bills for the orders not billed yet" onPress={() => makeBillsFlow(day)} />}
+          {ops && day === dayStart(Date.now()) && d.conf && !d.conf.changed && <Btn small kind="ghost" icon="receipt-outline" title="Make the bills the same as the orders" onPress={() => makeBillsFlow(day)} />}
         </View>
       </ScrollView>
     </SafeAreaView>

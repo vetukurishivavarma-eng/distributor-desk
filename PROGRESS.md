@@ -1181,6 +1181,11 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
+## 1.38.8 — Confirming the orders also makes the bills the same as the orders
+- Client: "With order confirmation". "Confirm orders" / "Confirm again" for today now (after a summary) first changes every bill
+  already made that is not the same as the order (not delivered), then makes the new bills; says what was short. The Orders screen
+  button is now "Make the bills the same as the orders" (same thing without confirming again).
+
 ## 1.38.7 — The bill follows the order (modify the order → the bill changes) (released 7-Dec-2026)
 - 7-Dec: bills made 9:59, then duplicate orders deleted 10:03 → bills kept the old quantities (24 shops' bills ≠ orders).
 - Client: "First order need to be taken and give modification button to modify. Once order modified, change bills accordingly."
