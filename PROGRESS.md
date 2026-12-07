@@ -1181,7 +1181,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   Close the day's money sheet no longer has the expense fields (Expenses button instead).
 - Tests: db-check expenses block.
 
-## 1.38.1 — The stock point gives each rider's load; the rider confirms it
+## 1.38.1 — The stock point gives each rider's load; the rider confirms it (released 7-Dec-2026)
 - Client: extra stock is taken to sell on the way; the load is given by Deepika and confirmed by the rider.
 - Stock point Home step "1b Load to riders" (screen GiveLoad; ops reach it from Load the vans): every route's rider (and anyone with
   van bills). Each starts from the rider's bills that day, else the confirmed orders of its routes; Deepika changes quantities and
