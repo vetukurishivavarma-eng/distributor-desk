@@ -53,7 +53,8 @@ export default function ShelfStock({ route }: any) {
   const [from, setFrom] = useState<{ file: string; n: number; unmatched: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // the count = full crates x packets a crate + loose packets; empty both = not counted
+  // the count = full crates x packets a crate + loose packets; empty both = not counted. 1.40.2 (client photo 7-Dec-2026: grey hint "8"
+  // looked typed, only the loose "1" counted -> 1 packet, "95 less than bill"): typing one box fills the other with the number it shows
   const countOf = (p: { id: number; per_crate: number }) => {
     const t = (typed[p.id] ?? '').trim(), c = p.per_crate > 1 ? (crt[p.id] ?? '').trim() : '';
     if (t === '' && c === '') return null;
@@ -234,11 +235,11 @@ export default function ShelfStock({ route }: any) {
                   <View style={[s.row, { gap: 6 }]}>
                     <Ionicons name={has ? 'checkmark-circle' : savedQty != null ? 'checkmark-done-circle' : 'create-outline'} size={18} color={has || savedQty != null ? C.green : C.blue} accessibilityLabel={has ? 'Entered' : savedQty != null ? 'Saved' : 'Type the count'} />
                     {per > 0 ? <TextInput value={crates} placeholder={String(hint.crates)} placeholderTextColor={hintColor} keyboardType="number-pad" selectTextOnFocus
-                      accessibilityLabel={'Crates counted: ' + p.name} onChangeText={(v) => setCrt((m) => ({ ...m, [p.id]: v.replace(/[^0-9]/g, '') }))}
+                      accessibilityLabel={'Crates counted: ' + p.name} onChangeText={(v) => { setCrt((m) => ({ ...m, [p.id]: v.replace(/[^0-9]/g, '') })); if (!(typed[p.id] ?? '').trim()) setTyped((m) => ({ ...m, [p.id]: String(hint.loose) })); }}
                       style={[box, { width: 53, borderColor: crates ? C.butter : C.line, backgroundColor: crates ? C.butterSoft : '#fff' }]} />
                       : <View style={{ width: 53 }} />}
                     <TextInput value={loose} placeholder={String(per > 0 ? hint.loose : hintQty)} placeholderTextColor={hintColor} keyboardType="decimal-pad" selectTextOnFocus
-                      accessibilityLabel={'Packets counted: ' + p.name} onChangeText={(v) => setTyped((m) => ({ ...m, [p.id]: v.replace(/[^0-9.]/g, '') }))}
+                      accessibilityLabel={'Packets counted: ' + p.name} onChangeText={(v) => { setTyped((m) => ({ ...m, [p.id]: v.replace(/[^0-9.]/g, '') })); if (per > 0 && !(crt[p.id] ?? '').trim()) setCrt((m) => ({ ...m, [p.id]: String(hint.crates) })); }}
                       style={[box, { width: 53, borderColor: loose ? C.butter : C.line, backgroundColor: loose ? C.butterSoft : '#fff' }]} />
                   </View>
                   {has && per > 0 && <Text style={[s.sub, { textAlign: 'right', fontSize: 12 }]}>= {qty} pkts</Text>}
