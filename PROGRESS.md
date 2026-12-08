@@ -1548,3 +1548,10 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   - a **Cash balance by person** card;
   - a **Shop balances** card: every shop with a balance, largest first (8 shown, then "All N shops"). Each opens the shop; the total matches Pending.
   - Bank, cash typed and GCMMF tiles now open Close the day / GCMMF account. The stock login still sees no money.
+
+## 1.41.4 — My money in the business (overall and present), on the dashboard
+- Client 8-Dec-2026: "Show my overall money in the business and present money". There is a new dashboard card for admin and investor (not ops, not stock), built from Business as on date:
+  - Overall: put in (opening + top-ups) + profit so far = overall money; less expenses and interest = overall after costs.
+  - Present: cash with people (live, Cash in hand) + bank (typed) + with shops + GCMMF balance (typed) + stock at landing price + crates with GCMMF × deposit rate = present money, and how far it is from overall after costs.
+  - A warning shows while the bank is ₹0 or not typed. Tapping the card opens Business as on date.
+- Live on 8-Dec: put in ₹2,44,525.44; profit ₹1,76,543; overall ₹4,21,069; after costs ₹3,39,493. Present: cash ₹51,500 + bank ₹0 (typed 7-Dec) + shops ₹28,966 + GCMMF ₹22,189 + stock ₹1,16,136 + crates 394 × ₹150 = ₹2,77,892, which is ₹61,602 short; that is the untyped bank.

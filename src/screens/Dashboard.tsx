@@ -26,7 +26,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
     const day = db.workDay(), stock = db.isStockUser();
     return { day, m: db.dashMoney(day), b: db.stockPointBoard(day), pl: db.dayTally(day).pl,
       // 1.41.3 (client 8-Dec-2026: "show balances in dashboard"): live balances, not only the ones typed at Close the day
-      cash: stock ? null : db.cashLedger(day), shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
+      cash: stock ? null : db.cashLedger(day), biz: db.isAdmin() || db.isPartner() ? db.businessAsOf(day) : null, shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
   });
   const [allShops, setAllShops] = useState(false);
   const m = d.m, today = db.dayKey(d.day);
@@ -50,6 +50,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
         <Tile label="GCMMF balance" value={bal(m.gcmmf, m.gcmmfDay)} sub={old(m.gcmmfDay)} onPress={() => navigation.navigate('GcmmfAccount')} />
         <Tile label="Crate balance" value={m.crates == null ? 'Not typed' : `${m.crates} crates`} sub={[old(m.cratesDay), m.shopCrates ? `${m.shopCrates} with shops` : ''].filter(Boolean).join(' · ') || undefined} />
       </View>}
+      {money && d.biz && <MyMoney b={d.biz} cash={d.cash?.total ?? 0} navigation={navigation} />}
       {money && <Text style={s.sub}>Bank, typed cash and GCMMF balance come from Close the day (Enter money). Cash with people is worked out from the payments entered and the cash given (Cash in hand).</Text>}
       {money && d.cash && d.cash.people.some((p) => Math.abs(p.closing) >= 1) && (
         <Pressable onPress={() => navigation.navigate('CashHand')} style={[s.card, { gap: 4 }]} accessibilityRole="button">
@@ -106,6 +107,46 @@ export function Dashboard({ navigation }: { navigation: any }) {
         </View>
       </View>
     </View>
+  );
+}
+
+/**
+ * 1.41.4 (client 8-Dec-2026: "show my overall money in the business and present money"), admin / investor only. Overall = what was put in
+ * (opening + top-ups) + profit so far (Business as on date), less expenses and interest. Present = where it is now: cash with people (live,
+ * Cash in hand), bank (typed), with shops, GCMMF balance (typed), stock at landing price, crates with GCMMF at the deposit rate.
+ */
+function MyMoney({ b, cash, navigation }: { b: NonNullable<ReturnType<typeof db.businessAsOf>>; cash: number; navigation: any }) {
+  const putIn = Math.round((b.setup.opening + b.topups) * 100) / 100, crateCount = b.crates?.closing ?? 0, crates = crateCount * b.rate;
+  const parts: [string, number, string?][] = [
+    ['Cash with people', cash, 'Cash in hand, now'],
+    ['Bank', b.bank?.bank ?? 0, b.bank ? `typed ${ddmm(b.bank.k)}` : 'not typed'],
+    ['With shops (dues)', b.pending],
+    ['GCMMF balance', b.gcmmf?.balance ?? 0, b.gcmmf ? `typed ${ddmm(b.gcmmf.k)}` : 'not typed'],
+    ['Stock', b.stock, 'landing price'],
+    ['Crates with GCMMF', crates, `${crateCount} × ₹${b.rate}`],
+  ];
+  const present = Math.round(parts.reduce((a, x) => a + x[1], 0) * 100) / 100, diff = Math.round((present - b.afterCosts) * 100) / 100;
+  const Line = ({ t, v, sub, bold, tone }: { t: string; v: string; sub?: string; bold?: boolean; tone?: string }) => (
+    <View style={[s.row, { paddingVertical: 2 }]}>
+      <Text style={[s.t, { flex: 1, fontSize: 14, fontWeight: bold ? '800' : '400' }]}>{t}{sub ? <Text style={[s.sub, { fontSize: 11 }]}>  {sub}</Text> : null}</Text>
+      <Text style={[s.t, s.num, { fontWeight: bold ? '800' : '600', color: tone ?? C.ink }]}>{v}</Text>
+    </View>
+  );
+  return (
+    <Pressable onPress={() => navigation.navigate('BusinessAsOf')} style={[s.card, { gap: 4 }]} accessibilityRole="button">
+      <View style={s.row}><Ionicons name="briefcase-outline" size={20} color={C.blue} /><Text style={[s.h2, { flex: 1 }]}>My money in the business</Text><Text style={{ color: C.blue, fontWeight: '700' }}>Details ›</Text></View>
+      <Line t="Put in" sub={`opening + top-ups since ${ddmm(b.setup.start)}`} v={inr(putIn)} />
+      <Line t="+ Profit so far" sub={`${b.days} days`} v={inr(b.profit)} tone={b.profit < 0 ? C.red : C.green} />
+      <Line t="= Overall money" v={inr(b.should)} bold />
+      <Line t="− Expenses and interest" v={inr(b.expenses + b.interest)} />
+      <Line t="= Overall after costs" v={inr(b.afterCosts)} bold />
+      <View style={{ borderTopWidth: 1, borderColor: C.line, marginVertical: 4 }} />
+      <Text style={[s.label, { fontSize: 12 }]}>Present money (where it is now)</Text>
+      {parts.map(([t, v, sub]) => <Line key={t} t={t} sub={sub} v={inr(v)} />)}
+      <Line t="= Present money" v={inr(present)} bold />
+      <Line t={diff < 0 ? 'Less than overall after costs' : 'More than overall after costs'} v={inr(Math.abs(diff))} bold tone={Math.abs(diff) < 1000 ? C.green : diff < 0 ? C.red : '#8A5A0B'} />
+      {(!b.bank || b.bank.bank === 0) && <Text style={[s.sub, { color: '#8A5A0B' }]}>Bank is {b.bank ? '₹0' : 'not typed'}: type the bank balance at Close the day, or present money stays short.</Text>}
+    </Pressable>
   );
 }
 
