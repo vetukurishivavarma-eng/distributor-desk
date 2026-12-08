@@ -1555,3 +1555,15 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   - Present: cash with people (live, Cash in hand) + bank (typed) + with shops + GCMMF balance (typed) + stock at landing price + crates with GCMMF × deposit rate = present money, and how far it is from overall after costs.
   - A warning shows while the bank is ₹0 or not typed. Tapping the card opens Business as on date.
 - Live on 8-Dec: put in ₹2,44,525.44; profit ₹1,76,543; overall ₹4,21,069; after costs ₹3,39,493. Present: cash ₹51,500 + bank ₹0 (typed 7-Dec) + shops ₹28,966 + GCMMF ₹22,189 + stock ₹1,16,136 + crates 394 × ₹150 = ₹2,77,892, which is ₹61,602 short; that is the untyped bank.
+
+## 1.42.0 — Checker login: every mismatch on one screen
+- Client 8-Dec-2026: "you suggest what should be in the dashboard to understand any mismatches" → "give these all in another user called checker".
+- **New role `checker`** (server ROLES and desk_users check widened on start; sync WRITE/DELETE = none). Admin creates it in Users. Its home tab is **Checks**, followed by the balances dashboard. It can pick any date (DateBar) and enters nothing. Admin can open Checks from More too.
+- `db.checks(day)` returns 15 lines, each green (matches), red (mismatch, with amount) or grey (cannot check: a figure not typed), and each opens its screen:
+  - Money: present vs overall after costs; cash held from earlier days; cash collected vs deposited; bank and GCMMF balance typed.
+  - GCMMF: last balance + paid − bills vs typed; bill vs indent; crate balance (red when nothing was credited or the balance jumps by more than 60, i.e. a misread bill).
+  - Stock: shelf count vs app (₹ at landing cost, by reason); vans took − sold vs came back; leaked held.
+  - Shops and riders: bills vs orders; bills marked delivered and returns; payments Cash or UPI; shops over credit limit or with nothing paid for 7 days.
+  - Day: steps done (GCMMF bill, morning check, final count, vans back, day closed).
+- Live on 8-Dec it flagged: bank ₹0 typed; ₹55,235 more cash deposited than cash payments entered; ₹51,500 held from 7-Dec by Mallina and Shyam; the 8-Dec bill's crate balance read as 5 (was 394); 0 of 53 bills marked delivered; vans back not counted.
+- Tests: db-check (checks never throw; checker can change date and cannot write) and sync-check (a checker pulls, and its push is rejected).

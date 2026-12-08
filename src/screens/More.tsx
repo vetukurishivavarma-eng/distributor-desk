@@ -78,7 +78,8 @@ export default function More({ navigation }: any) {
             {st.lastErr ? `\nLast try failed: ${st.lastErr}` : ''}</Text>
           <Text style={s.sub}>All phones share the same shops, orders and stock through the server. Changes sync by themselves; it works offline and catches up later.</Text>
           <Text style={s.t}>Logged in as {me?.name} ({me?.role})</Text>
-          {me?.role === 'admin' && <Btn kind="ghost" icon="people-outline" title="Users (admin, ops, delivery, Uttamam stock point)" onPress={() => navigation.navigate('Users')} />}
+          {me?.role === 'admin' && <Btn kind="ghost" icon="people-outline" title="Users (admin, ops, delivery, stock point, investor, checker)" onPress={() => navigation.navigate('Users')} />}
+          {me?.role === 'admin' && <Btn kind="ghost" icon="shield-checkmark-outline" title="Checks: every mismatch (what the checker login sees)" onPress={() => navigation.navigate('Checks')} />}
           {me?.role === 'admin' && <Btn kind="ghost" icon="create-outline" title="Corrections log (who changed what)" onPress={() => navigation.navigate('Corrections')} />}
           {me?.role === 'admin' && <Btn kind="danger" icon="trash-bin-outline" title="Start fresh: clear all data (admin)" onPress={() => setFresh(true)} />}
           <Btn icon="sync-outline" title="Sync now" busy={st.busy} onPress={() => run('sync', () => syncNow())} />
@@ -87,7 +88,7 @@ export default function More({ navigation }: any) {
           {Platform.OS !== 'web' && <Btn kind="ghost" icon="arrow-up-circle-outline" title={`Check for updates (this is ${appVersion()})`} busy={busy === 'update'} onPress={updateNow} />} {/* the website always loads the newest version */}
         </View>
 
-        {!db.isPartner() && <View style={[s.card, { gap: 10 }]}>
+        {!db.isPartner() && !db.isChecker() && <View style={[s.card, { gap: 10 }]}>
           <Text style={s.h2}>Reports & backup</Text>
           <Text style={s.sub}>Your data lives on the server, so a lost phone loses nothing. A file copy is an extra you can keep in Google Drive or WhatsApp.</Text>
           {db.isOps() && <Btn icon="bar-chart-outline" title="Open reports" onPress={() => navigation.navigate('Reports')} />}

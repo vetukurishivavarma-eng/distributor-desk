@@ -1502,6 +1502,18 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     D.setRole('delivery', 91); assert.throws(() => D.setPaymentMode(pc.id, 'Cash'), /cannot do this/); D.setRole('ops', 9);
     D.setPaymentMode(pc.id, 'Cash'); assert.equal(row('Cash rider').closing, before); }
 }
+// 1.42.0 Checks (checker login): every line, read only, never throws; the checker can look at another date and cannot write
+{
+  D.setRole('checker', 77);
+  const wd = D.workDay(), list = D.checks(wd);
+  assert.ok(list.length >= 13, 'every check line');
+  for (const c of list) { assert.ok(c.title && typeof c.value === 'string' && c.go, c.title); assert.ok(c.ok === true || c.ok === false || c.ok === null); }
+  assert.ok(list.some((c) => c.title === 'Payments marked Cash or UPI'));
+  assert.ok(D.checks(wd - 86400000).length >= 13, 'an earlier date');
+  D.setWorkDay(wd - 86400000); assert.ok(D.workDay() < wd, "checker picks an earlier date"); D.setWorkDay(Date.now());
+  assert.throws(() => D.setPaymentMode(1, 'Cash'), /cannot do this/);
+  D.setRole('ops', 9);
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);

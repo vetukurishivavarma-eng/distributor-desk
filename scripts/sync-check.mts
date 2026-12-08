@@ -235,6 +235,12 @@ assert.equal(new Set([A.id(), B.id(), D.id(), N.id()]).size, 4);
   const ip = await api('POST', '/sync/push', { changes: [{ t: 'gcmmf', k: '2099-02-02', ts: Date.now(), d: { k: '2099-02-02', balance: 1, updated_at: 1, by_name: 'x' } }] }, inv);
   assert.equal(ip.rejected.length, 1, 'a partner cannot write');
   await assert.rejects(api('GET', '/bills', undefined, inv), /403/);
+  // 1.42.0 checker login: pulls everything, writes nothing
+  await api('POST', '/users', { username: 'checker', password: 'secret1', role: 'checker' }, admin);
+  const chk = await login('checker');
+  assert.ok((await api('GET', '/sync/pull?since=0&limit=50&v=8', undefined, chk)).rows.length > 0, 'a checker phone pulls the data');
+  const cp = await api('POST', '/sync/push', { changes: [{ t: 'gcmmf', k: '2099-02-03', ts: Date.now(), d: { k: '2099-02-03', balance: 1, updated_at: 1, by_name: 'x' } }] }, chk);
+  assert.equal(cp.rejected.length, 1, 'a checker cannot write');
   // bank screenshots reader: ops/admin only, images only (the AI call itself needs keys: not tested here)
   await assert.rejects(api('POST', '/bills/bank', { imgs: [] }, tokens.ops), /400/);
   await assert.rejects(api('POST', '/bills/bank', { imgs: [{ mime: 'application/pdf', data: 'AAAA' }] }, tokens.ops), /400/);

@@ -26,7 +26,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
     const day = db.workDay(), stock = db.isStockUser();
     return { day, m: db.dashMoney(day), b: db.stockPointBoard(day), pl: db.dayTally(day).pl,
       // 1.41.3 (client 8-Dec-2026: "show balances in dashboard"): live balances, not only the ones typed at Close the day
-      cash: stock ? null : db.cashLedger(day), biz: db.isAdmin() || db.isPartner() ? db.businessAsOf(day) : null, shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
+      cash: stock ? null : db.cashLedger(day), biz: db.isAdmin() || db.isPartner() || db.isChecker() ? db.businessAsOf(day) : null, shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
   });
   const [allShops, setAllShops] = useState(false);
   const m = d.m, today = db.dayKey(d.day);

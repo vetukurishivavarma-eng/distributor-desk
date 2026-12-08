@@ -10,6 +10,7 @@ const ROLE_HELP: Record<Role, string> = {
   ops: 'Orders, payments, stock, bills, reports',
   delivery: 'Route, collections, returns, crates',
   stock: 'Uttamam stock point: morning and final shelf counts, retail sales at the Uttamam stock point, mismatches to check',
+  checker: 'Checker: sees every mismatch (money, GCMMF, stock, vans, shops, steps) for any date. Cannot enter or change anything.',
   partner: 'Investor: sees Business as on date only (totals: invested, profit, where the money is). Cannot enter or change anything.',
 };
 
@@ -60,7 +61,7 @@ export default function Users() {
         <Field label={sheet === 'new' ? 'Password (min 6)' : 'New password (leave empty to keep)'} value={f.password} onChangeText={(t) => setF({ ...f, password: t })} autoCapitalize="none" />
         <Text style={s.label}>Role</Text>
         <View style={[s.row, { flexWrap: 'wrap' }]}>
-          {(['admin', 'ops', 'delivery', 'stock', 'partner'] as Role[]).map((r) => <Btn key={r} small kind={f.role === r ? 'primary' : 'ghost'} title={r} onPress={() => setF({ ...f, role: r })} />)}
+          {(['admin', 'ops', 'delivery', 'stock', 'partner', 'checker'] as Role[]).map((r) => <Btn key={r} small kind={f.role === r ? 'primary' : 'ghost'} title={r} onPress={() => setF({ ...f, role: r })} />)}
         </View>
         <Text style={s.sub}>{ROLE_HELP[f.role]}</Text>
         {(f.role === 'delivery' || f.role === 'stock') && (

@@ -9,8 +9,8 @@ const MIN_V = { deliveries: 2, edits: 3, days: 4, rates: 5, gcmmf: 6, topups: 6,
 // Who may write which table, and which tables they may delete from (a delete is a tombstone row).
 const WRITE = { admin: TABLES, ops: TABLES.filter((t) => t !== 'settings' && t !== 'edits' && t !== 'topups'), // corrections log, partners' money: admin only
    delivery: ['payments', 'returns', 'crates', 'deliveries', 'days', 'orders', 'order_items'], // orders: only NEW "Extra from van" bills (checked below) // days: only its own "load <date> <id>" row (checked below)
-   stock: ['stock_moves', 'products', 'orders', 'order_items', 'payments', 'days'], partner: [] }; // partner (investor): reads only // stock point: shelf counts + NEW counter sales (checked below)
-const DELETE = { admin: TABLES, ops: ['orders', 'order_items', 'crates', 'payments', 'standing', 'rates', 'transfers', 'requests', 'indent', 'expenses'], delivery: [], stock: [], partner: [] };
+   stock: ['stock_moves', 'products', 'orders', 'order_items', 'payments', 'days'], partner: [], checker: [] }; // partner (investor), checker: read only // stock point: shelf counts + NEW counter sales (checked below)
+const DELETE = { admin: TABLES, ops: ['orders', 'order_items', 'crates', 'payments', 'standing', 'rates', 'transfers', 'requests', 'indent', 'expenses'], delivery: [], stock: [], partner: [], checker: [] };
 const MAX_CHANGES = 500;
 
 export async function initSync(pool) {

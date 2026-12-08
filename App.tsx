@@ -40,7 +40,8 @@ import Users from './src/screens/Users';
 import Dispatch, { MyDeliveries } from './src/screens/Dispatch';
 import { startDutyWatch } from './src/track'; // also defines the background location task at startup
 import Login from './src/screens/Login';
-import { isOps, isStockUser, isPartner } from './src/db';
+import { isOps, isStockUser, isPartner, isChecker } from './src/db';
+import Checks from './src/screens/Checks';
 import StockHome from './src/screens/StockHome';
 import StockPointStock from './src/screens/Dashboard';
 import DayTally from './src/screens/DayTally';
@@ -78,8 +79,8 @@ function Tabs() {
       tabBarLabelStyle: { fontWeight: '700', fontSize: 13 },
       tabBarIcon: ({ focused, color }) => <Ionicons name={ICONS[route.name][focused ? 0 : 1]} size={25} color={color} />,
     })}>
-      <Tab.Screen name="Home" component={isStockUser() ? StockHome : isPartner() ? BusinessAsOf : Home} options={isPartner() ? { title: 'Business' } : undefined} />
-      {!isStockUser() && !isPartner() && <Tab.Screen name="Retailers" component={Retailers} />}
+      <Tab.Screen name="Home" component={isStockUser() ? StockHome : isPartner() ? BusinessAsOf : isChecker() ? Checks : Home} options={isPartner() ? { title: 'Business' } : isChecker() ? { title: 'Checks' } : undefined} />
+      {!isStockUser() && !isPartner() && !isChecker() && <Tab.Screen name="Retailers" component={Retailers} />}
       {isOps() && <Tab.Screen name="Products" component={Products} />}
       <Tab.Screen name="More" component={More} />
     </Tab.Navigator>
@@ -135,6 +136,7 @@ export default function App() {
           <Stack.Screen name="CashHand" component={CashHand} options={{ title: 'Cash in hand' }} />
           <Stack.Screen name="VanBack" component={VanBack} options={{ title: 'After delivery: vans back' }} />
           <Stack.Screen name="Ask" component={Ask} options={{ title: 'Ask about the business' }} />
+          <Stack.Screen name="Checks" component={Checks} options={{ title: 'Checks (mismatches)' }} />
           <Stack.Screen name="BusinessAsOf" component={BusinessAsOf} options={{ title: 'Business as on date' }} />
           <Stack.Screen name="GcmmfAccount" component={GcmmfAccount} options={{ title: 'GCMMF account' }} />
           <Stack.Screen name="BankCheck" component={BankCheck} options={{ title: 'Collections vs bank' }} />

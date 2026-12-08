@@ -81,7 +81,7 @@ export function setBiz(b: Biz) {
 // The role comes from the server login (cloud.ts sets it). admin = everything; ops = daily work (orders, catalog, stock, bills,
 // reports); delivery = route, collect payments, returns, crates; stock = the stock point's shelf counts (physical vs system) only.
 // This replaces the old local admin PIN.
-export type Role = 'admin' | 'ops' | 'delivery' | 'stock' | 'partner';
+export type Role = 'admin' | 'ops' | 'delivery' | 'stock' | 'partner' | 'checker';
 let role: Role | null = null;
 let me = 0; // the logged-in user's id (a delivery login sees only the orders given to it)
 /** Set on login / logout. A new login starts on today (the working date of the previous login on this phone does not carry over). */
@@ -94,6 +94,8 @@ export const isOps = () => role === 'admin' || role === 'ops';
 export const isStockUser = () => role === 'stock';
 /** Investor login: sees Business as on date (totals) only, enters nothing (1.27.0). */
 export const isPartner = () => role === 'partner';
+/** Checker login (1.42.0): sees the Checks (every mismatch) and can look at any date; enters nothing. */
+export const isChecker = () => role === 'checker';
 /** May count the shelf and fix counts: admin, ops or the stock point login. */
 export const canStock = () => isOps() || role === 'stock';
 const need = (level: 'ops' | 'admin' | 'stock') => {
@@ -110,10 +112,10 @@ export const setEditor = (name: string) => { editor = name; };
 let work = 0; // 0 = today
 const today0 = () => dayStart(Date.now());
 // delivery and stock point logins always work on today (only ops/admin can pick another working date)
-export const workDay = () => ((isOps() || isPartner()) && work && work !== today0() ? work : today0());
+export const workDay = () => ((isOps() || isPartner() || isChecker()) && work && work !== today0() ? work : today0());
 export const isWorkToday = () => workDay() === today0();
 export function setWorkDay(d: number) {
-  if (!isOps() && !isPartner()) throw new Error('Only ops or admin can change the working date.');
+  if (!isOps() && !isPartner() && !isChecker()) throw new Error('Only ops or admin can change the working date.');
   const day = dayStart(d);
   if (day > today0()) throw new Error('The working date cannot be in the future.');
   work = day === today0() ? 0 : day;
@@ -2513,4 +2515,98 @@ export function periodTally(from: number, to: number) {
   const list = days.map(({ day, t }) => ({ k: dayKey(day), booked: t.flow.booked, collected: t.money.collected, book: t.pl.book, expenses: t.pl.expenses,
     realised: t.pl.realised, checked: t.money.diff.cash != null }));
   return { from: dayStart(from), last, n: days.length, flow, money, pl, pos, inv, list };
+}
+
+// ---- Checks (1.42.0, client 8-Dec-2026: "you suggest what should be in the dashboard for me to understand any mismatches" ->
+// "give these all in another user called checker"). Every place money or stock can go missing, one line each: green when it matches,
+// red with the amount when it does not, grey when it cannot be checked yet (a figure not typed). Read only; each line opens its screen.
+export type Check = { group: 'Money' | 'GCMMF' | 'Stock' | 'Shops and riders' | 'Day'; title: string; ok: boolean | null; value: string; detail: string; go: string; params?: object };
+export function checks(day: number): Check[] {
+  const out: Check[] = [], k = dayKey(day), end = day + DAY;
+  const rs = (v: number) => `₹${Math.round(v).toLocaleString('en-IN')}`, r3 = (n: number) => Math.round(n * 1000) / 1000;
+  const ddmm = (x: string) => `${x.slice(8, 10)}-${x.slice(5, 7)}`;
+  const P = new Map(products().map((p) => [p.id, p]));
+  const cl = cashLedger(day), b = businessAsOf(day);
+  // 1. present money vs what it should be
+  if (b) {
+    const crates = (b.crates?.closing ?? 0) * b.rate;
+    const present = round2(cl.total + (b.bank?.bank ?? 0) + b.pending + (b.gcmmf?.balance ?? 0) + b.stock + crates), diff = round2(present - b.afterCosts);
+    out.push({ group: 'Money', title: 'Present money vs overall after costs', ok: Math.abs(diff) < 1000, value: `${diff < 0 ? 'short' : 'more'} ${rs(Math.abs(diff))}`,
+      detail: `Present ${rs(present)} (cash ${rs(cl.total)}, bank ${rs(b.bank?.bank ?? 0)}, shops ${rs(b.pending)}, GCMMF ${rs(b.gcmmf?.balance ?? 0)}, stock ${rs(b.stock)}, crates ${rs(crates)}) · should be ${rs(b.afterCosts)} after expenses and interest`, go: 'BusinessAsOf' });
+  }
+  // 2. cash held from earlier days (not banked or handed over)
+  const held = cl.people.map((p) => ({ name: p.name, v: round2(Math.max(0, Math.min(p.closing, p.opening - p.gave - p.banked))) })).filter((x) => x.v >= 1);
+  out.push({ group: 'Money', title: 'Cash held from earlier days (not banked)', ok: !held.length, value: held.length ? rs(held.reduce((a, x) => a + x.v, 0)) : 'none',
+    detail: held.length ? held.map((x) => `${x.name} ${rs(x.v)}`).join(' · ') : `Cash with people now ${rs(cl.total)}, all from today.`, go: 'CashHand' });
+  // 3. cash collected vs deposited (since the first deposit was entered)
+  const bd = bankDay(day);
+  if (bd.depCarried != null) out.push({ group: 'Money', title: 'Cash collected vs deposited in bank', ok: Math.abs(bd.depCarried) < 1,
+    value: bd.depCarried >= 0 ? `${rs(bd.depCarried)} not deposited` : `${rs(-bd.depCarried)} more deposited`,
+    detail: bd.depCarried >= 0 ? 'Cash payments entered but not yet deposited (it should be with someone: see Cash in hand).'
+      : 'More cash went into the bank than cash payments entered: payments missing, or entered as UPI by mistake.', go: 'BankCheck' });
+  // 4. balances typed
+  const bank = bankAsOf(day), gb = gcmmfBalanceAsOf(day), fresh = (x: { k: string } | null) => !!x && x.k >= dayKey(day - DAY);
+  out.push({ group: 'Money', title: 'Bank and GCMMF balance typed', ok: fresh(bank) && fresh(gb) && (bank?.bank ?? 0) !== 0 ? true : bank || gb ? false : null,
+    value: `bank ${bank ? `${rs(bank.bank)} (${ddmm(bank.k)})` : 'not typed'} · GCMMF ${gb ? `${rs(gb.balance)} (${ddmm(gb.k)})` : 'not typed'}`,
+    detail: 'Typed at Close the day. Until they are typed every day, the money checks above cannot be trusted.', go: 'DayClose' });
+  // 5. GCMMF: last balance + paid - bills = what the balance should be
+  const prevBal = gcmmfBalanceAsOf(day - DAY), sent = sentToGcmmf(day), bills = purchasesOn(day), billed = round2(bills.reduce((a, x) => a + (x.total ?? 0), 0)), row = gcmmfRow(day);
+  if (prevBal && row?.balance != null) {
+    const exp = round2(prevBal.balance + sent - billed), diff = round2(row.balance - exp);
+    out.push({ group: 'GCMMF', title: 'GCMMF balance vs paid and billed', ok: Math.abs(diff) < 1, value: Math.abs(diff) < 1 ? 'matches' : `${diff < 0 ? 'less' : 'more'} ${rs(Math.abs(diff))}`,
+      detail: `Last ${rs(prevBal.balance)} (${ddmm(prevBal.k)}) + paid ${rs(sent)} − bills ${rs(billed)} = ${rs(exp)}; typed ${rs(row.balance)}`, go: 'GcmmfAccount' });
+  } else out.push({ group: 'GCMMF', title: 'GCMMF balance vs paid and billed', ok: null, value: 'cannot check',
+    detail: `Paid ${rs(sent)}, bills ${rs(billed)} today. Type the GCMMF balance every day (yesterday and today) to check it.`, go: 'GcmmfAccount' });
+  // 6. GCMMF bill vs indent
+  const ind = indentProducts(day).filter((x) => x.ordered != null && x.received > 0 || x.ordered != null && bills.length);
+  const off = ind.filter((x) => Math.abs(x.received - (x.ordered ?? 0)) > 1e-9);
+  const crt = (x: { per_crate: number }, n: number) => (x.per_crate > 0 ? `${r3(n / x.per_crate)} cr` : `${n}`);
+  out.push({ group: 'GCMMF', title: 'GCMMF bill vs indent', ok: ind.length ? !off.length : null, value: ind.length ? (off.length ? `${off.length} differ` : 'as indented') : 'no indent or bill',
+    detail: off.length ? off.map((x) => `${x.name}: indent ${crt(x, x.ordered ?? 0)}, bill ${crt(x, x.received)}`).join(' · ') : '', go: 'Indent', params: { day } });
+  // 7. crates
+  const cd = crateAccount().days.find((x) => x.k === k);
+  const jump = cd && cd.prev != null && cd.closing != null ? Math.abs(cd.closing - cd.prev) : 0;
+  out.push({ group: 'GCMMF', title: 'Crate balance with GCMMF', ok: cd ? !cd.zero && jump <= 60 : null,
+    value: cd ? `${cd.closing ?? '?'} (was ${cd.prev ?? '?'})` : 'no bill',
+    detail: cd ? `Came with the bill ${cd.sent ?? '?'} · returned and credited ${cd.credited ?? '?'}.${cd.zero ? ' Nothing credited: were the crates given back?' : ''}${jump > 60 ? ' The balance jumped: check the crate figure read from the bill.' : ''} Count the crates you returned and compare.` : 'No GCMMF bill or crate figures for this day.', go: 'GcmmfAccount' });
+  // 8. shelf counts vs the app's stock
+  const short = [...shelfCountsOn(day, true), ...shelfCountsOn(day)].filter((x) => x.diff < 0);
+  const shortV = round2(short.reduce((a, x) => a + -x.diff * (P.get(x.product_id)?.cost ?? 0), 0)), why = shortByReason(day);
+  out.push({ group: 'Stock', title: 'Shelf count vs app stock', ok: !short.length, value: short.length ? `short ${rs(shortV)}` : 'matches',
+    detail: short.length ? [...new Map(short.map((x) => [x.product_id, x])).values()].slice(0, 8).map((x) => `${P.get(x.product_id) ? pname(P.get(x.product_id)!) : '?'} ${r3(x.diff)}`).join(' · ')
+      + (why.length ? ` · by reason: ${why.map((w) => `${w.reason} ${w.qty}`).join(', ')}` : '') : '', go: 'ShelfStock' });
+  // 9. vans back
+  const vans = vanBackPlan(day), notSaved = vans.filter((v) => !v.saved), miss = vans.filter((v) => v.saved && (v.missing || v.extra));
+  out.push({ group: 'Stock', title: 'Vans: took − sold vs came back', ok: !vans.length ? null : !notSaved.length && !miss.length,
+    value: !vans.length ? 'no loads' : notSaved.length ? `${notSaved.length} not counted` : miss.length ? `${r3(miss.reduce((a, v) => a + v.missing, 0))} pkts missing` : 'all came back',
+    detail: [...miss.map((v) => `${v.name}: ${v.missing} missing${v.extra ? `, ${v.extra} extra` : ''}`), ...notSaved.map((v) => `${v.name}: not counted yet`)].join(' · '), go: 'VanBack' });
+  // 10. leaked held
+  const sp = stockPointBoard(day);
+  out.push({ group: 'Stock', title: 'Leaked packets held (not replaced yet)', ok: !sp.totals.held, value: sp.totals.held ? `${sp.totals.held} pkts` : 'none', detail: '', go: 'LeakedStock' });
+  // 11. bills vs orders
+  const mm = billMismatches(day);
+  out.push({ group: 'Shops and riders', title: 'Bills vs orders', ok: !mm.length, value: mm.length ? `${mm.length} shops differ` : 'same',
+    detail: mm.slice(0, 6).map((x) => `${x.name}: ${x.diffs.map((y) => `${y.name} ${y.ordered}→${y.billed}`).join(', ')}`).join(' · '), go: 'Requests', params: { day } });
+  // 12. delivered / returns
+  const disp = dispatchOrders(day).filter((o) => !o.counter), open = disp.filter((o) => !o.delivered_at);
+  const rets = db.getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM returns WHERE created_at >= ? AND created_at < ?', day, end)!.n;
+  out.push({ group: 'Shops and riders', title: 'Bills marked delivered', ok: disp.length ? !open.length : null, value: disp.length ? `${disp.length - open.length} of ${disp.length}` : 'no bills',
+    detail: `${rets} return${rets === 1 ? '' : 's'} entered.${open.length ? ` Not marked: ${[...new Set(open.map((o) => o.shop))].slice(0, 8).join(', ')}${open.length > 8 ? '…' : ''}` : ''}`, go: 'Dispatch' });
+  // 13. payments Cash / UPI
+  const pays = paymentsOn(day), odd = pays.filter((p) => !/^(cash|upi)$/i.test(p.mode));
+  const sumM = (re: RegExp) => rs(pays.filter((p) => re.test(p.mode)).reduce((a, p) => a + p.amount, 0));
+  out.push({ group: 'Shops and riders', title: 'Payments marked Cash or UPI', ok: !odd.length, value: `${pays.length} payments`,
+    detail: `Cash ${sumM(/^cash$/i)} · UPI ${sumM(/^upi$/i)}${odd.length ? ` · ${odd.length} other: ${odd.map((p) => `${p.shop} ${p.mode || '?'}`).join(', ')}` : ''}. Check each UPI is in the bank.`, go: 'CashHand' });
+  // 14. shops over credit limit / nothing paid for 7 days
+  const lastPay = new Map(db.getAllSync<{ rid: number; at: number }>('SELECT retailer_id rid, MAX(created_at) at FROM payments WHERE created_at < ? GROUP BY retailer_id', end).map((x) => [x.rid, x.at]));
+  const shops = retailers(), over = shops.filter((r) => r.credit_limit > 0 && r.due > r.credit_limit), slow = shops.filter((r) => r.due >= 1 && (lastPay.get(r.id) ?? 0) < end - 7 * DAY);
+  out.push({ group: 'Shops and riders', title: 'Shops over limit or not paying', ok: !over.length && !slow.length, value: `${over.length} over limit · ${slow.length} no payment 7 days`,
+    detail: [...over.map((r) => `${r.name} ${rs(r.due)} (limit ${rs(r.credit_limit)})`), ...slow.slice(0, 8).map((r) => `${r.name} ${rs(r.due)}`)].join(' · '), go: 'Dues', params: { tab: 'prev' } });
+  // 15. the day's steps
+  const has = (kind: string) => db.getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM stock_moves WHERE kind = ? AND created_at >= ? AND created_at < ?', kind, day, end)!.n > 0;
+  const steps: [string, boolean][] = [['GCMMF bill added', bills.length > 0], ['morning check', has('mcount')], ['final count', has('count')],
+    ['vans back', !!vans.length && !notSaved.length], ['day closed', !!dayClosed(day)]];
+  const missed = steps.filter((x) => !x[1]).map((x) => x[0]);
+  out.push({ group: 'Day', title: 'Steps done', ok: !missed.length, value: missed.length ? `${missed.length} missed` : 'all done', detail: missed.length ? `Not done: ${missed.join(', ')}` : '', go: 'Home' });
+  return out;
 }
