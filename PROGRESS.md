@@ -1541,3 +1541,10 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 
 ## 1.41.2 — Orders: route shops with no order are listed (released 8-Dec-2026)
 - Client 8-Dec-2026: "why is Falloda not showing in orders but showing in retailers". Falloda (Ganesh Auto) was billed directly once (3-Dec) and never had a typed or standing order, so there was nothing to carry and the Orders list left it out. Orders now has a "No order yet (N)" section: route shops due that day with nothing to carry, and each one opens its order to type.
+
+## 1.41.3 — Balances on the dashboard
+- Client 8-Dec-2026: "Show balances in dashboard". The dashboard (Home, admin/ops/investor) now shows:
+  - a **Cash with people (now)** tile, worked out live from Cash in hand (payments entered minus cash given or banked), with each holder named. The typed figure from Close the day stays as "Cash in hand (typed)". On 8-Dec live it was ₹51,499.55 (Mallina ₹47,022.95, Shyam ₹4,476.60), against a typed ₹0.
+  - a **Cash balance by person** card;
+  - a **Shop balances** card: every shop with a balance, largest first (8 shown, then "All N shops"). Each opens the shop; the total matches Pending.
+  - Bank, cash typed and GCMMF tiles now open Close the day / GCMMF account. The stock login still sees no money.

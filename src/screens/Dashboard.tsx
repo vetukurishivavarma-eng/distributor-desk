@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -22,7 +22,13 @@ const ddmm = (k: string | null) => (k ? k.slice(8, 10) + '-' + k.slice(5, 7) : '
  * Uttamam stock point = morning physical count - all routes - counter sales + returned + leaked packets (see db.stockPointBoard).
  */
 export function Dashboard({ navigation }: { navigation: any }) {
-  const [d] = useData(() => { const day = db.workDay(); return { day, m: db.dashMoney(day), b: db.stockPointBoard(day), pl: db.dayTally(day).pl }; });
+  const [d] = useData(() => {
+    const day = db.workDay(), stock = db.isStockUser();
+    return { day, m: db.dashMoney(day), b: db.stockPointBoard(day), pl: db.dayTally(day).pl,
+      // 1.41.3 (client 8-Dec-2026: "show balances in dashboard"): live balances, not only the ones typed at Close the day
+      cash: stock ? null : db.cashLedger(day), shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
+  });
+  const [allShops, setAllShops] = useState(false);
   const m = d.m, today = db.dayKey(d.day);
   const bal = (v: number | null, k: string | null, money = true) => (v == null ? 'Not typed' : (money ? inr(v) : String(v)));
   const old = (k: string | null) => (k && k !== today ? `as on ${ddmm(k)}` : undefined);
@@ -37,12 +43,38 @@ export function Dashboard({ navigation }: { navigation: any }) {
         <Tile label="Collected" value={inr(m.collected)} tone={C.green} />
         <Tile label="Pending · old" value={inr(m.pendingOld)} tone={m.pendingOld > 0 ? '#8A5A0B' : C.ink} onPress={() => navigation.navigate('Dues', { tab: 'prev' })} />
         <Tile label="Pending · today" value={inr(m.pendingToday)} tone={m.pendingToday > 0 ? '#8A5A0B' : C.ink} onPress={() => navigation.navigate('Dues', { tab: 'today' })} />
-        <Tile label="Bank balance" value={bal(m.bank, m.bankDay)} sub={old(m.bankDay)} />
-        <Tile label="Cash in hand" value={bal(m.cash, m.cashDay)} sub={old(m.cashDay)} />
-        <Tile label="GCMMF balance" value={bal(m.gcmmf, m.gcmmfDay)} sub={old(m.gcmmfDay)} />
+        <Tile label="Bank balance" value={bal(m.bank, m.bankDay)} sub={old(m.bankDay)} onPress={() => navigation.navigate('DayClose')} />
+        <Tile label="Cash with people (now)" value={inr(d.cash?.total ?? 0)} tone={C.ink} onPress={() => navigation.navigate('CashHand')}
+          sub={d.cash?.people.filter((p) => Math.abs(p.closing) >= 1).map((p) => `${p.name.split(' ')[0]} ${inr(p.closing)}`).join(' · ') || 'Nobody holds cash'} />
+        <Tile label="Cash in hand (typed)" value={bal(m.cash, m.cashDay)} sub={old(m.cashDay)} onPress={() => navigation.navigate('DayClose')} />
+        <Tile label="GCMMF balance" value={bal(m.gcmmf, m.gcmmfDay)} sub={old(m.gcmmfDay)} onPress={() => navigation.navigate('GcmmfAccount')} />
         <Tile label="Crate balance" value={m.crates == null ? 'Not typed' : `${m.crates} crates`} sub={[old(m.cratesDay), m.shopCrates ? `${m.shopCrates} with shops` : ''].filter(Boolean).join(' · ') || undefined} />
       </View>}
-      {money && (m.bank == null || m.cash == null || m.gcmmf == null) && <Text style={s.sub}>Bank, cash and GCMMF balance come from Close the day (Enter money).</Text>}
+      {money && <Text style={s.sub}>Bank, typed cash and GCMMF balance come from Close the day (Enter money). Cash with people is worked out from the payments entered and the cash given (Cash in hand).</Text>}
+      {money && d.cash && d.cash.people.some((p) => Math.abs(p.closing) >= 1) && (
+        <Pressable onPress={() => navigation.navigate('CashHand')} style={[s.card, { gap: 4 }]} accessibilityRole="button">
+          <View style={s.row}><Ionicons name="wallet-outline" size={20} color={C.blue} /><Text style={[s.h2, { flex: 1 }]}>Cash balance by person</Text><Text style={{ color: C.blue, fontWeight: '700' }}>Open ›</Text></View>
+          {d.cash.people.filter((p) => Math.abs(p.closing) >= 1).map((p) => (
+            <View key={p.name} style={s.row}><Text style={[s.t, { flex: 1 }]}>{p.name}</Text><Text style={[s.t, s.num, { fontWeight: '800' }]}>{inr(p.closing)}</Text></View>
+          ))}
+          <View style={[s.row, { borderTopWidth: 1, borderColor: C.line, paddingTop: 4 }]}><Text style={[s.t, { flex: 1, fontWeight: '800' }]}>Total</Text><Text style={[s.t, s.num, { fontWeight: '800' }]}>{inr(d.cash.total)}</Text></View>
+        </Pressable>
+      )}
+      {money && d.shops.length > 0 && (
+        <View style={[s.card, { gap: 4 }]}>
+          <View style={s.row}><Ionicons name="storefront-outline" size={20} color={C.blue} /><Text style={[s.h2, { flex: 1 }]}>Shop balances ({d.shops.length})</Text>
+            <Text onPress={() => navigation.navigate('Dues', { tab: 'prev' })} suppressHighlighting style={{ color: C.blue, fontWeight: '700' }}>Dues ›</Text></View>
+          {(allShops ? d.shops : d.shops.slice(0, 8)).map((r) => (
+            <Pressable key={r.id} onPress={() => navigation.navigate('Retailer', { id: r.id })} style={[s.row, { paddingVertical: 3 }]} accessibilityRole="button">
+              <Text style={[s.t, { flex: 1, fontSize: 14 }]} numberOfLines={1}>{r.name} <Text style={s.sub}>{r.route}</Text></Text>
+              <Text style={[s.t, s.num, { fontWeight: '800', color: r.due > 0 ? '#8A5A0B' : C.green }]}>{r.due < 0 ? `${inr(-r.due)} extra` : inr(r.due)}</Text>
+            </Pressable>
+          ))}
+          {d.shops.length > 8 && <Text onPress={() => setAllShops(!allShops)} suppressHighlighting style={{ color: C.blue, fontWeight: '700' }}>{allShops ? 'Show less' : `All ${d.shops.length} shops ›`}</Text>}
+          <View style={[s.row, { borderTopWidth: 1, borderColor: C.line, paddingTop: 4 }]}><Text style={[s.t, { flex: 1, fontWeight: '800' }]}>Total with shops</Text>
+            <Text style={[s.t, s.num, { fontWeight: '800' }]}>{inr(d.shops.reduce((a, r) => a + r.due, 0))}</Text></View>
+        </View>
+      )}
 
       <View style={[s.card, { gap: 6 }]}>
         <View style={s.row}>
