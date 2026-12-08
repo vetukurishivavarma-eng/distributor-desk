@@ -1567,3 +1567,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   - Day: steps done (GCMMF bill, morning check, final count, vans back, day closed).
 - Live on 8-Dec it flagged: bank ₹0 typed; ₹55,235 more cash deposited than cash payments entered; ₹51,500 held from 7-Dec by Mallina and Shyam; the 8-Dec bill's crate balance read as 5 (was 394); 0 of 53 bills marked delivered; vans back not counted.
 - Tests: db-check (checks never throw; checker can change date and cannot write) and sync-check (a checker pulls, and its push is rejected).
+
+## 1.42.1 — Packaged dairy never overwrites a milk & curd product (paneer)
+- Client 8-Dec-2026, after entering the packaged dairy list: "Paneer in milk and curd is different to dairy". In the import, diffProducts now pairs a sheet row with an existing product only when both are in the same group (fresh vs `Dairy · `), for the code, name, alias and word matches alike. A dairy paneer with the fresh paneer's code or name becomes its own product, so the fresh paneer's price, pack and crate size stay as they are. existingForDiff now returns category. Test in scripts/check.ts.
+- 8-Dec: the server is down (old Neon over its transfer quota; MOVE_TO_URL set to the new Neon, and the copy is waiting for the old db to be unblocked). Once it is back, check whether today's dairy import (made on the old app) changed the fresh paneer, from desk_history.

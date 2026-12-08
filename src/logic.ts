@@ -142,7 +142,7 @@ export function parseRetailers(grid: unknown[][]): Parsed<RetailerIn> {
   return { items, skipped };
 }
 
-export type Existing = { id: number; code: string; name: string; unit: string; price: number; mrp: number; cost?: number; per_crate?: number };
+export type Existing = { id: number; code: string; name: string; unit: string; price: number; mrp: number; cost?: number; per_crate?: number; category?: string };
 export type PriceChange = { id: number; name: string; code: string; oldPrice: number; newPrice: number; oldMrp: number; newMrp: number; stock: number | null;
   oldCost?: number; newCost?: number; perCrate?: number; newName?: string; newUnit?: string; newCode?: string };
 export type PriceDiff = { changed: PriceChange[]; added: ProductIn[]; unchanged: number };
@@ -158,6 +158,9 @@ export function diffProducts(existing: Existing[], incoming: ProductIn[]): Price
   const byCode = new Map<string, Existing>();
   const byNameUnit = new Map<string, Existing>();
   const byName = new Map<string, Existing[]>();
+  // client 8-Dec-2026: "paneer in milk and curd is different to dairy": a packaged dairy row never matches a milk & curd product (or the
+  // other way round), even with the same GCMMF code or name; it becomes its own product
+  const sameGroup = (p: ProductIn, e: Existing) => e.category == null || !p.category || groupOf(p.category) === groupOf(e.category);
   for (const e of existing) {
     for (const c of codesOf(e.code)) byCode.set(norm(c), e);
     byNameUnit.set(norm(e.name) + '|' + norm(e.unit), e);
@@ -172,8 +175,9 @@ export function diffProducts(existing: Existing[], incoming: ProductIn[]): Price
     seen.add(k);
     const sameName = byName.get(norm(p.name)) ?? [];
     const byC = p.code ? byCode.get(norm(p.code)) : undefined;
-    const e = byC || byNameUnit.get(norm(p.name) + '|' + norm(p.unit))
+    const e0 = byC || byNameUnit.get(norm(p.name) + '|' + norm(p.unit))
       || (sameName.length === 1 && (!p.unit || !sameName[0].unit) ? sameName[0] : undefined);
+    const e = e0 && sameGroup(p, e0) ? e0 : undefined;
     if (!e) { left.push(p); continue; }
     if (used.has(e.id)) continue;
     used.add(e.id); pairs.push([p, e, !!byC]);
@@ -184,14 +188,14 @@ export function diffProducts(existing: Existing[], incoming: ProductIn[]): Price
   const added: ProductIn[] = [];
   const guess = new Map<ProductIn, Existing>();
   for (const p of left) { // short name column = the old name
-    const hit = p.alias ? free().filter((e) => norm(e.name) === norm(p.alias!)) : [];
+    const hit = p.alias ? free().filter((e) => norm(e.name) === norm(p.alias!) && sameGroup(p, e)) : [];
     if (hit.length === 1) { used.add(hit[0].id); guess.set(p, hit[0]); }
   }
   const rest = left.filter((p) => !guess.has(p)).map((p, i) => ({ id: i, name: p.name, unit: p.unit, p }));
   const want = new Map<number, Existing[]>(); // incoming index -> old products whose words + pack point at it
   for (const e of free()) {
     const m = matchOrderItem(e.name + (sizeKey(e.name) ? '' : ' ' + e.unit), rest);
-    if (m) want.set(m.id, [...(want.get(m.id) ?? []), e]);
+    if (m && sameGroup(m.p, e)) want.set(m.id, [...(want.get(m.id) ?? []), e]);
   }
   for (const r of rest) {
     const es = want.get(r.id) ?? [];

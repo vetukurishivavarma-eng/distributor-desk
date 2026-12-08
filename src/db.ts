@@ -162,7 +162,7 @@ export function reopenDay(day: number) {
 // ---- products ----
 export const products = () => db.getAllSync<Product>('SELECT * FROM products ORDER BY category, name');
 export const productCount = () => db.getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM products')!.n;
-export const existingForDiff = () => db.getAllSync<Existing>('SELECT id, code, name, unit, price, mrp, cost, per_crate FROM products');
+export const existingForDiff = () => db.getAllSync<Existing>('SELECT id, code, name, unit, price, mrp, cost, per_crate, category FROM products');
 
 export function applyPriceImport(changes: PriceChange[], added: ProductIn[], updateStock: boolean) {
   need('ops');

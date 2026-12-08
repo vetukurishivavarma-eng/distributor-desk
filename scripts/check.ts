@@ -743,3 +743,14 @@ Gold 500ml.     2 crt
   assert.deepEqual(d2.added.map((x) => x.code), ['FCLCP22']); // Gold Special is new; Curd 400 g is not in the sheet: untouched
   console.log('price list layout checks passed');
 }
+
+// 1.42.1 (client 8-Dec-2026: "paneer in milk and curd is different to dairy"): a packaged dairy row never takes over a milk & curd product
+{
+  const ex = [{ id: 21, code: 'PANCP01', name: 'Amul Fresh Paneer 15x200 gm Carton', unit: '', price: 95, mrp: 100, per_crate: 15, category: 'Paneer' }];
+  const dd = diffProducts(ex, [{ code: 'PANCP01', name: 'Amul Fresh Paneer 15x200 gm Carton', category: 'Dairy · Paneer', unit: '', price: 99, mrp: 105, stock: null }]);
+  assert.equal(dd.changed.length, 0, 'the fresh paneer is not changed by the dairy list');
+  assert.deepEqual(dd.added.map((x) => x.category), ['Dairy · Paneer'], 'the dairy paneer is its own product');
+  const same = diffProducts(ex, [{ code: 'PANCP01', name: 'Amul Fresh Paneer 15x200 gm Carton', category: 'Paneer', unit: '', price: 99, mrp: 105, stock: null }]);
+  assert.equal(same.changed.length, 1, 'the milk & curd list still updates it');
+  console.log('paneer group checks passed');
+}
