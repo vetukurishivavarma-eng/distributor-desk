@@ -1542,21 +1542,21 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 ## 1.41.2 — Orders: route shops with no order are listed (released 8-Dec-2026)
 - Client 8-Dec-2026: "why is Falloda not showing in orders but showing in retailers". Falloda (Ganesh Auto) was billed directly once (3-Dec) and never had a typed or standing order, so there was nothing to carry and the Orders list left it out. Orders now has a "No order yet (N)" section: route shops due that day with nothing to carry, and each one opens its order to type.
 
-## 1.41.3 — Balances on the dashboard
+## 1.41.3 — Balances on the dashboard (released 8-Dec-2026)
 - Client 8-Dec-2026: "Show balances in dashboard". The dashboard (Home, admin/ops/investor) now shows:
   - a **Cash with people (now)** tile, worked out live from Cash in hand (payments entered minus cash given or banked), with each holder named. The typed figure from Close the day stays as "Cash in hand (typed)". On 8-Dec live it was ₹51,499.55 (Mallina ₹47,022.95, Shyam ₹4,476.60), against a typed ₹0.
   - a **Cash balance by person** card;
   - a **Shop balances** card: every shop with a balance, largest first (8 shown, then "All N shops"). Each opens the shop; the total matches Pending.
   - Bank, cash typed and GCMMF tiles now open Close the day / GCMMF account. The stock login still sees no money.
 
-## 1.41.4 — My money in the business (overall and present), on the dashboard
+## 1.41.4 — My money in the business (overall and present), on the dashboard (released 8-Dec-2026)
 - Client 8-Dec-2026: "Show my overall money in the business and present money". There is a new dashboard card for admin and investor (not ops, not stock), built from Business as on date:
   - Overall: put in (opening + top-ups) + profit so far = overall money; less expenses and interest = overall after costs.
   - Present: cash with people (live, Cash in hand) + bank (typed) + with shops + GCMMF balance (typed) + stock at landing price + crates with GCMMF × deposit rate = present money, and how far it is from overall after costs.
   - A warning shows while the bank is ₹0 or not typed. Tapping the card opens Business as on date.
 - Live on 8-Dec: put in ₹2,44,525.44; profit ₹1,76,543; overall ₹4,21,069; after costs ₹3,39,493. Present: cash ₹51,500 + bank ₹0 (typed 7-Dec) + shops ₹28,966 + GCMMF ₹22,189 + stock ₹1,16,136 + crates 394 × ₹150 = ₹2,77,892, which is ₹61,602 short; that is the untyped bank.
 
-## 1.42.0 — Checker login: every mismatch on one screen
+## 1.42.0 — Checker login: every mismatch on one screen (released 8-Dec-2026)
 - Client 8-Dec-2026: "you suggest what should be in the dashboard to understand any mismatches" → "give these all in another user called checker".
 - **New role `checker`** (server ROLES and desk_users check widened on start; sync WRITE/DELETE = none). Admin creates it in Users. Its home tab is **Checks**, followed by the balances dashboard. It can pick any date (DateBar) and enters nothing. Admin can open Checks from More too.
 - `db.checks(day)` returns 15 lines, each green (matches), red (mismatch, with amount) or grey (cannot check: a figure not typed), and each opens its screen:
