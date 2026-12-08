@@ -26,7 +26,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
     const day = db.workDay(), stock = db.isStockUser();
     return { day, m: db.dashMoney(day), b: db.stockPointBoard(day), pl: db.dayTally(day).pl,
       // 1.41.3 (client 8-Dec-2026: "show balances in dashboard"): live balances, not only the ones typed at Close the day
-      cash: stock ? null : db.cashLedger(day), biz: db.isAdmin() || db.isPartner() || db.isChecker() ? db.businessAsOf(day) : null, shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
+      cash: stock ? null : db.cashLedger(day), banks: stock ? [] : db.bankBalancesAsOf(day), biz: db.isAdmin() || db.isPartner() || db.isChecker() ? db.businessAsOf(day) : null, shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
   });
   const [allShops, setAllShops] = useState(false);
   const m = d.m, today = db.dayKey(d.day);
@@ -43,14 +43,16 @@ export function Dashboard({ navigation }: { navigation: any }) {
         <Tile label="Collected" value={inr(m.collected)} tone={C.green} />
         <Tile label="Pending · old" value={inr(m.pendingOld)} tone={m.pendingOld > 0 ? '#8A5A0B' : C.ink} onPress={() => navigation.navigate('Dues', { tab: 'prev' })} />
         <Tile label="Pending · today" value={inr(m.pendingToday)} tone={m.pendingToday > 0 ? '#8A5A0B' : C.ink} onPress={() => navigation.navigate('Dues', { tab: 'today' })} />
-        <Tile label="Bank balance" value={bal(m.bank, m.bankDay)} sub={old(m.bankDay)} onPress={() => navigation.navigate('DayClose')} />
+        <Tile label="Bank balance" onPress={() => navigation.navigate('DayClose')}
+          value={d.banks.some((b) => b.k) ? inr(d.banks.reduce((a, b) => a + b.amount, 0)) : bal(m.bank, m.bankDay)}
+          sub={d.banks.some((b) => b.k) ? d.banks.map((b) => `${b.bank} ${b.k ? inr(b.amount) : 'not typed'}`).join(' · ') : old(m.bankDay)} />
         <Tile label="Cash with people (now)" value={inr(d.cash?.total ?? 0)} tone={C.ink} onPress={() => navigation.navigate('CashHand')}
           sub={d.cash?.people.filter((p) => Math.abs(p.closing) >= 1).map((p) => `${p.name.split(' ')[0]} ${inr(p.closing)}`).join(' · ') || 'Nobody holds cash'} />
         <Tile label="Cash in hand (typed)" value={bal(m.cash, m.cashDay)} sub={old(m.cashDay)} onPress={() => navigation.navigate('DayClose')} />
         <Tile label="GCMMF balance" value={bal(m.gcmmf, m.gcmmfDay)} sub={old(m.gcmmfDay)} onPress={() => navigation.navigate('GcmmfAccount')} />
         <Tile label="Crate balance" value={m.crates == null ? 'Not typed' : `${m.crates} crates`} sub={[old(m.cratesDay), m.shopCrates ? `${m.shopCrates} with shops` : ''].filter(Boolean).join(' · ') || undefined} />
       </View>}
-      {money && d.biz && <MyMoney b={d.biz} cash={d.cash?.total ?? 0} navigation={navigation} />}
+      {money && d.biz && <MyMoney b={d.biz} cash={d.cash?.total ?? 0} banks={d.banks} navigation={navigation} />}
       {money && <Text style={s.sub}>Bank, typed cash and GCMMF balance come from Close the day (Enter money). Cash with people is worked out from the payments entered and the cash given (Cash in hand).</Text>}
       {money && d.cash && d.cash.people.some((p) => Math.abs(p.closing) >= 1) && (
         <Pressable onPress={() => navigation.navigate('CashHand')} style={[s.card, { gap: 4 }]} accessibilityRole="button">
@@ -115,11 +117,13 @@ export function Dashboard({ navigation }: { navigation: any }) {
  * (opening + top-ups) + profit so far (Business as on date), less expenses and interest. Present = where it is now: cash with people (live,
  * Cash in hand), bank (typed), with shops, GCMMF balance (typed), stock at landing price, crates with GCMMF at the deposit rate.
  */
-function MyMoney({ b, cash, navigation }: { b: NonNullable<ReturnType<typeof db.businessAsOf>>; cash: number; navigation: any }) {
+function MyMoney({ b, cash, banks, navigation }: { b: NonNullable<ReturnType<typeof db.businessAsOf>>; cash: number; banks: ReturnType<typeof db.bankBalancesAsOf>; navigation: any }) {
+  const perBank = banks.some((x) => x.k);
   const putIn = Math.round((b.setup.opening + b.topups) * 100) / 100, crateCount = b.crates?.closing ?? 0, crates = crateCount * b.rate;
   const parts: [string, number, string?][] = [
     ['Cash with people', cash, 'Cash in hand, now'],
-    ['Bank', b.bank?.bank ?? 0, b.bank ? `typed ${ddmm(b.bank.k)}` : 'not typed'],
+    ...(perBank ? banks.map((x): [string, number, string?] => [x.bank, x.amount, x.k ? `typed ${x.k.slice(8, 10)}-${x.k.slice(5, 7)}${x.moved ? `, ${x.moved > 0 ? '+' : '−'}${inr(Math.abs(x.moved))} since` : ''}` : 'not typed'])
+      : [['Bank', b.bank?.bank ?? 0, b.bank ? `typed ${ddmm(b.bank.k)}` : 'not typed'] as [string, number, string?]]),
     ['With shops (dues)', b.pending],
     ['GCMMF balance', b.gcmmf?.balance ?? 0, b.gcmmf ? `typed ${ddmm(b.gcmmf.k)}` : 'not typed'],
     ['Stock', b.stock, 'landing price'],
@@ -145,7 +149,7 @@ function MyMoney({ b, cash, navigation }: { b: NonNullable<ReturnType<typeof db.
       {parts.map(([t, v, sub]) => <Line key={t} t={t} sub={sub} v={inr(v)} />)}
       <Line t="= Present money" v={inr(present)} bold />
       <Line t={diff < 0 ? 'Less than overall after costs' : 'More than overall after costs'} v={inr(Math.abs(diff))} bold tone={Math.abs(diff) < 1000 ? C.green : diff < 0 ? C.red : '#8A5A0B'} />
-      {(!b.bank || b.bank.bank === 0) && <Text style={[s.sub, { color: '#8A5A0B' }]}>Bank is {b.bank ? '₹0' : 'not typed'}: type the bank balance at Close the day, or present money stays short.</Text>}
+      {(perBank ? banks.some((x) => !x.k) : !b.bank || b.bank.bank === 0) && <Text style={[s.sub, { color: '#8A5A0B' }]}>{perBank ? `Not typed yet: ${banks.filter((x) => !x.k).map((x) => x.bank).join(', ')}` : `Bank is ${b.bank ? '₹0' : 'not typed'}`}: type each bank's balance at Close the day, or present money stays short.</Text>}
     </Pressable>
   );
 }

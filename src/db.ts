@@ -1948,6 +1948,39 @@ export const cashAsOf = (day: number) => db.getFirstSync<{ k: string; cash: numb
 /** Last bank balance (all accounts) typed on or before `day`. */
 export const bankAsOf = (day: number) => db.getFirstSync<{ k: string; bank: number }>(
   'SELECT k, bank FROM gcmmf WHERE bank IS NOT NULL AND k <= ? ORDER BY k DESC LIMIT 1', dayKey(day)) ?? null;
+// ---- each bank's balance (1.42.2, client 8-Dec-2026: "while showing bank balance, show BOI or any other bank in the dashboard") ----
+// Typed at Close the day, one figure per bank, kept in a days row "banks <date>" (summary = {bank: amount}); their sum is the day's
+// bank total in the GCMMF entry, so every check that uses the total carries on unchanged.
+const banksKey = (day: number) => `banks ${dayKey(day)}`;
+export function saveBankBalances(day: number, bal: Record<string, number | null>) {
+  need('ops');
+  assertOpen(dayStart(day) + 12 * 3600e3);
+  const typed = Object.fromEntries(Object.entries(bal).filter(([, v]) => v != null && Number.isFinite(v)).map(([k, v]) => [k, round2(v!)]));
+  if (!Object.keys(typed).length) return;
+  // a bank left empty keeps its last figure, so the total is always every bank's latest balance
+  const last = bankBalancesAsOf(day - DAY);
+  const all = { ...Object.fromEntries(last.map((x) => [x.bank, x.amount])), ...typed };
+  db.runSync('INSERT OR REPLACE INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', banksKey(day), Date.now(), editor, JSON.stringify(typed));
+  saveGcmmf(day, { bank: round2(Object.values(all).reduce((x, v) => x + v, 0)) });
+}
+/** Each bank's latest typed balance on or before `day`, then what moved since (deposits in, transfers out; UPI into BOI, the collection account). */
+export function bankBalancesAsOf(day: number) {
+  const rows = db.getAllSync<{ k: string; summary: string }>("SELECT k, summary FROM days WHERE k LIKE 'banks %' AND k <= ? ORDER BY k DESC", banksKey(day));
+  const latest = new Map<string, { amount: number; k: string }>();
+  for (const r of rows) { let m: Record<string, number> = {}; try { m = JSON.parse(r.summary); } catch { /* bad row */ }
+    for (const [bank, v] of Object.entries(m)) if (!latest.has(bank) && typeof v === 'number') latest.set(bank, { amount: v, k: r.k.slice(6) }); }
+  const end = day + DAY;
+  return [...new Set<string>([...BANKS, ...latest.keys()])].map((bank) => {
+    const t = latest.get(bank);
+    if (!t) return { bank, amount: 0, k: null as string | null, typed: null as number | null, moved: 0 };
+    const from = keyDay(t.k) + DAY; // the typed figure is the end of that day
+    const inn = db.getFirstSync<{ v: number }>("SELECT COALESCE(SUM(amount), 0) v FROM transfers WHERE kind = 'deposit' AND to_acct = ? AND at >= ? AND at < ?", bank, from, end)!.v;
+    const out = db.getFirstSync<{ v: number }>("SELECT COALESCE(SUM(amount), 0) v FROM transfers WHERE kind NOT IN ('deposit', 'handover') AND from_acct = ? AND at >= ? AND at < ?", bank, from, end)!.v;
+    const upi = bank === 'BOI' ? db.getFirstSync<{ v: number }>("SELECT COALESCE(SUM(amount), 0) v FROM payments WHERE LOWER(mode) NOT LIKE '%cash%' AND created_at >= ? AND created_at < ?", from, end)!.v : 0;
+    const moved = round2(inn + upi - out);
+    return { bank, amount: round2(t.amount + moved), k: t.k, typed: t.amount, moved };
+  });
+}
 /** Crates with shops at a moment: given out less taken back, all shops. */
 export const cratesWithShops = (at: number) => db.getFirstSync<{ n: number }>('SELECT COALESCE(SUM(given - taken), 0) n FROM crates WHERE created_at < ?', at)!.n;
 
@@ -2529,10 +2562,10 @@ export function checks(day: number): Check[] {
   const cl = cashLedger(day), b = businessAsOf(day);
   // 1. present money vs what it should be
   if (b) {
-    const crates = (b.crates?.closing ?? 0) * b.rate;
-    const present = round2(cl.total + (b.bank?.bank ?? 0) + b.pending + (b.gcmmf?.balance ?? 0) + b.stock + crates), diff = round2(present - b.afterCosts);
+    const crates = (b.crates?.closing ?? 0) * b.rate, bb = bankBalancesAsOf(day), bankNow = bb.some((x) => x.k) ? round2(bb.reduce((a, x) => a + x.amount, 0)) : b.bank?.bank ?? 0;
+    const present = round2(cl.total + bankNow + b.pending + (b.gcmmf?.balance ?? 0) + b.stock + crates), diff = round2(present - b.afterCosts);
     out.push({ group: 'Money', title: 'Present money vs overall after costs', ok: Math.abs(diff) < 1000, value: `${diff < 0 ? 'short' : 'more'} ${rs(Math.abs(diff))}`,
-      detail: `Present ${rs(present)} (cash ${rs(cl.total)}, bank ${rs(b.bank?.bank ?? 0)}, shops ${rs(b.pending)}, GCMMF ${rs(b.gcmmf?.balance ?? 0)}, stock ${rs(b.stock)}, crates ${rs(crates)}) · should be ${rs(b.afterCosts)} after expenses and interest`, go: 'BusinessAsOf' });
+      detail: `Present ${rs(present)} (cash ${rs(cl.total)}, bank ${rs(bankNow)}, shops ${rs(b.pending)}, GCMMF ${rs(b.gcmmf?.balance ?? 0)}, stock ${rs(b.stock)}, crates ${rs(crates)}) · should be ${rs(b.afterCosts)} after expenses and interest`, go: 'BusinessAsOf' });
   }
   // 2. cash held from earlier days (not banked or handed over)
   const held = cl.people.map((p) => ({ name: p.name, v: round2(Math.max(0, Math.min(p.closing, p.opening - p.gave - p.banked))) })).filter((x) => x.v >= 1);

@@ -1571,3 +1571,10 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 ## 1.42.1 — Packaged dairy never overwrites a milk & curd product (paneer)
 - Client 8-Dec-2026, after entering the packaged dairy list: "Paneer in milk and curd is different to dairy". In the import, diffProducts now pairs a sheet row with an existing product only when both are in the same group (fresh vs `Dairy · `), for the code, name, alias and word matches alike. A dairy paneer with the fresh paneer's code or name becomes its own product, so the fresh paneer's price, pack and crate size stay as they are. existingForDiff now returns category. Test in scripts/check.ts.
 - 8-Dec: the server is down (old Neon over its transfer quota; MOVE_TO_URL set to the new Neon, and the copy is waiting for the old db to be unblocked). Once it is back, check whether today's dairy import (made on the old app) changed the fresh paneer, from desk_history.
+
+## 1.42.2 — Each bank's balance on the dashboard
+- Client 8-Dec-2026: "While showing bank balance in BOI or any other bank is the thing you need to show in dashboard".
+- Close the day → "Cash, bank, GCMMF balance" now has one box per bank (BOI, Central Bank) instead of one "all accounts" box, and shows the total. db.saveBankBalances(day, {bank: amount}) stores a days row "banks <date>" (no new column, so phones do not re-pull everything) and writes the sum into the GCMMF entry's bank total, so every check using the total is unchanged. A bank left empty keeps its last figure.
+- db.bankBalancesAsOf(day): each bank's latest typed figure plus what moved since: deposits into it, transfers out of it, and UPI/other payments into BOI (the collection account).
+- Dashboard: the Bank balance tile shows the total with "BOI ₹… · Central Bank ₹…"; My money and the present-money check list each bank ("typed 08-12, +₹… since"). Without any per-bank figure the old total is used.
+- Tested: db-check (sum, deposit into Central Bank, transfer out of BOI, an empty bank keeps its figure, delivery cannot save) and in the browser (BOI 85,000 + Central Bank 12,500 → tile ₹97,500 with both banks).

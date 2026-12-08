@@ -1502,6 +1502,24 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     D.setRole('delivery', 91); assert.throws(() => D.setPaymentMode(pc.id, 'Cash'), /cannot do this/); D.setRole('ops', 9);
     D.setPaymentMode(pc.id, 'Cash'); assert.equal(row('Cash rider').closing, before); }
 }
+// 1.42.2 each bank's balance: typed per bank at Close the day, total kept in the GCMMF entry, deposits / transfers move the right bank
+{
+  D.setRole('admin', 1); // earlier days are frozen for ops
+  const day0 = D.workDay() - 2 * 86400000, day1 = day0 + 86400000;
+  D.setWorkDay(day0); D.saveBankBalances(day0, { BOI: 50000, 'Central Bank': 20000 });
+  assert.equal(D.gcmmfRow(day0)!.bank, 70000, 'the total is the sum of the banks');
+  D.setWorkDay(day1);
+  D.addTransfer(3000, 'Central Bank', 'cash in', day1 + 10 * 3600e3, 'BOI', 'deposit');
+  D.addTransfer(10000, 'GCMMF', 'bill', day1 + 11 * 3600e3, 'BOI', 'out');
+  const b1 = new Map(D.bankBalancesAsOf(day1).map((x) => [x.bank, x]));
+  assert.equal(b1.get('Central Bank')!.amount, 23000, 'a deposit goes into its bank');
+  assert.equal(b1.get('BOI')!.typed, 50000); assert.ok(b1.get('BOI')!.amount < 50000 + D.paymentsOn(day1).reduce((a, p) => a + p.amount, 0) - 9999, 'a transfer out leaves BOI');
+  D.saveBankBalances(day1, { BOI: 41000 }); // Central Bank left empty: its last figure is kept in the total
+  assert.equal(D.gcmmfRow(day1)!.bank, 41000 + 20000, 'an empty bank keeps its last typed figure');
+  assert.equal(D.bankBalancesAsOf(day1).find((x) => x.bank === 'BOI')!.amount, 41000);
+  D.setRole('delivery', 91); assert.throws(() => D.saveBankBalances(day1, { BOI: 1 }), /cannot do this/);
+  D.setRole('admin', 1); D.setWorkDay(Date.now()); D.setRole('ops', 9);
+}
 // 1.42.0 Checks (checker login): every line, read only, never throws; the checker can look at another date and cannot write
 {
   D.setRole('checker', 77);

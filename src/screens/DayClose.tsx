@@ -168,19 +168,26 @@ function Pos({ k, v, from, k0 }: { k: string; v: number; from: string | null; k0
 /** Cash in hand, bank balance and GCMMF balance at the end of the day (saved with that day's GCMMF entry). */
 function EnterMoney({ day, row, onClose }: { day: number; row: db.GcmmfRow | null; onClose: () => void }) {
   const str = (v: number | null | undefined) => (v != null ? String(v) : '');
-  const [cash, setCash] = useState(str(row?.cash)), [bank, setBank] = useState(str(row?.bank)), [bal, setBal] = useState(str(row?.balance));
+  const [cash, setCash] = useState(str(row?.cash)), [bal, setBal] = useState(str(row?.balance));
+  // one figure per bank (1.42.2); empty = that bank's last figure is kept
+  const banks = db.bankBalancesAsOf(day), today = db.dayKey(day);
+  const [bk, setBk] = useState<Record<string, string>>(Object.fromEntries(banks.map((b) => [b.bank, b.k === today && b.typed != null ? String(b.typed) : ''])));
   const num = (t: string) => (t.trim() === '' ? null : Number(t.replace(/,/g, '')));
   const clean = (v: string) => v.replace(/[^0-9.,-]/g, '');
   const save = () => {
-    const x = { cash: num(cash), bank: num(bank), balance: num(bal) };
-    if (Object.values(x).some((v) => v != null && !Number.isFinite(v))) return Alert.alert('Check the numbers', 'Only numbers, please.');
-    try { db.saveGcmmf(day, x); onClose(); } catch (e: any) { Alert.alert('Not saved', e.message); }
+    const x = { cash: num(cash), balance: num(bal) }, perBank = Object.fromEntries(Object.entries(bk).map(([k, v]) => [k, num(v)]));
+    if ([...Object.values(x), ...Object.values(perBank)].some((v) => v != null && !Number.isFinite(v))) return Alert.alert('Check the numbers', 'Only numbers, please.');
+    try { db.saveGcmmf(day, x); db.saveBankBalances(day, perBank); onClose(); } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
   return (
     <Sheet visible onClose={onClose} title="Day-end money">
       <ScrollView style={{ maxHeight: 460 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8 }}>
       <Field label="Cash in hand (₹)" value={cash} onChangeText={(v) => setCash(clean(v))} keyboardType="numbers-and-punctuation" placeholder="counted cash with the business" />
-      <Field label="In bank, all accounts (₹)" value={bank} onChangeText={(v) => setBank(clean(v))} keyboardType="numbers-and-punctuation" placeholder="e.g. BOI + Central Bank + HDFC" />
+      {banks.map((b) => (
+        <Field key={b.bank} label={`${b.bank} balance (₹)`} value={bk[b.bank] ?? ''} onChangeText={(v) => setBk((m) => ({ ...m, [b.bank]: clean(v) }))} keyboardType="numbers-and-punctuation"
+          placeholder={b.k ? `last ${inr(b.typed ?? 0)} on ${b.k.slice(8, 10)}-${b.k.slice(5, 7)}` : 'from the bank app / passbook'} />
+      ))}
+      <Text style={s.sub}>Bank total: {inr(banks.reduce((a, b) => a + (bk[b.bank]?.trim() ? Number(bk[b.bank].replace(/,/g, '')) || 0 : b.typed ?? 0), 0))}</Text>
       <Field label="GCMMF balance (₹)" value={bal} onChangeText={(v) => setBal(clean(v))} keyboardType="numbers-and-punctuation" placeholder="from GCMMF statement; minus if we owe" />
       <Text style={s.sub}>Leave cash, bank or GCMMF empty if you do not know it: the last figure typed is used. Expenses are added by type on the Expenses screen.</Text>
       </ScrollView>
