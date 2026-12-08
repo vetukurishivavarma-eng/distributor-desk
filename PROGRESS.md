@@ -1568,18 +1568,18 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Live on 8-Dec it flagged: bank ₹0 typed; ₹55,235 more cash deposited than cash payments entered; ₹51,500 held from 7-Dec by Mallina and Shyam; the 8-Dec bill's crate balance read as 5 (was 394); 0 of 53 bills marked delivered; vans back not counted.
 - Tests: db-check (checks never throw; checker can change date and cannot write) and sync-check (a checker pulls, and its push is rejected).
 
-## 1.42.1 — Packaged dairy never overwrites a milk & curd product (paneer)
+## 1.42.1 — Packaged dairy never overwrites a milk & curd product (paneer) (released 8-Dec-2026)
 - Client 8-Dec-2026, after entering the packaged dairy list: "Paneer in milk and curd is different to dairy". In the import, diffProducts now pairs a sheet row with an existing product only when both are in the same group (fresh vs `Dairy · `), for the code, name, alias and word matches alike. A dairy paneer with the fresh paneer's code or name becomes its own product, so the fresh paneer's price, pack and crate size stay as they are. existingForDiff now returns category. Test in scripts/check.ts.
 - 8-Dec: the server is down (old Neon over its transfer quota; MOVE_TO_URL set to the new Neon, and the copy is waiting for the old db to be unblocked). Once it is back, check whether today's dairy import (made on the old app) changed the fresh paneer, from desk_history.
 
-## 1.42.2 — Each bank's balance on the dashboard
+## 1.42.2 — Each bank's balance on the dashboard (released 8-Dec-2026)
 - Client 8-Dec-2026: "While showing bank balance in BOI or any other bank is the thing you need to show in dashboard".
 - Close the day → "Cash, bank, GCMMF balance" now has one box per bank (BOI, Central Bank) instead of one "all accounts" box, and shows the total. db.saveBankBalances(day, {bank: amount}) stores a days row "banks <date>" (no new column, so phones do not re-pull everything) and writes the sum into the GCMMF entry's bank total, so every check using the total is unchanged. A bank left empty keeps its last figure.
 - db.bankBalancesAsOf(day): each bank's latest typed figure plus what moved since: deposits into it, transfers out of it, and UPI/other payments into BOI (the collection account).
 - Dashboard: the Bank balance tile shows the total with "BOI ₹… · Central Bank ₹…"; My money and the present-money check list each bank ("typed 08-12, +₹… since"). Without any per-bank figure the old total is used.
 - Tested: db-check (sum, deposit into Central Bank, transfer out of BOI, an empty bank keeps its figure, delivery cannot save) and in the browser (BOI 85,000 + Central Bank 12,500 → tile ₹97,500 with both banks).
 
-## 1.43.0 — Badam milk as its own business line; cash with people after a Collections deposit
+## 1.43.0 — Badam milk as its own business line; cash with people after a Collections deposit (released 8-Dec-2026)
 - Client 8-Dec-2026: "Add badam milk in product which will be taken from Uttamam badam milk and retailers are one and the same. Keep differentiate collection from both and in future from dairy products. As banks will be different". Answers: separate bill; choose the line on each payment; Badam milk bank = Central Bank; track Badam milk stock and cost.
 - logic.ts: business lines (BizLine 'amul' | 'badam' | 'dairy', LINES with each line's name and bank, lineOf(category), lineKey, isGcmmfLine). A product is Badam milk when its category starts with "Badam". Packaged dairy stays on the Amul bill and bank for now (ready to split later).
 - Products → Add/Edit: a "Badam milk (from Uttamam, own bills)" chip sets the category. Stock comes in with "+ Received" and the landing price is the cost, so stock value and profit work as for any product. Badam milk is never on the GCMMF indent and never matched to a GCMMF bill line.
