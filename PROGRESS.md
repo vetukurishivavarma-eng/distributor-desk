@@ -1538,3 +1538,6 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Client 7-Dec-2026: "Take order in crates only … give total along with crates, which would be tomorrow's bill". The Indent screen's box is now **Crates** (products without a crate size are still typed in packets). It is saved as packets (crates × per crate), so the indent table, bill check and WhatsApp text are unchanged.
 - Each line shows "24 a crate · 816 pkts · ₹22,179". The footer shows "N crates · Bill ≈ ₹X" (packets × landing cost). The bill check shows crates.
 - 8-Dec indent from the WhatsApp milk order was saved live (158 crates, ≈ ₹1,15,021 at landing cost).
+
+## 1.41.2 — Orders: route shops with no order are listed
+- Client 8-Dec-2026: "why is Falloda not showing in orders but showing in retailers". Falloda (Ganesh Auto) was billed directly once (3-Dec) and never had a typed or standing order, so there was nothing to carry and the Orders list left it out. Orders now has a "No order yet (N)" section: route shops due that day with nothing to carry, and each one opens its order to type.

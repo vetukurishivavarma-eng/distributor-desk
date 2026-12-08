@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, Btn, useData } from '../ui';
-import { DAY, dayStart } from '../logic';
+import { DAY, dayStart, onDay } from '../logic';
 import { Chip } from './Retailers';
 
 export const dayLabel = (ms: number) => new Date(ms).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
@@ -51,9 +51,13 @@ const hm = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: 'numer
  */
 export default function Requests({ navigation, route }: any) {
   const [day, setDay] = useState<number>(route.params?.day ?? dayStart(Date.now()) + DAY);
-  const [d] = useData(() => ({ rows: db.requestShops(day), conf: db.ordersConfirmed(day), mm: db.billMismatches(day) }), [day]);
+  const [d] = useData(() => ({ rows: db.requestShops(day), conf: db.ordersConfirmed(day), mm: db.billMismatches(day), shops: db.retailers() }), [day]);
   const first = d.rows.filter((r) => r.n === 1), extra = d.rows.filter((r) => r.n > 1);
   const ops = db.isOps();
+  // 1.41.2 (client 8-Dec-2026: "why is Falloda not showing in orders but showing in retailers"): a route shop due that day with no
+  // typed order, no earlier order to carry and no standing order (billed straight once, never ordered) was left out. List it here.
+  const listed = new Set(first.map((r) => r.id));
+  const noOrder = d.shops.filter((r) => r.route && !listed.has(r.id) && onDay(r.route_days, dayStart(day) + 12 * 3600e3));
   const row = (r: (typeof d.rows)[number]) => (
     <Pressable key={`${r.id}-${r.n}`} onPress={() => navigation.navigate('NewOrder', { request: day, retailerId: r.id, order: r.n })} style={[s.card, s.row]}>
       <Ionicons name={r.n > 1 ? 'add-circle-outline' : 'storefront-outline'} size={20} color={r.n > 1 ? '#8A5A0B' : C.blue} />
@@ -80,6 +84,20 @@ export default function Requests({ navigation, route }: any) {
         <Btn icon="document-text-outline" title={`GCMMF indent for ${dayLabel(day)} ›`} onPress={() => navigation.navigate('Indent', { day })} />
         <Text style={[s.h2, { marginTop: 6 }]}>Orders ({first.length} shop{first.length === 1 ? '' : 's'} · {first.filter((x) => x.asked).length} typed)</Text>
         {first.length ? first.map(row) : <Text style={s.sub}>No orders for {dayLabel(day)} yet.</Text>}
+        {noOrder.length > 0 && <>
+          <Text style={[s.h2, { marginTop: 6, color: C.red }]}>No order yet ({noOrder.length})</Text>
+          <Text style={s.sub}>On a route for {dayLabel(day)} but nothing ordered before: tap to type the order.</Text>
+          {noOrder.map((r) => (
+            <Pressable key={r.id} onPress={() => navigation.navigate('NewOrder', { request: day, retailerId: r.id, order: 1 })} style={[s.card, s.row, { borderColor: '#F0C9B8' }]}>
+              <Ionicons name="storefront-outline" size={20} color={C.red} />
+              <View style={{ flex: 1 }}>
+                <Text style={s.t} numberOfLines={1}>{r.name}</Text>
+                <Text style={s.sub} numberOfLines={1}>{[r.route, r.area].filter(Boolean).join(' · ')}</Text>
+              </View>
+              {ops && <Text style={{ fontSize: 12, fontWeight: '800', color: C.blue }}>Type order ›</Text>}
+            </Pressable>
+          ))}
+        </>}
         {ops && <Pressable onPress={() => navigation.navigate('NewOrder', { request: day })} hitSlop={8} style={{ paddingVertical: 8 }}>
           <Text style={{ color: C.blue, fontWeight: '700' }}>Another shop (not due that day) ›</Text>
         </Pressable>}
