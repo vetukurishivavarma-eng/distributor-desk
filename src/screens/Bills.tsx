@@ -4,7 +4,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import { s, C, Btn, Empty, Pill, Sheet, Search, ask, useData } from '../ui';
-import { inr, matchLine, billUnits, productFromLine, landingCost, packTag, pname } from '../logic';
+import { isGcmmfLine, inr, matchLine, billUnits, productFromLine, landingCost, packTag, pname } from '../logic';
 import { Bill, Invoice, bills, deleteBill, retryBill, session, uploadBill } from '../cloud';
 import * as db from '../db';
 import { readBase64 } from '../files';
@@ -176,7 +176,7 @@ type Pick = number | 'new' | null; // product id, create a new product, or skip
  */
 function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; onDone: () => void }) {
   const products = useMemo(db.products, []);
-  const matched = useMemo<Pick[]>(() => inv.items.map((it) => matchLine(it, products)?.id ?? 'new'), [inv, products]);
+  const matched = useMemo<Pick[]>(() => inv.items.map((it) => matchLine(it, products.filter((p) => isGcmmfLine(p.category ?? '')))?.id ?? 'new'), [inv, products]);
   // the indent sent to GCMMF for this bill's supply date: each line is checked against it (to keep bill and indent close)
   const indent = useMemo(() => db.indentOf(db.workDay()), [inv]); // the indent of the day it is added (= the day distributed), not the printed date
   const [pick, setPick] = useState<Pick[]>(matched);

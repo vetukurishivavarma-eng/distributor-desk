@@ -6,7 +6,7 @@ import * as db from '../db';
 import { openNav } from '../nav';
 import { CorrectEntrySheet, LedgerEntry } from './Corrections';
 import { C, s, useData, Btn, Sheet, Field, Pill, Search } from '../ui';
-import { inr, reminderText, round2, daysText, linesFrom, packTag } from '../logic';
+import { inr, reminderText, round2, daysText, linesFrom, packTag, LINES, type BizLine } from '../logic';
 import { fmtDate, openWhatsApp } from '../files';
 import { Chip, RetailerForm } from './Retailers';
 
@@ -16,22 +16,23 @@ export default function Retailer({ navigation, route }: any) {
   const id: number = route.params.id;
   const [d] = useData(() => {
     const r = db.retailer(id);
-    return r ? { r, orders: db.ordersOf(id), pays: db.paymentsOf(id), rets: db.returnsOf(id), crs: db.cratesOf(id), standing: linesFrom(db.standingOf(id), db.products()), age: db.ageOf(r), biz: db.getBiz(), admin: db.isAdmin() } : null;
+    return r ? { r, orders: db.ordersOf(id), pays: db.paymentsOf(id), rets: db.returnsOf(id), crs: db.cratesOf(id), standing: linesFrom(db.standingOf(id), db.products()), age: db.ageOf(r), biz: db.getBiz(), admin: db.isAdmin(), lines: db.duesByLine(id, r.due), badam: db.hasBadam() } : null;
   }, [id]);
   const [pay, setPay] = useState(false);
   const [fix, setFix] = useState<LedgerEntry | null>(null); // admin correction of a ledger entry
   const [amt, setAmt] = useState('');
   const [mode, setMode] = useState(''); // 1.41.0: no default, Cash or UPI is tapped every time (a UPI payment was saved as Cash)
   const [note, setNote] = useState('');
+  const [line, setLine] = useState<BizLine | ''>(''); // 1.43.0: Amul or Badam milk, tapped when the shop has both
   const [edit, setEdit] = useState<db.Retailer | null>(null);
   const [ret, setRet] = useState(false);
   const [crt, setCrt] = useState(false);
 
   if (!d) return <View style={s.screen} />;
-  const { r, orders, pays, rets, crs, standing, age, biz, admin } = d;
+  const { r, orders, pays, rets, crs, standing, age, biz, admin, lines, badam } = d;
   const ledger = [
-    ...orders.map((o) => ({ k: 'o' + o.id, kind: 'order' as const, id: o.id, amount: o.total, at: o.created_at, sub: `Order #${o.id}` })),
-    ...pays.map((p) => ({ k: 'p' + p.id, kind: 'pay' as const, id: p.id, amount: p.amount, at: p.created_at, sub: p.mode + (p.note ? ' · ' + p.note : '') })),
+    ...orders.map((o) => ({ k: 'o' + o.id, kind: 'order' as const, id: o.id, amount: o.total, at: o.created_at, sub: `Order #${o.id}` + (o.line === 'badam' ? ' · Badam milk' : '') })),
+    ...pays.map((p) => ({ k: 'p' + p.id, kind: 'pay' as const, id: p.id, amount: p.amount, at: p.created_at, sub: p.mode + (p.line === 'badam' ? ' · Badam milk' : '') + (p.note ? ' · ' + p.note : '') })),
     ...crs.filter((c) => !c.order_id).map((c) => ({ k: 'c' + c.id, kind: 'crate' as const, id: c.id, amount: 0, at: c.created_at, sub: `Crates: ${c.given} given, ${c.taken} back` })),
     ...rets.map((x) => ({ k: 'x' + x.id, kind: 'ret' as const, id: x.id, amount: round2(x.qty * x.price), at: x.created_at, sub: `${x.reason}: ${x.name} × ${x.qty}` })),
   ].sort((a, b) => b.at - a.at);
@@ -48,8 +49,9 @@ export default function Retailer({ navigation, route }: any) {
     const a = Number(amt);
     if (!(a > 0)) return Alert.alert('Enter the amount received');
     if (!mode) return Alert.alert('Cash or UPI?', 'Tap how the shop paid: Cash, UPI, Cheque or Bank.');
-    db.addPayment(r.id, a, mode, note.trim());
-    setPay(false); setAmt(''); setNote(''); setMode('');
+    if (badam && !line) return Alert.alert('Which business?', 'Tap what this money is for: Amul milk & curd, or Badam milk.');
+    db.addPayment(r.id, a, mode, note.trim(), line || 'amul');
+    setPay(false); setAmt(''); setNote(''); setMode(''); setLine('');
     const left = r.due - a;
     Alert.alert('Payment recorded', `${inr(a)} received. Balance now ${inr(left)}.`, [
       { text: 'Done' },
@@ -92,6 +94,7 @@ export default function Retailer({ navigation, route }: any) {
               {r.credit_limit > 0 && <Pill tone={r.due > r.credit_limit ? 'red' : 'blue'} text={`Limit ${inr(r.credit_limit)}`} />}
               {r.crates !== 0 && <Pill tone="butter" text={`${r.crates} crates with shop`} />}
               {r.due > 0 && age > 0 && <Pill tone={age > 15 ? 'red' : 'butter'} text={age === Infinity ? 'Opening balance unpaid' : `Oldest unpaid: ${age} days`} />}
+              {lines.length > 0 && <Text style={[s.sub, { width: '100%' }]}>{lines.map((l) => `${l.name} ${l.due < 0 ? 'advance ' + inr(-l.due) : inr(l.due)}`).join(' · ')}</Text>}
               <Text style={s.sub}>Billed {inr(r.ordered)} · Paid {inr(r.paid)}{r.returned ? ` · Returns ${inr(r.returned)}` : ''}{r.opening_due ? ` · Opening ${inr(r.opening_due)}` : ''}</Text>
             </View>
           </View>
@@ -132,6 +135,10 @@ export default function Retailer({ navigation, route }: any) {
         <Field label="Amount received ₹" value={amt} onChangeText={setAmt} keyboardType="decimal-pad" autoFocus selectTextOnFocus />
         <Text style={[s.label, { color: mode ? C.sub : C.red }]}>How paid? (tap one)</Text>
         <View style={[s.row, { flexWrap: 'wrap' }]}>{MODES.map((m) => <Chip key={m} on={mode === m} text={m} onPress={() => setMode(m)} />)}</View>
+        {badam && <>
+          <Text style={[s.label, { color: line ? C.sub : C.red }]}>For which business? (tap one)</Text>
+          <View style={[s.row, { flexWrap: 'wrap' }]}>{(['amul', 'badam'] as BizLine[]).map((l) => <Chip key={l} on={line === l} text={`${LINES[l].name}${lines.find((x) => x.line === l) ? ' · due ' + inr(lines.find((x) => x.line === l)!.due) : ''}`} onPress={() => setLine(l)} />)}</View>
+        </>}
         <Field label="Note" value={note} onChangeText={setNote} placeholder="Cheque no., UPI ref…" />
         <Btn icon="checkmark" title="Save payment" onPress={savePay} />
       </Sheet>

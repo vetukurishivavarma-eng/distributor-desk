@@ -1477,6 +1477,7 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.setRouteRider('Cash Auto', { id: 91, name: 'Cash rider' }); D.setPointPerson({ id: 92, name: 'Point lady' });
   D.setRole('ops', 9);
   const cs = D.retailers().find((r) => r.name === 'Cash Shop')!, wd = D.workDay();
+  for (const t of D.allTransfers().filter((t) => t.from_acct === 'Collection' && t.at >= D.CASH_FROM)) D.deleteTransfer(t.id); // earlier tests' deposits
   const row = (n: string) => D.cashLedger(wd).people.find((x) => x.name === n)!;
   const c0 = row('Cash rider')?.closing ?? 0;
   D.setEditor('Shyam prasad'); D.addPayment(cs.id, 300, 'Cash', ''); D.setEditor('');
@@ -1501,6 +1502,14 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     assert.equal(D.paymentsOn(wd).find((p) => p.id === pc.id)!.mode, 'UPI');
     D.setRole('delivery', 91); assert.throws(() => D.setPaymentMode(pc.id, 'Cash'), /cannot do this/); D.setRole('ops', 9);
     D.setPaymentMode(pc.id, 'Cash'); assert.equal(row('Cash rider').closing, before); }
+  // a deposit on Collections vs bank (no person): off whoever held the day's cash, biggest first; never below 0
+  { const tot0 = D.cashLedger(wd).total, big = [...D.cashLedger(wd).people].sort((a, b) => b.closing - a.closing)[0];
+    D.addTransfer(300, 'BOI', 'from collections', D.stamp(), 'Collection', 'deposit');
+    assert.equal(D.cashLedger(wd).total, tot0 - 300, 'a Collections deposit leaves the cash with people');
+    assert.equal(row(big.name).closing, big.closing - 300, 'from the biggest holder');
+    D.addTransfer(tot0 + 5000, 'BOI', 'older cash too', D.stamp(), 'Collection', 'deposit');
+    assert.ok(D.cashLedger(wd).people.every((x) => x.closing > -0.01), 'nobody goes below 0'); assert.ok(Math.abs(D.cashLedger(wd).total) < 0.01);
+    assert.ok(D.cashLedger(wd).fromCollections >= tot0 + 5300); }
 }
 // 1.42.2 each bank's balance: typed per bank at Close the day, total kept in the GCMMF entry, deposits / transfers move the right bank
 {
@@ -1519,6 +1528,45 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal(D.bankBalancesAsOf(day1).find((x) => x.bank === 'BOI')!.amount, 41000);
   D.setRole('delivery', 91); assert.throws(() => D.saveBankBalances(day1, { BOI: 1 }), /cannot do this/);
   D.setRole('admin', 1); D.setWorkDay(Date.now()); D.setRole('ops', 9);
+}
+// 1.43.0 Badam milk (from Uttamam): own bills, own dues, own payments, UPI into Central Bank, never on the GCMMF indent
+{
+  D.setRole('admin', 1); D.setWorkDay(Date.now());
+  const wd = D.workDay();
+  const bid = D.saveProduct({ name: 'Badam milk 200ml', code: 'BM2', unit: 'btl', category: 'Badam milk', price: 20, mrp: 25, stock: 0, low_at: 5, cost: 15 }, 100);
+  assert.equal(D.products().find((x) => x.id === bid)!.stock, 100, 'stock received from Uttamam');
+  assert.ok(D.hasBadam());
+  assert.ok(!D.indentProducts(wd).some((x) => x.id === bid), 'Badam milk is not on the GCMMF indent');
+  D.saveRetailer({ name: 'Badam Shop', phone: '9000000077', area: 'Z', code: 'BS', opening_due: 100, credit_limit: 0, route: 'North', route_days: 127, route_seq: 9 });
+  const sh = D.retailers().find((x) => x.name === 'Badam Shop')!;
+  const T = D.products().find((x) => x.category === 'Milk')!, B = D.products().find((x) => x.id === bid)!;
+  const first = D.placeOrder(sh.id, [{ product: T, qty: 2 }, { product: B, qty: 5 }], '', { given: 1, taken: 0 });
+  const os = D.ordersOf(sh.id);
+  assert.equal(os.length, 2, 'one bill per line');
+  assert.equal(os.find((o) => o.line === 'badam')!.total, 100);
+  assert.equal(D.cratesOfOrder(first).given, 1, 'crates go with the first bill');
+  const due = D.retailer(sh.id)!.due;
+  D.addPayment(sh.id, 60, 'UPI', '', 'badam');
+  const ls = new Map(D.duesByLine(sh.id, D.retailer(sh.id)!.due).map((x) => [x.line, x.due]));
+  assert.equal(ls.get('badam'), 40, 'Badam milk due'); assert.equal(ls.get('amul'), Math.round((due - 100) * 100) / 100, 'Amul due keeps the opening due');
+  const col = D.collectedByLine(wd).find((x) => x.line === 'badam')!;
+  assert.ok(col.upi >= 60 && col.bank === 'Central Bank');
+  // UPI for Badam milk goes into Central Bank, not BOI
+  const before = new Map(D.bankBalancesAsOf(wd).map((x) => [x.bank, x.amount]));
+  D.addPayment(sh.id, 10, 'UPI', '', 'badam');
+  const after = new Map(D.bankBalancesAsOf(wd).map((x) => [x.bank, x.amount]));
+  if (D.bankBalancesAsOf(wd).find((x) => x.bank === 'Central Bank')!.k) assert.equal(Math.round((after.get('Central Bank')! - before.get('Central Bank')!) * 100) / 100, 10, 'Badam UPI into Central Bank');
+  assert.equal(after.get('BOI'), before.get('BOI'), 'not into BOI');
+  // the order changes: each line's bill follows its own products
+  const r = D.setRequest(sh.id, wd, [{ product: T, qty: 2 }, { product: B, qty: 8 }]);
+  assert.equal(r.kind, 'updated');
+  assert.equal(D.ordersOf(sh.id).find((o) => o.line === 'badam')!.total, 160);
+  assert.ok(!D.billMismatches(wd).some((x) => x.rid === sh.id), 'two bills match the order');
+  // stock point sale of both: two counter bills, the money split by bill
+  const pt = D.counterShops()[0] ?? sh;
+  const sp = D.stockPointSale(pt.id, [{ product: T, qty: 1 }, { product: B, qty: 1 }], { mode: 'Cash', amount: 1000 });
+  assert.ok(sp.id);
+  D.setRole('ops', 9);
 }
 // 1.42.0 Checks (checker login): every line, read only, never throws; the checker can look at another date and cannot write
 {

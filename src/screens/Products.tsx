@@ -3,7 +3,7 @@ import { FlatList, Text, View, Pressable, Alert, ScrollView } from 'react-native
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, useData, Btn, Search, Empty, Sheet, Field, Pill } from '../ui';
-import { inr, round2, groupOf, DAIRY, ProductGroup, billNameChanges } from '../logic';
+import { inr, round2, groupOf, DAIRY, ProductGroup, billNameChanges, lineOf, BADAM } from '../logic';
 import * as cloud from '../cloud';
 import { Ionicons } from '@expo/vector-icons';
 import { Chip } from './Retailers';
@@ -101,6 +101,10 @@ export default function Products({ navigation }: any) {
         )} />
       <Sheet visible={!!edit} onClose={() => setEdit(null)} title={edit?.id ? 'Edit product' : 'New product'}>
         <Field label="Name" value={f.name} onChangeText={(t) => setF({ ...f, name: t })} />
+        {/* 1.43.0: Badam milk comes from Uttamam, not GCMMF: its own bills, dues and bank (Central Bank), never on the GCMMF indent */}
+        <View style={[s.row, { flexWrap: 'wrap' }]}>
+          <Chip on={lineOf(f.category) === 'badam'} text="Badam milk (from Uttamam, own bills)" onPress={() => setF({ ...f, category: lineOf(f.category) === 'badam' ? '' : BADAM })} />
+        </View>
         <View style={s.row}>
           <View style={{ flex: 1 }}><Field label="Code" value={f.code} onChangeText={(t) => setF({ ...f, code: t })} /></View>
           <View style={{ flex: 1 }}><Field label="Pack" value={f.unit} onChangeText={(t) => setF({ ...f, unit: t })} placeholder="500 ml" /></View>

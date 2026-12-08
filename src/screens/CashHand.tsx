@@ -30,7 +30,7 @@ const LINES: { k: keyof db.CashRow; t: string }[] = [
  * the bank, or handed over to another person, until nobody holds any.
  */
 export default function CashHand() {
-  const [d] = useData(() => ({ day: db.workDay(), L: db.cashLedger(db.workDay()), ops: db.isOps(), pays: db.paymentsOn(db.workDay()) }));
+  const [d] = useData(() => ({ day: db.workDay(), lines: db.collectedByLine(db.workDay()), L: db.cashLedger(db.workDay()), ops: db.isOps(), pays: db.paymentsOn(db.workDay()) }));
   const [showPays, setShowPays] = useState(false);
   const [from, setFrom] = useState('');
   const [how, setHow] = useState<How>('deposit');
@@ -81,6 +81,8 @@ export default function CashHand() {
               <Text style={[s.t, { flex: 1, fontWeight: '700' }]}>Cash with everyone</Text>
               <Text style={[s.h2, s.num, { color: d.L.total > 0.004 ? '#8A5A0B' : C.green }]}>{inr(d.L.total)}</Text>
             </View>
+            {d.lines.length > 0 && <Text style={[s.sub, { paddingHorizontal: 10, paddingBottom: 8 }]}>Collected today by business: {d.lines.map((l) => `${l.name}: cash ${inr(l.cash)}, UPI ${inr(l.upi)} (bank: ${l.bank})`).join(' · ')}. Deposit each business's cash in its own bank.</Text>}
+            {d.L.fromCollections > 0 && <Text style={[s.sub, { paddingHorizontal: 10, paddingBottom: 8 }]}>Includes {inr(d.L.fromCollections)} deposited today on Collections vs bank (no person named): taken off whoever held that day's cash, the biggest holder first. To name the person, enter the deposit here under "Cash given".</Text>}
           </View>
         )}
 

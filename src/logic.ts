@@ -482,6 +482,18 @@ export function matchLine<P extends { id: number; code: string; name: string; un
 export type ProductGroup = 'fresh' | 'dairy';
 export const DAIRY = 'Dairy · ';
 export const groupOf = (category: string): ProductGroup => (category.startsWith(DAIRY) ? 'dairy' : 'fresh');
+// ---- business lines (1.43.0, client 8-Dec-2026: "add Badam milk, taken from Uttamam; keep the collection of each apart, and in future
+// packaged dairy too, as the banks will be different"). Each line has its own bills, dues, collections and bank. A product's line comes
+// from its category; '' on an order / payment (older entries, older phones) = Amul.
+export type BizLine = 'amul' | 'badam' | 'dairy';
+export const BADAM = 'Badam milk';
+export const LINES: Record<BizLine, { name: string; bank: string }> = {
+  amul: { name: 'Amul milk & curd', bank: 'BOI' }, badam: { name: 'Badam milk', bank: 'Central Bank' }, dairy: { name: 'Amul dairy', bank: 'BOI' } };
+export const lineOf = (category: string | null | undefined): BizLine => { const c = (category ?? '').trim(); return /^badam/i.test(c) ? 'badam' : c.startsWith(DAIRY) ? 'dairy' : 'amul'; };
+/** The line saved on an order / payment: '' (older) = Amul. */
+export const lineKey = (v: string | null | undefined): BizLine => (v === 'badam' || v === 'dairy' ? v : 'amul');
+/** GCMMF supplies Amul lines only: Badam milk never goes on the GCMMF indent or bill. */
+export const isGcmmfLine = (category: string | null | undefined) => lineOf(category) !== 'badam';
 const sectionName = (s: string) => { const t = s.trim().toLowerCase(); return t.charAt(0).toUpperCase() + t.slice(1); };
 /** Kind of a packaged dairy item, from its GCMMF code and description. */
 export function dairyCategory(name: string, code = '') {

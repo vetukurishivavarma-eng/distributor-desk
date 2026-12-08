@@ -26,7 +26,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
     const day = db.workDay(), stock = db.isStockUser();
     return { day, m: db.dashMoney(day), b: db.stockPointBoard(day), pl: db.dayTally(day).pl,
       // 1.41.3 (client 8-Dec-2026: "show balances in dashboard"): live balances, not only the ones typed at Close the day
-      cash: stock ? null : db.cashLedger(day), banks: stock ? [] : db.bankBalancesAsOf(day), biz: db.isAdmin() || db.isPartner() || db.isChecker() ? db.businessAsOf(day) : null, shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
+      cash: stock ? null : db.cashLedger(day), banks: stock ? [] : db.bankBalancesAsOf(day), lines: stock ? [] : db.collectedByLine(day), biz: db.isAdmin() || db.isPartner() || db.isChecker() ? db.businessAsOf(day) : null, shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
   });
   const [allShops, setAllShops] = useState(false);
   const m = d.m, today = db.dayKey(d.day);
@@ -40,7 +40,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
         <Tile label="Book profit today" value={inr(d.pl.book)} tone={d.pl.book < 0 ? C.red : C.green} onPress={() => navigation.navigate('DayTally')} />
         <Tile label="Realised profit today" value={inr(d.pl.realised)} tone={d.pl.realised < 0 ? C.red : C.green} onPress={() => navigation.navigate('DayTally')} />
         <Tile label="Sales" value={inr(m.sales)} />
-        <Tile label="Collected" value={inr(m.collected)} tone={C.green} />
+        <Tile label="Collected" value={inr(m.collected)} tone={C.green} sub={d.lines.length ? d.lines.map((l) => `${l.line === 'badam' ? 'Badam' : 'Amul'} ${inr(l.total)}`).join(' · ') : undefined} />
         <Tile label="Pending · old" value={inr(m.pendingOld)} tone={m.pendingOld > 0 ? '#8A5A0B' : C.ink} onPress={() => navigation.navigate('Dues', { tab: 'prev' })} />
         <Tile label="Pending · today" value={inr(m.pendingToday)} tone={m.pendingToday > 0 ? '#8A5A0B' : C.ink} onPress={() => navigation.navigate('Dues', { tab: 'today' })} />
         <Tile label="Bank balance" onPress={() => navigation.navigate('DayClose')}

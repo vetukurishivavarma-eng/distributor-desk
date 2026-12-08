@@ -2,6 +2,7 @@ import { openDatabaseSync } from './sqlite'; // phone: expo-sqlite; website: sql
 import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION, deriveCounts } from './schema';
 import type { Sql } from './syncengine';
 import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct, pname } from './logic';
+import { lineOf, lineKey, LINES, isGcmmfLine, type BizLine } from './logic';
 import { setMoneyHidden, isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, splitModes, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart, loads, creditOver } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
@@ -56,11 +57,11 @@ export type Product = { id: number; code: string; name: string; category: string
 export type Retailer = { id: number; code: string; name: string; phone: string; area: string; opening_due: number; credit_limit: number; route: string; route_days: number; route_seq: number; created_at: number;
   lat: number | null; lng: number | null; loc_acc: number | null; loc_at: number | null; loc_by: string };
 export type RetailerRow = Retailer & { ordered: number; paid: number; returned: number; crates: number; due: number; last_order: number | null };
-export type Order = { id: number; retailer_id: number; total: number; note: string; created_at: number; assigned_to: number; assigned_name: string; counter: number; by_name: string };
+export type Order = { id: number; retailer_id: number; total: number; note: string; created_at: number; assigned_to: number; assigned_name: string; counter: number; by_name: string; line?: string };
 export type Item = { id: number; order_id: number; product_id: number | null; name: string; unit: string; qty: number; price: number; cost: number };
 export type Return = { id: number; retailer_id: number | null; product_id: number | null; name: string; unit: string; qty: number; price: number; reason: string; restock: number; created_at: number; order_id: number | null; item_id: number | null };
 export type Crate = { id: number; retailer_id: number; order_id: number | null; given: number; taken: number; created_at: number };
-export type Payment = { id: number; retailer_id: number; amount: number; mode: string; note: string; created_at: number };
+export type Payment = { id: number; retailer_id: number; amount: number; mode: string; note: string; created_at: number; line?: string };
 
 // ---- settings ----
 export type Biz = { name: string; phone: string; gstin: string; address: string; upi: string };
@@ -342,16 +343,33 @@ export function setRequest(rid: number, day: number, lines: { product: Product; 
  * matchBills, so stock is freed before any bill takes more).
  */
 export type BillSync = { kind: 'none' | 'same' | 'updated' | 'removed' | 'delivered' | 'many'; short: string[]; id?: number };
+/** The bill line of a product: Badam milk has its own bills (1.43.0), everything else is on the Amul bill. */
+const billLineOf = (category: string | undefined): BizLine => (lineOf(category ?? '') === 'badam' ? 'badam' : 'amul');
+/** Each line's bill follows the order's products of that line; the results are put together (the strongest kind wins). */
 function syncBillIn(rid: number, day: number, onlyDown = false): BillSync {
-  const bills = db.getAllSync<{ id: number; created_at: number }>('SELECT id, created_at FROM orders WHERE retailer_id = ? AND created_at >= ? AND created_at < ? AND counter = 0 AND note <> ?', rid, day, day + DAY, VAN_NOTE);
-  if (!bills.length) return { kind: 'none', short: [] };
+  const rs = (['amul', 'badam'] as BizLine[]).map((l) => syncBillLine(rid, day, onlyDown, l)).filter((r) => r.kind !== 'none');
+  if (rs.length <= 1) return rs[0] ?? { kind: 'none', short: [] };
+  const rank: BillSync['kind'][] = ['many', 'delivered', 'updated', 'removed', 'same'];
+  return { kind: rank.find((k) => rs.some((r) => r.kind === k)) ?? 'same', short: rs.flatMap((r) => r.short), id: rs[0].id };
+}
+function syncBillLine(rid: number, day: number, onlyDown: boolean, line: BizLine): BillSync {
+  const P = new Map(products().map((p) => [p.id, p]));
+  const want = new Map<number, number>();
+  for (const l of dayOrderOf(rid, day)) if (l.product_id != null && l.qty > 0 && billLineOf(P.get(l.product_id)?.category) === line) want.set(l.product_id, round2((want.get(l.product_id) ?? 0) + l.qty));
+  const all = db.getAllSync<{ id: number; created_at: number; line: string }>("SELECT id, created_at, COALESCE(line, '') line FROM orders WHERE retailer_id = ? AND created_at >= ? AND created_at < ? AND counter = 0 AND note <> ?", rid, day, day + DAY, VAN_NOTE);
+  const bills = all.filter((b) => lineKey(b.line) === line || (line === 'amul' && b.line === 'dairy'));
+  if (!bills.length) {
+    // the shop was billed (other line) and now also orders this line: its own bill, made like the morning bills
+    if (onlyDown || !all.length || !want.size) return { kind: 'none', short: [] };
+    assertOpen(all[0].created_at);
+    const id = insertOne(rid, [...want].filter(([pid]) => P.has(pid)).map(([pid, qty]) => ({ product: P.get(pid)!, qty })), '', noCrates, all[0].created_at, false, true, line);
+    return { kind: 'updated', short: [], id };
+  }
   if (bills.length > 1) return { kind: 'many', short: [] };
   const { id, created_at } = bills[0];
   if (db.getFirstSync('SELECT 1 FROM deliveries WHERE order_id = ? UNION ALL SELECT 1 FROM returns WHERE order_id = ?', id, id)) return { kind: 'delivered', short: [], id };
   assertOpen(created_at);
-  const want = new Map<number, number>();
-  for (const l of dayOrderOf(rid, day)) if (l.product_id != null && l.qty > 0) want.set(l.product_id, round2((want.get(l.product_id) ?? 0) + l.qty));
-  const live = dayStart(day) === today0(), P = new Map(products().map((p) => [p.id, p])), own = ratesOf(rid);
+  const live = dayStart(day) === today0(), own = ratesOf(rid);
   const stockOf = (pid: number) => db.getFirstSync<{ stock: number }>('SELECT stock FROM products WHERE id = ?', pid)?.stock ?? 0;
   const take = (pid: number, n: number) => db.runSync('UPDATE products SET stock = stock - ? WHERE id = ?', n, pid);
   const short: string[] = [];
@@ -388,13 +406,16 @@ export function billMismatches(day: number) {
   const bills = db.getAllSync<{ id: number; rid: number; name: string; route: string; seq: number }>(`SELECT o.id, o.retailer_id rid, r.name, r.route, r.route_seq seq FROM orders o JOIN retailers r ON r.id = o.retailer_id
     WHERE o.created_at >= ? AND o.created_at < ? AND o.counter = 0 AND o.note <> ? ORDER BY r.route, r.route_seq, r.name`, day, day + DAY, VAN_NOTE);
   const out: { rid: number; name: string; route: string; delivered: boolean; diffs: { name: string; ordered: number; billed: number }[] }[] = [];
-  for (const b of bills) {
+  // per shop, all its bills of the day against all its orders (1.43.0: a shop with Badam milk has two bills, one per line)
+  const shops = new Map<number, { rid: number; name: string; route: string; ids: number[] }>();
+  for (const b of bills) { const x = shops.get(b.rid) ?? { rid: b.rid, name: b.name, route: b.route, ids: [] }; x.ids.push(b.id); shops.set(b.rid, x); }
+  for (const b of shops.values()) {
     const got = new Map<number, number>();
-    for (const it of db.getAllSync<Item>('SELECT * FROM order_items WHERE order_id = ?', b.id)) if (it.product_id != null) got.set(it.product_id, round2((got.get(it.product_id) ?? 0) + it.qty));
+    for (const oid of b.ids) for (const it of db.getAllSync<Item>('SELECT * FROM order_items WHERE order_id = ?', oid)) if (it.product_id != null) got.set(it.product_id, round2((got.get(it.product_id) ?? 0) + it.qty));
     const want = new Map<number, number>(); for (const l of dayOrderOf(b.rid, day)) if (l.product_id != null && l.qty > 0) want.set(l.product_id, round2((want.get(l.product_id) ?? 0) + l.qty));
     const diffs = [...new Set([...want.keys(), ...got.keys()])].map((pid) => ({ name: P.get(pid) ? pname(P.get(pid)!) : '?', ordered: want.get(pid) ?? 0, billed: got.get(pid) ?? 0 }))
       .filter((x) => Math.abs(x.ordered - x.billed) > 1e-9);
-    if (diffs.length) out.push({ rid: b.rid, name: b.name, route: b.route, delivered: !!db.getFirstSync('SELECT 1 FROM deliveries WHERE order_id = ? UNION ALL SELECT 1 FROM returns WHERE order_id = ?', b.id, b.id), diffs });
+    if (diffs.length) out.push({ rid: b.rid, name: b.name, route: b.route, delivered: b.ids.some((id) => !!db.getFirstSync('SELECT 1 FROM deliveries WHERE order_id = ? UNION ALL SELECT 1 FROM returns WHERE order_id = ?', id, id)), diffs });
   }
   return out;
 }
@@ -470,7 +491,7 @@ export function indentProducts(day: number): IndentRow[] {
   const k = dayKey(day);
   const ind = new Map(db.getAllSync<{ id: number; q: number }>('SELECT product_id id, qty q FROM indent WHERE k = ?', k).map((r) => [r.id, r.q]));
   const rec = new Map(db.getAllSync<{ id: number; q: number }>("SELECT product_id id, SUM(qty) q FROM stock_moves WHERE kind = 'recv' AND created_at >= ? AND created_at < ? GROUP BY product_id", day, day + DAY).map((r) => [r.id, r.q]));
-  return products().map((p) => ({ id: p.id, code: p.code, name: p.name, unit: p.unit, per_crate: p.per_crate, category: p.category,
+  return products().filter((p) => isGcmmfLine(p.category)).map((p) => ({ id: p.id, code: p.code, name: p.name, unit: p.unit, per_crate: p.per_crate, category: p.category, // Badam milk: not from GCMMF
     requested: 0, ordered: ind.has(p.id) ? ind.get(p.id)! : null, received: round2(rec.get(p.id) ?? 0) }));
 }
 /** The last indent saved before a delivery day (to start the next one from it): product id -> packets, and its day key. */
@@ -486,7 +507,7 @@ export function indentDay(day: number): IndentRow[] {
   const ind = new Map(db.getAllSync<{ id: number; q: number }>('SELECT product_id id, qty q FROM indent WHERE k = ?', k).map((r) => [r.id, r.q]));
   const rec = new Map(db.getAllSync<{ id: number; q: number }>("SELECT product_id id, SUM(qty) q FROM stock_moves WHERE kind = 'recv' AND created_at >= ? AND created_at < ? GROUP BY product_id", day, day + DAY).map((r) => [r.id, r.q]));
   const ids = new Set([...req.keys(), ...ind.keys(), ...rec.keys()]);
-  return products().filter((p) => ids.has(p.id)).map((p) => ({ id: p.id, code: p.code, name: p.name, unit: p.unit, per_crate: p.per_crate, category: p.category,
+  return products().filter((p) => ids.has(p.id) && isGcmmfLine(p.category)).map((p) => ({ id: p.id, code: p.code, name: p.name, unit: p.unit, per_crate: p.per_crate, category: p.category,
     requested: round2(req.get(p.id) ?? 0), ordered: ind.has(p.id) ? ind.get(p.id)! : null, received: round2(rec.get(p.id) ?? 0) }));
 }
 /** Save the GCMMF indent (packets per product) for a delivery day; replaces the day's indent. Ops/admin. */
@@ -679,7 +700,19 @@ export function vansOut(day: number) {
 export type Crates = { given: number; taken: number };
 const noCrates: Crates = { given: 0, taken: 0 };
 export type BillLine = { product: Product; qty: number; price?: number };
+/** One bill per business line (1.43.0: Badam milk on its own bill, its own dues and collection). Returns the first bill's id. */
 function insertOrder(retailerId: number, lines0: BillLine[], note: string, cr: Crates, at: number, counter = false, fromOrder = false) {
+  const by = new Map<BizLine, BillLine[]>();
+  for (const l of lines0) { const k: BizLine = lineOf(l.product.category ?? '') === 'badam' ? 'badam' : 'amul'; /* packaged dairy stays on the Amul bill for now */ by.set(k, [...(by.get(k) ?? []), l]); }
+  if (by.size <= 1) return insertOne(retailerId, lines0, note, cr, at, counter, fromOrder, [...by.keys()][0] ?? 'amul');
+  let first = 0;
+  for (const k of (['amul', 'dairy', 'badam'] as BizLine[]).filter((x) => by.has(x))) {
+    const id = insertOne(retailerId, by.get(k)!, note, first ? noCrates : cr, at, counter, fromOrder, k); // crates go with the first bill
+    first ||= id;
+  }
+  return first;
+}
+function insertOne(retailerId: number, lines0: BillLine[], note: string, cr: Crates, at: number, counter: boolean, fromOrder: boolean, line: BizLine) {
   // the rate: typed on the bill, else this shop's own rate, else the product's rate
   const own = ratesOf(retailerId);
   const lines = lines0.map((l) => ({ ...l, rate: l.price ?? own.get(l.product.id) ?? l.product.price }));
@@ -691,8 +724,8 @@ function insertOrder(retailerId: number, lines0: BillLine[], note: string, cr: C
   // who takes it (client 6-Dec-2026): a van bill goes to the rider of the shop's route, a stock point sale to the stock point person
   const who = counter ? pointPerson() : routeRider(sr);
   const id = newId();
-  db.runSync('INSERT INTO orders(id, retailer_id, total, note, created_at, counter, by_name, assigned_to, assigned_name) VALUES (?,?,?,?,?,?,?,?,?)',
-    id, retailerId, total, note, at, counter ? 1 : 0, editor, who?.id ?? 0, who?.name ?? '');
+  db.runSync('INSERT INTO orders(id, retailer_id, total, note, created_at, counter, by_name, assigned_to, assigned_name, line) VALUES (?,?,?,?,?,?,?,?,?,?)',
+    id, retailerId, total, note, at, counter ? 1 : 0, editor, who?.id ?? 0, who?.name ?? '', line === 'amul' ? '' : line);
   for (const { product: p, qty, rate } of lines) {
     // stock never goes below 0: a bill (or a route batch, shop after shop) can only take what is there
     // only for today's bills: a bill entered later for a PAST day (the goods already went out) is never blocked by today's stock;
@@ -1256,8 +1289,16 @@ export function stockPointSale(retailerId: number, lines: BillLine[], pay: { mod
   let id = 0;
   db.withTransactionSync(() => {
     id = insertOrder(retailerId, lines, 'Sale at stock point', noCrates, now, true);
-    if (pay.mode !== 'Credit' && pay.amount > 0)
-      db.runSync('INSERT INTO payments(id, retailer_id, amount, mode, note, created_at, by_name) VALUES (?,?,?,?,?,?,?)', newId(), retailerId, round2(pay.amount), pay.mode, 'Sale at stock point', now, editor);
+    if (pay.mode !== 'Credit' && pay.amount > 0) {
+      // money received goes to each line's bill in turn (Amul first), any extra to the last one
+      const bills = db.getAllSync<{ total: number; line: string }>("SELECT total, line FROM orders WHERE retailer_id = ? AND created_at = ? AND note = 'Sale at stock point' ORDER BY line", retailerId, now);
+      let left = round2(pay.amount);
+      bills.forEach((b, i) => {
+        const a = i === bills.length - 1 ? left : Math.min(left, b.total);
+        left = round2(left - a);
+        if (a > 0) db.runSync('INSERT INTO payments(id, retailer_id, amount, mode, note, created_at, by_name, line) VALUES (?,?,?,?,?,?,?,?)', newId(), retailerId, round2(a), pay.mode, 'Sale at stock point', now, editor, b.line);
+      });
+    }
   });
   changed();
   return { id, total: db.getFirstSync<{ total: number }>('SELECT total FROM orders WHERE id = ?', id)!.total };
@@ -1335,10 +1376,11 @@ export const cratesOfOrder = (oid: number) => db.getFirstSync<Crates>('SELECT CO
 export const cratesBetween = (from: number, to: number) => db.getFirstSync<Crates>('SELECT COALESCE(SUM(given),0) given, COALESCE(SUM(taken),0) taken FROM crates WHERE created_at >= ? AND created_at < ?', from, to)!;
 
 // ---- payments ----
-export function addPayment(retailerId: number, amount: number, mode: string, note: string) {
+/** `line`: which business the money is for (1.43.0: Amul / Badam milk, collected and banked apart). */
+export function addPayment(retailerId: number, amount: number, mode: string, note: string, line: BizLine = 'amul') {
   const now = stamp();
   assertOpen(now);
-  db.runSync('INSERT INTO payments(id, retailer_id, amount, mode, note, created_at, by_name) VALUES (?,?,?,?,?,?,?)', newId(), retailerId, round2(amount), mode, note, now, editor);
+  db.runSync('INSERT INTO payments(id, retailer_id, amount, mode, note, created_at, by_name, line) VALUES (?,?,?,?,?,?,?,?)', newId(), retailerId, round2(amount), mode, note, now, editor, line === 'amul' ? '' : line);
   changed();
 }
 export function deletePayment(id: number) {
@@ -1361,6 +1403,32 @@ export function setPaymentMode(id: number, mode: 'Cash' | 'UPI') {
 export const paymentsOn = (day: number) => db.getAllSync<{ id: number; amount: number; mode: string; at: number; by: string; shop: string; route: string }>(
   `SELECT p.id, p.amount, p.mode, p.created_at at, p.by_name by, r.name shop, r.route FROM payments p JOIN retailers r ON r.id = p.retailer_id
    WHERE p.created_at >= ? AND p.created_at < ? ORDER BY p.created_at DESC`, day, day + DAY);
+/** A shop's due per business line (1.43.0): bills less returns less payments of that line; Amul (with the opening due) is the rest of
+ * the shop's due. Only lines the shop has used. */
+export function duesByLine(rid: number, totalDue: number) {
+  const q = (sql: string) => new Map(db.getAllSync<{ l: string; v: number }>(sql, rid).map((x) => [lineKey(x.l), x.v]));
+  const billed = q("SELECT COALESCE(line, '') l, SUM(total) v FROM orders WHERE retailer_id = ? GROUP BY 1");
+  const back = q("SELECT COALESCE(o.line, '') l, SUM(rt.qty * rt.price) v FROM returns rt LEFT JOIN orders o ON o.id = rt.order_id WHERE rt.retailer_id = ? GROUP BY 1");
+  const paid = q("SELECT COALESCE(line, '') l, SUM(amount) v FROM payments WHERE retailer_id = ? GROUP BY 1");
+  const other = (['dairy', 'badam'] as BizLine[]).filter((l) => billed.has(l) || paid.has(l))
+    .map((l) => ({ line: l, name: LINES[l].name, due: round2((billed.get(l) ?? 0) - (back.get(l) ?? 0) - (paid.get(l) ?? 0)) }));
+  if (!other.length) return [];
+  return [{ line: 'amul' as BizLine, name: LINES.amul.name, due: round2(totalDue - other.reduce((x, o) => x + o.due, 0)) }, ...other];
+}
+/** Has any shop ever had a Badam milk bill or payment, or is there a Badam milk product? Then the forms offer the line choice. */
+export const hasBadam = () => !!db.getFirstSync("SELECT 1 FROM products WHERE LOWER(category) LIKE 'badam%' UNION ALL SELECT 1 FROM orders WHERE line = 'badam' LIMIT 1");
+/** Money collected on a day per business line (1.43.0), cash and UPI apart, with the bank each line's money goes to. Only when
+ *  there is more than Amul (a Badam milk product or bill), else []. */
+export function collectedByLine(day: number) {
+  if (!hasBadam()) return [];
+  const rows = db.getAllSync<{ l: string; cash: number; upi: number }>(`SELECT COALESCE(line, '') l, ROUND(SUM(CASE WHEN LOWER(mode) LIKE '%cash%' THEN amount ELSE 0 END), 2) cash,
+    ROUND(SUM(CASE WHEN LOWER(mode) LIKE '%cash%' THEN 0 ELSE amount END), 2) upi FROM payments WHERE created_at >= ? AND created_at < ? GROUP BY 1`, day, day + DAY);
+  return (['amul', 'badam'] as BizLine[]).map((l) => {
+    const xs = rows.filter((r) => (lineKey(r.l) === 'badam') === (l === 'badam'));
+    const cash = round2(xs.reduce((a, r) => a + r.cash, 0)), upi = round2(xs.reduce((a, r) => a + r.upi, 0));
+    return { line: l, name: LINES[l].name, bank: LINES[l].bank, cash, upi, total: round2(cash + upi) };
+  });
+}
 export const paymentsOf = (rid: number) => db.getAllSync<Payment>('SELECT * FROM payments WHERE retailer_id = ? ORDER BY created_at DESC', rid);
 
 export function ageOf(r: RetailerRow) {
@@ -1976,7 +2044,9 @@ export function bankBalancesAsOf(day: number) {
     const from = keyDay(t.k) + DAY; // the typed figure is the end of that day
     const inn = db.getFirstSync<{ v: number }>("SELECT COALESCE(SUM(amount), 0) v FROM transfers WHERE kind = 'deposit' AND to_acct = ? AND at >= ? AND at < ?", bank, from, end)!.v;
     const out = db.getFirstSync<{ v: number }>("SELECT COALESCE(SUM(amount), 0) v FROM transfers WHERE kind NOT IN ('deposit', 'handover') AND from_acct = ? AND at >= ? AND at < ?", bank, from, end)!.v;
-    const upi = bank === 'BOI' ? db.getFirstSync<{ v: number }>("SELECT COALESCE(SUM(amount), 0) v FROM payments WHERE LOWER(mode) NOT LIKE '%cash%' AND created_at >= ? AND created_at < ?", from, end)!.v : 0;
+    // UPI goes to the bank of the payment's line (1.43.0): Amul -> BOI, Badam milk -> Central Bank
+    const ls = (Object.keys(LINES) as BizLine[]).filter((l) => LINES[l].bank === bank).map((l) => (l === 'amul' ? '' : l));
+    const upi = ls.length ? db.getFirstSync<{ v: number }>(`SELECT COALESCE(SUM(amount), 0) v FROM payments WHERE LOWER(mode) NOT LIKE '%cash%' AND created_at >= ? AND created_at < ? AND COALESCE(line, '') IN (${ls.map(() => '?').join(',')})`, from, end, ...ls)!.v : 0;
     const moved = round2(inn + upi - out);
     return { bank, amount: round2(t.amount + moved), k: t.k, typed: t.amount, moved };
   });
@@ -2111,22 +2181,41 @@ export function cashLedger(day: number) {
   const row = (name: string) => { let x = rows.get(name); if (!x) { x = { name, opening: 0, collected: 0, got: 0, gave: 0, banked: 0, closing: 0 }; rows.set(name, x); } return x; };
   for (const n of cashPeople()) row(n);
   const from = Math.max(CASH_FROM, 0);
+  // everything in time order, with each person's running cash, so a deposit entered on "Collections vs bank" (from 'Collection', no
+  // person named) comes off whoever held the cash at that moment, the biggest holder first (client 8-Dec-2026: "cash with people is
+  // showing in spite of cash deposited in BOI"); a deposit larger than the cash held is older cash and takes nobody's
+  type Ev = { at: number; kind: 'pay' | 'deposit' | 'handover' | 'coll'; amount: number; who: string; to?: string };
+  const evs: Ev[] = [];
   for (const p of db.getAllSync<{ amount: number; at: number; note: string; route: string | null; by: string }>(`SELECT p.amount, p.created_at at, p.note, r.route, p.by_name by FROM payments p
-      LEFT JOIN retailers r ON r.id = p.retailer_id WHERE LOWER(p.mode) LIKE '%cash%' AND p.created_at >= ? AND p.created_at < ?`, from, end)) {
-    const x = row(p.by || cashHolder(p.route ?? '', p.note, riders, point));
-    if (p.at < day) x.opening += p.amount; else x.collected += p.amount;
-  }
-  const moves = db.getAllSync<Transfer>("SELECT * FROM transfers WHERE kind IN ('deposit', 'handover') AND from_acct != 'Collection' AND at >= ? AND at < ? ORDER BY at", from, end);
-  for (const t of moves) {
-    const before = t.at < day, f = row(t.from_acct);
-    if (t.kind === 'deposit') { if (before) f.opening -= t.amount; else f.banked += t.amount; }
-    else { const to = row(t.to_acct); if (before) { f.opening -= t.amount; to.opening += t.amount; } else { f.gave += t.amount; to.got += t.amount; } }
+      LEFT JOIN retailers r ON r.id = p.retailer_id WHERE LOWER(p.mode) LIKE '%cash%' AND p.created_at >= ? AND p.created_at < ?`, from, end))
+    evs.push({ at: p.at, kind: 'pay', amount: p.amount, who: p.by || cashHolder(p.route ?? '', p.note, riders, point) });
+  const moves = db.getAllSync<Transfer>("SELECT * FROM transfers WHERE kind IN ('deposit', 'handover') AND at >= ? AND at < ? ORDER BY at", from, end);
+  for (const t of moves) evs.push({ at: t.at, kind: t.from_acct === 'Collection' ? (t.kind === 'deposit' ? 'coll' : 'handover') : (t.kind as 'deposit' | 'handover'), amount: t.amount, who: t.from_acct, to: t.to_acct });
+  // a Collections deposit is matched against all of that day's cash (payments are often entered after the money went to the bank)
+  const ord = (e: Ev) => (e.kind === 'coll' ? dayStart(e.at) + DAY - 1 : e.at);
+  evs.sort((a, b) => ord(a) - ord(b) || (a.kind === 'pay' ? -1 : 1));
+  const run = new Map<string, number>(), add = (n: string, v: number) => run.set(n, (run.get(n) ?? 0) + v);
+  for (const e of evs) {
+    const before = e.at < day;
+    if (e.kind === 'pay') { const x = row(e.who); if (before) x.opening += e.amount; else x.collected += e.amount; add(e.who, e.amount); continue; }
+    if (e.kind === 'coll') {
+      let left = e.amount;
+      for (const [n, v] of [...run].filter(([, v]) => v > 0.004).sort((a, b) => b[1] - a[1])) {
+        if (left <= 0.004) break;
+        const take = Math.min(v, left), x = row(n); left -= take; add(n, -take);
+        if (before) x.opening -= take; else x.banked += take;
+      }
+      continue;
+    }
+    const f = row(e.who); add(e.who, -e.amount);
+    if (e.kind === 'deposit') { if (before) f.opening -= e.amount; else f.banked += e.amount; }
+    else { const to = row(e.to!); add(e.to!, e.amount); if (before) { f.opening -= e.amount; to.opening += e.amount; } else { f.gave += e.amount; to.got += e.amount; } }
   }
   const people = [...rows.values()].map((x) => ({ ...x, opening: r2(x.opening), collected: r2(x.collected), got: r2(x.got), gave: r2(x.gave), banked: r2(x.banked),
     closing: r2(x.opening + x.collected + x.got - x.gave - x.banked) }))
     .filter((x) => x.name !== CASH_OFFICE || [x.opening, x.collected, x.got, x.gave, x.banked].some((v) => Math.abs(v) > 0.004));
   const busy = people.filter((x) => [x.opening, x.collected, x.got, x.gave, x.banked].some((v) => Math.abs(v) > 0.004));
-  return { people: busy.length ? busy : people, everyone: people.map((x) => x.name), moves: moves.filter((t) => t.at >= day), total: r2(people.reduce((a, x) => a + x.closing, 0)) };
+  return { people: busy.length ? busy : people, everyone: people.map((x) => x.name), moves: moves.filter((t) => t.at >= day && t.from_acct !== 'Collection'), fromCollections: round2(moves.filter((t) => t.at >= day && t.from_acct === 'Collection' && t.kind === 'deposit').reduce((a, t) => a + t.amount, 0)), total: r2(people.reduce((a, x) => a + x.closing, 0)) };
 }
 /** Cash leaves `from`: deposited or transferred into a bank (BOI / Central Bank), or handed over to another person. Ops / admin. */
 export function addCashMove(how: 'deposit' | 'transfer' | 'handover', from: string, to: string, amount: number, note = '', at = stamp()) {
