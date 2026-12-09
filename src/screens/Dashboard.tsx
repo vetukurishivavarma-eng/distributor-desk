@@ -52,7 +52,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
           sub={d.cash?.people.filter((p) => Math.abs(p.closing) >= 1).map((p) => `${p.name.split(' ')[0]} ${inr(p.closing)}`).join(' · ') || 'Nobody holds cash'} />
         <Tile label="Cash in hand (typed)" value={bal(m.cash, m.cashDay)} sub={old(m.cashDay)} onPress={() => navigation.navigate('DayClose')} />
         <Tile label="GCMMF balance" value={d.gl ? inr(d.gl.balance) : 'Not typed'} onPress={() => navigation.navigate('GcmmfAccount')}
-          sub={d.gl ? (d.gl.paid || d.gl.billed ? `typed ${ddmm(d.gl.k)} ${inr(d.gl.typed)} + paid ${inr(d.gl.paid)} − bills ${inr(d.gl.billed)}` : old(d.gl.k)) : undefined} />
+          sub={d.gl ? (d.gl.balance < 0 ? `${inr(-d.gl.balance)} still to pay for bills · ` : '') + (d.gl.paid || d.gl.billed ? `opening ${inr(d.gl.typed)} + paid ${inr(d.gl.paid)} − bills ${inr(d.gl.billed)}` : old(d.gl.k)) : undefined} />
         <Tile label="Crate balance" value={m.crates == null ? 'Not typed' : `${m.crates} crates`} sub={[old(m.cratesDay), m.shopCrates ? `${m.shopCrates} with shops` : ''].filter(Boolean).join(' · ') || undefined} />
       </View>}
       {money && d.biz && <MyMoney b={d.biz} cash={d.cash?.total ?? 0} banks={d.banks} gl={d.gl} navigation={navigation} />}
