@@ -26,11 +26,13 @@ export function Dashboard({ navigation }: { navigation: any }) {
     const day = db.workDay(), stock = db.isStockUser();
     return { day, m: db.dashMoney(day), b: db.stockPointBoard(day), pl: db.dayTally(day).pl,
       // 1.41.3 (client 8-Dec-2026: "show balances in dashboard"): live balances, not only the ones typed at Close the day
-      cash: stock ? null : db.cashLedger(day), banks: stock ? [] : db.bankBalancesAsOf(day), lines: stock ? [] : db.collectedByLine(day), biz: db.isAdmin() || db.isPartner() || db.isChecker() ? db.businessAsOf(day) : null, shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
+      cash: stock ? null : db.cashLedger(day), banks: stock ? [] : db.bankBalancesAsOf(day), gl: stock ? null : db.gcmmfBalanceLive(day), lines: stock ? [] : db.collectedByLine(day), biz: db.isAdmin() || db.isPartner() || db.isChecker() ? db.businessAsOf(day) : null, shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
   });
   const [allShops, setAllShops] = useState(false);
   const m = d.m, today = db.dayKey(d.day);
   const bal = (v: number | null, k: string | null, money = true) => (v == null ? 'Not typed' : (money ? inr(v) : String(v)));
+  // what moved since the typed figures (deposits, UPI, payments out), so the tile is live
+  const moved = (bs: typeof d.banks) => { const k = bs.find((b) => b.k)?.k, v = bs.reduce((a, b) => a + b.moved, 0); return k && (v || k !== today) ? `typed ${ddmm(k)}${v ? `, ${v > 0 ? '+' : '−'}${inr(Math.abs(v))} since` : ''}` : ''; };
   const old = (k: string | null) => (k && k !== today ? `as on ${ddmm(k)}` : undefined);
   const fresh = d.b.rows.filter((x) => groupOf(x.category) === 'fresh' || x.total !== 0 || x.held !== 0);
   const money = !db.isStockUser(); // the Uttamam stock point login sees stock only, no money (client 6-Dec-2026)
@@ -45,14 +47,15 @@ export function Dashboard({ navigation }: { navigation: any }) {
         <Tile label="Pending · today" value={inr(m.pendingToday)} tone={m.pendingToday > 0 ? '#8A5A0B' : C.ink} onPress={() => navigation.navigate('Dues', { tab: 'today' })} />
         <Tile label="Bank balance" onPress={() => navigation.navigate('DayClose')}
           value={d.banks.some((b) => b.k) ? inr(d.banks.reduce((a, b) => a + b.amount, 0)) : bal(m.bank, m.bankDay)}
-          sub={d.banks.some((b) => b.k) ? d.banks.map((b) => `${b.bank} ${b.k ? inr(b.amount) : 'not typed'}`).join(' · ') : old(m.bankDay)} />
+          sub={d.banks.some((b) => b.k) ? [d.banks.map((b) => `${b.bank} ${b.k ? inr(b.amount) : 'not typed'}`).join(' · '), moved(d.banks)].filter(Boolean).join(' · ') : old(m.bankDay)} />
         <Tile label="Cash with people (now)" value={inr(d.cash?.total ?? 0)} tone={C.ink} onPress={() => navigation.navigate('CashHand')}
           sub={d.cash?.people.filter((p) => Math.abs(p.closing) >= 1).map((p) => `${p.name.split(' ')[0]} ${inr(p.closing)}`).join(' · ') || 'Nobody holds cash'} />
         <Tile label="Cash in hand (typed)" value={bal(m.cash, m.cashDay)} sub={old(m.cashDay)} onPress={() => navigation.navigate('DayClose')} />
-        <Tile label="GCMMF balance" value={bal(m.gcmmf, m.gcmmfDay)} sub={old(m.gcmmfDay)} onPress={() => navigation.navigate('GcmmfAccount')} />
+        <Tile label="GCMMF balance" value={d.gl ? inr(d.gl.balance) : 'Not typed'} onPress={() => navigation.navigate('GcmmfAccount')}
+          sub={d.gl ? (d.gl.paid || d.gl.billed ? `typed ${ddmm(d.gl.k)} ${inr(d.gl.typed)} + paid ${inr(d.gl.paid)} − bills ${inr(d.gl.billed)}` : old(d.gl.k)) : undefined} />
         <Tile label="Crate balance" value={m.crates == null ? 'Not typed' : `${m.crates} crates`} sub={[old(m.cratesDay), m.shopCrates ? `${m.shopCrates} with shops` : ''].filter(Boolean).join(' · ') || undefined} />
       </View>}
-      {money && d.biz && <MyMoney b={d.biz} cash={d.cash?.total ?? 0} banks={d.banks} navigation={navigation} />}
+      {money && d.biz && <MyMoney b={d.biz} cash={d.cash?.total ?? 0} banks={d.banks} gl={d.gl} navigation={navigation} />}
       {money && <Text style={s.sub}>Bank, typed cash and GCMMF balance come from Close the day (Enter money). Cash with people is worked out from the payments entered and the cash given (Cash in hand).</Text>}
       {money && d.cash && d.cash.people.some((p) => Math.abs(p.closing) >= 1) && (
         <Pressable onPress={() => navigation.navigate('CashHand')} style={[s.card, { gap: 4 }]} accessibilityRole="button">
@@ -117,7 +120,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
  * (opening + top-ups) + profit so far (Business as on date), less expenses and interest. Present = where it is now: cash with people (live,
  * Cash in hand), bank (typed), with shops, GCMMF balance (typed), stock at landing price, crates with GCMMF at the deposit rate.
  */
-function MyMoney({ b, cash, banks, navigation }: { b: NonNullable<ReturnType<typeof db.businessAsOf>>; cash: number; banks: ReturnType<typeof db.bankBalancesAsOf>; navigation: any }) {
+function MyMoney({ b, cash, banks, gl, navigation }: { b: NonNullable<ReturnType<typeof db.businessAsOf>>; cash: number; banks: ReturnType<typeof db.bankBalancesAsOf>; gl: ReturnType<typeof db.gcmmfBalanceLive>; navigation: any }) {
   const perBank = banks.some((x) => x.k);
   const putIn = Math.round((b.setup.opening + b.topups) * 100) / 100, crateCount = b.crates?.closing ?? 0, crates = crateCount * b.rate;
   const parts: [string, number, string?][] = [
@@ -125,7 +128,7 @@ function MyMoney({ b, cash, banks, navigation }: { b: NonNullable<ReturnType<typ
     ...(perBank ? banks.map((x): [string, number, string?] => [x.bank, x.amount, x.k ? `typed ${x.k.slice(8, 10)}-${x.k.slice(5, 7)}${x.moved ? `, ${x.moved > 0 ? '+' : '−'}${inr(Math.abs(x.moved))} since` : ''}` : 'not typed'])
       : [['Bank', b.bank?.bank ?? 0, b.bank ? `typed ${ddmm(b.bank.k)}` : 'not typed'] as [string, number, string?]]),
     ['With shops (dues)', b.pending],
-    ['GCMMF balance', b.gcmmf?.balance ?? 0, b.gcmmf ? `typed ${ddmm(b.gcmmf.k)}` : 'not typed'],
+    gl ? ['GCMMF balance', gl.balance, `typed ${ddmm(gl.k)}${gl.paid || gl.billed ? `, + paid ${inr(gl.paid)} − bills ${inr(gl.billed)}` : ''}`] : ['GCMMF balance', 0, 'not typed'],
     ['Stock', b.stock, 'landing price'],
     ['Crates with GCMMF', crates, `${crateCount} × ₹${b.rate}`],
   ];

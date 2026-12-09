@@ -1511,6 +1511,24 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     assert.ok(D.cashLedger(wd).people.every((x) => x.closing > -0.01), 'nobody goes below 0'); assert.ok(Math.abs(D.cashLedger(wd).total) < 0.01);
     assert.ok(D.cashLedger(wd).fromCollections >= tot0 + 5300); }
 }
+// 1.43.2 live balances: with no per-bank figure yet, the typed bank total is BOI's and deposits move it; GCMMF = typed + paid - bills
+{
+  D.setRole('admin', 1);
+  const d0 = D.workDay() - 3 * 86400000, d1 = d0 + 86400000;
+  assert.ok(!D.bankBalancesAsOf(d1).some((x) => x.k && !x.fromTotal), 'no per-bank figure typed yet');
+  D.setWorkDay(d0); D.saveGcmmf(d0, { bank: 10000, balance: 5000 });
+  D.setWorkDay(d1);
+  const before = D.bankBalancesAsOf(d1).find((x) => x.bank === 'BOI')!;
+  assert.equal(before.k, D.dayKey(d0)); assert.ok(before.fromTotal);
+  D.addTransfer(2500, 'BOI', 'cash in', d1 + 10 * 3600e3, 'Collection', 'deposit');
+  D.addTransfer(1200, 'GCMMF', 'next bill', d1 + 11 * 3600e3, 'BOI', 'out');
+  const boi = D.bankBalancesAsOf(d1).find((x) => x.bank === 'BOI')!;
+  assert.equal(Math.round((boi.amount - before.amount) * 100) / 100, 2500 - 1200, 'a deposit adds, a payment out takes off');
+  const g = D.gcmmfBalanceLive(d1)!, billed = D.purchasesOn(d1).reduce((a, x) => a + (x.total ?? 0), 0);
+  assert.equal(g.typed, 5000); assert.ok(g.paid >= 1200);
+  assert.equal(g.balance, Math.round((5000 + g.paid - billed) * 100) / 100, 'GCMMF: typed + paid - bills');
+  D.setWorkDay(Date.now()); D.setRole('ops', 9);
+}
 // 1.42.2 each bank's balance: typed per bank at Close the day, total kept in the GCMMF entry, deposits / transfers move the right bank
 {
   D.setRole('admin', 1); // earlier days are frozen for ops
