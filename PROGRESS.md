@@ -1610,7 +1610,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Shop page: "Old dues ₹… · Today's due ₹…" under the balance. Payment form: one-tap chips "Old dues ₹…", "Today's due ₹…", "Full due ₹…" (when both) and "Other amount" (clears the box to type). The Badam milk chip says "advance" for a negative due.
 - Checked in the browser (Retailers list with the split and Pay, Pay opens the form with the chips).
 
-## 1.43.2 — Live bank and GCMMF balances on the dashboard
+## 1.43.2 — Live bank and GCMMF balances on the dashboard (released 9-Dec-2026)
 - Client 9-Dec-2026: "Bank balance in dashboard should be dynamic: as cash is deposited in the bank by users it should increase or decrease. GCMMF balances also."
 - Live data showed why it stayed still: no per-bank figure had ever been typed (the last typed bank total was ₹0 on 7-Dec), and bankBalancesAsOf only moved banks that had their own typed figure; GCMMF showed the 7-Dec typed ₹22,189 as it was.
 - bankBalancesAsOf: with no per-bank figure at all, the last typed bank total is BOI's (the collection account) and every other bank starts at 0 that day; then deposits in (cash or UPI) and payments out since move each bank (fromTotal flag). Live on 9-Dec: BOI ₹53,706 (₹0 typed + movement since 8-Dec).
