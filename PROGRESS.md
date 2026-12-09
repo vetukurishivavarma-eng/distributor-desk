@@ -1610,6 +1610,14 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Shop page: "Old dues ₹… · Today's due ₹…" under the balance. Payment form: one-tap chips "Old dues ₹…", "Today's due ₹…", "Full due ₹…" (when both) and "Other amount" (clears the box to type). The Badam milk chip says "advance" for a negative due.
 - Checked in the browser (Retailers list with the split and Pay, Pay opens the form with the chips).
 
+## 1.43.4 — Paneer 15 and 45 cartons counted as one
+- Client 9-Dec-2026 on the realised profit (₹7,189 = book ₹4,190 + shelf count ₹3,000): the count showed paneer 15×200 +14 and 45×200 −17 (same packet counted under the other carton). "Yes, count both paneer as one."
+- logic.countKey(name): fresh paneer …x200 g → 'paneer 200 g' (one count group).
+- Morning check and final shelf count: the cartons are one row "Amul Fresh Paneer 200 g (cartons of 15 + 45)", packets only, with stock / bill / opening / sales / saved counts added up.
+- db.joinCounted (in saveShelfCount): the packets typed against any of them are the shelf total; each other carton keeps the app's stock (not below 0, not above the total), the first one takes the rest, so the difference is one line.
+- Day tally: count lines of one group are netted into one ("Amul Fresh Paneer 200 g (15 + 45 cartons)"); 9-Dec shows paneer −3 (₹265) in place of +14 / −17.
+- Tests: db-check (typed under one carton or both: the group total = the count; one tally line, −3).
+
 ## 1.43.3 — GCMMF bill counted the evening it is made (released 9-Dec-2026)
 - Client 9-Dec-2026: "The GCMMF bill shown here is already paid yesterday. Today evening the bill will be generated and will be paid by night after keeping balances in the GCMMF account." And: "Available amount is today's balance in GCMMF with crates deposited yesterday night plus remaining amount in GCMMF yesterday night."
 - db.gcmmfBilledOn(day) = the bills of the next supply day (purchasesOn(day + 1)): made that evening and paid that night, though scanned the next morning. Used by gcmmfBalanceLive, the day tally's expected GCMMF ("− GCMMF bill made tonight (next day's supply)") and the checker's GCMMF balance check. Live 9-Dec: ₹35,173.12 opening + ₹10,531 paid = ₹45,704.12 (the ₹1,09,799 of bills scanned this morning were paid last night). Tonight's bill shows once it is scanned tomorrow morning.

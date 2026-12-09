@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, Btn, Search, Pill, useData, ask } from '../ui';
-import { DAY, groupOf, inr, pointOf, MAIN_POINT, parseShelfSheet, shelfTemplate, ProductGroup, packTag } from '../logic';
+import { DAY, groupOf, inr, pointOf, MAIN_POINT, parseShelfSheet, shelfTemplate, ProductGroup, packTag, countKey } from '../logic';
 import { pickSheet, shareXlsx } from '../files';
 import DateBar from './DateBar';
 import FinalCountGap from './FinalCountGap';
@@ -13,6 +13,34 @@ import WrongDayCount from './WrongDayCount';
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 /** Packets as crates + loose packets: 40 with 12 a crate -> { crates: 3, loose: 4 }. */
 const split = (n: number, per: number) => (per > 0 && n > 0 ? { crates: Math.floor(r3(n / per)), loose: r3(n - Math.floor(r3(n / per)) * per) } : { crates: 0, loose: n });
+/**
+ * Products counted as one (client 9-Dec-2026: "count both paneer as one": fresh paneer 200 g in cartons of 15 or 45): one row on the
+ * screen, under the first product's id, with the members' stock, bill, opening, sales and saved counts added up. Saved as that one
+ * line; db.saveShelfCount (joinCounted) shares the packets out between the cartons.
+ */
+function joinRows<P extends { id: number; name: string; stock: number; per_crate: number }>(d: { ps: P[]; parts: Map<number, any> | null; mc: Set<number>;
+  counted: Map<number, { diff: number }>; saved: Map<number, { diff: number; counted: number; reason: string; product_id: number }>; held: Map<number, number> }) {
+  const groups = new Map<string, P[]>();
+  for (const p of d.ps) { const k = countKey(p.name); if (k) groups.set(k, [...(groups.get(k) ?? []), p]); }
+  for (const [k, g] of groups) {
+    if (g.length < 2) continue;
+    g.sort((a, b) => a.id - b.id);
+    const main = g[0], ids = g.map((p) => p.id), add = (f: (id: number) => number) => Math.round(ids.reduce((a, id) => a + f(id), 0) * 1000) / 1000;
+    const one = { ...main, name: `Amul Fresh Paneer ${k.replace('paneer ', '')} (cartons of ${g.map((p) => (p.name.match(/(\d+)\s*x\s*200/i) ?? [])[1] ?? '?').join(' + ')})`,
+      stock: add((id) => d.ps.find((p) => p.id === id)!.stock), per_crate: 0 };
+    d.ps = d.ps.filter((p) => !ids.includes(p.id) || p.id === main.id).map((p) => (p.id === main.id ? one : p));
+    if (d.parts) { const rows = ids.map((id) => d.parts!.get(id)).filter(Boolean); if (rows.length) {
+      const m: any = { ...rows[0] }; for (const f of Object.keys(m)) if (typeof m[f] === 'number') m[f] = Math.round(rows.reduce((a, x) => a + (x[f] ?? 0), 0) * 1000) / 1000;
+      d.parts.set(main.id, m); } }
+    if (ids.some((id) => d.mc.has(id))) d.mc.add(main.id);
+    const cs = ids.map((id) => d.counted.get(id)).filter(Boolean) as { diff: number }[];
+    if (cs.length) d.counted.set(main.id, { ...cs[0], diff: add((id) => d.counted.get(id)?.diff ?? 0) });
+    const sv = ids.map((id) => d.saved.get(id)).filter(Boolean) as { diff: number; counted: number; reason: string; product_id: number }[];
+    if (sv.length) d.saved.set(main.id, { ...sv[0], diff: add((id) => d.saved.get(id)?.diff ?? 0), counted: add((id) => d.saved.get(id)?.counted ?? 0) });
+    const h = add((id) => d.held.get(id) ?? 0); if (h) d.held.set(main.id, h);
+  }
+  return d;
+}
 const box = { textAlign: 'center' as const, fontSize: 18, fontWeight: '800' as const, color: C.ink, paddingVertical: 6, borderWidth: 1.5, borderRadius: 10 };
 
 /**
@@ -40,9 +68,10 @@ export default function ShelfStock({ route }: any) {
       const r = parts?.get(id);
       return r ? Math.round((r.opening + r.recv) * 1000) / 1000 : at.get(id) ?? fallback;
     };
-    return { day, today: db.isWorkToday(), parts, billIn, mc, ps: db.products().map((p) => ({ ...p, stock: shelf(p.id, p.stock) })),
-      counted: new Map(db.shelfCountsOn(day, morning).map((c) => [c.product_id, c])), saved: db.countsSaved(day, morning), vanOpen: morning ? 0 : vanOpen,
-      held: db.leakHeld(morning ? db.stamp() + 1 : db.dayEnd() + 1) };
+    const j = joinRows({ ps: db.products().map((p) => ({ ...p, stock: shelf(p.id, p.stock) })), parts, mc,
+      counted: new Map(db.shelfCountsOn(day, morning).map((c) => [c.product_id, c])), saved: db.countsSaved(day, morning),
+      held: db.leakHeld(morning ? db.stamp() + 1 : db.dayEnd() + 1) });
+    return { day, today: db.isWorkToday(), billIn, vanOpen: morning ? 0 : vanOpen, ...j };
   }, [morning]);
   const countWord = morning ? 'Morning check' : 'Shelf count';
   const [grp, setGrp] = useState<ProductGroup>('fresh');

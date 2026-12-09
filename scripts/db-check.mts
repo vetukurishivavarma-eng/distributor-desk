@@ -1619,6 +1619,28 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.throws(() => D.setPaymentMode(1, 'Cash'), /cannot do this/);
   D.setRole('ops', 9);
 }
+// 1.43.4 (client 9-Dec-2026: "count both paneer as one"): paneer 200 g in cartons of 15 and 45 is one line on the shelf count
+{
+  D.setRole('admin', 1); D.setWorkDay(Date.now());
+  const a = D.saveProduct({ name: 'Amul Fresh Paneer 15x200 gm Carton TEST', code: 'PANT15', unit: '200 g', category: 'Paneer', price: 94.2, mrp: 110, stock: 10, low_at: 0 });
+  const b = D.saveProduct({ name: 'Amul Fresh Paneer Block 45x200 Gm Carton TEST', code: 'PANT45', unit: '200 g', category: 'Paneer', price: 94.2, mrp: 110, stock: 20, low_at: 0 });
+  D.syncSql.run('UPDATE products SET cost = 88.44 WHERE id IN (?, ?)', a, b);
+  const L = await import('../src/logic');
+  const grp = () => D.products().filter((x) => L.countKey(x.name) === 'paneer 200 g');
+  const tot = () => Math.round(grp().reduce((t, x) => t + x.stock, 0) * 1000) / 1000;
+  assert.ok(grp().some((x) => x.id === a) && grp().some((x) => x.id === b), 'both cartons in one count group');
+  const before = tot();
+  // all typed under one carton: the total on the shelf; the difference lands on one line, the other cartons keep their stock (up to the total)
+  D.saveShelfCount([{ id: b, qty: before - 3 }]);
+  assert.equal(tot(), before - 3, 'the cartons together = the count');
+  const items = D.dayTally(D.workDay()).pl.stockItems.filter((x) => /cartons/.test(x.name));
+  assert.equal(items.length, 1, 'one paneer line in the day tally');
+  assert.equal(items[0].diff, -3, '3 short in all');
+  // typed against both: the total counts
+  D.saveShelfCount([{ id: a, qty: 5 }, { id: b, qty: 22 }]);
+  assert.equal(tot(), 27, 'typed on both: the total');
+  D.setRole('ops', 9);
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);

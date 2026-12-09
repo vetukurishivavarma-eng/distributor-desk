@@ -482,6 +482,11 @@ export function matchLine<P extends { id: number; code: string; name: string; un
 export type ProductGroup = 'fresh' | 'dairy';
 export const DAIRY = 'Dairy · ';
 export const groupOf = (category: string): ProductGroup => (category.startsWith(DAIRY) ? 'dairy' : 'fresh');
+/**
+ * Products counted on the shelf as ONE item (client 9-Dec-2026: "count both paneer as one"): GCMMF sends fresh paneer 200 g in cartons
+ * of 15 or 45, two products in the app but the same packet on the shelf. Same key = counted together; null = counted alone.
+ */
+export const countKey = (name: string): string | null => (/fresh\s+paneer/i.test(name) && /x\s*200\s*g/i.test(name) ? 'paneer 200 g' : null);
 // ---- business lines (1.43.0, client 8-Dec-2026: "add Badam milk, taken from Uttamam; keep the collection of each apart, and in future
 // packaged dairy too, as the banks will be different"). Each line has its own bills, dues, collections and bank. A product's line comes
 // from its category; '' on an order / payment (older entries, older phones) = Amul.

@@ -2,7 +2,7 @@ import { openDatabaseSync } from './sqlite'; // phone: expo-sqlite; website: sql
 import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION, deriveCounts } from './schema';
 import type { Sql } from './syncengine';
 import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct, pname } from './logic';
-import { lineOf, lineKey, LINES, isGcmmfLine, type BizLine } from './logic';
+import { lineOf, lineKey, LINES, isGcmmfLine, countKey, type BizLine } from './logic';
 import { setMoneyHidden, isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, splitModes, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart, loads, creditOver } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
@@ -1759,6 +1759,7 @@ export function saveShelfCount(lines: ShelfLine[], morning = false) {
   // or it would cancel this count (and the morning's bill) at the end of the day
   if (morning && dayStart(now) === today0() && finalCountsOn(now) > 0) moveCountsToPrevDay(now, true);
   const app = appStockAt(now);
+  lines = joinCounted(lines, app);
   db.withTransactionSync(() => {
     for (const l of lines) {
       if (!(l.qty >= 0) || !Number.isFinite(l.qty)) throw new Error('Shelf stock must be 0 or more.');
@@ -1773,6 +1774,28 @@ export function saveShelfCount(lines: ShelfLine[], morning = false) {
   changed();
   return { counted: n, short: Math.round(short * 1000) / 1000, extra: Math.round(extra * 1000) / 1000 };
 }
+/**
+ * Products counted as one (logic.countKey: paneer 200 g in cartons of 15 or 45): the packets typed against any of them are the total on
+ * the shelf. Each other carton keeps the app's stock (never below 0, never more than the total) and the first one takes the rest, so the
+ * whole difference shows on one line, and packets counted under the wrong carton are not a loss on one and a gain on the other.
+ */
+export function joinCounted(lines: ShelfLine[], app: Map<number, number>): ShelfLine[] {
+  const names = new Map(db.getAllSync<{ id: number; name: string }>('SELECT id, name FROM products').map((p) => [p.id, p.name]));
+  const groups = new Map<string, ShelfLine[]>();
+  for (const l of lines) { const k = countKey(names.get(l.id) ?? ''); if (k) groups.set(k, [...(groups.get(k) ?? []), l]); }
+  if (![...groups.values()].some((g) => g.length)) return lines;
+  const out = lines.filter((l) => !countKey(names.get(l.id) ?? ''));
+  for (const [k, g] of groups) {
+    const ids = [...names].filter(([, n]) => countKey(n) === k).map(([id]) => id).filter((id) => app.has(id)).sort((a, b) => a - b);
+    if (!ids.length) continue;
+    let left = round3(g.reduce((a, l) => a + l.qty, 0));
+    const reason = g.find((l) => l.reason)?.reason;
+    const share = ids.slice(1).map((id) => { const q = Math.min(Math.max(0, app.get(id) ?? 0), left); left = round3(left - q); return { id, qty: q, reason }; });
+    out.push({ id: ids[0], qty: left, reason }, ...share);
+  }
+  return out;
+}
+const round3 = (n: number) => Math.round(n * 1000) / 1000;
 /** Packets short on the day's shelf counts (morning + final), by reason. Counts saved before 1.18.4 have no reason. */
 export const shortByReason = (day: number) => db.getAllSync<{ reason: string; qty: number }>(`SELECT CASE WHEN reason = '' THEN 'No reason' ELSE reason END reason,
   ROUND(-SUM(qty), 3) qty FROM stock_moves WHERE kind IN ('count', 'mcount') AND qty < 0 AND created_at >= ? AND created_at < ? GROUP BY 1 ORDER BY 1`, day, day + DAY);
@@ -2553,7 +2576,8 @@ export function dayTally(day: number, lite = false) {
   // right) nets out instead of showing once as extra and once as short (client 6-Dec-2026: Paneer 675 typed, corrected to 45)
   const net = new Map<string, { name: string; unit: string; kind: string; diff: number; value: number; reason: string; at: number }>();
   for (const x of [...mis].sort((a, b) => a.at - b.at)) {
-    const k = `${x.product_id}|${x.kind}`, o = net.get(k) ?? { name: x.name, unit: x.unit, kind: x.kind, diff: 0, value: 0, reason: '', at: 0 };
+    const ck = countKey(x.name); // paneer 15 / 45 cartons: one line (counted as one, client 9-Dec-2026)
+    const k = `${ck ?? x.product_id}|${x.kind}`, o = net.get(k) ?? { name: ck ? 'Amul Fresh Paneer 200 g (15 + 45 cartons)' : x.name, unit: x.unit, kind: x.kind, diff: 0, value: 0, reason: '', at: 0 };
     o.diff = round2(o.diff + x.diff); o.value = round2(o.value + x.value); if (x.reason) o.reason = x.reason; o.at = x.at; net.set(k, o);
   }
   const items = [...net.values()].filter((x) => Math.abs(x.diff) > 1e-6).map((x) => {

@@ -290,6 +290,7 @@ function splitModes(rows) {
   const cash = sum((m) => m === "Cash"), upi = sum((m) => m === "UPI"), other = sum((m) => m !== "Cash" && m !== "UPI");
   return { cash, upi, other, total: round2(cash + upi + other) };
 }
+var countKey = (name) => /fresh\s+paneer/i.test(name) && /x\s*200\s*g/i.test(name) ? "paneer 200 g" : null;
 function profitReport(lines, rets) {
   const prod = /* @__PURE__ */ new Map(), shop = /* @__PURE__ */ new Map();
   const add = (m, key2, base, qty, sales2, profit3) => {
@@ -1149,7 +1150,8 @@ function dayTally(day, lite = false) {
   };
   const net2 = /* @__PURE__ */ new Map();
   for (const x of [...mis].sort((a, b) => a.at - b.at)) {
-    const k2 = `${x.product_id}|${x.kind}`, o = net2.get(k2) ?? { name: x.name, unit: x.unit, kind: x.kind, diff: 0, value: 0, reason: "", at: 0 };
+    const ck = countKey(x.name);
+    const k2 = `${ck ?? x.product_id}|${x.kind}`, o = net2.get(k2) ?? { name: ck ? "Amul Fresh Paneer 200 g (15 + 45 cartons)" : x.name, unit: x.unit, kind: x.kind, diff: 0, value: 0, reason: "", at: 0 };
     o.diff = round2(o.diff + x.diff);
     o.value = round2(o.value + x.value);
     if (x.reason) o.reason = x.reason;
