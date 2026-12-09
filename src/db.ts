@@ -2429,6 +2429,8 @@ export function duesSplitByShop(day: number) {
   return [...end].map(([id, e]) => ({ ...rs.get(id)!, ...splitDue({ start: start.get(id) ?? 0, billed: billed.get(id) ?? 0, end: e }) }))
     .filter((x) => x.prev > 0 || x.today > 0);
 }
+/** Each shop's due split for `day`: old dues (from before the day) and the day's own bills still unpaid (Retailers list, payment chips). */
+export const dueSplitMap = (day: number) => new Map(duesSplitByShop(day).map((x) => [x.id, { prev: x.prev, today: x.today }]));
 /** Shops on the orders given to this delivery login on `day`. */
 export const myShops = (day: number) => new Set(db.getAllSync<{ id: number }>('SELECT DISTINCT retailer_id id FROM orders WHERE assigned_to = ? AND created_at >= ? AND created_at < ?', me, day, day + DAY).map((r) => r.id));
 /**

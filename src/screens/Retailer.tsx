@@ -16,9 +16,10 @@ export default function Retailer({ navigation, route }: any) {
   const id: number = route.params.id;
   const [d] = useData(() => {
     const r = db.retailer(id);
-    return r ? { r, orders: db.ordersOf(id), pays: db.paymentsOf(id), rets: db.returnsOf(id), crs: db.cratesOf(id), standing: linesFrom(db.standingOf(id), db.products()), age: db.ageOf(r), biz: db.getBiz(), admin: db.isAdmin(), lines: db.duesByLine(id, r.due), badam: db.hasBadam() } : null;
+    return r ? { r, orders: db.ordersOf(id), pays: db.paymentsOf(id), rets: db.returnsOf(id), crs: db.cratesOf(id), standing: linesFrom(db.standingOf(id), db.products()), age: db.ageOf(r), biz: db.getBiz(), admin: db.isAdmin(), lines: db.duesByLine(id, r.due), badam: db.hasBadam(), split: db.dueSplitMap(db.workDay()).get(id) ?? { prev: 0, today: 0 } } : null;
   }, [id]);
   const [pay, setPay] = useState(false);
+  const [autoPay, setAutoPay] = useState<boolean>(!!route.params.pay); // came from Pay on the Retailers list
   const [fix, setFix] = useState<LedgerEntry | null>(null); // admin correction of a ledger entry
   const [amt, setAmt] = useState('');
   const [mode, setMode] = useState(''); // 1.41.0: no default, Cash or UPI is tapped every time (a UPI payment was saved as Cash)
@@ -29,7 +30,8 @@ export default function Retailer({ navigation, route }: any) {
   const [crt, setCrt] = useState(false);
 
   if (!d) return <View style={s.screen} />;
-  const { r, orders, pays, rets, crs, standing, age, biz, admin, lines, badam } = d;
+  const { r, orders, pays, rets, crs, standing, age, biz, admin, lines, badam, split } = d;
+  if (autoPay) { setAutoPay(false); setAmt(r.due > 0 ? String(r.due) : ''); setPay(true); }
   const ledger = [
     ...orders.map((o) => ({ k: 'o' + o.id, kind: 'order' as const, id: o.id, amount: o.total, at: o.created_at, sub: `Order #${o.id}` + (o.line === 'badam' ? ' · Badam milk' : '') })),
     ...pays.map((p) => ({ k: 'p' + p.id, kind: 'pay' as const, id: p.id, amount: p.amount, at: p.created_at, sub: p.mode + (p.line === 'badam' ? ' · Badam milk' : '') + (p.note ? ' · ' + p.note : '') })),
@@ -94,6 +96,7 @@ export default function Retailer({ navigation, route }: any) {
               {r.credit_limit > 0 && <Pill tone={r.due > r.credit_limit ? 'red' : 'blue'} text={`Limit ${inr(r.credit_limit)}`} />}
               {r.crates !== 0 && <Pill tone="butter" text={`${r.crates} crates with shop`} />}
               {r.due > 0 && age > 0 && <Pill tone={age > 15 ? 'red' : 'butter'} text={age === Infinity ? 'Opening balance unpaid' : `Oldest unpaid: ${age} days`} />}
+              {r.due > 0 && (split.prev > 0 || split.today > 0) && <Text style={[s.sub, s.num, { width: '100%' }]}>Old dues {inr(split.prev)} · Today's due {inr(split.today)}</Text>}
               {lines.length > 0 && <Text style={[s.sub, { width: '100%' }]}>{lines.map((l) => `${l.name} ${l.due < 0 ? 'advance ' + inr(-l.due) : inr(l.due)}`).join(' · ')}</Text>}
               <Text style={s.sub}>Billed {inr(r.ordered)} · Paid {inr(r.paid)}{r.returned ? ` · Returns ${inr(r.returned)}` : ''}{r.opening_due ? ` · Opening ${inr(r.opening_due)}` : ''}</Text>
             </View>
@@ -132,12 +135,19 @@ export default function Retailer({ navigation, route }: any) {
       </ScrollView>
 
       <Sheet visible={pay} onClose={() => setPay(false)} title={`Payment from ${r.name}`}>
+        {/* 1.43.1 (client 9-Dec-2026): one tap for old dues, today's due, the full due, or type another amount */}
+        {r.due > 0 && <View style={[s.row, { flexWrap: 'wrap' }]}>
+          {split.prev > 0 && <Chip on={amt === String(split.prev)} text={`Old dues ${inr(split.prev)}`} onPress={() => setAmt(String(split.prev))} />}
+          {split.today > 0 && <Chip on={amt === String(split.today)} text={`Today's due ${inr(split.today)}`} onPress={() => setAmt(String(split.today))} />}
+          {split.prev > 0 && split.today > 0 && <Chip on={amt === String(r.due)} text={`Full due ${inr(r.due)}`} onPress={() => setAmt(String(r.due))} />}
+          <Chip on={!!amt && ![split.prev, split.today, r.due].map(String).includes(amt)} text="Other amount" onPress={() => setAmt('')} />
+        </View>}
         <Field label="Amount received ₹" value={amt} onChangeText={setAmt} keyboardType="decimal-pad" autoFocus selectTextOnFocus />
         <Text style={[s.label, { color: mode ? C.sub : C.red }]}>How paid? (tap one)</Text>
         <View style={[s.row, { flexWrap: 'wrap' }]}>{MODES.map((m) => <Chip key={m} on={mode === m} text={m} onPress={() => setMode(m)} />)}</View>
         {badam && <>
           <Text style={[s.label, { color: line ? C.sub : C.red }]}>For which business? (tap one)</Text>
-          <View style={[s.row, { flexWrap: 'wrap' }]}>{(['amul', 'badam'] as BizLine[]).map((l) => <Chip key={l} on={line === l} text={`${LINES[l].name}${lines.find((x) => x.line === l) ? ' · due ' + inr(lines.find((x) => x.line === l)!.due) : ''}`} onPress={() => setLine(l)} />)}</View>
+          <View style={[s.row, { flexWrap: 'wrap' }]}>{(['amul', 'badam'] as BizLine[]).map((l) => <Chip key={l} on={line === l} text={`${LINES[l].name}${((x) => (x ? (x.due < 0 ? ' · advance ' + inr(-x.due) : ' · due ' + inr(x.due)) : ''))(lines.find((x) => x.line === l))}`} onPress={() => setLine(l)} />)}</View>
         </>}
         <Field label="Note" value={note} onChangeText={setNote} placeholder="Cheque no., UPI ref…" />
         <Btn icon="checkmark" title="Save payment" onPress={savePay} />

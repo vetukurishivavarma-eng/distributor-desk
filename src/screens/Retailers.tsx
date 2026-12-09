@@ -7,7 +7,7 @@ import { C, s, useData, Btn, Search, Empty, Pill, Sheet, Field } from '../ui';
 import { inr, normalizePhone, WEEKDAYS, EVERY_DAY } from '../logic';
 
 export default function Retailers({ navigation }: any) {
-  const [rs] = useData(() => db.retailers());
+  const [{ rs, split }] = useData(() => ({ rs: db.retailers(), split: db.isDelivery() ? new Map<number, { prev: number; today: number }>() : db.dueSplitMap(db.workDay()) }));
   const [q, setQ] = useState('');
   const [area, setArea] = useState('');
   const [dueOnly, setDueOnly] = useState(false);
@@ -51,7 +51,13 @@ export default function Retailers({ navigation }: any) {
               <Text style={s.t} numberOfLines={1}>{r.name}{r.lat == null ? '' : '  📍'}</Text>
               <Text style={s.sub} numberOfLines={1}>{[r.area, r.phone ? '+' + r.phone : 'no phone'].filter(Boolean).join(' · ')}</Text>
             </View>
-            {db.isDelivery() ? null : r.due > 0 ? <Pill tone="red" text={inr(r.due)} /> : r.due < 0 ? <Pill tone="green" text={'Adv ' + inr(-r.due)} /> : <Pill tone="green" text="Clear" />}
+            <View style={{ alignItems: 'flex-end', gap: 4 }}>
+              {db.isDelivery() ? null : r.due > 0 ? <Pill tone="red" text={inr(r.due)} /> : r.due < 0 ? <Pill tone="green" text={'Adv ' + inr(-r.due)} /> : <Pill tone="green" text="Clear" />}
+              {/* 1.43.1 (client 9-Dec-2026): old dues and today's due at a glance, and Pay straight from the list */}
+              {!db.isDelivery() && split.get(r.id) && <Text style={[s.sub, s.num, { fontSize: 11 }]}>Old {inr(split.get(r.id)!.prev)} · Today {inr(split.get(r.id)!.today)}</Text>}
+              {r.due > 0 && <Pressable onPress={() => navigation.navigate('Retailer', { id: r.id, pay: true })} hitSlop={6} accessibilityRole="button" accessibilityLabel={`Pay: ${r.name}`}
+                style={{ paddingHorizontal: 12, paddingVertical: 4, borderRadius: 99, backgroundColor: C.butter }}><Text style={{ fontWeight: '800', fontSize: 12, color: C.ink }}>Pay</Text></Pressable>}
+            </View>
           </Pressable>
         )} />
       <RetailerForm value={edit} onClose={() => setEdit(null)} />
