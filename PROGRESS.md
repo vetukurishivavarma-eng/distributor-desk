@@ -1604,7 +1604,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Rani Shop (Murthy Auto) added: Taaza 500 ml 28.55, Gold 500 ml 34.45, Masti Curd 450 g 32, Masti Dahi 1 kg pouch 65 (scratchpad rates10.mjs). Client: Amul Parlour TTD, NRI, Satish Mithilapuri, Suresh, Srinu PM Palem, Uzwala, Amul Police Station, Nagarapalem Container, Falloda, New Amul Parlour, Amul Parlour High School: no changes.
 - Client: "These are all specific to retailers. Other than mentioned are as per list from GCMMF": 72 other shop rates removed (31 shops; 27 of them were the 120 g dahi at its list rate ₹8.50). Kept: the client's list (13 shops) and every rate of the 11 "no changes" shops. All other shops bill at the product's GCMMF rate. Removed rates are in desk_history (scratchpad rates11.mjs).
 
-## 1.43.1 — Old dues and today's due on Retailers, Pay from the list
+## 1.43.1 — Old dues and today's due on Retailers, Pay from the list (released 9-Dec-2026)
 - Client 9-Dec-2026: "From retailers section due should be seen and give a button to pay old dues and present due or other".
 - Retailers list: under each shop's due, "Old ₹… · Today ₹…" (db.dueSplitMap(workDay), the same split as Home's pending old / today: money paid that day goes against old dues first), and a Pay button on every shop with a due, which opens the shop with the payment form already open.
 - Shop page: "Old dues ₹… · Today's due ₹…" under the balance. Payment form: one-tap chips "Old dues ₹…", "Today's due ₹…", "Full due ₹…" (when both) and "Other amount" (clears the box to type). The Badam milk chip says "advance" for a negative due.
