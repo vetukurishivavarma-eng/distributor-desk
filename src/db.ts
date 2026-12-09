@@ -1968,6 +1968,12 @@ export function deleteCount(moveId: number) {
   changed();
 }
 export const purchasesOn = (day: number) => allPurchases().filter((p) => supplyKey(p) === dayKey(day));
+/**
+ * What GCMMF debits on `day` (client 9-Dec-2026: "the GCMMF bill shown here is already paid yesterday; today evening the bill will be
+ * generated and paid by night"): the bill for the next morning's supply is made in the evening and paid that night, so it belongs to
+ * this day's GCMMF balance, though it is scanned into the app the next morning.
+ */
+export const gcmmfBilledOn = (day: number) => round2(purchasesOn(day + DAY).reduce((a, x) => a + (x.total ?? 0), 0));
 /** Fill in a received bill's crate figures (read from the bill file later). Only empty figures are filled; typed day totals still win. */
 export function setPurchaseCrates(billNo: string, sent: number | null, closing: number | null) {
   need('ops');
@@ -2061,7 +2067,7 @@ export function gcmmfBalanceLive(day: number) {
   const t = gcmmfBalanceAsOf(day);
   if (!t) return null;
   let paid = 0, billed = 0;
-  for (let d = keyDay(t.k) + DAY; d <= day; d += DAY) { paid += sentToGcmmf(d); billed += purchasesOn(d).reduce((a, x) => a + (x.total ?? 0), 0); }
+  for (let d = keyDay(t.k) + DAY; d <= day; d += DAY) { paid += sentToGcmmf(d); billed += gcmmfBilledOn(d); }
   return { balance: round2(t.balance + paid - billed), typed: t.balance, k: t.k, paid: round2(paid), billed: round2(billed) };
 }
 /** Crates with shops at a moment: given out less taken back, all shops. */
@@ -2517,7 +2523,7 @@ export function dayTally(day: number, lite = false) {
   const expBank = round2(exps.filter((x) => expBankOf(x.paid_from)).reduce((a, x) => a + x.amount, 0)), expCash = round2(expenses - expBank);
   const expBy = new Map<string, number>();
   for (const x of exps) expBy.set(x.type, round2((expBy.get(x.type) ?? 0) + x.amount));
-  const bills = round2(purchasesOn(day).reduce((a, p) => a + (p.total || 0), 0)); // GCMMF bills of the day (what they charge)
+  const bills = gcmmfBilledOn(day); // what GCMMF debits this day: the next morning's bill, made this evening
   const prevCash = cashAsOf(day - DAY), prevBank = bankAsOf(day - DAY), prevG = gcmmfBalanceAsOf(day - DAY);
   const typed = { cash: row?.cash ?? null, bank: row?.bank ?? null, gcmmf: row?.balance ?? null };
   // a deposit entry is cash or UPI (1.43.2): it covers the day's UPI / bank payments first, the rest left someone's cash
@@ -2698,13 +2704,13 @@ export function checks(day: number): Check[] {
     value: `bank ${bank ? `${rs(bank.bank)} (${ddmm(bank.k)})` : 'not typed'} · GCMMF ${gb ? `${rs(gb.balance)} (${ddmm(gb.k)})` : 'not typed'}`,
     detail: 'Typed at Close the day. Until they are typed every day, the money checks above cannot be trusted.', go: 'DayClose' });
   // 5. GCMMF: last balance + paid - bills = what the balance should be
-  const prevBal = gcmmfBalanceAsOf(day - DAY), sent = sentToGcmmf(day), bills = purchasesOn(day), billed = round2(bills.reduce((a, x) => a + (x.total ?? 0), 0)), row = gcmmfRow(day);
+  const prevBal = gcmmfBalanceAsOf(day - DAY), sent = sentToGcmmf(day), bills = purchasesOn(day), billed = gcmmfBilledOn(day), row = gcmmfRow(day);
   if (prevBal && row?.balance != null) {
     const exp = round2(prevBal.balance + sent - billed), diff = round2(row.balance - exp);
     out.push({ group: 'GCMMF', title: 'GCMMF balance vs paid and billed', ok: Math.abs(diff) < 1, value: Math.abs(diff) < 1 ? 'matches' : `${diff < 0 ? 'less' : 'more'} ${rs(Math.abs(diff))}`,
-      detail: `Last ${rs(prevBal.balance)} (${ddmm(prevBal.k)}) + paid ${rs(sent)} − bills ${rs(billed)} = ${rs(exp)}; typed ${rs(row.balance)}`, go: 'GcmmfAccount' });
+      detail: `Last ${rs(prevBal.balance)} (${ddmm(prevBal.k)}) + paid ${rs(sent)} − tonight's bill (tomorrow's supply) ${rs(billed)} = ${rs(exp)}; typed ${rs(row.balance)}`, go: 'GcmmfAccount' });
   } else out.push({ group: 'GCMMF', title: 'GCMMF balance vs paid and billed', ok: null, value: 'cannot check',
-    detail: `Paid ${rs(sent)}, bills ${rs(billed)} today. Type the GCMMF balance every day (yesterday and today) to check it.`, go: 'GcmmfAccount' });
+    detail: `Paid ${rs(sent)}, tonight's bill ${rs(billed)} (scanned tomorrow). Type the GCMMF balance every day (yesterday and today) to check it.`, go: 'GcmmfAccount' });
   // 6. GCMMF bill vs indent
   const ind = indentProducts(day).filter((x) => x.ordered != null && x.received > 0 || x.ordered != null && bills.length);
   const off = ind.filter((x) => Math.abs(x.received - (x.ordered ?? 0)) > 1e-9);

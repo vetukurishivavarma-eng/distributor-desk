@@ -1610,6 +1610,12 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Shop page: "Old dues ₹… · Today's due ₹…" under the balance. Payment form: one-tap chips "Old dues ₹…", "Today's due ₹…", "Full due ₹…" (when both) and "Other amount" (clears the box to type). The Badam milk chip says "advance" for a negative due.
 - Checked in the browser (Retailers list with the split and Pay, Pay opens the form with the chips).
 
+## 1.43.3 — GCMMF bill counted the evening it is made
+- Client 9-Dec-2026: "The GCMMF bill shown here is already paid yesterday. Today evening the bill will be generated and will be paid by night after keeping balances in the GCMMF account." And: "Available amount is today's balance in GCMMF with crates deposited yesterday night plus remaining amount in GCMMF yesterday night."
+- db.gcmmfBilledOn(day) = the bills of the next supply day (purchasesOn(day + 1)): made that evening and paid that night, though scanned the next morning. Used by gcmmfBalanceLive, the day tally's expected GCMMF ("− GCMMF bill made tonight (next day's supply)") and the checker's GCMMF balance check. Live 9-Dec: ₹35,173.12 opening + ₹10,531 paid = ₹45,704.12 (the ₹1,09,799 of bills scanned this morning were paid last night). Tonight's bill shows once it is scanned tomorrow morning.
+- Dashboard: a GCMMF balance below 0 reads "₹… still to pay for bills"; the tile shows "opening ₹… + paid ₹… − bills ₹…".
+- Tests: db-check (a bill scanned the next morning comes off the evening before).
+
 ## 1.43.2 — Live bank and GCMMF balances on the dashboard (released 9-Dec-2026)
 - Client 9-Dec-2026: "Bank balance in dashboard should be dynamic: as cash is deposited in the bank by users it should increase or decrease. GCMMF balances also."
 - Live data showed why it stayed still: no per-bank figure had ever been typed (the last typed bank total was ₹0 on 7-Dec), and bankBalancesAsOf only moved banks that had their own typed figure; GCMMF showed the 7-Dec typed ₹22,189 as it was.

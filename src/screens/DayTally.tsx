@@ -92,7 +92,7 @@ function DayBody({ navigation }: any) {
           <Check name="Bank (all accounts)" prev={m.prev.bank ? { k: m.prev.bank.k, v: m.prev.bank.bank } : null}
             moves={[['+ deposited (cash or UPI)', m.deposited], ['− sent out (GCMMF, HDFC…)', -m.sentOut], ['− expenses paid from bank', -m.expBank]]} expect={m.expect.bank} typed={m.typed.bank} diff={m.diff.bank} />
           <Check name="GCMMF balance" prev={m.prev.gcmmf ? { k: m.prev.gcmmf.k, v: m.prev.gcmmf.balance } : null}
-            moves={[['+ sent to GCMMF', m.toGcmmf], ['− GCMMF bills of the day', -m.gcmmfBills]]} expect={m.expect.gcmmf} typed={m.typed.gcmmf} diff={m.diff.gcmmf} />
+            moves={[['+ sent to GCMMF', m.toGcmmf], ['− GCMMF bill made tonight (next day\'s supply)', -m.gcmmfBills]]} expect={m.expect.gcmmf} typed={m.typed.gcmmf} diff={m.diff.gcmmf} />
           <Text style={s.sub}>Expected = yesterday's typed figure + today's entries. A difference is money not accounted for: cash short, a payment or transfer not entered, an expense not entered.</Text>
           {ops && <Btn small kind="ghost" icon="create-outline" title="Type today's cash, bank, GCMMF balance" onPress={() => go('DayClose')} />}
           {ops && <Btn small kind="ghost" icon="receipt-outline" title="Add expenses (diesel, salary, rent, loading…)" onPress={() => go('Expenses')} />}
@@ -209,7 +209,7 @@ function PeriodBody({ navigation, mode, off, setOff }: { navigation: any; mode: 
           <Row k="Cash put in the bank" v={inr(m.deposited)} />
           <Row k="Collected, not put in the bank" v={inr(m.cashLeft)} tone={m.cashLeft > 0 ? '#8A5A0B' : C.ink} />
           {m.out.map((o) => <Row key={o.acct} k={o.acct === 'GCMMF' ? 'Sent to GCMMF (bills)' : `Sent to ${o.acct}`} v={inr(o.amount)} />)}
-          <Row k="GCMMF bills" v={inr(m.gcmmfBills)} />
+          <Row k="GCMMF bill made tonight" v={inr(m.gcmmfBills)} />
           <Row k="Pending with shops at the start" v={inr(m.duesStart)} />
           <Row k="Pending with shops at the end" v={inr(m.duesEnd)} tone={m.duesEnd > m.duesStart ? C.red : C.green} />
           <Row k={m.duesEnd > m.duesStart ? 'Pending went up by' : 'Pending came down by'} v={inr(Math.abs(m.duesEnd - m.duesStart))} small />

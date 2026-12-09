@@ -1526,9 +1526,14 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.addTransfer(1200, 'GCMMF', 'next bill', d1 + 11 * 3600e3, 'BOI', 'out');
   const boi = D.bankBalancesAsOf(d1).find((x) => x.bank === 'BOI')!;
   assert.equal(Math.round((boi.amount - before.amount) * 100) / 100, 2500 - 1200, 'a deposit adds, a payment out takes off');
-  const g = D.gcmmfBalanceLive(d1)!, billed = D.purchasesOn(d1).reduce((a, x) => a + (x.total ?? 0), 0);
+  const g = D.gcmmfBalanceLive(d1)!, billed = D.gcmmfBilledOn(d1); // the next morning's bill, made and paid the evening before (client 9-Dec)
   assert.equal(g.typed, 5000); assert.ok(g.paid >= 1200);
   assert.equal(g.balance, Math.round((5000 + g.paid - billed) * 100) / 100, 'GCMMF: typed + paid - bills');
+  // the next morning's bill (scanned the next day) is made and paid the evening before: it comes off that evening's GCMMF balance
+  { const b0 = D.gcmmfBalanceLive(d1)!.billed; D.setWorkDay(d1 + 86400000);
+    D.receiveBill({ bill_no: 'NEXTMORN', supplier: 'GCMMF', bill_date: '', total: 777 }, []);
+    assert.equal(Math.round((D.gcmmfBalanceLive(d1)!.billed - b0) * 100) / 100, 777, "tomorrow's bill is debited this evening");
+    assert.equal(D.purchasesOn(d1 + 86400000).some((p) => p.bill_no === 'NEXTMORN'), true); D.setWorkDay(d1); }
   // an expense paid from a bank (Bank -> out: Expense, or Expenses paid from BOI / Central Bank) comes off that bank, and shows as money out
   const cb0 = D.bankBalancesAsOf(d1).find((x) => x.bank === 'Central Bank')!.amount, boi0 = D.bankBalancesAsOf(d1).find((x) => x.bank === 'BOI')!.amount, x0 = D.bankDay(d1).expOut;
   D.addExpense(d1, 'Diesel', 400, 'from bank', 'Central Bank');

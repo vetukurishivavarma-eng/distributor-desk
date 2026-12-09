@@ -848,6 +848,7 @@ var gcmmfRow = (day) => db.getFirstSync("SELECT * FROM gcmmf WHERE k = ?", dayKe
 var supplyKey = (p) => dayKey(p.created_at);
 var allPurchases = () => db.getAllSync("SELECT id, bill_no, total, bill_date, created_at, crates_sent, crate_closing FROM purchases ORDER BY bill_no");
 var purchasesOn = (day) => allPurchases().filter((p) => supplyKey(p) === dayKey(day));
+var gcmmfBilledOn = (day) => round2(purchasesOn(day + DAY).reduce((a, x) => a + (x.total ?? 0), 0));
 function crateAccount() {
   const byDay = /* @__PURE__ */ new Map();
   for (const p of allPurchases()) {
@@ -1100,7 +1101,7 @@ function dayTally(day, lite = false) {
   const expBank = round2(exps.filter((x) => expBankOf(x.paid_from)).reduce((a, x) => a + x.amount, 0)), expCash = round2(expenses - expBank);
   const expBy = /* @__PURE__ */ new Map();
   for (const x of exps) expBy.set(x.type, round2((expBy.get(x.type) ?? 0) + x.amount));
-  const bills = round2(purchasesOn(day).reduce((a, p) => a + (p.total || 0), 0));
+  const bills = gcmmfBilledOn(day);
   const prevCash = cashAsOf(day - DAY), prevBank = bankAsOf(day - DAY), prevG = gcmmfBalanceAsOf(day - DAY);
   const typed = { cash: row?.cash ?? null, bank: row?.bank ?? null, gcmmf: row?.balance ?? null };
   const depCash = round2(Math.max(0, bk.deposited - m.upi - m.other));
