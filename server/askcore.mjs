@@ -948,6 +948,7 @@ function bankDay(day) {
     const s = db.getFirstSync("SELECT COALESCE(SUM(amount), 0) t FROM transfers WHERE kind NOT IN ('deposit', 'handover') AND at < ?", end).t;
     carried = round2(c - s);
   }
+  const exp = expensesOn(day).filter((x) => expBankOf(x.paid_from)), expOut = round2(exp.reduce((a, x) => a + x.amount, 0));
   return {
     modes,
     list,
@@ -956,6 +957,8 @@ function bankDay(day) {
     diff: round2(collected - sent),
     carried,
     since,
+    exp,
+    expOut,
     deposits,
     cash,
     deposited,
@@ -1094,7 +1097,7 @@ function dayTally(day, lite = false) {
   const sentOut = round2(bk.sent), toGcmmf = round2(out.get("GCMMF") ?? 0);
   const row = gcmmfRow(day), expenses = round2(row?.expenses ?? 0);
   const exps = expensesOn(day);
-  const expBank = round2(exps.filter((x) => x.paid_from === "Bank").reduce((a, x) => a + x.amount, 0)), expCash = round2(expenses - expBank);
+  const expBank = round2(exps.filter((x) => expBankOf(x.paid_from)).reduce((a, x) => a + x.amount, 0)), expCash = round2(expenses - expBank);
   const expBy = /* @__PURE__ */ new Map();
   for (const x of exps) expBy.set(x.type, round2((expBy.get(x.type) ?? 0) + x.amount));
   const bills = round2(purchasesOn(day).reduce((a, p) => a + (p.total || 0), 0));
@@ -1204,6 +1207,7 @@ function dayTally(day, lite = false) {
   } : null;
   return { k, flow, money, pl, pos, inv };
 }
+var expBankOf = (paidFrom) => paidFrom === "Cash" || !paidFrom ? null : paidFrom === "Bank" ? "BOI" : paidFrom;
 var expensesOn = (day) => db.getAllSync("SELECT * FROM expenses WHERE at >= ? AND at < ? ORDER BY at", dayStart(day), dayStart(day) + DAY);
 function periodTally(from, to) {
   const end = Math.min(to, workDay() + DAY);

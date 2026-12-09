@@ -2050,7 +2050,9 @@ export function bankBalancesAsOf(day: number) {
     const out = db.getFirstSync<{ v: number }>("SELECT COALESCE(SUM(amount), 0) v FROM transfers WHERE kind NOT IN ('deposit', 'handover') AND from_acct = ? AND at >= ? AND at < ?", bank, from, end)!.v;
     // 1.43.2 (client: "it might be cash or UPI, it is a deposit"): UPI reaches the bank as a "Collection -> bank" entry like cash, so
     // payments are not added again here (that counted UPI twice)
-    const moved = round2(inn - out);
+    // expenses paid straight from this bank come off it too ('Bank' from older phones = BOI)
+    const exp = db.getFirstSync<{ v: number }>("SELECT COALESCE(SUM(amount), 0) v FROM expenses WHERE (paid_from = ? OR (? = 'BOI' AND paid_from = 'Bank')) AND at >= ? AND at < ?", bank, bank, from, end)!.v;
+    const moved = round2(inn - out - exp);
     return { bank, amount: round2(t.amount + moved), k: t.k, typed: t.amount, moved, fromTotal: !!tot };
   });
 }
@@ -2160,7 +2162,9 @@ export function bankDay(day: number) {
     const s = db.getFirstSync<{ t: number }>("SELECT COALESCE(SUM(amount), 0) t FROM transfers WHERE kind NOT IN ('deposit', 'handover') AND at < ?", end)!.t;
     carried = round2(c - s);
   }
-  return { modes, list, collected, sent, diff: round2(collected - sent), carried, since,
+  // expenses paid from a bank (Expenses or Bank -> out): shown with the money out of the bank
+  const exp = expensesOn(day).filter((x) => expBankOf(x.paid_from)), expOut = round2(exp.reduce((a, x) => a + x.amount, 0));
+  return { modes, list, collected, sent, diff: round2(collected - sent), carried, since, exp, expOut,
     deposits, cash, deposited, cashLeft: round2(cash - deposited), depCarried, depSince };
 }
 // ---- cash in hand (1.41.0, client 7-Dec-2026: "cash collected is deposited in the bank, transferred to the bank or handed over to someone
@@ -2510,7 +2514,7 @@ export function dayTally(day: number, lite = false) {
   const sentOut = round2(bk.sent), toGcmmf = round2(out.get('GCMMF') ?? 0);
   const row = gcmmfRow(day), expenses = round2(row?.expenses ?? 0);
   const exps = expensesOn(day);
-  const expBank = round2(exps.filter((x) => x.paid_from === 'Bank').reduce((a, x) => a + x.amount, 0)), expCash = round2(expenses - expBank);
+  const expBank = round2(exps.filter((x) => expBankOf(x.paid_from)).reduce((a, x) => a + x.amount, 0)), expCash = round2(expenses - expBank);
   const expBy = new Map<string, number>();
   for (const x of exps) expBy.set(x.type, round2((expBy.get(x.type) ?? 0) + x.amount));
   const bills = round2(purchasesOn(day).reduce((a, p) => a + (p.total || 0), 0)); // GCMMF bills of the day (what they charge)
@@ -2574,7 +2578,9 @@ export function dayTally(day: number, lite = false) {
 export const EXPENSE_TYPES = ['Diesel', 'Salary', 'Rent', 'Loading', 'Vehicle repair', 'Electricity', 'Phone / internet', 'Any other'] as const;
 /** Names used before with "Any other" (newest first), offered as quick picks. */
 export const otherExpenseNames = () => db.getAllSync<{ type: string }>(`SELECT type FROM expenses WHERE type NOT IN (${EXPENSE_TYPES.map(() => '?').join(',')}) GROUP BY type ORDER BY MAX(at) DESC LIMIT 8`, ...EXPENSE_TYPES).map((r) => r.type);
-export const PAID_FROM = ['Cash', 'Bank'] as const;
+export const PAID_FROM = ['Cash', 'BOI', 'Central Bank'] as const;
+/** Which bank an expense was paid from (1.43.2: "bank out to GCMMF or expenses or anything to be recorded"); older 'Bank' = BOI; null = cash. */
+export const expBankOf = (paidFrom: string) => (paidFrom === 'Cash' || !paidFrom ? null : paidFrom === 'Bank' ? 'BOI' : paidFrom);
 export type Expense = { id: number; at: number; type: string; amount: number; note: string; by_name: string; paid_from: string };
 export const expensesOn = (day: number) => db.getAllSync<Expense>('SELECT * FROM expenses WHERE at >= ? AND at < ? ORDER BY at', dayStart(day), dayStart(day) + DAY);
 /** The day's entries -> the day's total in gcmmf.expenses (what profit, Close the day and Business as on date read) and a short note. */
@@ -2590,7 +2596,7 @@ export function addExpense(day: number, type: string, amount: number, note: stri
   if (!type.trim()) throw new Error('Pick the type of expense.');
   const at = dayStart(day) === today0() ? Date.now() : dayStart(day) + 12 * 3600e3;
   assertOpen(at);
-  db.runSync('INSERT INTO expenses(id, at, type, amount, note, by_name, paid_from) VALUES (?,?,?,?,?,?,?)', newId(), at, type.trim(), round2(amount), note.trim(), editor, paidFrom === 'Bank' ? 'Bank' : 'Cash');
+  db.runSync('INSERT INTO expenses(id, at, type, amount, note, by_name, paid_from) VALUES (?,?,?,?,?,?,?)', newId(), at, type.trim(), round2(amount), note.trim(), editor, expBankOf(paidFrom) ?? 'Cash');
   expenseTotal(day); // saves the day total and refreshes (changed)
 }
 export function deleteExpense(id: number) {

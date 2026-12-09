@@ -1619,6 +1619,9 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
   - Collections vs bank / checker: "Collected (cash + UPI) vs deposited in bank", so the gap is what is collected and not yet in the bank (all modes).
   - Day tally: expected bank = yesterday + deposited − sent out − bank expenses; expected cash takes off only the cash part of the deposit (deposited − that day's UPI/other).
   - Cash with people: a Collections deposit first covers that day's UPI, and only the rest is taken off whoever held the cash.
+- Client 9-Dec-2026: "Bank out transfer to GCMMF or expenses or for anything to be recorded." Bank → out now offers GCMMF, HDFC, Expense and Other (any account / person / purpose, typed).
+  - Expense: pick the type (Diesel, Salary, … or Any other with a name); saved as an expense paid from BOI / Central Bank, so it counts in the day's expenses and profit, comes off that bank's live balance, and shows under Bank → out ("Expenses from …", total out of the banks). Expenses screen: Paid from = Cash / BOI / Central Bank (older 'Bank' entries count as BOI).
+  - Client on GCMMF: "bill amount is debited after we deposit in BOI and transfer to GCMMF; present balance has already been given along with crates" → the live GCMMF figure is the 9-Dec Credit Info balance + transfers to GCMMF − GCMMF bills, as built.
 - The live figures are only as right as the last typed ones: type each bank and the GCMMF balance once at Close the day.
 - Tests: db-check (the typed total is BOI's, a deposit adds and a payment out takes off, GCMMF = typed + paid − bills; a UPI payment alone moves no bank, a deposit covering the day's UPI leaves cash with people as it was).
 

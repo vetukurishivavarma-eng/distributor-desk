@@ -14,7 +14,7 @@ import { Section, Row } from './DayClose';
 /**
  * Collections vs bank, for the working date. Two kinds of entries:
  *  - Collection -> bank: money collected from shops (cash) put into BOI / Central Bank (deposits).
- *  - Bank -> out: transfers from BOI / Central Bank to GCMMF, HDFC or another account.
+ *  - Bank -> out: transfers from BOI / Central Bank to GCMMF, HDFC, an expense (saved in Expenses, paid from that bank) or anything else.
  * Shows what was collected against what was deposited and what was transferred out; the gaps are money not moved on yet.
  */
 export default function BankCheck({ navigation }: any) {
@@ -23,6 +23,8 @@ export default function BankCheck({ navigation }: any) {
   const [amt, setAmt] = useState(''), [to, setTo] = useState<string>('GCMMF'), [other, setOther] = useState(''), [note, setNote] = useState('');
   const [from, setFrom] = useState<string>('BOI'), [bank, setBank] = useState<string>('BOI');
   const b = d.b;
+  const [etype, setEtype] = useState<string>('Diesel'), [ename, setEname] = useState('');
+  const isExp = form === 'out' && to === 'Expense', expName = etype === 'Any other' ? ename.trim() : etype;
   const dest = to === 'Other' ? other : to;
   const [mail, setMail] = useState<{ n: number; on: boolean } | null>(null); // bank alert emails waiting on the server
   useFocusEffect(useCallback(() => {
@@ -35,6 +37,7 @@ export default function BankCheck({ navigation }: any) {
   const add = () => {
     try {
       if (form === 'deposit') db.addTransfer(Number(amt), bank, note, db.stamp(), 'Collection', 'deposit');
+      else if (isExp) { if (!expName) throw new Error('Name the expense.'); db.addExpense(d.day, expName, Number(amt), note, from); }
       else db.addTransfer(Number(amt), dest, note, db.stamp(), from, 'out');
       setForm(null); setAmt(''); setNote(''); setOther('');
     } catch (e: any) { Alert.alert('Not saved', e.message); }
@@ -84,8 +87,19 @@ export default function BankCheck({ navigation }: any) {
       <Section icon="swap-horizontal-outline" title="Bank → out (from BOI / Central Bank)">
         {byAcct.filter(([, v]) => v).map(([a, v]) => <Row key={a} k={'To ' + a} v={inr(v)} />)}
         {otherSent ? <Row k="To other" v={inr(otherSent)} /> : null}
-        <Row k="Total transferred out" v={inr(b.sent)} big />
+        {db.BANKS.map((k) => { const v = b.exp.filter((x) => db.expBankOf(x.paid_from) === k).reduce((a, x) => a + x.amount, 0); return v ? <Row key={'e' + k} k={'Expenses from ' + k} v={inr(v)} /> : null; })}
+        <Row k="Total out of the banks" v={inr(b.sent + b.expOut)} big />
         {b.list.map((t) => <Entry key={t.id} t={t} icon="arrow-forward-circle-outline" text={`From ${t.from_acct || 'BOI'} to ${t.to_acct}`} />)}
+        {b.exp.map((x) => (
+          <View key={'x' + x.id} style={[s.row, { paddingVertical: 7, borderTopWidth: 1, borderTopColor: C.line }]}>
+            <Ionicons name="receipt-outline" size={18} color={C.blue} />
+            <View style={{ flex: 1 }}>
+              <Text style={s.t}>{`From ${db.expBankOf(x.paid_from)}: ${x.type}`}{x.note ? ` · ${x.note}` : ''}</Text>
+              <Text style={s.sub}>{time(x.at)}{x.by_name ? ` · ${x.by_name}` : ''} · expense (delete it in Expenses)</Text>
+            </View>
+            <Text style={[s.t, s.num, { fontWeight: '700' }]}>{inr(x.amount)}</Text>
+          </View>
+        ))}
         {(b.list.length + b.deposits.length) > 0 && <Text style={s.sub}>Long-press an entry to delete it (only while the day is open).</Text>}
         {db.isOps() && <Btn icon="add-circle" kind="ghost" title="Add bank → out transfer" onPress={() => setForm('out')} />}
       </Section>
@@ -112,11 +126,17 @@ export default function BankCheck({ navigation }: any) {
           <Text style={s.label}>From</Text>
           <View style={[s.row, { flexWrap: 'wrap' }]}>{db.BANKS.map((a) => <Chip key={a} on={from === a} text={a} onPress={() => setFrom(a)} />)}</View>
           <Text style={s.label}>Sent to</Text>
-          <View style={[s.row, { flexWrap: 'wrap' }]}>{[...db.TRANSFER_TO, 'Other'].map((a) => <Chip key={a} on={to === a} text={a} onPress={() => setTo(a)} />)}</View>
-          {to === 'Other' && <Field label="Account" value={other} onChangeText={setOther} placeholder="e.g. SBI current account" />}
+          <View style={[s.row, { flexWrap: 'wrap' }]}>{[...db.TRANSFER_TO, 'Expense', 'Other'].map((a) => <Chip key={a} on={to === a} text={a} onPress={() => setTo(a)} />)}</View>
+          {to === 'Other' && <Field label="Paid to (account / person / what for)" value={other} onChangeText={setOther} placeholder="e.g. SBI current account, loan EMI, partner" />}
+          {isExp && <>
+            <Text style={s.label}>Expense</Text>
+            <View style={[s.row, { flexWrap: 'wrap' }]}>{db.EXPENSE_TYPES.map((a) => <Chip key={a} on={etype === a} text={a} onPress={() => setEtype(a)} />)}</View>
+            {etype === 'Any other' && <Field label="Expense name" value={ename} onChangeText={setEname} placeholder="e.g. Bank charges, Stationery" />}
+            <Text style={s.sub}>Saved as an expense paid from {from}: it counts in the day's expenses and profit, and comes off {from}'s balance.</Text>
+          </>}
         </>}
         <Field label="UTR / note" value={note} onChangeText={setNote} placeholder="UTR or reference no." />
-        <Btn icon="checkmark" title="Save" disabled={!(Number(amt) > 0) || (form === 'out' && !dest.trim())} onPress={add} />
+        <Btn icon="checkmark" title="Save" disabled={!(Number(amt) > 0) || (form === 'out' && !isExp && !dest.trim()) || (isExp && !expName)} onPress={add} />
       </Sheet>
     </ScrollView>
   );

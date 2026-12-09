@@ -1529,6 +1529,14 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   const g = D.gcmmfBalanceLive(d1)!, billed = D.purchasesOn(d1).reduce((a, x) => a + (x.total ?? 0), 0);
   assert.equal(g.typed, 5000); assert.ok(g.paid >= 1200);
   assert.equal(g.balance, Math.round((5000 + g.paid - billed) * 100) / 100, 'GCMMF: typed + paid - bills');
+  // an expense paid from a bank (Bank -> out: Expense, or Expenses paid from BOI / Central Bank) comes off that bank, and shows as money out
+  const cb0 = D.bankBalancesAsOf(d1).find((x) => x.bank === 'Central Bank')!.amount, boi0 = D.bankBalancesAsOf(d1).find((x) => x.bank === 'BOI')!.amount, x0 = D.bankDay(d1).expOut;
+  D.addExpense(d1, 'Diesel', 400, 'from bank', 'Central Bank');
+  assert.equal(D.expensesOn(d1).find((x) => x.note === 'from bank')!.paid_from, 'Central Bank');
+  assert.equal(Math.round((cb0 - D.bankBalancesAsOf(d1).find((x) => x.bank === 'Central Bank')!.amount) * 100) / 100, 400, 'bank expense off Central Bank');
+  assert.equal(D.bankBalancesAsOf(d1).find((x) => x.bank === 'BOI')!.amount, boi0, 'not BOI');
+  assert.equal(D.bankDay(d1).expOut - x0, 400, 'listed with money out of the banks');
+  assert.equal(D.dayTally(d1).money.expBank >= 400, true, 'a bank expense in the day tally');
   D.setWorkDay(Date.now()); D.setRole('ops', 9);
 }
 // 1.42.2 each bank's balance: typed per bank at Close the day, total kept in the GCMMF entry, deposits / transfers move the right bank
