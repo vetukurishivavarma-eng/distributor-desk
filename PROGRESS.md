@@ -1601,3 +1601,4 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 
 ## 9-Dec-2026 — Shop rates from the client's list (live data, no app change)
 - Client's list of shop rates (Ajay Van and some Ganesh Auto shops; Taaza = 500 ml, Gold = 500 ml, Curd = Masti Curd 450 g, Paneer = Fresh Paneer 200 g). 19 of 29 were already in the app; 10 added: Greenland Hostel (Taaza 28.55, Gold 34, Curd 32), Endada Shop (Gold 34.45, Curd 32, Paneer 95), Nooka Raju Shop (Taaza 28.25, Gold 34.25, Paneer 95), GVR (Taaza 28.25). Rates apply to new bills. Other shops' existing rates were left as they are. Script: scratchpad rates9.mjs.
+- Rani Shop (Murthy Auto) added: Taaza 500 ml 28.55, Gold 500 ml 34.45, Masti Curd 450 g 32, Masti Dahi 1 kg pouch 65 (scratchpad rates10.mjs). Client: Amul Parlour TTD, NRI, Satish Mithilapuri, Suresh, Srinu PM Palem, Uzwala, Amul Police Station, Nagarapalem Container, Falloda, New Amul Parlour, Amul Parlour High School: no changes.
