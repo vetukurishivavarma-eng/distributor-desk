@@ -1617,3 +1617,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - db.gcmmfBalanceLive(day): last typed GCMMF balance + paid to GCMMF since − GCMMF bills since. Dashboard tile shows it with "typed dd-mm ₹… + paid ₹… − bills ₹…"; My money and the checker's present-money line use it. Live on 9-Dec: ₹22,189 + ₹1,09,655 − ₹1,15,009 = ₹16,835.
 - The live figures are only as right as the last typed ones: type each bank and the GCMMF balance once at Close the day.
 - Tests: db-check (the typed total is BOI's, a deposit adds and a payment out takes off, GCMMF = typed + paid − bills).
+
+## 9-Dec-2026 — GCMMF balance and crates typed from Credit Info (live data)
+- From the client's GCMMF Credit Info screenshots, GCMMF balance = Spl. Liability − Receivables (crate value is counted apart as crates × rate): 8-Dec ₹84,777.12 (1,23,507 − 38,729.88), 254 crates; 9-Dec 12:28 ₹75,074.12 (1,23,507 − 48,432.88), 266 crates. Written as gcmmf rows (bank / cash left empty). Script: scratchpad gcm9.mjs.
+- Checks then: 9-Dec is ₹9,703 less than 8-Dec + paid − bills (receivables went up ₹9,703 with no GCMMF bill or payment in the app yet: likely today's bill, not scanned yet). 8-Dec does not follow from the 7-Dec ₹22,189, which was probably typed from another line of the GCMMF screen.
