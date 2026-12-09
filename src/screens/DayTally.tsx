@@ -79,7 +79,7 @@ function DayBody({ navigation }: any) {
           <Row k="Collected today" v={inr(m.collected)} big />
           <Row k="   cash · UPI · bank" v={`${inr(m.cash)} · ${inr(m.upi)} · ${inr(m.other)}`} small />
           <Row k="Cash put in the bank" v={inr(m.deposited)} />
-          <Row k="Cash collected, not yet in the bank" v={inr(m.cashLeft)} tone={m.cashLeft > 0 ? '#8A5A0B' : C.ink} />
+          <Row k="Collected, not yet in the bank" v={inr(m.cashLeft)} tone={m.cashLeft > 0 ? '#8A5A0B' : C.ink} />
           {m.out.map((o) => <Row key={o.acct} k={o.acct === 'GCMMF' ? 'Sent to GCMMF (next day bill)' : `Sent to ${o.acct}`} v={inr(o.amount)} />)}
           {!m.out.length && <Row k="Sent to GCMMF (next day bill)" v="Nothing entered" tone="#8A5A0B" />}
           <Row k="Still with shops · today's bills" v={inr(m.pendingToday)} tone={m.pendingToday > 0 ? '#8A5A0B' : C.ink} onPress={() => go('Dues', { tab: 'today' })} />
@@ -88,9 +88,9 @@ function DayBody({ navigation }: any) {
 
         <Section n="4" icon="git-compare-outline" title="Cash, bank and GCMMF: expected vs typed">
           <Check name="Cash in hand" prev={m.prev.cash ? { k: m.prev.cash.k, v: m.prev.cash.cash } : null}
-            moves={[['+ cash collected', m.cash], ['− put in the bank', -m.deposited], ['− expenses paid in cash', -m.expCash]]} expect={m.expect.cash} typed={m.typed.cash} diff={m.diff.cash} />
+            moves={[['+ cash collected', m.cash], ['− cash put in the bank', -(m.depCash ?? m.deposited)], ['− expenses paid in cash', -m.expCash]]} expect={m.expect.cash} typed={m.typed.cash} diff={m.diff.cash} />
           <Check name="Bank (all accounts)" prev={m.prev.bank ? { k: m.prev.bank.k, v: m.prev.bank.bank } : null}
-            moves={[['+ cash put in', m.deposited], ['+ UPI / bank collections', m.upi + m.other], ['− sent out (GCMMF, HDFC…)', -m.sentOut], ['− expenses paid from bank', -m.expBank]]} expect={m.expect.bank} typed={m.typed.bank} diff={m.diff.bank} />
+            moves={[['+ deposited (cash or UPI)', m.deposited], ['− sent out (GCMMF, HDFC…)', -m.sentOut], ['− expenses paid from bank', -m.expBank]]} expect={m.expect.bank} typed={m.typed.bank} diff={m.diff.bank} />
           <Check name="GCMMF balance" prev={m.prev.gcmmf ? { k: m.prev.gcmmf.k, v: m.prev.gcmmf.balance } : null}
             moves={[['+ sent to GCMMF', m.toGcmmf], ['− GCMMF bills of the day', -m.gcmmfBills]]} expect={m.expect.gcmmf} typed={m.typed.gcmmf} diff={m.diff.gcmmf} />
           <Text style={s.sub}>Expected = yesterday's typed figure + today's entries. A difference is money not accounted for: cash short, a payment or transfer not entered, an expense not entered.</Text>
@@ -207,7 +207,7 @@ function PeriodBody({ navigation, mode, off, setOff }: { navigation: any; mode: 
           <Row k="Collected" v={inr(m.collected)} big />
           <Row k="   cash · UPI · bank" v={`${inr(m.cash)} · ${inr(m.upi)} · ${inr(m.other)}`} small />
           <Row k="Cash put in the bank" v={inr(m.deposited)} />
-          <Row k="Cash collected, not put in the bank" v={inr(m.cashLeft)} tone={m.cashLeft > 0 ? '#8A5A0B' : C.ink} />
+          <Row k="Collected, not put in the bank" v={inr(m.cashLeft)} tone={m.cashLeft > 0 ? '#8A5A0B' : C.ink} />
           {m.out.map((o) => <Row key={o.acct} k={o.acct === 'GCMMF' ? 'Sent to GCMMF (bills)' : `Sent to ${o.acct}`} v={inr(o.amount)} />)}
           <Row k="GCMMF bills" v={inr(m.gcmmfBills)} />
           <Row k="Pending with shops at the start" v={inr(m.duesStart)} />

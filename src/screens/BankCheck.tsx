@@ -73,10 +73,10 @@ export default function BankCheck({ navigation }: any) {
 
       <Section icon="arrow-down-circle-outline" title="Collection → bank (BOI / Central Bank)">
         {db.BANKS.map((k) => { const v = b.deposits.filter((t) => t.to_acct === k).reduce((x, t) => x + t.amount, 0); return v ? <Row key={k} k={'Into ' + k} v={inr(v)} /> : null; })}
-        <Row k="Cash collected" v={inr(b.cash)} />
+        <Row k="Collected (cash + UPI)" v={inr(b.cash)} />
         <Row k="Deposited into the banks" v={inr(b.deposited)} />
-        <Row k={b.cashLeft >= 0 ? 'Cash not deposited yet' : 'Deposited more than collected'} v={inr(Math.abs(b.cashLeft))} big tone={b.cashLeft ? C.red : C.green} />
-        {b.depCarried != null && <Text style={s.sub}>Since {fmtDate(b.depSince!)} (first deposit entered): {b.depCarried > 0 ? `${inr(b.depCarried)} cash collected, not yet deposited` : b.depCarried < 0 ? `${inr(-b.depCarried)} more deposited than cash collected` : 'all cash deposited'}.</Text>}
+        <Row k={b.cashLeft >= 0 ? 'Not in the bank yet' : 'Deposited more than collected'} v={inr(Math.abs(b.cashLeft))} big tone={b.cashLeft ? C.red : C.green} />
+        {b.depCarried != null && <Text style={s.sub}>Since {fmtDate(b.depSince!)} (first deposit entered): {b.depCarried > 0 ? `${inr(b.depCarried)} collected, not yet in the bank` : b.depCarried < 0 ? `${inr(-b.depCarried)} more deposited than collected` : 'everything collected is in the bank'}.</Text>}
         {b.deposits.map((t) => <Entry key={t.id} t={t} icon="arrow-down-circle-outline" text={`Into ${t.to_acct}`} />)}
         {db.isOps() && <Btn icon="add-circle" kind="ghost" title="Add collection → bank" onPress={() => setForm('deposit')} />}
       </Section>

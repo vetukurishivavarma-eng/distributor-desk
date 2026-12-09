@@ -930,13 +930,13 @@ function bankDay(day) {
   const all = db.getAllSync("SELECT * FROM transfers WHERE at >= ? AND at < ? ORDER BY at", day, end);
   const list = all.filter((t) => t.kind !== "deposit" && t.kind !== "handover"), deposits = all.filter((t) => t.kind === "deposit");
   const collected = round2(modes.reduce((a, m) => a + m.t, 0)), sent = round2(list.reduce((a, t) => a + t.amount, 0));
-  const cash = round2(modes.filter((m) => /cash/i.test(m.mode)).reduce((a, m) => a + m.t, 0));
+  const cash = collected;
   const deposited = round2(deposits.reduce((a, t) => a + t.amount, 0));
   const firstDep = db.getFirstSync("SELECT MIN(at) at FROM transfers WHERE kind = 'deposit'").at;
   let depCarried = null, depSince = null;
   if (firstDep != null && firstDep < end) {
     depSince = dayStart(firstDep);
-    const c = db.getFirstSync("SELECT COALESCE(SUM(amount), 0) t FROM payments WHERE created_at >= ? AND created_at < ? AND LOWER(mode) LIKE '%cash%'", depSince, end).t;
+    const c = db.getFirstSync("SELECT COALESCE(SUM(amount), 0) t FROM payments WHERE created_at >= ? AND created_at < ?", depSince, end).t;
     const dsum = db.getFirstSync("SELECT COALESCE(SUM(amount), 0) t FROM transfers WHERE kind = 'deposit' AND at < ?", end).t;
     depCarried = round2(c - dsum);
   }
@@ -1100,10 +1100,11 @@ function dayTally(day, lite = false) {
   const bills = round2(purchasesOn(day).reduce((a, p) => a + (p.total || 0), 0));
   const prevCash = cashAsOf(day - DAY), prevBank = bankAsOf(day - DAY), prevG = gcmmfBalanceAsOf(day - DAY);
   const typed = { cash: row?.cash ?? null, bank: row?.bank ?? null, gcmmf: row?.balance ?? null };
+  const depCash = round2(Math.max(0, bk.deposited - m.upi - m.other));
   const expect = {
-    cash: prevCash ? round2(prevCash.cash + m.cash - bk.deposited - expCash) : null,
+    cash: prevCash ? round2(prevCash.cash + m.cash - depCash - expCash) : null,
     // expenses paid in cash
-    bank: prevBank ? round2(prevBank.bank + bk.deposited + m.upi + m.other - sentOut - expBank) : null,
+    bank: prevBank ? round2(prevBank.bank + bk.deposited - sentOut - expBank) : null,
     gcmmf: prevG ? round2(prevG.balance + toGcmmf - bills) : null
   };
   const diff = (a, b) => a != null && b != null ? round2(a - b) : null;
@@ -1113,7 +1114,8 @@ function dayTally(day, lite = false) {
     upi: m.upi,
     other: m.other,
     deposited: bk.deposited,
-    cashLeft: round2(m.cash - bk.deposited),
+    depCash,
+    cashLeft: round2(m.total - bk.deposited),
     out: [...out].map(([acct, amount]) => ({ acct, amount })),
     sentOut,
     toGcmmf,

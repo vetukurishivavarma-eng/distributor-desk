@@ -1613,10 +1613,14 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 ## 1.43.2 — Live bank and GCMMF balances on the dashboard
 - Client 9-Dec-2026: "Bank balance in dashboard should be dynamic: as cash is deposited in the bank by users it should increase or decrease. GCMMF balances also."
 - Live data showed why it stayed still: no per-bank figure had ever been typed (the last typed bank total was ₹0 on 7-Dec), and bankBalancesAsOf only moved banks that had their own typed figure; GCMMF showed the 7-Dec typed ₹22,189 as it was.
-- bankBalancesAsOf: with no per-bank figure at all, the last typed bank total is BOI's (the collection account) and every other bank starts at 0 that day; then deposits in, UPI by line, and payments out since move each bank (fromTotal flag). Live on 9-Dec: BOI ₹53,706 (₹0 typed + movement since 8-Dec).
+- bankBalancesAsOf: with no per-bank figure at all, the last typed bank total is BOI's (the collection account) and every other bank starts at 0 that day; then deposits in (cash or UPI) and payments out since move each bank (fromTotal flag). Live on 9-Dec: BOI ₹53,706 (₹0 typed + movement since 8-Dec).
 - db.gcmmfBalanceLive(day): last typed GCMMF balance + paid to GCMMF since − GCMMF bills since. Dashboard tile shows it with "typed dd-mm ₹… + paid ₹… − bills ₹…"; My money and the checker's present-money line use it. Live on 9-Dec: ₹22,189 + ₹1,09,655 − ₹1,15,009 = ₹16,835.
+- Client 9-Dec-2026 on Collections vs bank: "It might be cash or UPI. It is a deposit." So a "Collection → bank" entry is money reaching the bank, cash or UPI, and UPI is no longer added to the banks on its own (it was counted twice when the UPI was also typed as a deposit). Banks move only by deposits in and payments out.
+  - Collections vs bank / checker: "Collected (cash + UPI) vs deposited in bank", so the gap is what is collected and not yet in the bank (all modes).
+  - Day tally: expected bank = yesterday + deposited − sent out − bank expenses; expected cash takes off only the cash part of the deposit (deposited − that day's UPI/other).
+  - Cash with people: a Collections deposit first covers that day's UPI, and only the rest is taken off whoever held the cash.
 - The live figures are only as right as the last typed ones: type each bank and the GCMMF balance once at Close the day.
-- Tests: db-check (the typed total is BOI's, a deposit adds and a payment out takes off, GCMMF = typed + paid − bills).
+- Tests: db-check (the typed total is BOI's, a deposit adds and a payment out takes off, GCMMF = typed + paid − bills; a UPI payment alone moves no bank, a deposit covering the day's UPI leaves cash with people as it was).
 
 ## 9-Dec-2026 — GCMMF balance and crates typed from Credit Info (live data)
 - From the client's GCMMF Credit Info screenshots, GCMMF balance = Spl. Liability − Receivables (crate value is counted apart as crates × rate): 8-Dec ₹84,777.12 (1,23,507 − 38,729.88), 254 crates; 9-Dec 12:28 ₹75,074.12 (1,23,507 − 48,432.88), 266 crates. Written as gcmmf rows (bank / cash left empty). Script: scratchpad gcm9.mjs.

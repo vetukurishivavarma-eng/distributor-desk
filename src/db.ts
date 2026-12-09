@@ -2048,10 +2048,9 @@ export function bankBalancesAsOf(day: number) {
     const from = keyDay(t.k) + DAY; // the typed figure is the end of that day
     const inn = db.getFirstSync<{ v: number }>("SELECT COALESCE(SUM(amount), 0) v FROM transfers WHERE kind = 'deposit' AND to_acct = ? AND at >= ? AND at < ?", bank, from, end)!.v;
     const out = db.getFirstSync<{ v: number }>("SELECT COALESCE(SUM(amount), 0) v FROM transfers WHERE kind NOT IN ('deposit', 'handover') AND from_acct = ? AND at >= ? AND at < ?", bank, from, end)!.v;
-    // UPI goes to the bank of the payment's line (1.43.0): Amul -> BOI, Badam milk -> Central Bank
-    const ls = (Object.keys(LINES) as BizLine[]).filter((l) => LINES[l].bank === bank).map((l) => (l === 'amul' ? '' : l));
-    const upi = ls.length ? db.getFirstSync<{ v: number }>(`SELECT COALESCE(SUM(amount), 0) v FROM payments WHERE LOWER(mode) NOT LIKE '%cash%' AND created_at >= ? AND created_at < ? AND COALESCE(line, '') IN (${ls.map(() => '?').join(',')})`, from, end, ...ls)!.v : 0;
-    const moved = round2(inn + upi - out);
+    // 1.43.2 (client: "it might be cash or UPI, it is a deposit"): UPI reaches the bank as a "Collection -> bank" entry like cash, so
+    // payments are not added again here (that counted UPI twice)
+    const moved = round2(inn - out);
     return { bank, amount: round2(t.amount + moved), k: t.k, typed: t.amount, moved, fromTotal: !!tot };
   });
 }
@@ -2141,14 +2140,15 @@ export function bankDay(day: number) {
   const all = db.getAllSync<Transfer>('SELECT * FROM transfers WHERE at >= ? AND at < ? ORDER BY at', day, end);
   const list = all.filter((t) => t.kind !== 'deposit' && t.kind !== 'handover'), deposits = all.filter((t) => t.kind === 'deposit'); // a cash hand-over between people is not a bank transfer (1.41.0)
   const collected = round2(modes.reduce((a, m) => a + m.t, 0)), sent = round2(list.reduce((a, t) => a + t.amount, 0));
-  // collection -> bank: the cash collected should be deposited into BOI / Central Bank (UPI / bank payments are there already)
-  const cash = round2(modes.filter((m) => /cash/i.test(m.mode)).reduce((a, m) => a + m.t, 0));
+  // collection -> bank (1.43.2, client 9-Dec-2026: "it might be cash or UPI, it is a deposit"): a deposit entry is money that reached the
+  // bank, cash or UPI, so it is matched against everything collected, not cash only
+  const cash = collected;
   const deposited = round2(deposits.reduce((a, t) => a + t.amount, 0));
   const firstDep = db.getFirstSync<{ at: number | null }>("SELECT MIN(at) at FROM transfers WHERE kind = 'deposit'")!.at;
   let depCarried: number | null = null, depSince: number | null = null;
   if (firstDep != null && firstDep < end) {
     depSince = dayStart(firstDep);
-    const c = db.getFirstSync<{ t: number }>("SELECT COALESCE(SUM(amount), 0) t FROM payments WHERE created_at >= ? AND created_at < ? AND LOWER(mode) LIKE '%cash%'", depSince, end)!.t;
+    const c = db.getFirstSync<{ t: number }>('SELECT COALESCE(SUM(amount), 0) t FROM payments WHERE created_at >= ? AND created_at < ?', depSince, end)!.t;
     const dsum = db.getFirstSync<{ t: number }>("SELECT COALESCE(SUM(amount), 0) t FROM transfers WHERE kind = 'deposit' AND at < ?", end)!.t;
     depCarried = round2(c - dsum);
   }
@@ -2207,8 +2207,12 @@ export function cashLedger(day: number) {
   const ord = (e: Ev) => (e.kind === 'coll' ? dayStart(e.at) + DAY - 1 : e.at);
   evs.sort((a, b) => ord(a) - ord(b) || (a.kind === 'pay' ? -1 : 1));
   const run = new Map<string, number>(), add = (n: string, v: number) => run.set(n, (run.get(n) ?? 0) + v);
+  // a Collections deposit can be cash or UPI (client 9-Dec-2026): it covers that day's UPI / bank payments first, only the rest is cash
+  const upiLeft = new Map(db.getAllSync<{ at: number; amount: number }>("SELECT created_at at, amount FROM payments WHERE LOWER(mode) NOT LIKE '%cash%' AND created_at >= ? AND created_at < ?", from, end)
+    .reduce((m, p) => m.set(dayStart(p.at), (m.get(dayStart(p.at)) ?? 0) + p.amount), new Map<number, number>()));
   for (const e of evs) {
     const before = e.at < day;
+    if (e.kind === 'coll') { const d0 = dayStart(e.at), u = Math.min(e.amount, upiLeft.get(d0) ?? 0); upiLeft.set(d0, (upiLeft.get(d0) ?? 0) - u); e.amount -= u; }
     if (e.kind === 'pay') { const x = row(e.who); if (before) x.opening += e.amount; else x.collected += e.amount; add(e.who, e.amount); continue; }
     if (e.kind === 'coll') {
       let left = e.amount;
@@ -2512,14 +2516,16 @@ export function dayTally(day: number, lite = false) {
   const bills = round2(purchasesOn(day).reduce((a, p) => a + (p.total || 0), 0)); // GCMMF bills of the day (what they charge)
   const prevCash = cashAsOf(day - DAY), prevBank = bankAsOf(day - DAY), prevG = gcmmfBalanceAsOf(day - DAY);
   const typed = { cash: row?.cash ?? null, bank: row?.bank ?? null, gcmmf: row?.balance ?? null };
+  // a deposit entry is cash or UPI (1.43.2): it covers the day's UPI / bank payments first, the rest left someone's cash
+  const depCash = round2(Math.max(0, bk.deposited - m.upi - m.other));
   const expect = {
-    cash: prevCash ? round2(prevCash.cash + m.cash - bk.deposited - expCash) : null, // expenses paid in cash
-    bank: prevBank ? round2(prevBank.bank + bk.deposited + m.upi + m.other - sentOut - expBank) : null,
+    cash: prevCash ? round2(prevCash.cash + m.cash - depCash - expCash) : null, // expenses paid in cash
+    bank: prevBank ? round2(prevBank.bank + bk.deposited - sentOut - expBank) : null,
     gcmmf: prevG ? round2(prevG.balance + toGcmmf - bills) : null,
   };
   const diff = (a: number | null, b: number | null) => (a != null && b != null ? round2(a - b) : null);
   const money = {
-    collected: m.total, cash: m.cash, upi: m.upi, other: m.other, deposited: bk.deposited, cashLeft: round2(m.cash - bk.deposited),
+    collected: m.total, cash: m.cash, upi: m.upi, other: m.other, deposited: bk.deposited, depCash, cashLeft: round2(m.total - bk.deposited),
     out: [...out].map(([acct, amount]) => ({ acct, amount })), sentOut, toGcmmf, gcmmfBills: bills, expenses, expCash, expBank, expTypes: [...expBy].map(([type, amount]) => ({ type, amount })), expNote: row?.exp_note ?? '',
     pendingToday: round2(split.today), pendingOld: round2(split.prev), collectedOfToday: round2(Math.max(0, flow.booked - split.today)),
     prev: { cash: prevCash, bank: prevBank, gcmmf: prevG }, typed, expect,
@@ -2676,10 +2682,10 @@ export function checks(day: number): Check[] {
     detail: held.length ? held.map((x) => `${x.name} ${rs(x.v)}`).join(' · ') : `Cash with people now ${rs(cl.total)}, all from today.`, go: 'CashHand' });
   // 3. cash collected vs deposited (since the first deposit was entered)
   const bd = bankDay(day);
-  if (bd.depCarried != null) out.push({ group: 'Money', title: 'Cash collected vs deposited in bank', ok: Math.abs(bd.depCarried) < 1,
+  if (bd.depCarried != null) out.push({ group: 'Money', title: 'Collected vs deposited in bank', ok: Math.abs(bd.depCarried) < 1,
     value: bd.depCarried >= 0 ? `${rs(bd.depCarried)} not deposited` : `${rs(-bd.depCarried)} more deposited`,
-    detail: bd.depCarried >= 0 ? 'Cash payments entered but not yet deposited (it should be with someone: see Cash in hand).'
-      : 'More cash went into the bank than cash payments entered: payments missing, or entered as UPI by mistake.', go: 'BankCheck' });
+    detail: bd.depCarried >= 0 ? 'Payments entered (cash + UPI) but not yet entered on Collections vs bank (cash should be with someone: see Cash in hand).'
+      : 'More went into the bank than payments entered: shop payments missing, or a deposit entered twice.', go: 'BankCheck' });
   // 4. balances typed
   const bank = bankAsOf(day), gb = gcmmfBalanceAsOf(day), fresh = (x: { k: string } | null) => !!x && x.k >= dayKey(day - DAY);
   out.push({ group: 'Money', title: 'Bank and GCMMF balance typed', ok: fresh(bank) && fresh(gb) && (bank?.bank ?? 0) !== 0 ? true : bank || gb ? false : null,

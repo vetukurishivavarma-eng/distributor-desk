@@ -1059,7 +1059,7 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   const t1 = D.dayTally(day);
   assert.equal(Math.round((t1.flow.booked - t0.flow.booked) * 100) / 100, 60, 'sale booked + 60');
   assert.equal(Math.round((t1.pl.book - t0.pl.book) * 100) / 100, 10, 'book profit 5 x (12 - 10)');
-  assert.equal(t1.money.expect.cash, Math.round((1000 + t1.money.cash - t1.money.deposited - 50) * 100) / 100, 'expected cash');
+  assert.equal(t1.money.expect.cash, Math.round((1000 + t1.money.cash - Math.max(0, t1.money.deposited - t1.money.upi - (t1.money.other ?? 0)) - 50) * 100) / 100, 'expected cash');
   assert.equal(t1.money.toGcmmf - t0.money.toGcmmf, 30, 'sent to GCMMF for the next bill');
   D.saveGcmmf(day, { cash: t1.money.expect.cash! - 20 }); // 20 short in hand
   const t2 = D.dayTally(day);
@@ -1503,6 +1503,8 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     D.setRole('delivery', 91); assert.throws(() => D.setPaymentMode(pc.id, 'Cash'), /cannot do this/); D.setRole('ops', 9);
     D.setPaymentMode(pc.id, 'Cash'); assert.equal(row('Cash rider').closing, before); }
   // a deposit on Collections vs bank (no person): off whoever held the day's cash, biggest first; never below 0
+  // (1.43.2: a deposit is cash or UPI, so the day's UPI is covered first; deposit it here so the 300 below is all cash)
+  D.addTransfer(D.paymentsOn(wd).filter((p) => !/cash/i.test(p.mode)).reduce((a, p) => a + p.amount, 0) || 0.01, 'BOI', 'UPI of the day', D.stamp(), 'Collection', 'deposit');
   { const tot0 = D.cashLedger(wd).total, big = [...D.cashLedger(wd).people].sort((a, b) => b.closing - a.closing)[0];
     D.addTransfer(300, 'BOI', 'from collections', D.stamp(), 'Collection', 'deposit');
     assert.equal(D.cashLedger(wd).total, tot0 - 300, 'a Collections deposit leaves the cash with people');
@@ -1569,12 +1571,18 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal(ls.get('badam'), 40, 'Badam milk due'); assert.equal(ls.get('amul'), Math.round((due - 100) * 100) / 100, 'Amul due keeps the opening due');
   const col = D.collectedByLine(wd).find((x) => x.line === 'badam')!;
   assert.ok(col.upi >= 60 && col.bank === 'Central Bank');
-  // UPI for Badam milk goes into Central Bank, not BOI
+  // 1.43.2: a UPI payment alone does not move a bank (it reaches the bank as a "Collection -> bank" entry, cash or UPI); the deposit does
   const before = new Map(D.bankBalancesAsOf(wd).map((x) => [x.bank, x.amount]));
   D.addPayment(sh.id, 10, 'UPI', '', 'badam');
+  const mid = new Map(D.bankBalancesAsOf(wd).map((x) => [x.bank, x.amount]));
+  assert.equal(mid.get('Central Bank'), before.get('Central Bank'), 'UPI is not counted until deposited'); assert.equal(mid.get('BOI'), before.get('BOI'));
+  // a Collections deposit that is partly UPI: the UPI part takes nobody's cash
+  const cash0 = D.cashLedger(wd).total, upiToday = D.paymentsOn(wd).filter((p: any) => !/cash/i.test(p.mode)).reduce((a: number, p: any) => a + p.amount, 0);
+  D.addTransfer(upiToday, 'Central Bank', 'UPI of the day', D.stamp(), 'Collection', 'deposit');
+  assert.equal(Math.round((D.cashLedger(wd).total - cash0) * 100) / 100, 0, 'a deposit covering only the UPI leaves the cash with people');
   const after = new Map(D.bankBalancesAsOf(wd).map((x) => [x.bank, x.amount]));
-  if (D.bankBalancesAsOf(wd).find((x) => x.bank === 'Central Bank')!.k) assert.equal(Math.round((after.get('Central Bank')! - before.get('Central Bank')!) * 100) / 100, 10, 'Badam UPI into Central Bank');
-  assert.equal(after.get('BOI'), before.get('BOI'), 'not into BOI');
+  if (D.bankBalancesAsOf(wd).find((x) => x.bank === 'Central Bank')!.k) assert.equal(Math.round((after.get('Central Bank')! - before.get('Central Bank')!) * 100) / 100, Math.round(upiToday * 100) / 100, 'the deposit moves Central Bank');
+  assert.equal(after.get('BOI'), before.get('BOI'), 'not BOI');
   // the order changes: each line's bill follows its own products
   const r = D.setRequest(sh.id, wd, [{ product: T, qty: 2 }, { product: B, qty: 8 }]);
   assert.equal(r.kind, 'updated');
