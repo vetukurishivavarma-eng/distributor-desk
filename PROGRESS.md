@@ -1610,6 +1610,13 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Shop page: "Old dues ₹… · Today's due ₹…" under the balance. Payment form: one-tap chips "Old dues ₹…", "Today's due ₹…", "Full due ₹…" (when both) and "Other amount" (clears the box to type). The Badam milk chip says "advance" for a negative due.
 - Checked in the browser (Retailers list with the split and Pay, Pay opens the form with the chips).
 
+## 1.43.6 — Adjustments (own money put in) on the Dashboard, per person (not released yet)
+- Client 10-Dec-2026: "Show in dashboard if any adjustments done by me or Bhaskara raju." The two owner logins are Srinivasa varma and Bhaskara raju (admin).
+- Dashboard (admin, partner, checker): card "Adjustments (own money put in)": total per person (entries with no name show as "Not named"), total put in, what was put in on the day, the latest 6 entries (date · who · note · amount). Tap → Business as on date with the list open.
+- The list (was "Partners' top-ups", now "Own money put in"): "Who put it in" chips = the logged-in name + the owner/partner logins (from /users) + names used before; a blank name is saved as whoever is logged in; tap an entry to set who put it in (db.setTopupPartner, admin only), long-press deletes as before.
+- db.adjustments(day), db.setTopupPartner, db.editorName. Tests: db-check (per person, blank = who entered, the day only, named later, ops refused).
+- Live data: the 9-Dec ₹15,000 top-up named Srinivasa varma (scratchpad name15000.mjs). The older ₹25,748, ₹4,174 and ₹44,000 have no name: the client names them by tapping.
+
 ## 1.43.5 — Named retail customers at the Uttamam counter (released 10-Dec-2026)
 - Client 10-Dec-2026: "Retail customer names to be inserted for sale in retail shop so that if any dues for a specific person can be added or keep others as walk-in."
 - Uttamam stock point sale → Change → **New customer** (name, phone optional): db.addRetailCustomer makes a customer with no route (served at the counter), area "Retail customer", no credit limit; same name twice is refused. Their dues show in Retailers like a shop's; they are listed right after the walk-in.

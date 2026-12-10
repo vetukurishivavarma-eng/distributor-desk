@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -7,6 +7,8 @@ import { C, s, Btn, Field, Sheet, useData, Grid } from '../ui';
 import { inr, parseDay, dayText } from '../logic';
 import DateBar from './DateBar';
 import { Dashboard } from './Dashboard';
+import { Chip } from './Retailers';
+import * as cloud from '../cloud';
 
 const dmy = (k: string) => k.split('-').reverse().join('-');
 const toKey = (text: string) => { const t = parseDay(text, Date.now()); return t ? db.dayKey(t) : null; };
@@ -16,11 +18,11 @@ const toKey = (text: string) => { const t = parseDay(text, Date.now()); return t
  * less crates held = what should be in cash, pending, GCMMF balance and stock. Compared with what is there (cash typed, shop dues,
  * GCMMF balance typed, stock at landing price). Expenses and interest (outside the profit) shown below. Admin only.
  */
-export default function BusinessAsOf({ navigation }: any) {
+export default function BusinessAsOf({ navigation, route }: any) {
   const [d] = useData(() => { const day = db.workDay(); return { day, b: db.businessAsOf(day), setup: db.bizSetup(), tops: db.topups(), days: db.moneyDays(day, 7), biz: db.getBiz().name }; });
   const admin = db.isAdmin(), partner = db.isPartner();
   const [setup, setSetup] = useState(false);
-  const [top, setTop] = useState(false);
+  const [top, setTop] = useState(!!route?.params?.topups && db.isAdmin()); // from the Dashboard's Adjustments card (1.43.6)
   const x = d.b;
 
   return (
@@ -40,7 +42,7 @@ export default function BusinessAsOf({ navigation }: any) {
           <Grid>
           <Section icon="briefcase-outline" title={`Should be in business · ${x.days} days`}>
             <Row k={`Opening stock + crates (${dmy(x.setup.start)})`} v={inr(x.setup.opening)} />
-            <Row k="+ Partners' top-ups" v={inr(x.topups)} onPress={admin ? () => setTop(true) : undefined} />
+            <Row k="+ Own money put in (adjustments)" v={inr(x.topups)} onPress={admin ? () => setTop(true) : undefined} />
             {x.setup.confirmedTo ? <Row k={`+ Profit confirmed to ${dmy(x.setup.confirmedTo)}`} v={inr(x.setup.confirmedProfit)} /> : null}
             {x.appDays > 0 && <Row k={`+ Profit from bills in the app (${x.appDays} day${x.appDays === 1 ? '' : 's'})`} v={inr(x.appProfit)} />}
             {x.missingDays > 0 && <Row k={`+ Estimate: ${x.missingDays} day${x.missingDays === 1 ? '' : 's'} with no bills × ${inr(x.avgProfit)}`} v={`≈ ${inr(x.estimate)}`} tone="#8A5A0B" />}
@@ -135,35 +137,51 @@ function SetupSheet({ b, onClose }: { b: db.BizSetup; onClose: () => void }) {
 }
 
 function TopupSheet({ tops, onClose }: { tops: db.Topup[]; onClose: () => void }) {
-  const [date, setDate] = useState(dayText(Date.now())), [amt, setAmt] = useState(''), [who, setWho] = useState(''), [note, setNote] = useState('');
+  const me = db.editorName();
+  const [date, setDate] = useState(dayText(Date.now())), [amt, setAmt] = useState(''), [who, setWho] = useState(me), [note, setNote] = useState('');
+  const [owners, setOwners] = useState<string[]>([]), [naming, setNaming] = useState<db.Topup | null>(null);
+  // 1.43.6 (client 10-Dec-2026: adjustments "done by me or Bhaskara raju"): the owner logins to choose from, plus names already used
+  useEffect(() => { cloud.users().then((us) => setOwners(us.filter((u) => u.active && (u.role === 'admin' || u.role === 'partner')).map((u) => u.name))).catch(() => {}); }, []);
+  const names = [...new Set([me, ...owners, ...tops.map((t) => t.partner.trim())].filter(Boolean))];
   const add = () => {
     const t = parseDay(date, Date.now());
     if (!t) return Alert.alert('Date', 'Type it like 20-10-2026.');
+    if (!who.trim()) return Alert.alert('Who put it in?', 'Choose or type the name.');
     try { db.addTopup(t, Number(amt.replace(/,/g, '')), who, note); setAmt(''); setNote(''); } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
   const total = tops.reduce((a, x) => a + x.amount, 0);
   return (
-    <Sheet visible onClose={onClose} title={`Partners' top-ups · ${inr(total)}`}>
+    <Sheet visible onClose={onClose} title={`Own money put in · ${inr(total)}`}>
       <ScrollView style={{ maxHeight: 220 }}>
-        {!tops.length && <Text style={s.sub}>None yet. Add each amount a partner put in (minus for money taken out). An older total can go in as one entry.</Text>}
+        {!tops.length && <Text style={s.sub}>None yet. Add each amount an owner put in (minus for money taken out). An older total can go in as one entry.</Text>}
         {tops.map((x) => (
-          <Pressable key={x.id} onLongPress={() => Alert.alert('Delete this top-up?', `${inr(x.amount)} on ${dayText(x.at)}`, [{ text: 'Keep', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => db.deleteTopup(x.id) }])}
+          <Pressable key={x.id} onPress={() => setNaming(x)} onLongPress={() => Alert.alert('Delete this entry?', `${inr(x.amount)} on ${dayText(x.at)}`, [{ text: 'Keep', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => db.deleteTopup(x.id) }])}
             style={[s.row, { paddingVertical: 6, borderBottomWidth: 1, borderColor: C.line }]}>
-            <View style={{ flex: 1 }}><Text style={s.t}>{x.partner || 'Partner'}</Text><Text style={s.sub}>{dayText(x.at)}{x.note ? ` · ${x.note}` : ''}</Text></View>
+            <View style={{ flex: 1 }}><Text style={[s.t, !x.partner && { color: '#8A5A0B' }]}>{x.partner || 'Not named (tap to set)'}</Text><Text style={s.sub}>{dayText(x.at)}{x.note ? ` · ${x.note}` : ''}</Text></View>
             <Text style={[s.t, s.num, { fontWeight: '700', color: x.amount < 0 ? C.red : C.ink }]}>{inr(x.amount)}</Text>
           </Pressable>
         ))}
       </ScrollView>
-      <View style={s.row}>
-        <View style={{ flex: 1 }}><Field label="Date" value={date} onChangeText={setDate} /></View>
-        <View style={{ flex: 1 }}><Field label="Amount (₹)" value={amt} onChangeText={setAmt} keyboardType="numbers-and-punctuation" /></View>
-      </View>
-      <View style={s.row}>
-        <View style={{ flex: 1 }}><Field label="Partner" value={who} onChangeText={setWho} /></View>
-        <View style={{ flex: 1 }}><Field label="Note" value={note} onChangeText={setNote} /></View>
-      </View>
-      <Btn icon="add-circle" title="Add top-up" disabled={!amt.trim()} onPress={add} />
-      {tops.length > 0 && <Text style={s.sub}>Long-press an entry to delete it.</Text>}
+      {naming ? <>
+        <Text style={s.label}>Who put in {inr(naming.amount)} on {dayText(naming.at)}?</Text>
+        <View style={[s.row, { flexWrap: 'wrap', gap: 6 }]}>
+          {names.map((n) => <Chip key={n} text={n} on={naming.partner === n} onPress={() => { db.setTopupPartner(naming.id, n); setNaming(null); }} />)}
+          <Chip text="Cancel" on={false} onPress={() => setNaming(null)} />
+        </View>
+      </> : <>
+        <View style={s.row}>
+          <View style={{ flex: 1 }}><Field label="Date" value={date} onChangeText={setDate} /></View>
+          <View style={{ flex: 1 }}><Field label="Amount (₹)" value={amt} onChangeText={setAmt} keyboardType="numbers-and-punctuation" /></View>
+        </View>
+        <Text style={s.label}>Who put it in</Text>
+        <View style={[s.row, { flexWrap: 'wrap', gap: 6 }]}>{names.map((n) => <Chip key={n} text={n} on={who === n} onPress={() => setWho(n)} />)}</View>
+        <View style={s.row}>
+          <View style={{ flex: 1 }}><Field label="Or type a name" value={who} onChangeText={setWho} /></View>
+          <View style={{ flex: 1 }}><Field label="Note" value={note} onChangeText={setNote} /></View>
+        </View>
+        <Btn icon="add-circle" title="Add" disabled={!amt.trim()} onPress={add} />
+        {tops.length > 0 && <Text style={s.sub}>Tap an entry to set who put it in; long-press to delete it.</Text>}
+      </>}
     </Sheet>
   );
 }

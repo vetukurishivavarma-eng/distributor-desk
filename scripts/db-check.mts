@@ -1662,6 +1662,23 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal(tot(), 27, 'typed on both: the total');
   D.setRole('ops', 9);
 }
+{ // 1.43.6 (client 10-Dec-2026): adjustments (own money put in) per person on the Dashboard
+  D.setRole('admin'); D.setEditor('Srinivasa varma');
+  const day = D.workDay(), before = D.adjustments(day);
+  D.addTopup(day, 15000, '', 'adjusted');
+  D.addTopup(day, 2500, 'Bhaskara raju', '');
+  D.addTopup(day - 86400e3, 100, 'Old', '');
+  const a = D.adjustments(day);
+  assert.equal(a.count, before.count + 3);
+  assert.equal(a.people.find((p) => p.name === 'Srinivasa varma')?.total, 15000 + (before.people.find((p) => p.name === 'Srinivasa varma')?.total ?? 0), 'blank name = who entered it');
+  assert.equal(a.people.find((p) => p.name === 'Bhaskara raju')?.total, 2500 + (before.people.find((p) => p.name === 'Bhaskara raju')?.total ?? 0));
+  assert.equal(a.onDay, before.onDay + 17500, 'the day: only that day');
+  assert.equal(a.recent[0].at >= a.recent[1].at, true, 'latest first');
+  const old = D.topups().find((t) => t.partner === 'Old')!;
+  D.setTopupPartner(old.id, 'Bhaskara raju');
+  assert.equal(D.adjustments(day).people.find((p) => p.name === 'Bhaskara raju')?.count, 2 + (before.people.find((p) => p.name === 'Bhaskara raju')?.count ?? 0), 'named later');
+  D.setRole('ops', 9); assert.throws(() => D.setTopupPartner(old.id, 'x'), /login|admin/i);
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);

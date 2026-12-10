@@ -2319,9 +2319,24 @@ export const topups = () => db.getAllSync<Topup>('SELECT * FROM topups ORDER BY 
 export function addTopup(at: number, amount: number, partner: string, note: string) {
   need('admin');
   if (!(amount !== 0) || !Number.isFinite(amount)) throw new Error('Amount must be a number (minus for money taken out).');
-  db.runSync('INSERT INTO topups(id, at, amount, partner, note) VALUES (?,?,?,?,?)', newId(), dayStart(at) + 12 * 3600e3, round2(amount), partner.trim(), note.trim()); changed();
+  db.runSync('INSERT INTO topups(id, at, amount, partner, note) VALUES (?,?,?,?,?)', newId(), dayStart(at) + 12 * 3600e3, round2(amount), partner.trim() || editor, note.trim()); changed();
 }
 export function deleteTopup(id: number) { need('admin'); db.runSync('DELETE FROM topups WHERE id = ?', id); changed(); }
+// 1.43.6 (client 10-Dec-2026: "Show in dashboard if any adjustments done by me or Bhaskara raju"): who put the money in, per entry
+export function setTopupPartner(id: number, partner: string) { need('admin'); db.runSync('UPDATE topups SET partner = ? WHERE id = ?', partner.trim(), id); changed(); }
+export const editorName = () => editor;
+/** Own money put in (top-ups / adjustments) up to the end of `day`: total per person (blank = 'Not named') and the latest entries. */
+export function adjustments(day: number, latest = 6) {
+  const rows = db.getAllSync<Topup>('SELECT * FROM topups WHERE at < ? ORDER BY at DESC, id DESC', day + DAY);
+  const per = new Map<string, { name: string; total: number; count: number; last: number }>();
+  for (const t of rows) {
+    const name = t.partner.trim() || 'Not named', p = per.get(name) ?? { name, total: 0, count: 0, last: t.at };
+    p.total = round2(p.total + t.amount); p.count++; per.set(name, p);
+  }
+  const people = [...per.values()].sort((a, b) => (a.name === 'Not named' ? 1 : b.name === 'Not named' ? -1 : b.last - a.last));
+  return { people, recent: rows.slice(0, latest), total: round2(rows.reduce((a, t) => a + t.amount, 0)), count: rows.length,
+    onDay: round2(rows.filter((t) => t.at >= day).reduce((a, t) => a + t.amount, 0)) };
+}
 /** Set-up figures of the partners' check, kept in settings (synced; admin only). */
 export type BizSetup = { start: string; opening: number; confirmedTo: string; confirmedProfit: number; expensePerMonth: number; investment: number; interestPerLakh: number };
 const BIZ_KEYS: Record<keyof BizSetup, string> = { start: 'biz_start', opening: 'biz_opening', confirmedTo: 'biz_confirmed_to', confirmedProfit: 'biz_confirmed_profit',

@@ -26,7 +26,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
     const day = db.workDay(), stock = db.isStockUser();
     return { day, m: db.dashMoney(day), b: db.stockPointBoard(day), pl: db.dayTally(day).pl,
       // 1.41.3 (client 8-Dec-2026: "show balances in dashboard"): live balances, not only the ones typed at Close the day
-      cash: stock ? null : db.cashLedger(day), banks: stock ? [] : db.bankBalancesAsOf(day), gl: stock ? null : db.gcmmfBalanceLive(day), lines: stock ? [] : db.collectedByLine(day), biz: db.isAdmin() || db.isPartner() || db.isChecker() ? db.businessAsOf(day) : null, shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
+      cash: stock ? null : db.cashLedger(day), banks: stock ? [] : db.bankBalancesAsOf(day), gl: stock ? null : db.gcmmfBalanceLive(day), lines: stock ? [] : db.collectedByLine(day), biz: db.isAdmin() || db.isPartner() || db.isChecker() ? db.businessAsOf(day) : null, adj: db.isAdmin() || db.isPartner() || db.isChecker() ? db.adjustments(day) : null, shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
   });
   const [allShops, setAllShops] = useState(false);
   const m = d.m, today = db.dayKey(d.day);
@@ -55,6 +55,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
           sub={d.gl ? (d.gl.balance < 0 ? `${inr(-d.gl.balance)} still to pay for bills · ` : '') + (d.gl.paid || d.gl.billed ? `opening ${inr(d.gl.typed)} + paid ${inr(d.gl.paid)} − bills ${inr(d.gl.billed)}` : old(d.gl.k)) : undefined} />
         <Tile label="Crate balance" value={m.crates == null ? 'Not typed' : `${m.crates} crates`} sub={[old(m.cratesDay), m.shopCrates ? `${m.shopCrates} with shops` : ''].filter(Boolean).join(' · ') || undefined} />
       </View>}
+      {money && d.adj && (d.adj.count > 0 || db.isAdmin()) && <Adjustments a={d.adj} navigation={navigation} />}
       {money && d.biz && <MyMoney b={d.biz} cash={d.cash?.total ?? 0} banks={d.banks} gl={d.gl} navigation={navigation} />}
       {money && <Text style={s.sub}>Bank, typed cash and GCMMF balance come from Close the day (Enter money). Cash with people is worked out from the payments entered and the cash given (Cash in hand).</Text>}
       {money && d.cash && d.cash.people.some((p) => Math.abs(p.closing) >= 1) && (
@@ -153,6 +154,35 @@ function MyMoney({ b, cash, banks, gl, navigation }: { b: NonNullable<ReturnType
       <Line t="= Present money" v={inr(present)} bold />
       <Line t={diff < 0 ? 'Less than overall after costs' : 'More than overall after costs'} v={inr(Math.abs(diff))} bold tone={Math.abs(diff) < 1000 ? C.green : diff < 0 ? C.red : '#8A5A0B'} />
       {(perBank ? banks.some((x) => !x.k) : !b.bank || b.bank.bank === 0) && <Text style={[s.sub, { color: '#8A5A0B' }]}>{perBank ? `Not typed yet: ${banks.filter((x) => !x.k).map((x) => x.bank).join(', ')}` : `Bank is ${b.bank ? '₹0' : 'not typed'}`}: type each bank's balance at Close the day, or present money stays short.</Text>}
+    </Pressable>
+  );
+}
+
+/** 1.43.6 (client 10-Dec-2026: "Show in dashboard if any adjustments done by me or Bhaskara raju"): own money put in (top-ups), per person. */
+function Adjustments({ a, navigation }: { a: ReturnType<typeof db.adjustments>; navigation: any }) {
+  const dm = (at: number) => { const t = new Date(at); return `${String(t.getDate()).padStart(2, '0')}-${String(t.getMonth() + 1).padStart(2, '0')}-${t.getFullYear()}`; };
+  return (
+    <Pressable onPress={() => navigation.navigate('BusinessAsOf', { topups: true })} style={[s.card, { gap: 4 }]} accessibilityRole="button">
+      <View style={s.row}><Ionicons name="wallet-outline" size={20} color={C.blue} /><Text style={[s.h2, { flex: 1 }]}>Adjustments (own money put in)</Text><Text style={{ color: C.blue, fontWeight: '700' }}>All ›</Text></View>
+      {a.people.map((p) => (
+        <View key={p.name} style={[s.row, { paddingVertical: 2 }]}>
+          <Text style={[s.t, { flex: 1, fontSize: 14, fontWeight: '700', color: p.name === 'Not named' ? '#8A5A0B' : C.ink }]}>{p.name}<Text style={[s.sub, { fontSize: 11 }]}>  {p.count} {p.count === 1 ? 'entry' : 'entries'}</Text></Text>
+          <Text style={[s.t, s.num, { fontWeight: '700', color: p.total < 0 ? C.red : C.ink }]}>{inr(p.total)}</Text>
+        </View>
+      ))}
+      <View style={[s.row, { borderTopWidth: 1, borderColor: C.line, paddingTop: 4 }]}>
+        <Text style={[s.t, { flex: 1, fontWeight: '800' }]}>Total put in</Text><Text style={[s.t, s.num, { fontWeight: '800' }]}>{inr(a.total)}</Text>
+      </View>
+      {a.onDay !== 0 && <Text style={[s.sub, { color: C.green }]}>{inr(a.onDay)} put in on this day</Text>}
+      {!a.count && <Text style={s.sub}>None yet. Tap to add money you or a partner put in.</Text>}
+      {a.count > 0 && <Text style={[s.label, { fontSize: 12, marginTop: 4 }]}>Latest</Text>}
+      {a.recent.map((t) => (
+        <View key={t.id} style={[s.row, { paddingVertical: 2 }]}>
+          <Text style={[s.t, { flex: 1, fontSize: 13 }]} numberOfLines={2}>{dm(t.at)} · {t.partner || 'Not named'}{t.note ? <Text style={[s.sub, { fontSize: 11 }]}>  {t.note}</Text> : null}</Text>
+          <Text style={[s.t, s.num, { fontSize: 13, color: t.amount < 0 ? C.red : C.ink }]}>{inr(t.amount)}</Text>
+        </View>
+      ))}
+      {a.people.some((p) => p.name === 'Not named') && db.isAdmin() && <Text style={[s.sub, { color: '#8A5A0B' }]}>Some entries have no name: tap here, then tap an entry to say who put it in.</Text>}
     </Pressable>
   );
 }
