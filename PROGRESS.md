@@ -1610,7 +1610,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Shop page: "Old dues ₹… · Today's due ₹…" under the balance. Payment form: one-tap chips "Old dues ₹…", "Today's due ₹…", "Full due ₹…" (when both) and "Other amount" (clears the box to type). The Badam milk chip says "advance" for a negative due.
 - Checked in the browser (Retailers list with the split and Pay, Pay opens the form with the chips).
 
-## 1.43.8 — Badam milk dashboard of its own (not released yet)
+## 1.43.8 — Badam milk dashboard of its own (released 10-Dec-2026)
 - Client 10-Dec-2026: "Give dash board seperately for badam milk" (counted in bottles; started 8-Dec).
 - New screen "Badam milk (Uttamam)" (BadamDash): the day's bottles sold, sales, profit (sales − landing cost), collected (cash / UPI into Central Bank), bottles received from Uttamam, paid to Uttamam, bottles on hand at cost, still with shops, owed to Uttamam (received at cost − paid); "Since <first Badam entry>" totals; stock per Badam product; Badam dues by shop (tap → the shop). Opened from a Dashboard card (today's figures, when a Badam product exists) and More → "Badam milk (Uttamam) dashboard".
 - Bank → out: an "Uttamam" chip (TRANSFER_TO) for paying Uttamam for Badam milk; not a GCMMF payment.
