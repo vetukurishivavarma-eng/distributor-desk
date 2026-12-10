@@ -1610,7 +1610,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Shop page: "Old dues ₹… · Today's due ₹…" under the balance. Payment form: one-tap chips "Old dues ₹…", "Today's due ₹…", "Full due ₹…" (when both) and "Other amount" (clears the box to type). The Badam milk chip says "advance" for a negative due.
 - Checked in the browser (Retailers list with the split and Pay, Pay opens the form with the chips).
 
-## 1.43.4 — Paneer 15 and 45 cartons counted as one
+## 1.43.4 — Paneer 15 and 45 cartons counted as one (released 10-Dec-2026)
 - Client 9-Dec-2026 on the realised profit (₹7,189 = book ₹4,190 + shelf count ₹3,000): the count showed paneer 15×200 +14 and 45×200 −17 (same packet counted under the other carton). "Yes, count both paneer as one."
 - logic.countKey(name): fresh paneer …x200 g → 'paneer 200 g' (one count group).
 - Morning check and final shelf count: the cartons are one row "Amul Fresh Paneer 200 g (cartons of 15 + 45)", packets only, with stock / bill / opening / sales / saved counts added up.
