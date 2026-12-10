@@ -1498,6 +1498,16 @@ export function badamDash(day: number) {
   return { products: prods.length, since: dayKey(from), today, total, shops, dues: round2(shops.reduce((a, x) => a + x.due, 0)),
     owedUttamam: round2(total.receivedValue - total.paidUttamam), stock, stockValue: round2(stock.reduce((a, x) => a + x.value, 0)), bottlesOnHand: round2(stock.reduce((a, x) => a + x.bottles, 0)) };
 }
+/** 1.43.8 (client 10-Dec-2026: "Only me, prasad, raghu only see this"): who may open the Badam milk dashboard, kept in settings
+ *  ('badam_viewers', [{ id, name }]); none set = the owner logins (admin) only. */
+export function badamViewers(): { id: number; name: string }[] {
+  try { const v = JSON.parse(db.getFirstSync<{ v: string }>("SELECT v FROM settings WHERE k = 'badam_viewers'")?.v || 'null'); return Array.isArray(v) ? v.filter((x) => x && x.id > 0).map((x) => ({ id: Number(x.id), name: String(x.name || '') })) : []; } catch { return []; }
+}
+export const canSeeBadam = () => { const v = badamViewers(); return v.length ? v.some((x) => x.id === me) : isAdmin(); };
+export function setBadamViewers(list: { id: number; name: string }[]) {
+  need('admin');
+  db.runSync("INSERT OR REPLACE INTO settings(k, v) VALUES ('badam_viewers', ?)", JSON.stringify(list.map((x) => ({ id: x.id, name: x.name })))); changed();
+}
 export const paymentsOf = (rid: number) => db.getAllSync<Payment>('SELECT * FROM payments WHERE retailer_id = ? ORDER BY created_at DESC', rid);
 
 export function ageOf(r: RetailerRow) {

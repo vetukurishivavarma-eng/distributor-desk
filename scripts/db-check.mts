@@ -1641,6 +1641,12 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal(bd1.today.paidUttamam, 1000); assert.equal(bd1.owedUttamam, 500);
   assert.equal(D.sentToGcmmf(wd), g0, 'paying Uttamam is not a GCMMF payment');
   assert.equal(bd1.total.sales, bd1.today.sales, 'started today: since-start = today');
+  // who may see it: none chosen = admins; then only the chosen logins
+  D.setRole('admin', 1); assert.ok(D.canSeeBadam()); D.setRole('ops', 4); assert.ok(!D.canSeeBadam(), 'ops: not until chosen');
+  D.setRole('admin', 1); D.setBadamViewers([{ id: 1, name: 'Owner' }, { id: 4, name: 'Prasad' }, { id: 9, name: 'Raghu' }]);
+  D.setRole('ops', 4); assert.ok(D.canSeeBadam(), 'chosen ops login'); D.setRole('ops', 8); assert.ok(!D.canSeeBadam(), 'another ops login');
+  assert.throws(() => D.setBadamViewers([]), /login|admin/i);
+  D.setRole('admin', 2); assert.ok(!D.canSeeBadam(), 'an admin not on the list'); D.setRole('admin', 1);
   D.setRole('ops', 9);
 }
 // 1.42.0 Checks (checker login): every line, read only, never throws; the checker can look at another date and cannot write

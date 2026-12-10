@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -7,6 +7,8 @@ import { C, s, Btn, useData } from '../ui';
 import { inr } from '../logic';
 import DateBar from './DateBar';
 import { Tile } from './Dashboard';
+import { Chip } from './Retailers';
+import * as cloud from '../cloud';
 
 const dmy = (k: string) => `${k.slice(8, 10)}-${k.slice(5, 7)}-${k.slice(0, 4)}`;
 
@@ -15,7 +17,8 @@ const dmy = (k: string) => `${k.slice(8, 10)}-${k.slice(5, 7)}-${k.slice(0, 4)}`
  * own: the day's bottles, sales, profit, money collected, dues, stock and what is owed to Uttamam, and the totals since it started.
  */
 export default function BadamDash({ navigation }: any) {
-  const [d] = useData(() => { const day = db.workDay(); return { day, b: db.badamDash(day) }; });
+  const [d] = useData(() => { const day = db.workDay(); return { day, b: db.badamDash(day), see: db.canSeeBadam(), viewers: db.badamViewers() }; });
+  if (!d.see) return <SafeAreaView style={s.screen} edges={['bottom']}><View style={s.pad}><Text style={s.sub}>Only the logins chosen by the owner can see the Badam milk dashboard.</Text></View></SafeAreaView>;
   const b = d.b, t = b.today, all = b.total, go = (r: string, p?: object) => navigation.navigate(r, p);
   const Line = ({ k, v, sub, bold, tone }: { k: string; v: string; sub?: string; bold?: boolean; tone?: string }) => (
     <View style={[s.row, { paddingVertical: 2 }]}>
@@ -76,8 +79,30 @@ export default function BadamDash({ navigation }: any) {
           </View>
           <Text style={s.sub}>Bottles come in with Products → + Received. Payments to Uttamam: Collections vs bank transfers → Add bank → out → Uttamam. A shop's Badam payment: choose "Badam milk" when taking the payment.</Text>
           <Btn kind="ghost" icon="add-circle-outline" title="Pay Uttamam (bank → out)" onPress={() => go('BankCheck')} />
+          {db.isAdmin() && <Viewers chosen={d.viewers} />}
         </>}
       </ScrollView>
     </SafeAreaView>
+  );
+}
+
+/** Owner: who may see this dashboard (1.43.8). */
+function Viewers({ chosen }: { chosen: { id: number; name: string }[] }) {
+  const [us, setUs] = useState<{ id: number; name: string; role: string }[]>([]);
+  useEffect(() => { cloud.users().then((x) => setUs(x.filter((u) => u.active && u.role !== 'delivery' && u.role !== 'stock'))).catch(() => {}); }, []);
+  const on = new Set(chosen.map((x) => x.id));
+  const toggle = (u: { id: number; name: string }) => {
+    const base = chosen.length ? chosen : us.filter((x) => x.role === 'admin');
+    const next = base.some((x) => x.id === u.id) ? base.filter((x) => x.id !== u.id) : [...base, { id: u.id, name: u.name }];
+    if (!next.some((x) => x.id === db.myId())) next.push({ id: db.myId(), name: us.find((x) => x.id === db.myId())?.name ?? '' }); // never lock yourself out
+    db.setBadamViewers(next);
+  };
+  return (
+    <View style={[s.card, { gap: 6 }]}>
+      <Text style={s.h2}>Who can see this</Text>
+      <Text style={s.sub}>{chosen.length ? chosen.map((x) => x.name).join(', ') : 'Owner logins only'}. Tap a name to add or remove.</Text>
+      <View style={[s.row, { flexWrap: 'wrap', gap: 6 }]}>{us.map((u) => <Chip key={u.id} text={u.name} on={chosen.length ? on.has(u.id) : u.role === 'admin'} onPress={() => toggle(u)} />)}</View>
+      {!us.length && <Text style={s.sub}>Needs internet to list the logins.</Text>}
+    </View>
   );
 }
