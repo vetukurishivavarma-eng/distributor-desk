@@ -1679,6 +1679,20 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal(D.adjustments(day).people.find((p) => p.name === 'Bhaskara raju')?.count, 2 + (before.people.find((p) => p.name === 'Bhaskara raju')?.count ?? 0), 'named later');
   D.setRole('ops', 9); assert.throws(() => D.setTopupPartner(old.id, 'x'), /login|admin/i);
 }
+{ // 1.43.7: tonight's GCMMF bill on the Dashboard: estimate from the next day's indent until the bill is uploaded
+  D.setRole('admin');
+  const day = D.workDay(), next = day + 86400e3, p = D.products().find((x) => (x.cost ?? 0) > 0)!;
+  const before = D.billTonight(day);
+  D.saveIndent(next, [{ id: p.id, qty: 10 }]);
+  const b = D.billTonight(day);
+  assert.equal(b.indented, true); assert.equal(b.supply, D.dayKey(next));
+  if (!before.bills) assert.equal(b.estimate, Math.round(10 * p.cost! * 100) / 100, 'indent × landing price');
+  assert.equal(b.amount, D.gcmmfBilledOn(day), 'uploaded bills = what the GCMMF balance counts');
+  const m = D.dayTally(day).money;
+  assert.equal(m.billPending, !b.bills, 'indent for tomorrow and no bill yet: the GCMMF check waits');
+  if (!b.bills) assert.equal(m.diff.gcmmf, null, 'no −bill counted as money short');
+  D.setRole('ops', 9);
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);

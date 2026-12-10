@@ -1610,6 +1610,12 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Shop page: "Old dues ₹… · Today's due ₹…" under the balance. Payment form: one-tap chips "Old dues ₹…", "Today's due ₹…", "Full due ₹…" (when both) and "Other amount" (clears the box to type). The Badam milk chip says "advance" for a negative due.
 - Checked in the browser (Retailers list with the split and Pay, Pay opens the form with the chips).
 
+## 1.43.7 — Tonight's GCMMF bill and unsold stock value on the Dashboard; GCMMF check waits for tonight's bill (not released yet)
+- Client 10-Dec-2026: "Keep today's bill amount in dash board with unsold stock value also." Dashboard tiles: "GCMMF bill tonight" (db.billTonight: the uploaded bill(s) for the next day's supply, else ≈ the next day's indent × landing price, amber; sub: for DD-MM supply, this morning's bill); "Unsold stock value" (stock point sellable packets × landing price, stockPointBoard.value).
+- Client 10-Dec-2026: "Why my realised profit is in negative": 10-Dec realised −₹88,722 = book ₹3,667 − stock ₹1,376 − GCMMF ₹91,013. The typed 10-Dec GCMMF figure (22:06 Available ₹14,585.09) already has tonight's order off; the bill reaches the app next morning. dayTally: money.billPending (next day has an indent, no bill) → diff.gcmmf null (the check waits, note on the Day tally); the checker's GCMMF check says "waits for tonight's bill". 10-Dec realised then ₹2,290.87.
+- Live estimate check: indents × landing price vs actual bills 7-Dec ₹1,15,017 vs ₹1,15,009, 8-Dec ₹1,07,154 vs ₹1,09,799; 11-Dec indent ≈ ₹74,111 (Curd 450 g changed to 14 crates in the app) vs GCMMF's Open Order ₹91,013.03.
+- Tests: db-check (estimate = indent × cost, bills = gcmmfBilledOn, billPending → no GCMMF diff).
+
 ## 1.43.6 — Adjustments (own money put in) on the Dashboard, per person (released 10-Dec-2026)
 - Client 10-Dec-2026: "Show in dashboard if any adjustments done by me or Bhaskara raju." The two owner logins are Srinivasa varma and Bhaskara raju (admin).
 - Dashboard (admin, partner, checker): card "Adjustments (own money put in)": total per person (entries with no name show as "Not named"), total put in, what was put in on the day, the latest 6 entries (date · who · note · amount). Tap → Business as on date with the list open.

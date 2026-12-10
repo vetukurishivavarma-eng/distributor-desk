@@ -26,7 +26,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
     const day = db.workDay(), stock = db.isStockUser();
     return { day, m: db.dashMoney(day), b: db.stockPointBoard(day), pl: db.dayTally(day).pl,
       // 1.41.3 (client 8-Dec-2026: "show balances in dashboard"): live balances, not only the ones typed at Close the day
-      cash: stock ? null : db.cashLedger(day), banks: stock ? [] : db.bankBalancesAsOf(day), gl: stock ? null : db.gcmmfBalanceLive(day), lines: stock ? [] : db.collectedByLine(day), biz: db.isAdmin() || db.isPartner() || db.isChecker() ? db.businessAsOf(day) : null, adj: db.isAdmin() || db.isPartner() || db.isChecker() ? db.adjustments(day) : null, shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
+      cash: stock ? null : db.cashLedger(day), banks: stock ? [] : db.bankBalancesAsOf(day), gl: stock ? null : db.gcmmfBalanceLive(day), lines: stock ? [] : db.collectedByLine(day), biz: db.isAdmin() || db.isPartner() || db.isChecker() ? db.businessAsOf(day) : null, bill: stock ? null : db.billTonight(day), adj: db.isAdmin() || db.isPartner() || db.isChecker() ? db.adjustments(day) : null, shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
   });
   const [allShops, setAllShops] = useState(false);
   const m = d.m, today = db.dayKey(d.day);
@@ -53,6 +53,12 @@ export function Dashboard({ navigation }: { navigation: any }) {
         <Tile label="Cash in hand (typed)" value={bal(m.cash, m.cashDay)} sub={old(m.cashDay)} onPress={() => navigation.navigate('DayClose')} />
         <Tile label="GCMMF balance" value={d.gl ? inr(d.gl.balance) : 'Not typed'} onPress={() => navigation.navigate('GcmmfAccount')}
           sub={d.gl ? (d.gl.balance < 0 ? `${inr(-d.gl.balance)} still to pay for bills · ` : '') + (d.gl.paid || d.gl.billed ? `opening ${inr(d.gl.typed)} + paid ${inr(d.gl.paid)} − bills ${inr(d.gl.billed)}` : old(d.gl.k)) : undefined} />
+        {d.bill && <Tile label="GCMMF bill tonight" onPress={() => navigation.navigate(d.bill?.bills ? 'GcmmfAccount' : 'Indent')}
+          value={d.bill.bills ? inr(d.bill.amount) : d.bill.indented ? `≈ ${inr(d.bill.estimate)}` : 'No indent yet'} tone={d.bill.bills ? C.ink : '#8A5A0B'}
+          sub={[`for ${ddmm(d.bill.supply)} supply`, d.bill.bills ? `${d.bill.bills} bill${d.bill.bills > 1 ? 's' : ''} uploaded` : d.bill.indented ? 'estimate from the indent, bill not uploaded yet' : '',
+            d.bill.morningBills ? `this morning's bill ${inr(d.bill.morning)}` : ''].filter(Boolean).join(' · ')} />}
+        <Tile label="Unsold stock value" value={inr(d.b.value)}
+          sub={`${d.b.totals.sellable} pkts at the stock point, at landing price${d.b.totals.held ? ` · +${d.b.totals.held} leaked held` : ''}`} />
         <Tile label="Crate balance" value={m.crates == null ? 'Not typed' : `${m.crates} crates`} sub={[old(m.cratesDay), m.shopCrates ? `${m.shopCrates} with shops` : ''].filter(Boolean).join(' · ') || undefined} />
       </View>}
       {money && d.adj && (d.adj.count > 0 || db.isAdmin()) && <Adjustments a={d.adj} navigation={navigation} />}

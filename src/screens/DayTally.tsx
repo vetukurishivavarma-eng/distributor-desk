@@ -93,6 +93,7 @@ function DayBody({ navigation }: any) {
             moves={[['+ deposited (cash or UPI)', m.deposited], ['− sent out (GCMMF, HDFC…)', -m.sentOut], ['− expenses paid from bank', -m.expBank]]} expect={m.expect.bank} typed={m.typed.bank} diff={m.diff.bank} />
           <Check name="GCMMF balance" prev={m.prev.gcmmf ? { k: m.prev.gcmmf.k, v: m.prev.gcmmf.balance } : null}
             moves={[['+ sent to GCMMF', m.toGcmmf], ['− GCMMF bill made tonight (next day\'s supply)', -m.gcmmfBills]]} expect={m.expect.gcmmf} typed={m.typed.gcmmf} diff={m.diff.gcmmf} />
+          {m.billPending && m.typed.gcmmf != null && <Text style={[s.sub, { color: '#8A5A0B' }]}>GCMMF is checked once tonight's bill (next day's supply) is uploaded: GCMMF's screen already takes the order off, the app gets the bill tomorrow.</Text>}
           <Text style={s.sub}>Expected = yesterday's typed figure + today's entries. A difference is money not accounted for: cash short, a payment or transfer not entered, an expense not entered.</Text>
           {ops && <Btn small kind="ghost" icon="create-outline" title="Type today's cash, bank, GCMMF balance" onPress={() => go('DayClose')} />}
           {ops && <Btn small kind="ghost" icon="receipt-outline" title="Add expenses (diesel, salary, rent, loading…)" onPress={() => go('Expenses')} />}

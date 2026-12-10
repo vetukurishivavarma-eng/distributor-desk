@@ -2025,6 +2025,19 @@ export const purchasesOn = (day: number) => allPurchases().filter((p) => supplyK
  * this day's GCMMF balance, though it is scanned into the app the next morning.
  */
 export const gcmmfBilledOn = (day: number) => round2(purchasesOn(day + DAY).reduce((a, x) => a + (x.total ?? 0), 0));
+/**
+ * 1.43.7 (client 10-Dec-2026: "Keep today's bill amount in dashboard with unsold stock value also"): the GCMMF bill made this evening (for
+ * the next morning's supply, counted on this day since 1.43.3): the uploaded bill(s), else an estimate from that indent at landing prices;
+ * and this morning's bill (received today).
+ */
+export function billTonight(day: number) {
+  const next = day + DAY, bills = purchasesOn(next), cost = new Map(products().map((p) => [p.id, p.cost ?? 0]));
+  let est = 0, uncosted = 0;
+  for (const [id, q] of indentOf(next)) { const c = cost.get(id) ?? 0; if (c > 0) est += q * c; else uncosted++; }
+  const morning = purchasesOn(day);
+  return { amount: round2(bills.reduce((a, x) => a + (x.total ?? 0), 0)), bills: bills.length, estimate: round2(est), indented: indentOf(next).size > 0, uncosted,
+    supply: dayKey(next), morning: round2(morning.reduce((a, x) => a + (x.total ?? 0), 0)), morningBills: morning.length };
+}
 /** Fill in a received bill's crate figures (read from the bill file later). Only empty figures are filled; typed day totals still win. */
 export function setPurchaseCrates(billNo: string, sent: number | null, closing: number | null) {
   need('ops');
@@ -2590,6 +2603,9 @@ export function dayTally(day: number, lite = false) {
   const expBy = new Map<string, number>();
   for (const x of exps) expBy.set(x.type, round2((expBy.get(x.type) ?? 0) + x.amount));
   const bills = gcmmfBilledOn(day); // what GCMMF debits this day: the next morning's bill, made this evening
+  // 1.43.7 (client 10-Dec-2026: "Why my realised profit is in negative"): GCMMF's figure takes tonight's order off at once ("Open Order"),
+  // the bill reaches the app next morning; till then the next day has an indent but no bill and the GCMMF check waits (not a −₹91,013 loss)
+  const billPending = !purchasesOn(day + DAY).length && indentOf(day + DAY).size > 0;
   const prevCash = cashAsOf(day - DAY), prevBank = bankAsOf(day - DAY), prevG = gcmmfBalanceAsOf(day - DAY);
   const typed = { cash: row?.cash ?? null, bank: row?.bank ?? null, gcmmf: row?.balance ?? null };
   // a deposit entry is cash or UPI (1.43.2): it covers the day's UPI / bank payments first, the rest left someone's cash
@@ -2605,7 +2621,7 @@ export function dayTally(day: number, lite = false) {
     out: [...out].map(([acct, amount]) => ({ acct, amount })), sentOut, toGcmmf, gcmmfBills: bills, expenses, expCash, expBank, expTypes: [...expBy].map(([type, amount]) => ({ type, amount })), expNote: row?.exp_note ?? '',
     pendingToday: round2(split.today), pendingOld: round2(split.prev), collectedOfToday: round2(Math.max(0, flow.booked - split.today)),
     prev: { cash: prevCash, bank: prevBank, gcmmf: prevG }, typed, expect,
-    diff: { cash: diff(typed.cash, expect.cash), bank: diff(typed.bank, expect.bank), gcmmf: diff(typed.gcmmf, expect.gcmmf) },
+    diff: { cash: diff(typed.cash, expect.cash), bank: diff(typed.bank, expect.bank), gcmmf: billPending ? null : diff(typed.gcmmf, expect.gcmmf) }, billPending,
   };
   // 7-8: book profit, then realised (stock mismatch at landing price, money mismatch, expenses)
   const cost = new Map(products().map((p) => [p.id, p.cost ?? 0]));
@@ -2772,7 +2788,10 @@ export function checks(day: number): Check[] {
     detail: 'Typed at Close the day. Until they are typed every day, the money checks above cannot be trusted.', go: 'DayClose' });
   // 5. GCMMF: last balance + paid - bills = what the balance should be
   const prevBal = gcmmfBalanceAsOf(day - DAY), sent = sentToGcmmf(day), bills = purchasesOn(day), billed = gcmmfBilledOn(day), row = gcmmfRow(day);
-  if (prevBal && row?.balance != null) {
+  const waitBill = !purchasesOn(day + DAY).length && indentOf(day + DAY).size > 0; // 1.43.7: tonight's bill not uploaded yet
+  if (prevBal && row?.balance != null && waitBill) out.push({ group: 'GCMMF', title: 'GCMMF balance vs paid and billed', ok: null, value: 'waits for tonight\'s bill',
+    detail: `GCMMF's figure already takes tonight's order off; upload the bill for ${ddmm(dayKey(day + DAY))} supply and this is checked.`, go: 'GcmmfAccount' });
+  else if (prevBal && row?.balance != null) {
     const exp = round2(prevBal.balance + sent - billed), diff = round2(row.balance - exp);
     out.push({ group: 'GCMMF', title: 'GCMMF balance vs paid and billed', ok: Math.abs(diff) < 1, value: Math.abs(diff) < 1 ? 'matches' : `${diff < 0 ? 'less' : 'more'} ${rs(Math.abs(diff))}`,
       detail: `Last ${rs(prevBal.balance)} (${ddmm(prevBal.k)}) + paid ${rs(sent)} − tonight's bill (tomorrow's supply) ${rs(billed)} = ${rs(exp)}; typed ${rs(row.balance)}`, go: 'GcmmfAccount' });
