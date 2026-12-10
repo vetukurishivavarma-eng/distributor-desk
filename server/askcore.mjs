@@ -592,6 +592,7 @@ function dayRequests(day) {
   return [...first, ...extras];
 }
 var requestShops = (day) => dayRequests(day);
+var indentOf = (day) => new Map(db.getAllSync("SELECT product_id id, qty q FROM indent WHERE k = ?", dayKey(day)).map((r) => [r.id, r.q]));
 function stockPointBoard(day) {
   const to = day + DAY, r32 = (n) => Math.round(n * 1e3) / 1e3;
   const rep = new Map(stockReport(day).map((r) => [r.p.id, r]));
@@ -1103,6 +1104,7 @@ function dayTally(day, lite = false) {
   const expBy = /* @__PURE__ */ new Map();
   for (const x of exps) expBy.set(x.type, round2((expBy.get(x.type) ?? 0) + x.amount));
   const bills = gcmmfBilledOn(day);
+  const billPending = !purchasesOn(day + DAY).length && indentOf(day + DAY).size > 0;
   const prevCash = cashAsOf(day - DAY), prevBank = bankAsOf(day - DAY), prevG = gcmmfBalanceAsOf(day - DAY);
   const typed = { cash: row?.cash ?? null, bank: row?.bank ?? null, gcmmf: row?.balance ?? null };
   const depCash = round2(Math.max(0, bk.deposited - m.upi - m.other));
@@ -1136,7 +1138,8 @@ function dayTally(day, lite = false) {
     prev: { cash: prevCash, bank: prevBank, gcmmf: prevG },
     typed,
     expect,
-    diff: { cash: diff(typed.cash, expect.cash), bank: diff(typed.bank, expect.bank), gcmmf: diff(typed.gcmmf, expect.gcmmf) }
+    diff: { cash: diff(typed.cash, expect.cash), bank: diff(typed.bank, expect.bank), gcmmf: billPending ? null : diff(typed.gcmmf, expect.gcmmf) },
+    billPending
   };
   const cost = new Map(products().map((p) => [p.id, p.cost ?? 0]));
   const all = stockMismatch(day).map((x) => ({ ...x, value: round2(x.diff * (cost.get(x.product_id) ?? 0)) }));
