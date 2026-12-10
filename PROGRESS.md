@@ -1610,7 +1610,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Shop page: "Old dues ₹… · Today's due ₹…" under the balance. Payment form: one-tap chips "Old dues ₹…", "Today's due ₹…", "Full due ₹…" (when both) and "Other amount" (clears the box to type). The Badam milk chip says "advance" for a negative due.
 - Checked in the browser (Retailers list with the split and Pay, Pay opens the form with the chips).
 
-## 1.43.6 — Adjustments (own money put in) on the Dashboard, per person (not released yet)
+## 1.43.6 — Adjustments (own money put in) on the Dashboard, per person (released 10-Dec-2026)
 - Client 10-Dec-2026: "Show in dashboard if any adjustments done by me or Bhaskara raju." The two owner logins are Srinivasa varma and Bhaskara raju (admin).
 - Dashboard (admin, partner, checker): card "Adjustments (own money put in)": total per person (entries with no name show as "Not named"), total put in, what was put in on the day, the latest 6 entries (date · who · note · amount). Tap → Business as on date with the list open.
 - The list (was "Partners' top-ups", now "Own money put in"): "Who put it in" chips = the logged-in name + the owner/partner logins (from /users) + names used before; a blank name is saved as whoever is logged in; tap an entry to set who put it in (db.setTopupPartner, admin only), long-press deletes as before.
