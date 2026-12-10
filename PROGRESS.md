@@ -1610,6 +1610,13 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Shop page: "Old dues ₹… · Today's due ₹…" under the balance. Payment form: one-tap chips "Old dues ₹…", "Today's due ₹…", "Full due ₹…" (when both) and "Other amount" (clears the box to type). The Badam milk chip says "advance" for a negative due.
 - Checked in the browser (Retailers list with the split and Pay, Pay opens the form with the chips).
 
+## 1.43.5 — Named retail customers at the Uttamam counter
+- Client 10-Dec-2026: "Retail customer names to be inserted for sale in retail shop so that if any dues for a specific person can be added or keep others as walk-in."
+- Uttamam stock point sale → Change → **New customer** (name, phone optional): db.addRetailCustomer makes a customer with no route (served at the counter), area "Retail customer", no credit limit; same name twice is refused. Their dues show in Retailers like a shop's; they are listed right after the walk-in.
+- Walk-in ("Uttamam counter sale", db.isWalkIn) stays the default and is paid in full: no Credit chip, a part payment is refused (app and db.stockPointSale), with a hint to pick / add the customer's name for a due.
+- Server: the stock point login may push a NEW retailers row only (forced route '', credit limit 0, opening due 0, no location); changing an existing shop is refused.
+- Tests: db-check (walk-in paid in full, new customer, due on the customer, duplicate name, delivery refused), sync-check (stock login: new customer saved with no route / limit, existing shop refused).
+
 ## 1.43.4 — Paneer 15 and 45 cartons counted as one (released 10-Dec-2026)
 - Client 9-Dec-2026 on the realised profit (₹7,189 = book ₹4,190 + shelf count ₹3,000): the count showed paneer 15×200 +14 and 45×200 −17 (same packet counted under the other carton). "Yes, count both paneer as one."
 - logic.countKey(name): fresh paneer …x200 g → 'paneer 200 g' (one count group).

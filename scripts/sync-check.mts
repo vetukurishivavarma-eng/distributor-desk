@@ -228,6 +228,14 @@ assert.equal(new Set([A.id(), B.id(), D.id(), N.id()]).size, 4);
     { t: 'payments', k: '884', ts: now + 9, d: { id: 884, retailer_id: R, amount: 99, created_at: now } }] }, st);
   assert.deepEqual(r3.rejected.map((x: any) => x.k).sort(), ['884', '9901'], 'an existing bill or payment cannot be changed');
   assert.equal((await srv('orders', '9901')).total, 5);
+  // 1.43.5 a retail customer named at the counter: the stock login may add a NEW one (no route, no credit limit), never change a shop
+  const n3 = Date.now();
+  const r4 = await api('POST', '/sync/push', { changes: [
+    { t: 'retailers', k: '9911', ts: n3, d: { id: 9911, name: 'Ramana', phone: '', area: 'Retail customer', code: '', opening_due: 500, credit_limit: 9999, route: 'North', route_days: 127, route_seq: 0, created_at: n3 } },
+    { t: 'retailers', k: String(R), ts: n3 + 5, d: { id: R, name: 'Renamed', phone: '', area: '', code: '', opening_due: 0, credit_limit: 0, route: '', route_days: 127, route_seq: 0, created_at: n3 } }] }, st);
+  assert.deepEqual(r4.rejected.map((x: any) => String(x.k)), [String(R)], 'an existing shop cannot be changed by the stock login');
+  const nc = await srv('retailers', '9911');
+  assert.deepEqual([nc.name, nc.route, nc.credit_limit, nc.opening_due], ['Ramana', '', 0, 0], 'a new counter customer: no route, no limit, no opening due');
   // 1.27.0 partner (investor) login: reads everything it needs (pull), writes nothing
   await api('POST', '/users', { username: 'investor', password: 'secret1', role: 'partner' }, admin);
   const inv = await login('investor');

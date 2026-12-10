@@ -9,7 +9,7 @@ const MIN_V = { deliveries: 2, edits: 3, days: 4, rates: 5, gcmmf: 6, topups: 6,
 // Who may write which table, and which tables they may delete from (a delete is a tombstone row).
 const WRITE = { admin: TABLES, ops: TABLES.filter((t) => t !== 'settings' && t !== 'edits' && t !== 'topups'), // corrections log, partners' money: admin only
    delivery: ['payments', 'returns', 'crates', 'deliveries', 'days', 'orders', 'order_items'], // orders: only NEW "Extra from van" bills (checked below) // days: only its own "load <date> <id>" row (checked below)
-   stock: ['stock_moves', 'products', 'orders', 'order_items', 'payments', 'days'], partner: [], checker: [] }; // partner (investor), checker: read only // stock point: shelf counts + NEW counter sales (checked below)
+   stock: ['stock_moves', 'products', 'orders', 'order_items', 'payments', 'days', 'retailers'], partner: [], checker: [] }; // partner (investor), checker: read only // stock point: shelf counts + NEW counter sales (checked below)
 const DELETE = { admin: TABLES, ops: ['orders', 'order_items', 'crates', 'payments', 'standing', 'rates', 'transfers', 'requests', 'indent', 'expenses'], delivery: [], stock: [], partner: [], checker: [] };
 const MAX_CHANGES = 500;
 
@@ -136,6 +136,12 @@ async function checkLinked(c, me, t, k, d) {
         return q > 0 && q <= 100000 ? { ...d, counted: 0 } : 'Packets received from GCMMF must be more than 0.';
       }
       return { ...d, qty: 0 };
+    }
+    // a retail customer named at the counter (1.43.5, client 10-Dec-2026: "retail customer names for sale in the retail shop so that dues
+    // for a specific person can be added"): only a NEW customer of the stock point (no route, no credit limit, no location)
+    if (t === 'retailers') {
+      if (await live(c, t, k)) return 'The stock point login cannot change an existing shop or customer.';
+      return { ...d, route: '', credit_limit: 0, lat: null, lng: null, loc_acc: null, loc_at: null, loc_by: '', opening_due: 0 };
     }
     // sale at the stock point (1.26.2): new counter bills, their lines and the money received; never changing an existing one
     if (t === 'orders' || t === 'order_items' || t === 'payments') {

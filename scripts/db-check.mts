@@ -683,6 +683,26 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   assert.equal(D.retailers().find((x) => x.id === sh.id)!.due, Math.round((due0 + 1.5) * 100) / 100, 'paid sales add nothing to dues; credit and part-paid do');
   assert.throws(() => D.stockPointSale(sh.id, [], { mode: 'Cash', amount: 0 }), /at least one/);
   D.setRole('delivery', 9); assert.throws(() => D.stockPointSale(sh.id, [{ product: prod(), qty: 1 }], { mode: 'Cash', amount: 1 }), /cannot do this/);
+  // 1.43.5 named retail customers at the counter: the stock login adds one; dues go on them; the walk-in pays in full
+  {
+    D.setRole('ops', 9); D.saveRetailer({ name: 'Uttamam counter sale TEST', phone: '', area: '', code: '', opening_due: 0, credit_limit: 0, route: '', route_days: 127, route_seq: 0 });
+    const w = D.retailers().find((x) => x.name === 'Uttamam counter sale TEST')!;
+    D.setRole('stock', 9);
+    assert.ok(D.isWalkIn(w) && D.counterShops()[0] && D.isWalkIn(D.counterShops()[0]), 'walk-in first among the counter customers');
+    assert.throws(() => D.stockPointSale(w.id, [{ product: prod(), qty: 1 }], { mode: 'Credit', amount: 0 }), /walk-in sale is paid in full/);
+    assert.throws(() => D.stockPointSale(w.id, [{ product: prod(), qty: 2 }], { mode: 'Cash', amount: 1 }), /walk-in sale is paid in full/);
+    D.stockPointSale(w.id, [{ product: prod(), qty: 1 }], { mode: 'Cash', amount: 1 });
+    const id = D.addRetailCustomer('  Ramana   flat 203 ', '98480 12345');
+    const c = D.retailers().find((x) => x.id === id)!;
+    assert.deepEqual([c.name, c.route, c.area, c.credit_limit], ['Ramana flat 203', '', D.RETAIL_AREA, 0], 'a retail customer of the stock point');
+    assert.ok(D.counterShops().some((x) => x.id === id), 'served at the counter');
+    assert.throws(() => D.addRetailCustomer('ramana FLAT 203'), /already in the list/);
+    assert.throws(() => D.addRetailCustomer('Walk-in'), /walk-in counter/);
+    D.stockPointSale(id, [{ product: prod(), qty: 2 }], { mode: 'Credit', amount: 0 });
+    assert.equal(D.retailers().find((x) => x.id === id)!.due, 2, 'the due goes on the named customer');
+    D.setRole('delivery', 9); assert.throws(() => D.addRetailCustomer('Someone'), /cannot do this/);
+    D.setRole('stock', 9);
+  }
   // 1.27.0 the stock point's own day: given to vans vs sold here (retail), the retail money
   D.setRole('stock', 9);
   const sp = D.stockPointStatement(D.workDay());
