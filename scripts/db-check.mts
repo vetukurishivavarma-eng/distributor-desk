@@ -700,6 +700,7 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
     assert.throws(() => D.addRetailCustomer('Walk-in'), /walk-in counter/);
     D.stockPointSale(id, [{ product: prod(), qty: 2 }], { mode: 'Credit', amount: 0 });
     assert.equal(D.retailers().find((x) => x.id === id)!.due, 2, 'the due goes on the named customer');
+    assert.ok(D.isRetailCustomer(c) && D.isRetailCustomer(w) && !D.isRetailCustomer(D.retailers().find((x) => x.route && x.route !== 'Stock point')!), 'counter customers apart from the shops (1.43.6)');
     D.setRole('delivery', 9); assert.throws(() => D.addRetailCustomer('Someone'), /cannot do this/);
     D.setRole('stock', 9);
   }

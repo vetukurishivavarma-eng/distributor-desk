@@ -1278,6 +1278,8 @@ export const counterShops = () => retailers().filter((r) => pointOf(r.route) ===
 /** The nameless walk-in customer of the counter ("Uttamam counter sale"): sold for cash / UPI only, never on due. */
 export const isWalkIn = (r: { name: string }) => /counter sale|walk.?in/i.test(r.name);
 export const RETAIL_AREA = 'Retail customer';
+/** A named counter customer (1.43.5): kept apart from the shops (client 10-Dec-2026: "retailers should not be added with retail customers"). */
+export const isRetailCustomer = (r: { area: string; name: string }) => r.area === RETAIL_AREA || isWalkIn(r); // the walk-in counter goes with them
 /**
  * A retail customer of the Uttamam stock point (1.43.5, client 10-Dec-2026: "retail customer names to be inserted for sale in the retail
  * shop so that if any dues for a specific person can be added, or keep others as walk-in"): a customer with no route, served at the

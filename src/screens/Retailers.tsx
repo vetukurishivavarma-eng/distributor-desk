@@ -7,7 +7,11 @@ import { C, s, useData, Btn, Search, Empty, Pill, Sheet, Field } from '../ui';
 import { inr, normalizePhone, WEEKDAYS, EVERY_DAY } from '../logic';
 
 export default function Retailers({ navigation }: any) {
-  const [{ rs, split }] = useData(() => ({ rs: db.retailers(), split: db.isDelivery() ? new Map<number, { prev: number; today: number }>() : db.dueSplitMap(db.workDay()) }));
+  // 1.43.6 (client 10-Dec-2026: "retailers should not be added with retail customers (counter sale)"): shops and counter customers apart
+  const [who, setWho] = useState<'shops' | 'counter'>('shops');
+  const [{ all, split }] = useData(() => ({ all: db.retailers(), split: db.isDelivery() ? new Map<number, { prev: number; today: number }>() : db.dueSplitMap(db.workDay()) }));
+  const rs = useMemo(() => all.filter((r) => db.isRetailCustomer(r) === (who === 'counter')), [all, who]);
+  const nCounter = all.filter(db.isRetailCustomer).length;
   const [q, setQ] = useState('');
   const [area, setArea] = useState('');
   const [dueOnly, setDueOnly] = useState(false);
@@ -26,17 +30,25 @@ export default function Retailers({ navigation }: any) {
     <SafeAreaView style={s.screen} edges={['top']}>
       <View style={[s.pad, { paddingBottom: 6 }]}>
         <View style={[s.row, { justifyContent: 'space-between' }]}>
-          <Text style={s.h1}>Retailers</Text>
-          {db.isOps() && <Btn small kind="ghost" icon="person-add-outline" title="Add" onPress={() => setEdit({})} />}
+          <Text style={s.h1}>{who === 'counter' ? 'Counter customers' : 'Retailers'}</Text>
+          {db.isOps() && who === 'shops' && <Btn small kind="ghost" icon="person-add-outline" title="Add" onPress={() => setEdit({})} />}
         </View>
-        <Search value={q} onChangeText={setQ} placeholder="Search shop, phone or area" />
+        {nCounter > 0 && !db.isDelivery() && <View style={[s.row, { gap: 8 }]}>
+          {(['shops', 'counter'] as const).map((w) => (
+            <Pressable key={w} onPress={() => { setWho(w); setArea(''); setNoLoc(false); }} accessibilityRole="tab" accessibilityState={{ selected: who === w }}
+              style={{ flex: 1, paddingVertical: 8, borderRadius: 10, alignItems: 'center', backgroundColor: who === w ? C.blue : C.card, borderWidth: 1, borderColor: who === w ? C.blue : C.line }}>
+              <Text style={{ fontWeight: '700', color: who === w ? '#fff' : C.ink }}>{w === 'shops' ? `Shops (${all.length - nCounter})` : `Counter customers (${nCounter})`}</Text>
+            </Pressable>
+          ))}
+        </View>}
+        <Search value={q} onChangeText={setQ} placeholder={who === 'counter' ? 'Search customer or phone' : 'Search shop, phone or area'} />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
           {!db.isDelivery() && <Chip on={dueOnly} text="Has dues" onPress={() => setDueOnly(!dueOnly)} />}
-          {missing > 0 && <Chip on={noLoc} text={`No location (${missing})`} onPress={() => setNoLoc(!noLoc)} />}
-          <Chip on={!area} text="All areas" onPress={() => setArea('')} />
-          {areas.map((a) => <Chip key={a} on={area === a} text={a} onPress={() => setArea(area === a ? '' : a)} />)}
+          {missing > 0 && who === 'shops' && <Chip on={noLoc} text={`No location (${missing})`} onPress={() => setNoLoc(!noLoc)} />}
+          {who === 'shops' && <Chip on={!area} text="All areas" onPress={() => setArea('')} />}
+          {who === 'shops' && areas.map((a) => <Chip key={a} on={area === a} text={a} onPress={() => setArea(area === a ? '' : a)} />)}
         </ScrollView>
-        <Text style={s.sub}>{list.length} shown{db.isDelivery() ? '' : ` · ${inr(sum)} due`}</Text>
+        <Text style={s.sub}>{list.length} shown{db.isDelivery() ? '' : ` · ${inr(sum)} due`}{who === 'counter' ? ' · added at the Uttamam stock point sale (Change → New customer)' : ''}</Text>
       </View>
       <FlatList data={list} keyExtractor={(r) => String(r.id)} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24, gap: 8 }}
         ListEmptyComponent={<Empty icon="people-outline" title={rs.length ? 'No match' : 'No retailers yet'} hint={rs.length ? 'Try another search.' : 'Import your list from Excel, or add shops one by one.'}>

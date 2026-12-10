@@ -13,7 +13,7 @@ import { navUrl } from '../logic';
 export default function ShopLocations() {
   const [d] = useData(() => {
     const mine = new Set(db.dispatchOrders(db.workDay(), db.myId()).map((o) => o.retailer_id));
-    return { shops: db.retailers(), mine };
+    return { shops: db.retailers().filter((r) => !db.isRetailCustomer(r)), mine };
   });
   const [q, setQ] = useState('');
   const f = q.trim().toLowerCase();

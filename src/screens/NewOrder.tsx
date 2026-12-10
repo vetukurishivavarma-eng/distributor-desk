@@ -50,7 +50,7 @@ export default function NewOrder({ navigation, route }: any) {
   const ql = q.trim().toLowerCase();
 
   const list = useMemo(() => {
-    if (!shop) return data.rs.filter((r) => !ql || r.name.toLowerCase().includes(ql) || r.area.toLowerCase().includes(ql) || r.phone.includes(ql));
+    if (!shop) return data.rs.filter((r) => !db.isRetailCustomer(r)).filter((r) => !ql || r.name.toLowerCase().includes(ql) || r.area.toLowerCase().includes(ql) || r.phone.includes(ql));
     const ps = data.ps.filter((p) => onlyCart ? qty[p.id] > 0 : (groupOf(p.category) === grp || (!ql && usual.has(p.id)))
       && (!ql || p.name.toLowerCase().includes(ql) || p.code.toLowerCase().includes(ql) || p.category.toLowerCase().includes(ql)));
     // this shop's usual products (standing + last bill) on top, like the item rows of a Tally voucher

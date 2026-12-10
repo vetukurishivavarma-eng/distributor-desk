@@ -26,6 +26,7 @@ export default function StockSale({ navigation }: any) {
   const [paid, setPaid] = useState('');
   const [pick, setPick] = useState(false);
   const [sq, setSq] = useState('');
+  const [vanShops, setVanShops] = useState(false); // 1.43.6: counter customers and van shops are two lists
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false), [nName, setNName] = useState(''), [nPhone, setNPhone] = useState('');
   const walkIn = !!shop && db.isWalkIn(shop);
@@ -123,9 +124,13 @@ export default function StockSale({ navigation }: any) {
           <Btn kind="ghost" title="Back to the list" onPress={() => setAdding(false)} />
         </View> : <>
         <Btn small kind="ghost" icon="person-add-outline" title="New customer" onPress={() => { setAdding(true); setNName(sq); }} />
-        <Search value={sq} onChangeText={setSq} placeholder="Search customers and shops" />
+        <View style={[s.row, { gap: 8 }]}>
+          <Chip on={!vanShops} text="Counter customers" onPress={() => setVanShops(false)} />
+          <Chip on={vanShops} text="Van shops" onPress={() => setVanShops(true)} />
+        </View>
+        <Search value={sq} onChangeText={setSq} placeholder={vanShops ? 'Search shops' : 'Search customers'} />
         <FlatList style={{ maxHeight: 380 }} keyboardShouldPersistTaps="handled"
-          data={[...d.counter, ...d.shops.filter((r) => !d.counter.some((c) => c.id === r.id))].filter((r) => !sl || `${r.name} ${r.area} ${r.code}`.toLowerCase().includes(sl))}
+          data={(vanShops ? d.shops.filter((r) => !d.counter.some((c) => c.id === r.id)) : d.counter).filter((r) => !sl || `${r.name} ${r.area} ${r.code} ${r.phone}`.toLowerCase().includes(sl))}
           keyExtractor={(r) => String(r.id)}
           renderItem={({ item: r }) => (
             <Pressable onPress={() => { setRid(r.id); setPick(false); setSq(''); }} style={[s.row, { paddingVertical: 10, borderBottomWidth: 1, borderColor: C.line }]}>
