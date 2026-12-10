@@ -1610,6 +1610,12 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Shop page: "Old dues ₹… · Today's due ₹…" under the balance. Payment form: one-tap chips "Old dues ₹…", "Today's due ₹…", "Full due ₹…" (when both) and "Other amount" (clears the box to type). The Badam milk chip says "advance" for a negative due.
 - Checked in the browser (Retailers list with the split and Pay, Pay opens the form with the chips).
 
+## 1.43.8 — Badam milk dashboard of its own (not released yet)
+- Client 10-Dec-2026: "Give dash board seperately for badam milk" (counted in bottles; started 8-Dec).
+- New screen "Badam milk (Uttamam)" (BadamDash): the day's bottles sold, sales, profit (sales − landing cost), collected (cash / UPI into Central Bank), bottles received from Uttamam, paid to Uttamam, bottles on hand at cost, still with shops, owed to Uttamam (received at cost − paid); "Since <first Badam entry>" totals; stock per Badam product; Badam dues by shop (tap → the shop). Opened from a Dashboard card (today's figures, when a Badam product exists) and More → "Badam milk (Uttamam) dashboard".
+- Bank → out: an "Uttamam" chip (TRANSFER_TO) for paying Uttamam for Badam milk; not a GCMMF payment.
+- db.badamDash(day). Tests: db-check (received / sold / cost / profit / UPI / shop due / on hand / owed, paying Uttamam, not GCMMF).
+
 ## 1.43.7 — Tonight's GCMMF bill and unsold stock value on the Dashboard; GCMMF check waits for tonight's bill (released 10-Dec-2026)
 - Client 10-Dec-2026: "Keep today's bill amount in dash board with unsold stock value also." Dashboard tiles: "GCMMF bill tonight" (db.billTonight: the uploaded bill(s) for the next day's supply, else ≈ the next day's indent × landing price, amber; sub: for DD-MM supply, this morning's bill); "Unsold stock value" (stock point sellable packets × landing price, stockPointBoard.value).
 - Client 10-Dec-2026: "Why my realised profit is in negative": 10-Dec realised −₹88,722 = book ₹3,667 − stock ₹1,376 − GCMMF ₹91,013. The typed 10-Dec GCMMF figure (22:06 Available ₹14,585.09) already has tonight's order off; the bill reaches the app next morning. dayTally: money.billPending (next day has an indent, no bill) → diff.gcmmf null (the check waits, note on the Day tally); the checker's GCMMF check says "waits for tonight's bill". 10-Dec realised then ₹2,290.87.

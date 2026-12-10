@@ -70,6 +70,7 @@ export default function More({ navigation }: any) {
           <Btn kind="ghost" icon="wallet-outline" title="Previous dues of shops" onPress={() => navigation.navigate('PrevDues')} />
           <Btn kind="ghost" icon="cash-outline" title="Cash in hand (deposit / hand over)" onPress={() => navigation.navigate('CashHand')} />
           <Btn kind="ghost" icon="swap-horizontal-outline" title="Collections vs bank transfers" onPress={() => navigation.navigate('BankCheck')} />
+          {db.hasBadam() && <Btn kind="ghost" icon="nutrition-outline" title="Badam milk (Uttamam) dashboard" onPress={() => navigation.navigate('BadamDash')} />}
         </View>}
 
         <View style={[s.card, { gap: 10 }]}>

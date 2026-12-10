@@ -1626,6 +1626,21 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   const pt = D.counterShops()[0] ?? sh;
   const sp = D.stockPointSale(pt.id, [{ product: T, qty: 1 }, { product: B, qty: 1 }], { mode: 'Cash', amount: 1000 });
   assert.ok(sp.id);
+  // 1.43.8: the Badam milk dashboard (bottles, sales, profit, collected, dues, stock, owed to Uttamam)
+  const bd0 = D.badamDash(wd);
+  assert.equal(bd0.products, 1); assert.equal(bd0.today.received, 100); assert.equal(bd0.today.receivedValue, 1500, '100 bottles at ₹15');
+  assert.equal(bd0.today.bottles, 9, '8 to the shop + 1 at the counter');
+  assert.equal(bd0.today.cost, 135); assert.equal(bd0.today.profit, Math.round((bd0.today.sales - 135) * 100) / 100);
+  assert.ok(bd0.today.sales >= 160 + 20 - 0.01, 'the shop bill 160 + the counter bottle');
+  assert.ok(bd0.today.upi >= 70, 'Badam UPI'); assert.equal(bd0.owedUttamam, 1500, 'nothing paid to Uttamam yet');
+  assert.equal(bd0.shops.find((x) => x.id === sh.id)?.due, 90, 'the shop: 160 − 70 paid');
+  assert.equal(bd0.bottlesOnHand, 91, '100 − 9');
+  const g0 = D.sentToGcmmf(wd);
+  D.addTransfer(1000, 'Uttamam', 'Badam milk', D.stamp(), 'Central Bank');
+  const bd1 = D.badamDash(wd);
+  assert.equal(bd1.today.paidUttamam, 1000); assert.equal(bd1.owedUttamam, 500);
+  assert.equal(D.sentToGcmmf(wd), g0, 'paying Uttamam is not a GCMMF payment');
+  assert.equal(bd1.total.sales, bd1.today.sales, 'started today: since-start = today');
   D.setRole('ops', 9);
 }
 // 1.42.0 Checks (checker login): every line, read only, never throws; the checker can look at another date and cannot write

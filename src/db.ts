@@ -1457,6 +1457,47 @@ export function collectedByLine(day: number) {
     return { line: l, name: LINES[l].name, bank: LINES[l].bank, cash, upi, total: round2(cash + upi) };
   });
 }
+/**
+ * 1.43.8 (client 10-Dec-2026: "Give dashboard separately for badam milk"; bottles only, started 8-Dec): the Badam milk line on a day and
+ * since it started: bottles received from Uttamam and their cost, bills to shops (bottles, sales, landing cost, profit), returns, money
+ * collected (cash / UPI into Central Bank), dues still with shops, paid to Uttamam (Bank -> out "Uttamam") and what is still owed to
+ * Uttamam, and the bottles on hand at landing price.
+ */
+export function badamDash(day: number) {
+  const end = day + DAY;
+  const prods = db.getAllSync<{ id: number; name: string; cost: number; price: number; mrp: number; stock: number }>("SELECT id, name, cost, price, mrp, stock FROM products WHERE LOWER(category) LIKE 'badam%' ORDER BY name");
+  const ids = prods.map((p) => p.id), inIds = ids.length ? `(${ids.join(',')})` : '(NULL)';
+  const cost = new Map(prods.map((p) => [p.id, p.cost ?? 0]));
+  const first = db.getFirstSync<{ t: number | null }>(`SELECT MIN(t) t FROM (SELECT MIN(created_at) t FROM orders WHERE line = 'badam' UNION ALL SELECT MIN(created_at) FROM payments WHERE line = 'badam'
+    UNION ALL SELECT MIN(created_at) FROM stock_moves WHERE product_id IN ${inIds} AND kind = 'recv' UNION ALL SELECT MIN(at) FROM transfers WHERE to_acct = 'Uttamam')`)!.t;
+  const from = first != null ? dayStart(first) : day;
+  const span = (a: number, b: number) => {
+    const recv = db.getAllSync<{ p: number; q: number }>(`SELECT product_id p, SUM(qty) q FROM stock_moves WHERE kind = 'recv' AND product_id IN ${inIds} AND created_at >= ? AND created_at < ? GROUP BY 1`, a, b);
+    const items = db.getFirstSync<{ q: number; v: number; c: number }>(`SELECT COALESCE(SUM(i.qty), 0) q, COALESCE(SUM(i.qty * i.price), 0) v, COALESCE(SUM(i.qty * COALESCE(NULLIF(i.cost, 0), p.cost, 0)), 0) c
+      FROM order_items i JOIN orders o ON o.id = i.order_id LEFT JOIN products p ON p.id = i.product_id WHERE i.product_id IN ${inIds} AND o.created_at >= ? AND o.created_at < ?`, a, b)!;
+    const sales = db.getFirstSync<{ v: number; n: number }>("SELECT COALESCE(SUM(total), 0) v, COUNT(*) n FROM orders WHERE line = 'badam' AND created_at >= ? AND created_at < ?", a, b)!;
+    const back = db.getFirstSync<{ q: number; v: number; c: number }>(`SELECT COALESCE(SUM(qty), 0) q, COALESCE(SUM(qty * price), 0) v, COALESCE(SUM(qty * COALESCE(NULLIF(cost, 0), 0)), 0) c FROM returns
+      WHERE product_id IN ${inIds} AND created_at >= ? AND created_at < ?`, a, b)!;
+    const pay = db.getFirstSync<{ cash: number; upi: number }>(`SELECT COALESCE(SUM(CASE WHEN LOWER(mode) LIKE '%cash%' THEN amount ELSE 0 END), 0) cash,
+      COALESCE(SUM(CASE WHEN LOWER(mode) LIKE '%cash%' THEN 0 ELSE amount END), 0) upi FROM payments WHERE line = 'badam' AND created_at >= ? AND created_at < ?`, a, b)!;
+    const paidU = db.getFirstSync<{ v: number }>("SELECT COALESCE(SUM(amount), 0) v FROM transfers WHERE to_acct = 'Uttamam' AND kind != 'deposit' AND at >= ? AND at < ?", a, b)!.v;
+    const recvQ = recv.reduce((x, r) => x + r.q, 0), recvV = recv.reduce((x, r) => x + r.q * (cost.get(r.p) ?? 0), 0);
+    const salesNet = round2(sales.v - back.v), costNet = round2(items.c - back.c);
+    return { received: round2(recvQ), receivedValue: round2(recvV), bills: sales.n, bottles: round2(items.q - back.q), sales: salesNet, cost: costNet, profit: round2(salesNet - costNet),
+      returned: round2(back.q), cash: round2(pay.cash), upi: round2(pay.upi), collected: round2(pay.cash + pay.upi), paidUttamam: round2(paidU) };
+  };
+  const today = span(day, end), total = span(from, end);
+  // dues: Badam bills less returns less Badam payments, per shop, up to the end of the day
+  const shops = db.getAllSync<{ id: number; name: string; route: string; due: number }>(`SELECT r.id, r.name, r.route,
+      ROUND(COALESCE((SELECT SUM(total) FROM orders WHERE retailer_id = r.id AND line = 'badam' AND created_at < ?), 0)
+      - COALESCE((SELECT SUM(rt.qty * rt.price) FROM returns rt JOIN orders o ON o.id = rt.order_id WHERE rt.retailer_id = r.id AND o.line = 'badam' AND rt.created_at < ?), 0)
+      - COALESCE((SELECT SUM(amount) FROM payments WHERE retailer_id = r.id AND line = 'badam' AND created_at < ?), 0), 2) due
+    FROM retailers r`, end, end, end).filter((x) => Math.abs(x.due) >= 1).sort((a, b) => b.due - a.due);
+  const board = new Map(stockPointBoard(day).rows.map((r) => [r.id, r]));
+  const stock = prods.map((p) => { const b = board.get(p.id); const q = b ? b.sellable : p.stock; return { id: p.id, name: p.name, bottles: q, value: round2(q * (p.cost ?? 0)), cost: p.cost, price: p.price, mrp: p.mrp }; });
+  return { products: prods.length, since: dayKey(from), today, total, shops, dues: round2(shops.reduce((a, x) => a + x.due, 0)),
+    owedUttamam: round2(total.receivedValue - total.paidUttamam), stock, stockValue: round2(stock.reduce((a, x) => a + x.value, 0)), bottlesOnHand: round2(stock.reduce((a, x) => a + x.bottles, 0)) };
+}
 export const paymentsOf = (rid: number) => db.getAllSync<Payment>('SELECT * FROM payments WHERE retailer_id = ? ORDER BY created_at DESC', rid);
 
 export function ageOf(r: RetailerRow) {
@@ -2177,7 +2218,7 @@ export const expensesFrom = (fromKey: string, toKey: string) => db.getFirstSync<
   'SELECT COALESCE(SUM(expenses), 0) t, MIN(k) first FROM gcmmf WHERE expenses IS NOT NULL AND k >= ? AND k <= ?', fromKey, toKey)!;
 
 // ---- collections vs bank: shops pay into the collection account (Bank of India); from there money goes to GCMMF / HDFC ----
-export const TRANSFER_TO = ['GCMMF', 'HDFC'] as const;
+export const TRANSFER_TO = ['GCMMF', 'HDFC', 'Uttamam'] as const; // 'Uttamam' (1.43.8): paid for Badam milk
 /** The business's own bank accounts: collections are deposited into these, transfers out go from these. */
 export const BANKS = ['BOI', 'Central Bank'] as const;
 export type Transfer = { id: number; at: number; amount: number; to_acct: string; note: string; by_name: string; from_acct: string; kind: string };
