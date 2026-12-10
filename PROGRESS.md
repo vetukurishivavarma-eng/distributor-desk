@@ -1610,7 +1610,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Shop page: "Old dues ₹… · Today's due ₹…" under the balance. Payment form: one-tap chips "Old dues ₹…", "Today's due ₹…", "Full due ₹…" (when both) and "Other amount" (clears the box to type). The Badam milk chip says "advance" for a negative due.
 - Checked in the browser (Retailers list with the split and Pay, Pay opens the form with the chips).
 
-## 1.43.5 — Named retail customers at the Uttamam counter
+## 1.43.5 — Named retail customers at the Uttamam counter (released 10-Dec-2026)
 - Client 10-Dec-2026: "Retail customer names to be inserted for sale in retail shop so that if any dues for a specific person can be added or keep others as walk-in."
 - Uttamam stock point sale → Change → **New customer** (name, phone optional): db.addRetailCustomer makes a customer with no route (served at the counter), area "Retail customer", no credit limit; same name twice is refused. Their dues show in Retailers like a shop's; they are listed right after the walk-in.
 - Walk-in ("Uttamam counter sale", db.isWalkIn) stays the default and is paid in full: no Credit chip, a part payment is refused (app and db.stockPointSale), with a hint to pick / add the customer's name for a due.
