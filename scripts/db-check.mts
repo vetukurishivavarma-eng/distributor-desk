@@ -1735,15 +1735,23 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   c = card(); assert.ok(c.left); assert.equal(c.changes.length, 0); assert.equal(c.extraPackets, 2); assert.equal(c.confirmed, null, 'the rider confirms next');
   assert.ok(D.orderedOn(day).has(la.id) && D.orderedOn(day).has(lb.id), 'bills made');
   assert.ok((D as any).dispatchOrders(day, 8501).length >= 2, 'bills on the rider');
-  // changed after leaving: only the difference
+  // changed after leaving: bills follow by themselves; only a shortfall needs ops
   D.setRequest(la.id, day, [{ product: Lp, qty: 8 }]);
-  c = card(); assert.equal(c.changes.length, 1); assert.equal(c.changes[0].diff, 3, 'give 3 more');
+  c = card(); assert.equal(c.changes.length, 1); assert.equal(c.changes[0].diff, 1, '+3 ordered, 2 extra on the van: short 1');
   D.riderLeaving(day, 8501, 'Leave rider', c.extra);
-  c = card(); assert.equal(c.changes.length, 0, 'change given'); assert.equal(D.loadGiven(day, 8501)!.lines.find((l) => l.key === `p${lp}`)!.qty, 16, '14 billed + 2 extra kept');
-  // a new order for a shop already billed
+  c = card(); assert.equal(c.changes.length, 0, 'shortfall sent'); assert.equal(D.loadGiven(day, 8501)!.lines.find((l) => l.key === `p${lp}`)!.qty, 14, '13 + 1 sent');
+  // an order made smaller: no take-back, more extra on the van
+  D.setRequest(la.id, day, [{ product: Lp, qty: 3 }]);
+  c = card(); assert.equal(c.changes.length, 0, 'smaller order: nothing for ops'); assert.equal(c.onVanExtra.find((e) => e.key === `p${lp}`)?.qty, 5, '14 on the van − 9 billed');
+  // a new order for a shop already billed: its bill follows (enough extra on the van)
   D.setRequest(lb.id, day, [{ product: Lp, qty: 1 }], 2);
-  c = card(); assert.equal(c.changes[0]?.diff, 1, 'new order after leaving shows');
+  c = card(); assert.equal(c.changes.length, 0, 'covered by the extra'); assert.equal(c.onVanExtra[0]?.qty, 4);
   D.setRequest(lb.id, day, [{ product: Lp, qty: 0 }], 2, true);
+  // a shop with no bill orders after the rider left: billed at once, on the rider
+  D.saveRetailer({ name: 'Leave C', phone: '', area: '', code: 'Leave C', opening_due: 0, credit_limit: 0, route: 'Leave Auto', route_days: 127, route_seq: 3 });
+  const lc = D.retailers().find((r) => r.name === 'Leave C')!;
+  D.setRequest(lc.id, day, [{ product: Lp, qty: 2 }]);
+  assert.ok((D as any).dispatchOrders(day, 8501).some((o: any) => o.retailer_id === lc.id), 'new shop billed on the rider at once');
   D.setRole('stock', 10); assert.throws(() => D.riderLeaving(day, 8501, 'x', []), /cannot do this/); D.setRole('ops', 9);
 }
 console.log('db ok');

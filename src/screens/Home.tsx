@@ -116,7 +116,7 @@ export default function Home({ navigation }: any) {
             {d.vs && d.vs.list.length > 0 && <OrdersVsStock vs={d.vs} onOpen={(id) => go('ProductOrders', { day: d.day, id })} />}
             {(() => { const rd = d.riders, left = rd.filter((x) => x.left).length, ch = rd.filter((x) => x.left && x.changes.length).length; return (
               <Step n={3} icon="bicycle-outline" title="Load riders" done={rd.length > 0 && left === rd.length && !ch}
-                sub={!rd.length ? 'Set who takes which route first' : ch ? `${ch} rider${ch === 1 ? '' : 's'}: order changed after leaving · tap to give the change` : left ? `${left} of ${rd.length} riders left · tap the rider when they leave` : `${rd.length} riders · change orders till they leave, then tap the rider`}
+                sub={!rd.length ? 'Set who takes which route first' : ch ? `${ch} rider${ch === 1 ? '' : 's'}: van short of what the orders need · tap to send` : left ? `${left} of ${rd.length} riders left · tap the rider when they leave` : `${rd.length} riders · change orders till they leave, then tap the rider`}
                 onPress={() => go('LoadRiders')} />); })()}
             <Btn small kind="ghost" icon="add-circle-outline" title="One shop's bill" onPress={() => go('NewOrder', {})} />
             <Step n={4} icon="checkmark-done-outline" title="Deliveries & returns" done={T.orders > 0 && T.delivered === T.orders}

@@ -332,6 +332,14 @@ export function setRequest(rid: number, day: number, lines: { product: Product; 
   });
   let bill: BillSync = { kind: 'none', short: [] };
   db.withTransactionSync(() => { bill = syncBillIn(rid, day); }); // 1.38.7: the shop's bill follows its order
+  // 1.43.9: no bill yet and its route's rider has already left today: bill it now, on that rider (the rider sees it on the phone)
+  if (bill.kind === 'none' && dayStart(day) === today0()) {
+    const r = retailer(rid), w = r ? routeRider(r.route) : null;
+    if (r && w && w.id > 0 && loadGiven(day, w.id)) {
+      const b = billPlan(day).bills.find((x) => x.r.id === rid);
+      if (b) { db.withTransactionSync(() => { insertOrder(rid, b.lines, '', noCrates, stamp(), false, true); }); bill = { kind: 'updated', short: [] }; }
+    }
+  }
   changed();
   return bill;
 }
@@ -1054,13 +1062,15 @@ export function riderBoard(day: number) {
     const live = [...want.values()].filter((l) => l.qty > 1e-9).map((l) => ({ ...l })).sort((a, b) => a.name.localeCompare(b.name));
     for (const e of extra) { const w = want.get(e.key); want.set(e.key, w ? { ...w, qty: r3(w.qty + e.qty) } : { ...e }); }
     const had = keyLine(given?.lines ?? []);
-    const changes = given ? [...new Set([...want.keys(), ...had.keys()])].map((key) => {
-      const w = want.get(key), g = given.lines.find((l) => l.key === key);
-      const base = w ?? g!; return { key, name: base.name, unit: base.unit, per_crate: base.per_crate, now: w?.qty ?? 0, given: had.get(key) ?? 0, diff: r3((w?.qty ?? 0) - (had.get(key) ?? 0)) };
-    }).filter((c) => Math.abs(c.diff) > 1e-9) : [];
+    // 1.43.9 (client 11-Dec-2026: "after the rider goes around orders keep on changing"): the van cannot hand anything back, so after leaving
+    // only what the van is SHORT of needs ops (send more); an order made smaller just leaves more extra on the van (sell or bring back)
+    const liveMap = keyLine(live);
+    const changes = given ? live.map((l) => ({ key: l.key, name: l.name, unit: l.unit, per_crate: l.per_crate, now: l.qty, given: had.get(l.key) ?? 0, diff: r3(l.qty - (had.get(l.key) ?? 0)) }))
+      .filter((c) => c.diff > 1e-9) : [];
+    const onVanExtra = given ? given.lines.map((l) => ({ key: l.key, name: l.name, unit: l.unit, per_crate: l.per_crate, qty: r3(l.qty - (liveMap.get(l.key) ?? 0)) })).filter((e) => e.qty > 1e-9) : [];
     const routes = new Set(x.routes);
     return { uid: x.uid, name: x.name, routes: x.routes, lines: live, packets: r3(live.reduce((a, l) => a + l.qty, 0)), extra, extraPackets: r3(extra.reduce((a, l) => a + l.qty, 0)),
-      given, left: !!given, changes, confirmed: x.c ? (x.c.changed ? 'again' as const : x.c.diffs.length ? 'diff' as const : 'ok' as const) : null, diffs: x.c?.diffs ?? [],
+      given, left: !!given, changes, onVanExtra, confirmed: x.c ? (x.c.changed ? 'again' as const : x.c.diffs.length ? 'diff' as const : 'ok' as const) : null, diffs: x.c?.diffs ?? [],
       toBill: plan.filter((b) => routes.has(b.r.route)).length, toFix: mism.filter((m) => routes.has(m.route)).length };
   }).sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -1085,10 +1095,20 @@ export function riderLeaving(day: number, uid: number, rider: string, extra: Giv
       db.runSync('UPDATE orders SET assigned_to = ?, assigned_name = ? WHERE id = ? AND assigned_to <> ?', uid, rider, o.id, uid);
   });
   for (const x of plan.short) short.add(x.name);
-  const me2 = loadPlan(day).find((x) => x.uid === uid);
   const r3 = (n: number) => Math.round(n * 1000) / 1000;
-  const m = new Map((me2?.expected ?? []).map((l) => [l.key, { ...l }]));
-  for (const e of extra) { const w = m.get(e.key); if (w) w.qty = r3(w.qty + e.qty); else m.set(e.key, { ...e }); }
+  const was = loadGiven(day, uid);
+  let m: Map<string, GivenLine>;
+  if (was) { // after leaving: what was handed over stays; only what the van is short of is added (sent more)
+    m = new Map(was.lines.map((l) => [l.key, { ...l }]));
+    const card = riderBoard(day).find((x) => x.uid === uid);
+    for (const c of card?.changes ?? []) { const w = m.get(c.key); if (w) w.qty = r3(w.qty + c.diff); else m.set(c.key, { key: c.key, product_id: c.key.startsWith('p') ? Number(c.key.slice(1)) : null, name: c.name, unit: c.unit, per_crate: c.per_crate, qty: c.diff }); }
+    const oldEx = keyLine(was.extra ?? []);
+    for (const e of extra) { const dq = r3(e.qty - (oldEx.get(e.key) ?? 0)); if (Math.abs(dq) < 1e-9) continue; const w = m.get(e.key); if (w) w.qty = r3(Math.max(0, w.qty + dq)); else if (dq > 0) m.set(e.key, { ...e, qty: dq }); }
+  } else {
+    const me2 = loadPlan(day).find((x) => x.uid === uid);
+    m = new Map((me2?.expected ?? []).map((l) => [l.key, { ...l }]));
+    for (const e of extra) { const w = m.get(e.key); if (w) w.qty = r3(w.qty + e.qty); else m.set(e.key, { ...e }); }
+  }
   const lines = [...m.values()].filter((l) => l.qty > 0);
   if (!lines.length) throw new Error(`Nothing to load for ${rider}: no orders on ${[...routes].join(', ') || 'its routes'}.`);
   giveLoad(day, uid, rider, lines, extra.filter((e) => e.qty > 0));

@@ -27,11 +27,11 @@ export default function LoadRiders({ navigation }: any) {
   const setEx = (x: Row, ls: db.GivenLine[]) => setExtra({ ...extra, [x.uid]: ls });
   const go = (x: Row) => {
     const ex = exOf(x).map((l) => ({ ...l, qty: Number(l.qty) || 0 }));
-    const plus = x.changes.filter((c) => c.diff > 0), minus = x.changes.filter((c) => c.diff < 0);
+    const plus = x.changes.filter((c) => c.diff > 0);
     const msg = !x.left
       ? [`${x.packets} packets from the orders${ex.some((e) => e.qty > 0) ? ` + ${r3(ex.reduce((a, e) => a + e.qty, 0))} extra` : ''}.`, x.toBill || x.toFix ? `Bills: ${x.toBill ? `${x.toBill} made` : ''}${x.toBill && x.toFix ? ', ' : ''}${x.toFix ? `${x.toFix} corrected to the order` : ''}, all on ${x.name}.` : 'Bills already match the orders.', `${x.name} then confirms the load on the phone.`]
-      : [plus.length ? `Give: ${plus.map((c) => `${c.name} +${c.diff}`).join(', ')}` : '', minus.length ? `Take back: ${minus.map((c) => `${c.name} ${c.diff}`).join(', ')}` : '', 'The bills follow the orders; the rider confirms again.'];
-    Alert.alert(x.left ? `Change for ${x.name}` : `${x.name} is leaving`, msg.filter(Boolean).join('\n'), [{ text: 'Not now', style: 'cancel' }, { text: x.left ? 'Give the change' : 'Make bills and give load', onPress: () => {
+      : [plus.length ? `Sent to the van: ${plus.map((c) => `${c.name} +${c.diff}`).join(', ')}` : 'Extra changed.', 'The rider confirms it on the phone.'];
+    Alert.alert(x.left ? `More for ${x.name}` : `${x.name} is leaving`, msg.filter(Boolean).join('\n'), [{ text: 'Not now', style: 'cancel' }, { text: x.left ? 'Sent' : 'Make bills and give load', onPress: () => {
       try {
         const r = db.riderLeaving(d.day, x.uid, x.name, ex);
         setOpen(null); setExtra({ ...extra, [x.uid]: undefined as any });
@@ -49,14 +49,14 @@ export default function LoadRiders({ navigation }: any) {
           <Text style={[s.t, { fontWeight: '800' }]}>How it works</Text>
           <Text style={s.sub}>1. Change orders any time till a rider leaves. Each rider's list below follows the orders by itself.</Text>
           <Text style={s.sub}>2. When a rider leaves, tap their button once: the bills are made and the load is saved.</Text>
-          <Text style={s.sub}>3. Order changed after the rider left? Their card turns red and shows only what to give or take back.</Text>
+          <Text style={s.sub}>3. Orders changed after the rider left go straight to the rider's bills on the phone. Less ordered = extra on the van (sell to another shop or bring back). Only when the van is short does the card turn red: send it, then tap the button.</Text>
         </View>
         {!d.today && <Text style={[s.sub, { color: '#8A5A0B' }]}>This is not today: riders are loaded on the delivery day itself.</Text>}
         {!d.list.length && <Text style={s.sub}>No rider has a route yet. Set who takes which route at Load the vans (more options) below.</Text>}
         {d.list.map((x) => {
           const isOpen = open === x.uid, changed = x.left && x.changes.length > 0, ex = exOf(x);
           const tone = !x.left ? 'blue' : changed ? 'red' : x.confirmed === 'ok' ? 'green' : 'butter';
-          const status = !x.left ? 'Packing' : changed ? 'Changed after leaving' : x.confirmed === 'ok' ? 'Left · rider confirmed' : x.confirmed === 'diff' ? `Left · rider: ${x.diffs.length} different` : 'Left · rider to confirm';
+          const status = !x.left ? 'Packing' : changed ? 'Van short' : x.confirmed === 'ok' ? 'Left · rider confirmed' : x.confirmed === 'diff' ? `Left · rider: ${x.diffs.length} different` : 'Left · rider to confirm';
           const found = isOpen && find.trim() ? d.products.filter((p) => !ex.some((e) => e.key === `p${p.id}`) && `${p.name} ${p.code} ${p.unit}`.toLowerCase().includes(find.trim().toLowerCase())).slice(0, 6) : [];
           return (
             <View key={x.uid} style={[s.card, { gap: 6, borderColor: changed ? C.red : C.line, borderWidth: changed ? 2 : 1 }]}>
@@ -70,9 +70,12 @@ export default function LoadRiders({ navigation }: any) {
               </Pressable>
               {changed && (
                 <View style={{ gap: 2, backgroundColor: '#FDECEC', borderRadius: 10, padding: 8 }}>
-                  {x.changes.map((c) => <Text key={c.key} style={[s.t, { fontSize: 14, color: c.diff > 0 ? C.ink : C.red, fontWeight: '700' }]}>{c.diff > 0 ? 'Give' : 'Take back'} {Math.abs(c.diff)} · {c.name} <Text style={s.sub}>{packTag(c)}</Text></Text>)}
+                  <Text style={[s.sub, { color: C.red, fontWeight: '700' }]}>Orders now need more than the van has:</Text>
+                  {x.changes.map((c) => <Text key={c.key} style={[s.t, { fontSize: 14, fontWeight: '700' }]}>Send {c.diff} · {c.name} <Text style={s.sub}>{packTag(c)}{crt(c.diff, c.per_crate) ? ` · ${crt(c.diff, c.per_crate)}` : ''}</Text></Text>)}
+                  <Text style={s.sub}>Or make a shop's order smaller.</Text>
                 </View>
               )}
+              {x.left && x.onVanExtra.length > 0 && <Text style={[s.sub, { color: C.blue }]}>Extra on the van now: {x.onVanExtra.map((e) => `${e.name} ${e.qty}`).join(', ')}</Text>}
               {x.left && !changed && x.confirmed === 'diff' && x.diffs.map((df) => <Text key={df.key} style={[s.sub, { color: '#8A5A0B' }]}>{df.name}: {df.loaded} given, {df.got} received</Text>)}
               {isOpen && (
                 <View style={{ gap: 4, borderTopWidth: 1, borderColor: C.line, paddingTop: 8 }}>
@@ -102,7 +105,7 @@ export default function LoadRiders({ navigation }: any) {
                 </View>
               )}
               {!x.left && <Btn icon="exit-outline" kind="primary" title={`${x.name} is leaving: make bills & give load`} onPress={() => go(x)} disabled={!x.lines.length && !ex.some((e) => Number(e.qty) > 0)} />}
-              {changed && <Btn icon="swap-vertical" kind="danger" title={`Give the change to ${x.name}`} onPress={() => go(x)} />}
+              {changed && <Btn icon="arrow-up-circle" kind="danger" title={`Sent the shortfall to ${x.name}`} onPress={() => go(x)} />}
               {x.left && !changed && isOpen && extra[x.uid] && <Btn icon="checkmark-done" kind="ghost" title="Save the extra" onPress={() => go(x)} />}
             </View>
           );
