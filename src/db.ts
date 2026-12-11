@@ -967,15 +967,20 @@ const givenKey = (day: number, uid: number) => `given ${dayKey(day)} ${uid}`;
 export function loadGiven(day: number, uid: number) {
   const r = db.getFirstSync<{ closed_at: number; by_name: string; summary: string }>('SELECT closed_at, by_name, summary FROM days WHERE k = ?', givenKey(day, uid));
   if (!r) return null;
-  let lines: GivenLine[] = []; try { lines = JSON.parse(r.summary).lines ?? []; } catch { /* bad row */ }
-  return { at: r.closed_at, by: r.by_name, lines };
+  let lines: GivenLine[] = [], extra: GivenLine[] | null = null, first = r.closed_at;
+  try { const j = JSON.parse(r.summary); lines = j.lines ?? []; extra = Array.isArray(j.extra) ? j.extra : null; first = Number(j.first) || r.closed_at; } catch { /* bad row */ }
+  return { at: r.closed_at, first, by: r.by_name, lines, extra };
 }
-export function giveLoad(day: number, uid: number, rider: string, lines: GivenLine[]) {
+/** `extra` (1.43.9): the packets on top of the bills (to sell on the way), kept apart so a later change of the bills is shown alone. */
+export function giveLoad(day: number, uid: number, rider: string, lines: GivenLine[], extra?: GivenLine[]) {
   need('stock');
-  const clean = lines.filter((l) => l.qty > 0).map((l) => ({ key: l.key, product_id: l.product_id, name: l.name, unit: l.unit, per_crate: l.per_crate ?? 0, qty: Math.round(l.qty * 1000) / 1000 }));
+  const tidy = (xs: GivenLine[]) => xs.filter((l) => l.qty > 0).map((l) => ({ key: l.key, product_id: l.product_id, name: l.name, unit: l.unit, per_crate: l.per_crate ?? 0, qty: Math.round(l.qty * 1000) / 1000 }));
+  const clean = tidy(lines);
   if (!clean.length) throw new Error('Type the packets given.');
   if (lines.some((l) => !(l.qty >= 0) || !Number.isFinite(l.qty))) throw new Error('Packets must be 0 or more.');
-  db.runSync('INSERT OR REPLACE INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', givenKey(day, uid), Date.now(), editor, JSON.stringify({ rider, lines: clean }));
+  const was = loadGiven(day, uid);
+  db.runSync('INSERT OR REPLACE INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', givenKey(day, uid), Date.now(), editor,
+    JSON.stringify({ rider, lines: clean, ...(extra ? { extra: tidy(extra) } : {}), first: was?.first ?? Date.now() }));
   changed();
 }
 /** The list a rider confirms: what the stock point gave (when entered), else the rider's bills. */
@@ -1012,6 +1017,83 @@ export function loadPlan(day: number) {
     const extra = given ? given.lines.map((l) => ({ key: l.key, name: l.name, unit: l.unit, qty: r3(l.qty - (base.get(l.key) ?? 0)) })).filter((e) => e.qty > 1e-9) : [];
     return { ...x, from: mine.length ? 'bills' as const : 'orders' as const, expected, given, c, extra, packets: r3((given ? given.lines : expected).reduce((a, l) => a + l.qty, 0)) };
   }).filter((x) => x.expected.length || x.given).sort((a, b) => a.name.localeCompare(b.name));
+}
+// ---- load riders in one step (1.43.9, client 11-Dec-2026: "after receiving stock ops is getting confused giving orders to riders; the order
+// keeps changing till the riders leave; make it simple") ----
+// Before a rider leaves nothing is fixed: the rider's list is the live orders of its routes (and bills already made). One button when the
+// rider leaves makes / corrects the bills of its routes to the orders and records the load given (bills + extra to sell on the way). An order
+// changed after that shows on the rider's card as only the difference (+ give / − take back) with one button that does the same again.
+const keyLine = (l: { key: string; qty: number }[]) => new Map(l.map((x) => [x.key, x.qty]));
+/** A shop's order minus its van bills of the day, per product (only the products that differ). */
+function orderMinusBill(rid: number, day: number) {
+  const m = new Map<number, number>();
+  for (const l of dayOrderOf(rid, day)) if (l.product_id != null && l.qty > 0) m.set(l.product_id, (m.get(l.product_id) ?? 0) + l.qty);
+  for (const it of db.getAllSync<{ product_id: number | null; qty: number }>(`SELECT i.product_id, i.qty FROM order_items i JOIN orders o ON o.id = i.order_id
+      WHERE o.retailer_id = ? AND o.created_at >= ? AND o.created_at < ? AND o.counter = 0 AND o.note <> ?`, rid, day, day + DAY, VAN_NOTE))
+    if (it.product_id != null) m.set(it.product_id, (m.get(it.product_id) ?? 0) - it.qty);
+  return [...m].map(([pid, q]) => [pid, Math.round(q * 1000) / 1000] as const).filter(([, q]) => Math.abs(q) > 1e-9);
+}
+export function riderBoard(day: number) {
+  const r3 = (n: number) => Math.round(n * 1000) / 1000;
+  const mism = billMismatches(day).filter((x) => !x.delivered);
+  const plan = billPlan(day).bills;
+  const list = loadPlan(day);
+  const P = new Map(products().map((p) => [p.id, p]));
+  // riders with a route but nothing yet still show (so ops sees every van)
+  for (const { route, who } of routeRiders()) if (who && who.id > 0 && !list.some((x) => x.uid === who.id)) list.push({ uid: who.id, name: who.name, routes: [route], from: 'orders', expected: [], given: null, c: null, extra: [], packets: 0 } as any);
+  for (const x of list) for (const { route, who } of routeRiders()) if (who?.id === x.uid && !x.routes.includes(route)) x.routes.push(route);
+  return list.map((x) => {
+    const given = x.given, extra = given?.extra ?? (given ? x.extra.map((e) => ({ key: e.key, product_id: e.key.startsWith('p') ? Number(e.key.slice(1)) : null, name: e.name, unit: e.unit, per_crate: P.get(Number(e.key.slice(1)))?.per_crate ?? 0, qty: e.qty })) : []);
+    // what the rider should have now = the live list (bills + orders not billed) + the extra; given = what was handed over
+    const want = new Map(x.expected.map((l) => [l.key, { ...l }]));
+    // a billed shop whose order changed (a new order, or a change the bill did not follow): its bill will follow the order
+    for (const m of mism.filter((m) => x.routes.includes(m.route))) for (const [pid, dq] of orderMinusBill(m.rid, day)) {
+      const key = `p${pid}`, w = want.get(key), p = P.get(pid);
+      if (w) w.qty = r3(w.qty + dq); else if (p) want.set(key, { key, product_id: pid, name: p.name, unit: p.unit, per_crate: p.per_crate, qty: dq });
+    }
+    const live = [...want.values()].filter((l) => l.qty > 1e-9).map((l) => ({ ...l })).sort((a, b) => a.name.localeCompare(b.name));
+    for (const e of extra) { const w = want.get(e.key); want.set(e.key, w ? { ...w, qty: r3(w.qty + e.qty) } : { ...e }); }
+    const had = keyLine(given?.lines ?? []);
+    const changes = given ? [...new Set([...want.keys(), ...had.keys()])].map((key) => {
+      const w = want.get(key), g = given.lines.find((l) => l.key === key);
+      const base = w ?? g!; return { key, name: base.name, unit: base.unit, per_crate: base.per_crate, now: w?.qty ?? 0, given: had.get(key) ?? 0, diff: r3((w?.qty ?? 0) - (had.get(key) ?? 0)) };
+    }).filter((c) => Math.abs(c.diff) > 1e-9) : [];
+    const routes = new Set(x.routes);
+    return { uid: x.uid, name: x.name, routes: x.routes, lines: live, packets: r3(live.reduce((a, l) => a + l.qty, 0)), extra, extraPackets: r3(extra.reduce((a, l) => a + l.qty, 0)),
+      given, left: !!given, changes, confirmed: x.c ? (x.c.changed ? 'again' as const : x.c.diffs.length ? 'diff' as const : 'ok' as const) : null, diffs: x.c?.diffs ?? [],
+      toBill: plan.filter((b) => routes.has(b.r.route)).length, toFix: mism.filter((m) => routes.has(m.route)).length };
+  }).sort((a, b) => a.name.localeCompare(b.name));
+}
+/** The rider leaves (or takes a change after leaving): bills of its routes made / corrected to the orders, then the load given = its bills
+ *  + `extra`. Ops. Returns what happened (bills made, bills changed, shops left out over the credit limit, products past the stock). */
+export function riderLeaving(day: number, uid: number, rider: string, extra: GivenLine[]) {
+  need('ops');
+  if (dayStart(day) > today0()) throw new Error('Riders are loaded on the delivery day itself.');
+  const routes = new Set(routeRiders().filter((r) => r.who?.id === uid).map((r) => r.route));
+  const at = dayStart(day) === today0() ? stamp() : dayStart(day) + 9 * 3600e3;
+  assertOpen(at);
+  const plan = billPlan(day), mine = plan.bills.filter((b) => routes.has(b.r.route));
+  const fix = billMismatches(day).filter((x) => !x.delivered && routes.has(x.route));
+  const short = new Set<string>();
+  db.withTransactionSync(() => {
+    for (const x of fix) syncBillIn(x.rid, day, true);
+    for (const x of fix) for (const t of syncBillIn(x.rid, day).short) short.add(t);
+    for (const b of mine) insertOrder(b.r.id, b.lines, '', noCrates, at, false, true);
+    // every open bill of these routes goes to this rider
+    for (const o of db.getAllSync<{ id: number }>(`SELECT o.id FROM orders o JOIN retailers r ON r.id = o.retailer_id WHERE o.counter = 0 AND o.created_at >= ? AND o.created_at < ?
+        AND r.route IN (${[...routes].map(() => '?').join(',') || "''"}) AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.order_id = o.id)`, day, day + DAY, ...routes))
+      db.runSync('UPDATE orders SET assigned_to = ?, assigned_name = ? WHERE id = ? AND assigned_to <> ?', uid, rider, o.id, uid);
+  });
+  for (const x of plan.short) short.add(x.name);
+  const me2 = loadPlan(day).find((x) => x.uid === uid);
+  const r3 = (n: number) => Math.round(n * 1000) / 1000;
+  const m = new Map((me2?.expected ?? []).map((l) => [l.key, { ...l }]));
+  for (const e of extra) { const w = m.get(e.key); if (w) w.qty = r3(w.qty + e.qty); else m.set(e.key, { ...e }); }
+  const lines = [...m.values()].filter((l) => l.qty > 0);
+  if (!lines.length) throw new Error(`Nothing to load for ${rider}: no orders on ${[...routes].join(', ') || 'its routes'}.`);
+  giveLoad(day, uid, rider, lines, extra.filter((e) => e.qty > 0));
+  return { made: mine.length, fixed: fix.length, overCredit: plan.overCredit.filter((n) => retailers().some((r) => r.name === n && routes.has(r.route))), short: [...short],
+    packets: r3(lines.reduce((a, l) => a + l.qty, 0)) };
 }
 // ---- vans back after delivery (1.40.0, client 7-Dec-2026: "add after delivery physical stock also to understand the leaks or differences") ----
 // When a van comes back, the stock point counts what is physically on it, per product: good packets and leaked packets.

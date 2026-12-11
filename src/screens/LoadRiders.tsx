@@ -1,0 +1,114 @@
+import React, { useState } from 'react';
+import { Alert, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import * as db from '../db';
+import { C, s, Btn, Field, Pill, useData } from '../ui';
+import { packTag } from '../logic';
+import DateBar from './DateBar';
+
+const hm = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+const crt = (n: number, per: number) => { if (!(per > 1) || n <= 0) return ''; const c = Math.floor(r3(n / per)), l = r3(n - c * per); return c ? `${c} cr${l ? ` + ${l}` : ''}` : `${l} loose`; };
+type Row = ReturnType<typeof db.riderBoard>[number];
+
+/**
+ * 1.43.9 (client 11-Dec-2026: "after receiving stock ops is getting confused giving orders to riders; the order keeps changing till the
+ * riders leave; make it simple"). One card per rider. Till the rider leaves the list is the live orders of its routes (change orders
+ * freely, no bills yet). One button when the rider leaves: bills made to the orders + load saved. Changed after that: only the
+ * difference shows, with one button to give it.
+ */
+export default function LoadRiders({ navigation }: any) {
+  const [d] = useData(() => ({ day: db.workDay(), list: db.riderBoard(db.workDay()), products: db.products(), today: db.isWorkToday() }));
+  const [open, setOpen] = useState<number | null>(null);
+  const [extra, setExtra] = useState<Record<number, db.GivenLine[]>>({});
+  const [find, setFind] = useState('');
+  const exOf = (x: Row) => extra[x.uid] ?? x.extra;
+  const setEx = (x: Row, ls: db.GivenLine[]) => setExtra({ ...extra, [x.uid]: ls });
+  const go = (x: Row) => {
+    const ex = exOf(x).map((l) => ({ ...l, qty: Number(l.qty) || 0 }));
+    const plus = x.changes.filter((c) => c.diff > 0), minus = x.changes.filter((c) => c.diff < 0);
+    const msg = !x.left
+      ? [`${x.packets} packets from the orders${ex.some((e) => e.qty > 0) ? ` + ${r3(ex.reduce((a, e) => a + e.qty, 0))} extra` : ''}.`, x.toBill || x.toFix ? `Bills: ${x.toBill ? `${x.toBill} made` : ''}${x.toBill && x.toFix ? ', ' : ''}${x.toFix ? `${x.toFix} corrected to the order` : ''}, all on ${x.name}.` : 'Bills already match the orders.', `${x.name} then confirms the load on the phone.`]
+      : [plus.length ? `Give: ${plus.map((c) => `${c.name} +${c.diff}`).join(', ')}` : '', minus.length ? `Take back: ${minus.map((c) => `${c.name} ${c.diff}`).join(', ')}` : '', 'The bills follow the orders; the rider confirms again.'];
+    Alert.alert(x.left ? `Change for ${x.name}` : `${x.name} is leaving`, msg.filter(Boolean).join('\n'), [{ text: 'Not now', style: 'cancel' }, { text: x.left ? 'Give the change' : 'Make bills and give load', onPress: () => {
+      try {
+        const r = db.riderLeaving(d.day, x.uid, x.name, ex);
+        setOpen(null); setExtra({ ...extra, [x.uid]: undefined as any });
+        Alert.alert('Done', [`${x.name}: ${r.packets} packets.`, r.made ? `${r.made} bill${r.made === 1 ? '' : 's'} made.` : '', r.fixed ? `${r.fixed} bill${r.fixed === 1 ? '' : 's'} corrected to the order.` : '',
+          r.overCredit.length ? `\nNot billed, over the credit limit (admin can bill): ${r.overCredit.join(', ')}` : '',
+          r.short.length ? `\nMore than the app's stock (check the GCMMF bill / shelf count): ${r.short.slice(0, 8).join(', ')}` : ''].filter(Boolean).join('\n'));
+      } catch (e: any) { Alert.alert('Not done', e.message); }
+    } }]);
+  };
+  return (
+    <SafeAreaView style={s.screen} edges={['bottom']}>
+      <ScrollView contentContainerStyle={s.pad} keyboardShouldPersistTaps="handled">
+        <DateBar />
+        <View style={[s.card, { gap: 4, backgroundColor: '#EEF4FB' }]}>
+          <Text style={[s.t, { fontWeight: '800' }]}>How it works</Text>
+          <Text style={s.sub}>1. Change orders any time till a rider leaves. Each rider's list below follows the orders by itself.</Text>
+          <Text style={s.sub}>2. When a rider leaves, tap their button once: the bills are made and the load is saved.</Text>
+          <Text style={s.sub}>3. Order changed after the rider left? Their card turns red and shows only what to give or take back.</Text>
+        </View>
+        {!d.today && <Text style={[s.sub, { color: '#8A5A0B' }]}>This is not today: riders are loaded on the delivery day itself.</Text>}
+        {!d.list.length && <Text style={s.sub}>No rider has a route yet. Set who takes which route at Load the vans (more options) below.</Text>}
+        {d.list.map((x) => {
+          const isOpen = open === x.uid, changed = x.left && x.changes.length > 0, ex = exOf(x);
+          const tone = !x.left ? 'blue' : changed ? 'red' : x.confirmed === 'ok' ? 'green' : 'butter';
+          const status = !x.left ? 'Packing' : changed ? 'Changed after leaving' : x.confirmed === 'ok' ? 'Left · rider confirmed' : x.confirmed === 'diff' ? `Left · rider: ${x.diffs.length} different` : 'Left · rider to confirm';
+          const found = isOpen && find.trim() ? d.products.filter((p) => !ex.some((e) => e.key === `p${p.id}`) && `${p.name} ${p.code} ${p.unit}`.toLowerCase().includes(find.trim().toLowerCase())).slice(0, 6) : [];
+          return (
+            <View key={x.uid} style={[s.card, { gap: 6, borderColor: changed ? C.red : C.line, borderWidth: changed ? 2 : 1 }]}>
+              <Pressable onPress={() => { setOpen(isOpen ? null : x.uid); setFind(''); }} style={s.row} accessibilityRole="button">
+                <Ionicons name="bicycle" size={24} color={changed ? C.red : C.blue} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[s.t, { fontWeight: '800', fontSize: 17 }]}>{x.name}</Text>
+                  <Text style={s.sub}>{x.routes.join(', ') || 'no route'} · {x.packets} pkts{x.extraPackets ? ` + ${x.extraPackets} extra` : ''}{x.left && x.given ? ` · left ${hm(x.given.first)}` : ''}</Text>
+                </View>
+                <Pill tone={tone} text={status} />
+              </Pressable>
+              {changed && (
+                <View style={{ gap: 2, backgroundColor: '#FDECEC', borderRadius: 10, padding: 8 }}>
+                  {x.changes.map((c) => <Text key={c.key} style={[s.t, { fontSize: 14, color: c.diff > 0 ? C.ink : C.red, fontWeight: '700' }]}>{c.diff > 0 ? 'Give' : 'Take back'} {Math.abs(c.diff)} · {c.name} <Text style={s.sub}>{packTag(c)}</Text></Text>)}
+                </View>
+              )}
+              {x.left && !changed && x.confirmed === 'diff' && x.diffs.map((df) => <Text key={df.key} style={[s.sub, { color: '#8A5A0B' }]}>{df.name}: {df.loaded} given, {df.got} received</Text>)}
+              {isOpen && (
+                <View style={{ gap: 4, borderTopWidth: 1, borderColor: C.line, paddingTop: 8 }}>
+                  <Text style={s.label}>{x.left ? 'Their bills now' : 'To load (live from the orders)'}</Text>
+                  {!x.lines.length && <Text style={s.sub}>No orders on {x.routes.join(', ') || 'their routes'}.</Text>}
+                  {x.lines.map((l) => (
+                    <View key={l.key} style={[s.row, { paddingVertical: 2 }]}>
+                      <Text style={[s.t, { flex: 1, fontSize: 14 }]} numberOfLines={2}>{l.name} <Text style={s.sub}>{packTag(l)}</Text></Text>
+                      <Text style={[s.t, s.num, { fontWeight: '700' }]}>{l.qty}{crt(l.qty, l.per_crate) ? <Text style={s.sub}>  {crt(l.qty, l.per_crate)}</Text> : null}</Text>
+                    </View>
+                  ))}
+                  <Text style={[s.label, { marginTop: 6 }]}>Extra to sell on the way (no bill)</Text>
+                  {ex.map((e, i) => (
+                    <View key={e.key} style={[s.row, { gap: 8 }]}>
+                      <Text style={[s.t, { flex: 1, fontSize: 14 }]} numberOfLines={2}>{e.name} <Text style={s.sub}>{packTag(e)}</Text></Text>
+                      <TextInput value={String(e.qty ?? '')} onChangeText={(v) => setEx(x, ex.map((y, j) => (j === i ? { ...y, qty: v.replace(/[^0-9.]/g, '') as any } : y)))} keyboardType="decimal-pad"
+                        style={{ width: 80, borderWidth: 1, borderColor: C.line, borderRadius: 10, padding: 8, textAlign: 'right', fontSize: 16, color: C.ink }} />
+                    </View>
+                  ))}
+                  <Field label="Add extra" value={find} onChangeText={setFind} placeholder="Type to search, e.g. gold 500" />
+                  {found.map((p) => (
+                    <Pressable key={p.id} onPress={() => { setEx(x, [...ex, { key: `p${p.id}`, product_id: p.id, name: p.name, unit: p.unit, per_crate: p.per_crate, qty: 0 }]); setFind(''); }}
+                      style={{ paddingVertical: 8, borderTopWidth: 1, borderColor: C.line }} accessibilityRole="button">
+                      <Text style={s.t}>{p.name} <Text style={s.sub}>{packTag(p)}</Text></Text>
+                    </Pressable>
+                  ))}
+                </View>
+              )}
+              {!x.left && <Btn icon="exit-outline" kind="primary" title={`${x.name} is leaving: make bills & give load`} onPress={() => go(x)} disabled={!x.lines.length && !ex.some((e) => Number(e.qty) > 0)} />}
+              {changed && <Btn icon="swap-vertical" kind="danger" title={`Give the change to ${x.name}`} onPress={() => go(x)} />}
+              {x.left && !changed && isOpen && extra[x.uid] && <Btn icon="checkmark-done" kind="ghost" title="Save the extra" onPress={() => go(x)} />}
+            </View>
+          );
+        })}
+        <Btn small kind="ghost" icon="settings-outline" title="Load the vans (who takes which route, more options) ›" onPress={() => navigation.navigate('Dispatch')} />
+      </ScrollView>
+    </SafeAreaView>
+  );
+}

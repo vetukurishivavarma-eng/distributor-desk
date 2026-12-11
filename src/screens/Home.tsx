@@ -12,7 +12,6 @@ import FinalCountGap from './FinalCountGap';
 import WrongDayCount from './WrongDayCount';
 import * as track from '../track';
 import { NotMarked } from './Dispatch';
-import { makeBillsFlow } from './Requests';
 import { DAY } from '../logic';
 
 /**
@@ -35,7 +34,7 @@ export default function Home({ navigation }: any) {
       below: ops ? db.belowZero(db.dayEnd()) : [], // stock below zero on the working date
       gcmmf: ops ? db.gcmmfRow(day) : null,
       indentNext: ops ? db.indentOf(day + DAY).size : 0,
-      orders: ops ? db.requestShops(day) : [], ordersNext: ops ? db.ordersSaved(day + DAY) : 0, confNext: ops ? db.ordersConfirmed(day + DAY) : null, sumNext: ops ? db.ordersSummary(day + DAY) : null, billNow: ops ? db.unbilledConfirmed(day) : null, vs: ops && day === db.workDay() ? db.ordersVsStock(day) : null, mm: ops ? db.billMismatches(day).length : 0, back: ops ? db.vanBackPlan(day) : [], cash: ops ? db.cashLedger(day) : null, // orders taken the night before / for tomorrow
+      orders: ops ? db.requestShops(day) : [], ordersNext: ops ? db.ordersSaved(day + DAY) : 0, confNext: ops ? db.ordersConfirmed(day + DAY) : null, sumNext: ops ? db.ordersSummary(day + DAY) : null, billNow: ops ? db.unbilledConfirmed(day) : null, vs: ops && day === db.workDay() ? db.ordersVsStock(day) : null, mm: ops ? db.billMismatches(day).length : 0, riders: ops ? db.riderBoard(day) : [], back: ops ? db.vanBackPlan(day) : [], cash: ops ? db.cashLedger(day) : null, // orders taken the night before / for tomorrow
       mine: db.isDelivery() ? db.myDay(day) : null, // a delivery login: only the orders given to it
       left: db.isDelivery() ? track.notMarked() : [], // shops not marked delivered yet (reminder)
     };
@@ -115,16 +114,11 @@ export default function Home({ navigation }: any) {
                 sub={first.length ? `${first.length} shop${first.length === 1 ? '' : 's'} (taken last night)${extra.length ? ` · ${extra.length} new order${extra.length === 1 ? '' : 's'}` : ''} · tap to change or add a new order` : 'No orders yet: tap to take them'}
                 onPress={() => go('Requests', { day: d.day })} />); })()}
             {d.vs && d.vs.list.length > 0 && <OrdersVsStock vs={d.vs} onOpen={(id) => go('ProductOrders', { day: d.day, id })} />}
-            <Step n={3} icon="bus-outline" title="Load the vans" done={vanBills > 0 && d.assigned >= vanBills}
-              sub={vanBills ? `${vanBills} van bill${vanBills === 1 ? '' : 's'} · ${d.assigned} given to the route riders` : 'Make the bills from today\'s orders: each route\'s bills go to its rider'} onPress={() => go('Dispatch')} />
-            {d.mm > 0 && <Btn kind="danger" icon="alert-circle-outline" title={`${d.mm} bill${d.mm === 1 ? '' : 's'} not the same as the order: check and fix`} onPress={() => go('Requests', { day: d.day })} />}
-            {d.billNow && d.billNow.bills.length > 0 && (
-              <Btn icon="flash" kind="primary" title={`Make ${d.billNow.bills.length} bills from the confirmed orders`} onPress={() => makeBillsFlow(d.day)} style={{ paddingVertical: 16 }} />
-            )}
-            <View style={s.row}>
-              <Btn small kind="butter" icon="receipt-outline" title="Make bills from today's orders" onPress={() => go('Route')} style={{ flex: 1.4, paddingVertical: 14 }} />
-              <Btn small kind="ghost" icon="add-circle-outline" title="One shop's bill" onPress={() => go('NewOrder', {})} style={{ flex: 1 }} />
-            </View>
+            {(() => { const rd = d.riders, left = rd.filter((x) => x.left).length, ch = rd.filter((x) => x.left && x.changes.length).length; return (
+              <Step n={3} icon="bicycle-outline" title="Load riders" done={rd.length > 0 && left === rd.length && !ch}
+                sub={!rd.length ? 'Set who takes which route first' : ch ? `${ch} rider${ch === 1 ? '' : 's'}: order changed after leaving · tap to give the change` : left ? `${left} of ${rd.length} riders left · tap the rider when they leave` : `${rd.length} riders · change orders till they leave, then tap the rider`}
+                onPress={() => go('LoadRiders')} />); })()}
+            <Btn small kind="ghost" icon="add-circle-outline" title="One shop's bill" onPress={() => go('NewOrder', {})} />
             <Step n={4} icon="checkmark-done-outline" title="Deliveries & returns" done={T.orders > 0 && T.delivered === T.orders}
               sub={T.orders ? `${T.delivered}/${T.orders} delivered · ${T.back} packets back` : 'After loading'} onPress={() => go('StockPoints')} />
             <Step n={4.5} label="4b" icon="bus-outline" title="After delivery: vans back" done={d.back.length > 0 && d.back.every((x) => !!x.saved)}

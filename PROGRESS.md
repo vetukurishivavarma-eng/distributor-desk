@@ -1610,6 +1610,15 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Shop page: "Old dues ₹… · Today's due ₹…" under the balance. Payment form: one-tap chips "Old dues ₹…", "Today's due ₹…", "Full due ₹…" (when both) and "Other amount" (clears the box to type). The Badam milk chip says "advance" for a negative due.
 - Checked in the browser (Retailers list with the split and Pay, Pay opens the form with the chips).
 
+## 1.43.9 — Load riders in one step (not released yet)
+- Client 11-Dec-2026: "Practically after receiving stock ops is getting confused giving orders to riders. There is a chance of always changing the order till the end of the riders. Try to make it simple."
+- New screen "Load riders" (LoadRiders), Home step 3 (was "Load the vans" + the Make-bills buttons; "One shop's bill" stays). One card per rider (every route rider, even with nothing yet):
+  - Packing: the list is live from the orders of the rider's routes (bills already made + orders not billed + order changes the bills did not follow yet), with crates; no bills needed, change orders freely.
+  - One button "<rider> is leaving: make bills & give load" (db.riderLeaving): bills of its routes made / corrected to the orders, every open bill of those routes put on the rider, the load given = bills + "extra to sell on the way". Over-credit shops and products past the stock are reported.
+  - Left: status "rider to confirm / rider confirmed / N different". An order changed after leaving turns the card red with only the difference ("Give 3 · Gold 500 ml", "Take back 2 · …") and one button "Give the change to <rider>" (same function); the rider confirms again on the phone.
+- db.riderBoard(day), db.riderLeaving(day, uid, rider, extra); the given load now keeps the extra apart (summary.extra) and the first time given (summary.first). "Load the vans" (Dispatch) stays as "more options" (who takes which route, map, assign).
+- Tests: db-check (live list follows an order change with no bill; leaving makes 2 bills + 2 extra; changed after leaving = +3 only; giving it keeps the extra; a new order after leaving shows; stock login cannot). Browser: Murthy leaving → 1 bill, 30 packets, card "Left · rider to confirm".
+
 ## 1.43.8 — Badam milk dashboard of its own (released 10-Dec-2026)
 - Client 10-Dec-2026: "Give dash board seperately for badam milk" (counted in bottles; started 8-Dec).
 - New screen "Badam milk (Uttamam)" (BadamDash): the day's bottles sold, sales, profit (sales − landing cost), collected (cash / UPI into Central Bank), bottles received from Uttamam, paid to Uttamam, bottles on hand at cost, still with shops, owed to Uttamam (received at cost − paid); "Since <first Badam entry>" totals; stock per Badam product; Badam dues by shop (tap → the shop). Opened from a Dashboard card (today's figures, when a Badam product exists) and More → "Badam milk (Uttamam) dashboard".

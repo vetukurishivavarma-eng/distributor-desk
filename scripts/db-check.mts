@@ -1714,6 +1714,38 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   if (!b.bills) assert.equal(m.diff.gcmmf, null, 'no −bill counted as money short');
   D.setRole('ops', 9);
 }
+{ // 1.43.9: load riders in one step; live list till the rider leaves, one button, then only the difference
+  D.setRole('admin', 9); D.setWorkDay(Date.now());
+  const day = D.workDay();
+  const lp = D.saveProduct({ name: 'Leave test milk', code: 'LV01', unit: '500 ml', category: 'Milk', price: 30, mrp: 32, stock: 100, low_at: 0, cost: 27 });
+  const Lp = D.products().find((p) => p.id === lp)!;
+  for (const [name, seq] of [['Leave A', 1], ['Leave B', 2]] as const) D.saveRetailer({ name, phone: '', area: '', code: name, opening_due: 0, credit_limit: 0, route: 'Leave Auto', route_days: 127, route_seq: seq });
+  const la = D.retailers().find((r) => r.name === 'Leave A')!, lb = D.retailers().find((r) => r.name === 'Leave B')!;
+  D.setRouteRider('Leave Auto', { id: 8501, name: 'Leave rider' });
+  D.setRole('ops', 9);
+  D.setRequest(la.id, day, [{ product: Lp, qty: 4 }]); D.setRequest(lb.id, day, [{ product: Lp, qty: 6 }]);
+  const card = () => D.riderBoard(day).find((x) => x.uid === 8501)!;
+  let c = card();
+  assert.ok(!c.left); assert.equal(c.packets, 10, 'live from the orders'); assert.equal(c.toBill, 2);
+  D.setRequest(la.id, day, [{ product: Lp, qty: 5 }]); assert.equal(card().packets, 11, 'an order changed before leaving: the list follows, no bills');
+  assert.ok(!D.orderedOn(day).has(la.id), 'no bill before leaving');
+  const ex = [{ key: `p${lp}`, product_id: lp, name: Lp.name, unit: Lp.unit, per_crate: Lp.per_crate, qty: 2 }];
+  const r = D.riderLeaving(day, 8501, 'Leave rider', ex);
+  assert.equal(r.made, 2); assert.equal(r.packets, 13, '11 billed + 2 extra');
+  c = card(); assert.ok(c.left); assert.equal(c.changes.length, 0); assert.equal(c.extraPackets, 2); assert.equal(c.confirmed, null, 'the rider confirms next');
+  assert.ok(D.orderedOn(day).has(la.id) && D.orderedOn(day).has(lb.id), 'bills made');
+  assert.ok((D as any).dispatchOrders(day, 8501).length >= 2, 'bills on the rider');
+  // changed after leaving: only the difference
+  D.setRequest(la.id, day, [{ product: Lp, qty: 8 }]);
+  c = card(); assert.equal(c.changes.length, 1); assert.equal(c.changes[0].diff, 3, 'give 3 more');
+  D.riderLeaving(day, 8501, 'Leave rider', c.extra);
+  c = card(); assert.equal(c.changes.length, 0, 'change given'); assert.equal(D.loadGiven(day, 8501)!.lines.find((l) => l.key === `p${lp}`)!.qty, 16, '14 billed + 2 extra kept');
+  // a new order for a shop already billed
+  D.setRequest(lb.id, day, [{ product: Lp, qty: 1 }], 2);
+  c = card(); assert.equal(c.changes[0]?.diff, 1, 'new order after leaving shows');
+  D.setRequest(lb.id, day, [{ product: Lp, qty: 0 }], 2, true);
+  D.setRole('stock', 10); assert.throws(() => D.riderLeaving(day, 8501, 'x', []), /cannot do this/); D.setRole('ops', 9);
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);

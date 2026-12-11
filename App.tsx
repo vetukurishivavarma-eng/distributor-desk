@@ -19,6 +19,7 @@ import GcmmfAccount from './src/screens/GcmmfAccount';
 import BankCheck, { BankImport } from './src/screens/BankCheck';
 import BusinessAsOf from './src/screens/BusinessAsOf';
 import BadamDash from './src/screens/BadamDash';
+import LoadRiders from './src/screens/LoadRiders';
 import Dues from './src/screens/Dues';
 import Requests from './src/screens/Requests';
 import Indent from './src/screens/Indent';
@@ -140,6 +141,7 @@ export default function App() {
           <Stack.Screen name="Checks" component={Checks} options={{ title: 'Checks (mismatches)' }} />
           <Stack.Screen name="BusinessAsOf" component={BusinessAsOf} options={{ title: 'Business as on date' }} />
           <Stack.Screen name="BadamDash" component={BadamDash} options={{ title: 'Badam milk (Uttamam)' }} />
+          <Stack.Screen name="LoadRiders" component={LoadRiders} options={{ title: 'Load riders' }} />
           <Stack.Screen name="GcmmfAccount" component={GcmmfAccount} options={{ title: 'GCMMF account' }} />
           <Stack.Screen name="BankCheck" component={BankCheck} options={{ title: 'Collections vs bank' }} />
           <Stack.Screen name="BankImport" component={BankImport} options={{ title: 'Transfers from WhatsApp' }} />
