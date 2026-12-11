@@ -526,11 +526,13 @@ var setRole = (r, userId = 0) => {
   changed();
 };
 var isOps = () => role === "admin" || role === "ops";
+var isStockUser = () => role === "stock";
 var isPartner = () => role === "partner";
 var isChecker = () => role === "checker";
 var work = 0;
 var today0 = () => dayStart(Date.now());
-var workDay = () => (isOps() || isPartner() || isChecker()) && work && work !== today0() ? work : today0();
+var canPickDay = () => isOps() || isPartner() || isChecker() || isStockUser();
+var workDay = () => canPickDay() && work && work !== today0() ? work : today0();
 var dayEnd = () => workDay() + DAY - 1;
 var dayKey = (ms) => {
   const t = new Date(ms);

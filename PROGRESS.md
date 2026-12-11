@@ -1610,7 +1610,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Shop page: "Old dues ₹… · Today's due ₹…" under the balance. Payment form: one-tap chips "Old dues ₹…", "Today's due ₹…", "Full due ₹…" (when both) and "Other amount" (clears the box to type). The Badam milk chip says "advance" for a negative due.
 - Checked in the browser (Retailers list with the split and Pay, Pay opens the form with the chips).
 
-## 1.43.10 — The stock point login can change the date (not released yet)
+## 1.43.10 — The stock point login can change the date (released 11-Dec-2026)
 - Client 11-Dec-2026: "Show date change to deepika also." The date bar's Change now shows for the stock point login (Deepika) too: db.canChangeDay / workDay / setWorkDay include the stock role (delivery logins still always today). Her counts, loads, vans back and counter sales then go on the picked date; a closed day stays locked for her as for ops (assertOpen); no server change (it never checked dates for her rows).
 - Tests: db-check (stock login picks yesterday and back; delivery cannot).
 - Suvidha SKML (11-Dec question "why prices changed today"): special rates (Taaza 500 ₹28.55, Gold 500 ₹34.45, Curd 450 ₹32, paneer ₹95, above the normal ₹28.25 / ₹34.25 / ₹30.66 / ₹94.20) were saved by Mallina prasad 10-Dec 07:47, after the 10-Dec bill (06:24, normal prices); the 11-Dec bill (08:15) took them. Asked the client which prices are right; nothing changed.
