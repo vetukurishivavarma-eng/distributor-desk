@@ -112,11 +112,14 @@ export const setEditor = (name: string) => { editor = name; };
 // deliveries and returns stay on that day. A closed day is locked for ops/delivery; an admin can still correct it or reopen it.
 let work = 0; // 0 = today
 const today0 = () => dayStart(Date.now());
-// delivery and stock point logins always work on today (only ops/admin can pick another working date)
-export const workDay = () => ((isOps() || isPartner() || isChecker()) && work && work !== today0() ? work : today0());
+// delivery logins always work on today; ops/admin, partner, checker and (1.43.10, client 11-Dec-2026: "Show date change to deepika also")
+// the stock point login can pick another working date (a closed day stays locked for the stock point, as for ops)
+const canPickDay = () => isOps() || isPartner() || isChecker() || isStockUser();
+export const workDay = () => (canPickDay() && work && work !== today0() ? work : today0());
 export const isWorkToday = () => workDay() === today0();
+export const canChangeDay = () => canPickDay();
 export function setWorkDay(d: number) {
-  if (!isOps() && !isPartner() && !isChecker()) throw new Error('Only ops or admin can change the working date.');
+  if (!canPickDay()) throw new Error('Only ops, admin or the stock point can change the working date.');
   const day = dayStart(d);
   if (day > today0()) throw new Error('The working date cannot be in the future.');
   work = day === today0() ? 0 : day;

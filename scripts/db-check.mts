@@ -253,6 +253,11 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   D.reopenDay(yday); assert.equal(D.dayClosed(yday), null);
   D.closeDay(yday, { sales: 2 });
   D.setWorkDay(today);
+  // 1.43.10: the stock point login picks a date too; a delivery login still cannot
+  D.setRole('stock', 10); D.setWorkDay(yday); assert.equal(D.workDay(), yday, 'stock point on yesterday'); assert.ok(D.canChangeDay());
+  D.setWorkDay(today); assert.equal(D.workDay(), today);
+  D.setRole('delivery', 11); assert.ok(!D.canChangeDay()); assert.throws(() => D.setWorkDay(yday), /change the working date/); assert.equal(D.workDay(), today);
+  D.setRole('admin');
   // dues "as of now" = every shop's due added up; at the end of yesterday = start of yesterday + yesterday's bill - its payments
   assert.equal(D.duesAsOf(Date.now() + 1000), L.round2(D.retailers().reduce((x, r) => x + r.due, 0)));
   assert.equal(D.duesAsOf(today), L.round2(D.duesAsOf(yday) + 3 * T.price - 50 - 5));
