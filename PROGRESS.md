@@ -1610,7 +1610,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Shop page: "Old dues ₹… · Today's due ₹…" under the balance. Payment form: one-tap chips "Old dues ₹…", "Today's due ₹…", "Full due ₹…" (when both) and "Other amount" (clears the box to type). The Badam milk chip says "advance" for a negative due.
 - Checked in the browser (Retailers list with the split and Pay, Pay opens the form with the chips).
 
-## 1.43.9 — Load riders in one step (not released yet)
+## 1.43.9 — Load riders in one step (released 11-Dec-2026)
 - Client 11-Dec-2026: "Practically after receiving stock ops is getting confused giving orders to riders. There is a chance of always changing the order till the end of the riders. Try to make it simple."
 - New screen "Load riders" (LoadRiders), Home step 3 (was "Load the vans" + the Make-bills buttons; "One shop's bill" stays). One card per rider (every route rider, even with nothing yet):
   - Packing: the list is live from the orders of the rider's routes (bills already made + orders not billed + order changes the bills did not follow yet), with crates; no bills needed, change orders freely.
