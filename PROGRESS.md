@@ -1610,7 +1610,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Shop page: "Old dues ₹… · Today's due ₹…" under the balance. Payment form: one-tap chips "Old dues ₹…", "Today's due ₹…", "Full due ₹…" (when both) and "Other amount" (clears the box to type). The Badam milk chip says "advance" for a negative due.
 - Checked in the browser (Retailers list with the split and Pay, Pay opens the form with the chips).
 
-## 1.44.0 — GST tax invoice for shop bills (not released yet)
+## 1.44.0 — GST tax invoice for shop bills (released 16-Dec-2026)
 - Client 16-Dec-2026: "Add GST invoice option to shop bills in the app for dairy products on the above format" (the Tally tax invoice of
   Shivaai Enterprises SE-906 they sent; first one made by hand: UTTAMAM INFRA -> H.Sai Priya Resorts UI/26-27/001).
 - Bill screen (ops / admin): "GST tax invoice". The first time it gives the bill the next number PREFIX/FY/NNN (db.nextGstNo: prefix =

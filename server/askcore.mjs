@@ -33,20 +33,20 @@ var SPECS = [
   {
     t: "products",
     keys: ["id"],
-    cols: ["id", "code", "name", "category", "unit", "price", "mrp", "low_at", "updated_at", "cost", "per_crate", "price_at"],
-    update: "code, name, category, unit, price, mrp, low_at, updated_at, cost, per_crate, price_at",
+    cols: ["id", "code", "name", "category", "unit", "price", "mrp", "low_at", "updated_at", "cost", "per_crate", "price_at", "hsn", "gst"],
+    update: "code, name, category, unit, price, mrp, low_at, updated_at, cost, per_crate, price_at, hsn, gst",
     children: [["stock_moves", "product_id"], ["standing", "product_id"], ["rates", "product_id"], ["requests", "product_id"], ["indent", "product_id"]]
   },
   {
     t: "retailers",
     keys: ["id"],
-    cols: ["id", "code", "name", "phone", "area", "opening_due", "created_at", "credit_limit", "route", "route_days", "route_seq", "lat", "lng", "loc_acc", "loc_at", "loc_by"],
+    cols: ["id", "code", "name", "phone", "area", "opening_due", "created_at", "credit_limit", "route", "route_days", "route_seq", "lat", "lng", "loc_acc", "loc_at", "loc_by", "gstin"],
     children: [["standing", "retailer_id"], ["rates", "retailer_id"], ["requests", "retailer_id"]]
   },
   {
     t: "orders",
     keys: ["id"],
-    cols: ["id", "retailer_id", "total", "note", "created_at", "assigned_to", "assigned_name", "counter", "by_name", "line"],
+    cols: ["id", "retailer_id", "total", "note", "created_at", "assigned_to", "assigned_name", "counter", "by_name", "line", "gst_no"],
     children: [["order_items", "order_id"], ["crates", "order_id"], ["deliveries", "order_id"]]
   },
   { t: "order_items", keys: ["id"], cols: ["id", "order_id", "product_id", "name", "unit", "qty", "price", "cost"] },
@@ -82,16 +82,16 @@ CREATE TABLE IF NOT EXISTS products(
   id INTEGER PRIMARY KEY, code TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, category TEXT NOT NULL DEFAULT '',
   unit TEXT NOT NULL DEFAULT '', price REAL NOT NULL, mrp REAL NOT NULL DEFAULT 0, stock REAL NOT NULL DEFAULT 0,
   low_at REAL NOT NULL DEFAULT 5, updated_at INTEGER NOT NULL, cost REAL NOT NULL DEFAULT 0, per_crate INTEGER NOT NULL DEFAULT 0,
-  price_at INTEGER NOT NULL DEFAULT 0);
+  price_at INTEGER NOT NULL DEFAULT 0, hsn TEXT NOT NULL DEFAULT '', gst REAL);
 CREATE TABLE IF NOT EXISTS retailers(
   id INTEGER PRIMARY KEY, code TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '',
   area TEXT NOT NULL DEFAULT '', opening_due REAL NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
   credit_limit REAL NOT NULL DEFAULT 0, route TEXT NOT NULL DEFAULT '', route_days INTEGER NOT NULL DEFAULT 127, route_seq INTEGER NOT NULL DEFAULT 0,
-  lat REAL, lng REAL, loc_acc REAL, loc_at INTEGER, loc_by TEXT NOT NULL DEFAULT '');
+  lat REAL, lng REAL, loc_acc REAL, loc_at INTEGER, loc_by TEXT NOT NULL DEFAULT '', gstin TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS orders(
   id INTEGER PRIMARY KEY, retailer_id INTEGER NOT NULL REFERENCES retailers(id), total REAL NOT NULL,
   note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, assigned_to INTEGER NOT NULL DEFAULT 0, assigned_name TEXT NOT NULL DEFAULT '',
-  counter INTEGER NOT NULL DEFAULT 0, by_name TEXT NOT NULL DEFAULT '', line TEXT NOT NULL DEFAULT '');
+  counter INTEGER NOT NULL DEFAULT 0, by_name TEXT NOT NULL DEFAULT '', line TEXT NOT NULL DEFAULT '', gst_no TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS order_items(
   id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE, product_id INTEGER, name TEXT NOT NULL,
   unit TEXT NOT NULL DEFAULT '', qty REAL NOT NULL, price REAL NOT NULL, cost REAL NOT NULL DEFAULT 0);
@@ -182,6 +182,13 @@ var ADDED_COLUMNS = [
   ["returns", "cost", "REAL NOT NULL DEFAULT 0"],
   ["products", "per_crate", "INTEGER NOT NULL DEFAULT 0"],
   // packets in one crate (from the product sheet / GCMMF bill)
+  ["products", "hsn", "TEXT NOT NULL DEFAULT ''"],
+  // HSN + GST % from the product's last GCMMF bill (1.44.0); gst NULL = not known yet
+  ["products", "gst", "REAL"],
+  ["retailers", "gstin", "TEXT NOT NULL DEFAULT ''"],
+  // the shop's GSTIN for GST tax invoices (1.44.0)
+  ["orders", "gst_no", "TEXT NOT NULL DEFAULT ''"],
+  // GST tax invoice number given to this bill (UI/26-27/002), once (1.44.0)
   ["products", "price_at", "INTEGER NOT NULL DEFAULT 0"],
   // when price / MRP were last set on purpose: the server keeps the newest (1.43.11)
   ["retailers", "lat", "REAL"],
@@ -517,7 +524,7 @@ var syncSql = {
 function getBiz() {
   const rows = db.getAllSync("SELECT k, v FROM settings");
   const m = Object.fromEntries(rows.map((r) => [r.k, r.v]));
-  return { name: m.name || "My Distribution", phone: m.phone || "", gstin: m.gstin || "", address: m.address || "", upi: m.upi || "" };
+  return { name: m.name || "My Distribution", phone: m.phone || "", gstin: m.gstin || "", address: m.address || "", upi: m.upi || "", gst_prefix: m.gst_prefix || "", gst_from: m.gst_from || "" };
 }
 var role = null;
 var me = 0;
