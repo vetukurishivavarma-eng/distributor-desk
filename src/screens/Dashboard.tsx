@@ -41,8 +41,8 @@ export function Dashboard({ navigation }: { navigation: any }) {
       {money && <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>
         <Tile label="Book profit today" value={inr(d.pl.book)} tone={d.pl.book < 0 ? C.red : C.green} onPress={() => navigation.navigate('DayTally')} />
         <Tile label="Realised profit today" value={inr(d.pl.realised)} tone={d.pl.realised < 0 ? C.red : C.green} onPress={() => navigation.navigate('DayTally')} />
-        <Tile label="Sales" value={inr(m.sales)} />
-        <Tile label="Collected" value={inr(m.collected)} tone={C.green} sub={d.lines.length ? d.lines.map((l) => `${l.line === 'badam' ? 'Badam' : 'Amul'} ${inr(l.total)}`).join(' · ') : undefined} />
+        <Tile label="Sales" value={inr(m.sales)} onPress={() => navigation.navigate('Reports', { tab: 'Sales' })} />
+        <Tile label="Collected" value={inr(m.collected)} tone={C.green} onPress={() => navigation.navigate('Reports', { tab: 'Day book' })} sub={d.lines.length ? d.lines.map((l) => `${l.line === 'badam' ? 'Badam' : 'Amul'} ${inr(l.total)}`).join(' · ') : undefined} />
         <Tile label="Pending · old" value={inr(m.pendingOld)} tone={m.pendingOld > 0 ? '#8A5A0B' : C.ink} onPress={() => navigation.navigate('Dues', { tab: 'prev' })} />
         <Tile label="Pending · today" value={inr(m.pendingToday)} tone={m.pendingToday > 0 ? '#8A5A0B' : C.ink} onPress={() => navigation.navigate('Dues', { tab: 'today' })} />
         <Tile label="Bank balance" onPress={() => navigation.navigate('DayClose')}
@@ -59,7 +59,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
             d.bill.morningBills ? `this morning's bill ${inr(d.bill.morning)}` : ''].filter(Boolean).join(' · ')} />}
         <Tile label="Unsold stock value" value={inr(d.b.value)} onPress={() => navigation.navigate('UnsoldStock')}
           sub={`${d.b.totals.sellable} pkts at the stock point, at landing price${d.b.totals.held ? ` · +${d.b.totals.held} leaked held` : ''}`} />
-        <Tile label="Crate balance" value={m.crates == null ? 'Not typed' : `${m.crates} crates`} sub={[old(m.cratesDay), m.shopCrates ? `${m.shopCrates} with shops` : ''].filter(Boolean).join(' · ') || undefined} />
+        <Tile label="Crate balance" onPress={() => navigation.navigate('GcmmfAccount')} value={m.crates == null ? 'Not typed' : `${m.crates} crates`} sub={[old(m.cratesDay), m.shopCrates ? `${m.shopCrates} with shops` : ''].filter(Boolean).join(' · ') || undefined} />
       </View>}
       {money && d.badam && (
         <Pressable onPress={() => navigation.navigate('BadamDash')} style={[s.card, { gap: 4 }]} accessibilityRole="button">
@@ -95,8 +95,8 @@ export function Dashboard({ navigation }: { navigation: any }) {
             </Pressable>
           ))}
           {d.shops.length > 8 && <Text onPress={() => setAllShops(!allShops)} suppressHighlighting style={{ color: C.blue, fontWeight: '700' }}>{allShops ? 'Show less' : `All ${d.shops.length} shops ›`}</Text>}
-          <View style={[s.row, { borderTopWidth: 1, borderColor: C.line, paddingTop: 4 }]}><Text style={[s.t, { flex: 1, fontWeight: '800' }]}>Total with shops</Text>
-            <Text style={[s.t, s.num, { fontWeight: '800' }]}>{inr(d.shops.reduce((a, r) => a + r.due, 0))}</Text></View>
+          <Pressable onPress={() => navigation.navigate('Dues', { tab: 'prev' })} style={[s.row, { borderTopWidth: 1, borderColor: C.line, paddingTop: 4 }]} accessibilityRole="button"><Text style={[s.t, { flex: 1, fontWeight: '800' }]}>Total with shops</Text>
+            <Text style={[s.t, s.num, { fontWeight: '800' }]}>{inr(d.shops.reduce((a, r) => a + r.due, 0))}</Text></Pressable>
         </View>
       )}
 
@@ -115,19 +115,19 @@ export function Dashboard({ navigation }: { navigation: any }) {
         </View>
         {d.b.totals.held > 0 && <Pressable onPress={() => navigation.navigate('LeakedStock')} accessibilityRole="button"><Text style={{ color: C.red, fontWeight: '700' }}>{d.b.totals.held} leaked packets held (kept apart, not for sale) ›</Text></Pressable>}
         {fresh.length ? fresh.map((x) => (
-          <View key={x.id} style={[s.row, { paddingVertical: 3 }]}>
+          <Pressable key={x.id} onPress={() => navigation.navigate('StockHistory', { id: x.id, name: x.name })} style={[s.row, { paddingVertical: 3 }]} accessibilityRole="button">
             <Text style={[s.t, { flex: 1, fontSize: 14 }]} numberOfLines={2}>{x.name}{packTag(x) ? <Text style={s.sub}> {packTag(x)}</Text> : null}</Text>
             <View style={{ width: 92, alignItems: 'flex-end' }}>
               <Text style={[s.t, s.num, { fontWeight: '800', color: x.sellable < 0 ? C.red : C.ink }]}>{x.sellable}</Text>
               {crt(x.sellable, x.per_crate) ? <Text style={[s.sub, { fontSize: 11 }]}>{crt(x.sellable, x.per_crate)}</Text> : null}
               {x.held ? <Text style={[s.sub, { fontSize: 11, color: C.red }]}>+{x.held} leaked held</Text> : null}
             </View>
-          </View>
+          </Pressable>
         )) : <Text style={s.sub}>No stock yet.</Text>}
-        <View style={[s.row, { borderTopWidth: 1, borderColor: C.line, paddingTop: 6 }]}>
+        <Pressable onPress={() => navigation.navigate(money ? 'UnsoldStock' : 'StockPointStock')} style={[s.row, { borderTopWidth: 1, borderColor: C.line, paddingTop: 6 }]} accessibilityRole="button">
           <Text style={[s.t, { flex: 1, fontWeight: '800' }]}>Total good {d.b.totals.held ? <Text style={[s.sub, { color: C.red }]}>(+{d.b.totals.held} leaked held = {d.b.totals.physical} physical)</Text> : null}</Text>
           <Text style={[s.t, s.num, { fontWeight: '800' }]}>{d.b.totals.sellable} pkts{money ? ` · ${inr(d.b.value)}` : ''}</Text>
-        </View>
+        </Pressable>
       </View>
     </View>
   );
@@ -277,7 +277,7 @@ export function UnsoldStock({ navigation }: any) {
         <View style={[s.card, { gap: 0 }]}>
           <View style={[s.row, { borderBottomWidth: 1, borderColor: C.line, paddingBottom: 6 }]}>
             <Text style={[s.label, { flex: 1 }]}>Product</Text>
-            <Text style={[s.label, { width: 56, textAlign: 'right' }]}>Packets</Text>
+            <Text style={[s.label, { width: 64, textAlign: 'right' }]}>Pkts</Text>
             <Text style={[s.label, { width: 92, textAlign: 'right' }]}>Value</Text>
           </View>
           {rows.length ? rows.map((x) => (
@@ -286,7 +286,7 @@ export function UnsoldStock({ navigation }: any) {
                 <Text style={[s.t, { fontSize: 14 }]} numberOfLines={2}>{x.name}{packTag(x) ? <Text style={s.sub}> {packTag(x)}</Text> : null}</Text>
                 <Text style={[s.sub, { fontSize: 12 }]}>{x.cost ? `${inr(x.cost)} each` : 'no landing price'}{x.per_crate > 1 && x.sellable >= x.per_crate ? ` · ${Math.floor(x.sellable / x.per_crate)} crates + ${Math.round((x.sellable % x.per_crate) * 1000) / 1000}` : ''}</Text>
               </View>
-              <Text style={[s.num, { width: 56, textAlign: 'right', color: x.sellable < 0 ? C.red : C.ink }]}>{x.sellable}</Text>
+              <Text style={[s.num, { width: 64, textAlign: 'right', color: x.sellable < 0 ? C.red : C.ink }]}>{x.sellable}</Text>
               <Text style={[s.num, { width: 92, textAlign: 'right', fontWeight: '700', color: x.value < 0 ? C.red : C.ink }]}>{inr(x.value)}</Text>
             </View>
           )) : <Text style={[s.sub, { paddingVertical: 8 }]}>Nothing unsold at the stock point.</Text>}

@@ -1610,11 +1610,16 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Shop page: "Old dues ₹… · Today's due ₹…" under the balance. Payment form: one-tap chips "Old dues ₹…", "Today's due ₹…", "Full due ₹…" (when both) and "Other amount" (clears the box to type). The Badam milk chip says "advance" for a negative due.
 - Checked in the browser (Retailers list with the split and Pay, Pay opens the form with the chips).
 
-## 1.44.1 — Tap "Unsold stock value" to see what is unsold (not released yet)
+## 1.44.1 — Every dashboard figure opens its detail (not released yet)
 - Client 17-Dec-2026: "while tapping the unsold stock in dash board it is not taking me to see what are the unsold stock". The tile had
   no tap. It now opens "Unsold stock" (Dashboard.tsx UnsoldStock): every product with good stock at the stock point, packets (and
   crates + loose), landing price each and value, biggest value first; the total = the tile. Negative stock in red, products with no
   landing price flagged. Button to the full stock table. Live 17-Dec: 10 products, 48,998.76 (butter, cheese, cream, Moti, paneer, curd).
+- Client: "Same way keep the dash board active while tapping respective item". Every dashboard figure now opens its detail:
+  Sales -> Reports Sales, Collected -> Reports Day book, Crate balance -> GCMMF account (crate account), each product row of the
+  stock list -> its Stock history, the stock Total -> Unsold stock (stock point login: the full table), Total with shops -> Dues
+  (the others already opened DayTally / Dues / Close the day / Cash in hand / GCMMF account / Indent / Badam / Business as on date).
+  Checked in the browser: every tile and a product row open the right screen, no errors.
 
 ## 1.44.0 — GST tax invoice for shop bills (released 16-Dec-2026)
 - Client 16-Dec-2026: "Add GST invoice option to shop bills in the app for dairy products on the above format" (the Tally tax invoice of
