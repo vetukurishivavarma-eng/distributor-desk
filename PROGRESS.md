@@ -1625,6 +1625,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Shop form: "GSTIN (for GST invoices)" (retailers.gstin, checked: 15 characters). No GSTIN = "Unregistered" on the invoice.
   More > Business details: "GST invoice prefix", "Start GST invoices at no.".
 - Tests: db-check (the client's sample bill gives 7,931 / CGST 120.83 like Tally; numbering 002, 003; IGST for a Telangana shop;
+- Live data at release: settings name UTTAMAM INFRA, GSTIN 37AAGFU0895F1ZW, Ganesh Nagar address, gst_prefix UI, gst_from 2 (001 made by hand); H.Sai Priya Resorts (3000006182) GSTIN 37AACCS3976N1ZN (scratchpad gstsetup.mjs). Business details were empty before (invoices said "My Distribution").
   returns; bill sets HSN/GST; stock login cannot number), sync-check (gst_no and gstin survive an older app / unsynced phone).
 
 ## 1.43.11 — A bill upload changes only cost, never the price (released 16-Dec-2026)
