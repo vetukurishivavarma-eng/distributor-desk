@@ -1759,6 +1759,43 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.ok((D as any).dispatchOrders(day, 8501).some((o: any) => o.retailer_id === lc.id), 'new shop billed on the rider at once');
   D.setRole('stock', 10); assert.throws(() => D.riderLeaving(day, 8501, 'x', []), /cannot do this/); D.setRole('ops', 9);
 }
+// GST tax invoice of a shop bill (1.44.0): numbering, taxable value + CGST/SGST (IGST from another state), HSN/GST from the GCMMF bill
+{
+  D.setRole('admin', 1);
+  assert.throws(() => D.saveRetailer({ name: 'Bad GST', phone: '', area: '', code: '', opening_due: 0, credit_limit: 0, route: '', route_days: 127, route_seq: 0, gstin: '37ABC' }), /Check the GSTIN/);
+  D.setBiz({ ...D.getBiz(), gstin: '', gst_prefix: '', gst_from: '' });
+  const cream = D.saveProduct({ name: 'GST Fresh Cream 1 L', code: 'GSTCR', unit: '1 L', category: 'Dairy · Milk & cream', price: 238, mrp: 250, stock: 50, low_at: 0, cost: 223.75 });
+  const chs = D.saveProduct({ name: 'GST Cheese Slices 400 g', code: 'GSTCH', unit: '400 g', category: 'Dairy · Cheese', price: 265, mrp: 275, stock: 50, low_at: 0 });
+  const btr = D.saveProduct({ name: 'GST Thing 500 g', code: 'GSTBT', unit: '500 g', category: 'Dairy · Other', price: 303, mrp: 325, stock: 0, low_at: 0 });
+  D.receiveBill({ bill_no: 'GSTB1', supplier: 'GCMMF', bill_date: '', total: 1 }, [{ productId: btr, units: 50, hsn: '040510', gst: 5 }]);
+  const P = (id: number) => D.products().find((p) => p.id === id)!;
+  assert.deepEqual([P(btr).hsn, P(btr).gst], ['040510', 5], 'the bill sets HSN + GST %');
+  D.saveRetailer({ name: 'GST Resort', phone: '9666819819', area: 'Beach Road', code: '', opening_due: 0, credit_limit: 0, route: 'GST Route', route_days: 127, route_seq: 0, gstin: '37aaccs3976n1zn' });
+  D.saveRetailer({ name: 'GST Hyderabad', phone: '', area: '', code: '', opening_due: 0, credit_limit: 0, route: '', route_days: 127, route_seq: 0, gstin: '36AACCS3976N1ZN' });
+  const shop = D.retailers().find((r) => r.name === 'GST Resort')!, far = D.retailers().find((r) => r.name === 'GST Hyderabad')!;
+  assert.equal(shop.gstin, '37AACCS3976N1ZN');
+  D.setRole('ops', 9);
+  const ob = D.placeOrder(shop.id, [{ product: P(cream), qty: 12 }, { product: P(chs), qty: 2 }, { product: P(btr), qty: 15 }], '');
+  assert.throws(() => D.gstInvoiceOf(ob), /business GSTIN/);
+  D.setRole('admin', 1); D.setBiz({ ...D.getBiz(), name: 'UTTAMAM INFRA', gstin: '37AAGFU0895F1ZW', gst_from: '2' }); D.setRole('ops', 9);
+  const g = D.gstInvoiceOf(ob);
+  assert.match(g.no, /^UI\/\d\d-\d\d\/002$/, 'prefix = initials, starts at gst_from');
+  // the client's sample bill (Shivaai SE-906): 7,931, taxable 7,689.33 (Tally 7,689.31), CGST = SGST 120.83
+  assert.deepEqual([g.total, g.taxable, g.cgst, g.sgst, g.igst], [7931, 7689.33, 120.83, 120.83, 0]);
+  assert.deepEqual(g.lines.map((l) => [l.hsn, l.gst]), [['0401', 0], ['0406', 5], ['040510', 5]]);
+  assert.deepEqual(g.unknown, ['GST Fresh Cream 1 L', 'GST Cheese Slices 400 g'], 'rates from the name are flagged');
+  assert.equal(D.gstInvoiceOf(ob).no, g.no, 'same number the second time');
+  assert.equal(D.order(ob)!.gst_no, g.no);
+  const html = (await import('../src/gstinvoice.ts')).gstInvoiceHtml(g);
+  for (const t of ['Tax Invoice', '37AAGFU0895F1ZW', '37AACCS3976N1ZN', 'Seven Thousand Nine Hundred Thirty One', 'Two Hundred Forty One and Sixty Six paise', 'Andhra Pradesh']) assert.ok(html.includes(t), t);
+  const of2 = D.placeOrder(far.id, [{ product: P(btr), qty: 10 }], '');
+  const g2 = D.gstInvoiceOf(of2);
+  assert.ok(g2.no.endsWith('/003') && g2.interstate && g2.igst === round(3030 / 1.05 * 0.05) && g2.cgst === 0, 'another state: IGST');
+  D.addOrderReturn(ob, Object.fromEntries(D.orderLines(ob).filter((l) => l.name.startsWith('GST Thing')).map((l) => [l.id, 5])), 'Returned good', true);
+  assert.equal(D.gstInvoiceOf(ob).lines[2].qty, 10, 'returns are taken off');
+  const of3 = D.placeOrder(shop.id, [{ product: P(cream), qty: 1 }], '');
+  D.setRole('stock', 10); assert.throws(() => D.gstInvoiceOf(of3), /cannot do this/, 'only ops / admin give numbers'); D.setRole('ops', 9);
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);

@@ -4,6 +4,7 @@ import type { Sql } from './syncengine';
 import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct, pname } from './logic';
 import { lineOf, lineKey, LINES, isGcmmfLine, countKey, type BizLine } from './logic';
 import { setMoneyHidden, isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, splitModes, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart, loads, creditOver } from './logic';
+import { gstinOk, taxOf, gstInvoice, finYear, GST_STATES } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
 export const db = openDatabaseSync('desk2.db');
@@ -53,22 +54,23 @@ export const syncSql: Sql = {
 
 // ---- types ----
 /** price = what shops pay us; cost = landing price (what one packet costs us from GCMMF); mrp = what the shop sells it for. */
-export type Product = { id: number; code: string; name: string; category: string; unit: string; price: number; mrp: number; stock: number; low_at: number; updated_at: number; cost: number; per_crate: number };
+export type Product = { id: number; code: string; name: string; category: string; unit: string; price: number; mrp: number; stock: number; low_at: number; updated_at: number; cost: number; per_crate: number; hsn?: string; gst?: number | null };
 export type Retailer = { id: number; code: string; name: string; phone: string; area: string; opening_due: number; credit_limit: number; route: string; route_days: number; route_seq: number; created_at: number;
-  lat: number | null; lng: number | null; loc_acc: number | null; loc_at: number | null; loc_by: string };
+  lat: number | null; lng: number | null; loc_acc: number | null; loc_at: number | null; loc_by: string; gstin?: string };
 export type RetailerRow = Retailer & { ordered: number; paid: number; returned: number; crates: number; due: number; last_order: number | null };
-export type Order = { id: number; retailer_id: number; total: number; note: string; created_at: number; assigned_to: number; assigned_name: string; counter: number; by_name: string; line?: string };
+export type Order = { id: number; retailer_id: number; total: number; note: string; created_at: number; assigned_to: number; assigned_name: string; counter: number; by_name: string; line?: string; gst_no?: string };
 export type Item = { id: number; order_id: number; product_id: number | null; name: string; unit: string; qty: number; price: number; cost: number };
 export type Return = { id: number; retailer_id: number | null; product_id: number | null; name: string; unit: string; qty: number; price: number; reason: string; restock: number; created_at: number; order_id: number | null; item_id: number | null };
 export type Crate = { id: number; retailer_id: number; order_id: number | null; given: number; taken: number; created_at: number };
 export type Payment = { id: number; retailer_id: number; amount: number; mode: string; note: string; created_at: number; line?: string };
 
 // ---- settings ----
-export type Biz = { name: string; phone: string; gstin: string; address: string; upi: string };
+/** gst_prefix: GST invoice numbers PREFIX/26-27/001 (default: the business name's initials); gst_from: first number the app may use. */
+export type Biz = { name: string; phone: string; gstin: string; address: string; upi: string; gst_prefix: string; gst_from: string };
 export function getBiz(): Biz {
   const rows = db.getAllSync<{ k: string; v: string }>('SELECT k, v FROM settings');
   const m = Object.fromEntries(rows.map((r) => [r.k, r.v]));
-  return { name: m.name || 'My Distribution', phone: m.phone || '', gstin: m.gstin || '', address: m.address || '', upi: m.upi || '' };
+  return { name: m.name || 'My Distribution', phone: m.phone || '', gstin: m.gstin || '', address: m.address || '', upi: m.upi || '', gst_prefix: m.gst_prefix || '', gst_from: m.gst_from || '' };
 }
 export function setBiz(b: Biz) {
   need('admin');
@@ -268,14 +270,18 @@ export const retailer = (id: number) => {
   return r ? withDue(r) : null;
 };
 
-type RetailerSave = Pick<Retailer, 'name' | 'phone' | 'area' | 'code' | 'opening_due' | 'credit_limit' | 'route' | 'route_days' | 'route_seq'> & { id?: number };
+type RetailerSave = Pick<Retailer, 'name' | 'phone' | 'area' | 'code' | 'opening_due' | 'credit_limit' | 'route' | 'route_days' | 'route_seq'> & { id?: number; gstin?: string };
 export function saveRetailer(r: RetailerSave) {
   need('ops');
   const old = r.id ? db.getFirstSync<{ l: number }>('SELECT credit_limit l FROM retailers WHERE id = ?', r.id)!.l : 0;
   if (r.credit_limit !== old && !isAdmin()) throw new Error('Only admin can change the credit limit.');
+  const gstin = (r.gstin ?? '').trim().toUpperCase();
+  if (gstin && !gstinOk(gstin)) throw new Error('Check the GSTIN: 15 characters like 37AACCS3976N1ZN.');
   const v = [r.name, r.phone, r.area, r.code, r.opening_due, r.credit_limit, r.route, r.route_days, r.route_seq];
-  if (r.id) db.runSync('UPDATE retailers SET name=?, phone=?, area=?, code=?, opening_due=?, credit_limit=?, route=?, route_days=?, route_seq=? WHERE id=?', [...v, r.id]);
-  else db.runSync('INSERT INTO retailers(id, name, phone, area, code, opening_due, credit_limit, route, route_days, route_seq, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)', [newId(), ...v, Date.now()]);
+  if (r.id) {
+    db.runSync('UPDATE retailers SET name=?, phone=?, area=?, code=?, opening_due=?, credit_limit=?, route=?, route_days=?, route_seq=? WHERE id=?', [...v, r.id]);
+    if (r.gstin !== undefined) db.runSync('UPDATE retailers SET gstin = ? WHERE id = ? AND gstin IS NOT ?', gstin, r.id, gstin);
+  } else db.runSync('INSERT INTO retailers(id, name, phone, area, code, opening_due, credit_limit, route, route_days, route_seq, created_at, gstin) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)', [newId(), ...v, Date.now(), gstin]);
   changed();
 }
 
@@ -1879,7 +1885,7 @@ export const receivedBillNos = () => new Set(db.getAllSync<{ bill_no: string }>(
 export type NewProduct = { name: string; code: string; unit: string; category: string; price: number; mrp: number };
 /** Lines with productId = null and a newProduct create that product first (stock starts at the bill's packets). */
 export function receiveBill(bill: { bill_no: string; supplier: string; bill_date: string; total: number; crates_sent?: number | null; crate_closing?: number | null },
-  lines: { productId: number | null; newProduct?: NewProduct; units: number; cost?: number; billName?: string; billCode?: string }[]) {
+  lines: { productId: number | null; newProduct?: NewProduct; units: number; cost?: number; billName?: string; billCode?: string; hsn?: string; gst?: number }[]) {
   need('ops');
   if (!bill.bill_no) throw new Error('This bill has no bill number.');
   // the stock is on the day the bill is scanned and added (the working date), never the date printed on the bill: GCMMF prints the
@@ -1905,6 +1911,8 @@ export function receiveBill(bill: { bill_no: string; supplier: string; bill_date
       // the bill tells us today's landing price: keep the product's cost up to date with it
       if (l.cost && l.cost > 0) db.runSync('UPDATE products SET stock = stock + ?, updated_at = ?, cost = ? WHERE id = ?', l.units, now, l.cost, id);
       else db.runSync('UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?', l.units, now, id);
+      // the bill's HSN and GST % (GST tax invoices to shops, 1.44.0)
+      if (l.hsn && l.gst != null && l.gst >= 0) db.runSync('UPDATE products SET hsn = ?, gst = ? WHERE id = ? AND (hsn IS NOT ? OR gst IS NOT ?)', l.hsn, l.gst, id, l.hsn, l.gst);
       move(id, 'recv', l.units, now);
       units += l.units;
     }
@@ -3007,4 +3015,49 @@ export function checks(day: number): Check[] {
   const missed = steps.filter((x) => !x[1]).map((x) => x[0]);
   out.push({ group: 'Day', title: 'Steps done', ok: !missed.length, value: missed.length ? `${missed.length} missed` : 'all done', detail: missed.length ? `Not done: ${missed.join(', ')}` : '', go: 'Home' });
   return out;
+}
+
+// ---- GST tax invoice for a shop bill (1.44.0, client 16-Dec-2026: "Add GST invoice option to shop bills for dairy products") ----
+/** Invoice number prefix: settings gst_prefix, else the business name's initials ("UTTAMAM INFRA" -> "UI"). */
+export function gstPrefix(b = getBiz()) {
+  return (b.gst_prefix.trim() || b.name.split(/\s+/).filter(Boolean).map((w) => w[0]).join('').toUpperCase() || 'INV').replace(/[^A-Za-z0-9-]/g, '');
+}
+/** The next free number of this financial year: after every number the app gave, and at least settings gst_from. */
+export function nextGstNo(at: number, b = getBiz()) {
+  const head = `${gstPrefix(b)}/${finYear(at)}/`;
+  const used = db.getAllSync<{ g: string }>("SELECT gst_no g FROM orders WHERE gst_no LIKE ?", head + '%').map((r) => Number(r.g.slice(head.length)) || 0);
+  const n = Math.max(Number(b.gst_from) || 1, 1 + Math.max(0, ...used));
+  return head + String(n).padStart(3, '0');
+}
+export type GstInvoiceData = ReturnType<typeof gstInvoiceOf>;
+/**
+ * The GST tax invoice of a bill: what the shop kept (returns taken off), rates including GST split into taxable value + CGST/SGST
+ * (IGST when the shop's GSTIN is from another state). Gives the bill its invoice number the first time (ops / admin); the same
+ * number after that. `unknown` = lines whose HSN / GST % came from the product name, not from a GCMMF bill.
+ */
+export function gstInvoiceOf(orderId: number, assign = true) {
+  const o = order(orderId);
+  if (!o) throw new Error('Bill not found.');
+  const r = retailer(o.retailer_id)!, b = getBiz();
+  if (!b.gstin.trim()) throw new Error('Add the business GSTIN first: More > Business details.');
+  let no = o.gst_no ?? '';
+  if (!no && assign) {
+    need('ops');
+    no = nextGstNo(o.created_at, b);
+    db.runSync("UPDATE orders SET gst_no = ? WHERE id = ? AND gst_no = ''", no, orderId);
+    no = order(orderId)!.gst_no || no;
+    changed();
+  }
+  const prods = new Map(db.getAllSync<Product>('SELECT * FROM products').map((p) => [p.id, p]));
+  const unknown: string[] = [];
+  const lines = orderLines(orderId).map((l) => {
+    const p = l.product_id != null ? prods.get(l.product_id) : undefined;
+    const t = taxOf({ name: p?.name ?? l.name, category: p?.category, hsn: p?.hsn, gst: p?.gst });
+    if (!t.known && l.left > 0) unknown.push(l.name);
+    return { name: l.name, hsn: t.hsn, gst: t.gst, qty: l.left, unit: 'pc', rate: l.price };
+  });
+  const sellerState = b.gstin.trim().slice(0, 2), buyerState = (r.gstin ?? '').slice(0, 2);
+  const interstate = !!buyerState && buyerState !== sellerState;
+  return { no, order: o, shop: r, biz: b, sellerState, sellerStateName: GST_STATES[sellerState] ?? '', buyerState: buyerState || sellerState,
+    buyerStateName: GST_STATES[buyerState || sellerState] ?? '', interstate, unknown, ...gstInvoice(lines, interstate) };
 }

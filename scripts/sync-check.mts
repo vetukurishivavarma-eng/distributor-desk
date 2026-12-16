@@ -277,6 +277,20 @@ assert.equal(new Set([A.id(), B.id(), D.id(), N.id()]).size, 4);
     assert.equal(P.q(`SELECT COUNT(*) n FROM ${t}`)[0].n, 0, `${t} cleared`);
   await assert.rejects(api('POST', '/admin/clear', {}, tokens.ops), /403/);
 }
+// a GST invoice number never goes: an older app (no gst_no) or a phone that had not pulled it keeps the server's (1.44.0)
+{
+  const R2 = A.id(), O9 = A.id(), t = Date.now();
+  A.d.run('INSERT INTO retailers(id, name, created_at, gstin) VALUES (?,?,?,?)', R2, 'GST shop', t, '37AACCS3976N1ZN');
+  A.d.run('INSERT INTO orders(id, retailer_id, total, created_at) VALUES (?,?,?,?)', O9, R2, 100, t);
+  await A.sync(); await B.sync();
+  A.d.run("UPDATE orders SET gst_no = 'UI/26-27/002' WHERE id = ?", O9); await A.sync();
+  B.d.run("UPDATE orders SET note = 'x' WHERE id = ?", O9); await B.sync(); // B had not pulled the number
+  await api('POST', '/sync/push', { changes: [{ t: 'retailers', k: String(R2), ts: Date.now() + 20, d: { id: R2, name: 'GST shop 2', created_at: t } }] }, tokens.ops); // older app
+  const o = (await pool.query("SELECT d FROM desk_rows WHERE t = 'orders' AND k = $1", [String(O9)])).rows[0].d;
+  const r = (await pool.query("SELECT d FROM desk_rows WHERE t = 'retailers' AND k = $1", [String(R2)])).rows[0].d;
+  assert.deepEqual([o.gst_no, o.note, r.gstin, r.name], ['UI/26-27/002', 'x', '37AACCS3976N1ZN', 'GST shop 2']);
+  await B.sync(); assert.equal(B.q('SELECT gst_no FROM orders WHERE id = ?', O9)[0].gst_no, 'UI/26-27/002');
+}
 // price / MRP set on purpose win over a later bill upload from a phone that had not pulled them (1.43.11, live 16-Dec butter)
 {
   const PX = A.id(), t0 = Date.now();

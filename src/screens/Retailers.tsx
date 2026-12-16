@@ -92,7 +92,7 @@ export function RetailerForm({ value, onClose, onDeleted }: { value: Partial<db.
   const [days, setDays] = useState(EVERY_DAY);
   if (value !== key) { // reset the form whenever a different retailer is opened
     setKey(value);
-    setF({ name: value?.name ?? '', phone: value?.phone ? value.phone.replace(/^91/, '') : '', area: value?.area ?? '', code: value?.code ?? '', opening_due: value?.opening_due ? String(value.opening_due) : '', credit_limit: value?.credit_limit ? String(value.credit_limit) : '', route: value?.route ?? '', seq: value?.route_seq ? String(value.route_seq) : '' });
+    setF({ name: value?.name ?? '', phone: value?.phone ? value.phone.replace(/^91/, '') : '', area: value?.area ?? '', code: value?.code ?? '', opening_due: value?.opening_due ? String(value.opening_due) : '', credit_limit: value?.credit_limit ? String(value.credit_limit) : '', route: value?.route ?? '', seq: value?.route_seq ? String(value.route_seq) : '', gstin: value?.gstin ?? '' });
     setDays(value?.route_days ?? EVERY_DAY);
   }
   const save = () => {
@@ -105,7 +105,7 @@ export function RetailerForm({ value, onClose, onDeleted }: { value: Partial<db.
     if (!(limit >= 0)) return Alert.alert('Credit limit must be 0 (no limit) or more');
     try {
       db.saveRetailer({ id: value?.id, name: f.name.trim(), phone, area: f.area.trim(), code: f.code.trim(), opening_due: due, credit_limit: limit,
-        route: f.route.trim(), route_days: days, route_seq: Math.max(0, Math.round(Number(f.seq) || 0)) });
+        route: f.route.trim(), route_days: days, route_seq: Math.max(0, Math.round(Number(f.seq) || 0)), gstin: (f.gstin ?? '').trim().toUpperCase() });
       onClose();
     } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
@@ -133,6 +133,7 @@ export function RetailerForm({ value, onClose, onDeleted }: { value: Partial<db.
           style={{ flex: 1, paddingVertical: 7, borderRadius: 8, alignItems: 'center', backgroundColor: days & (1 << i) ? C.blue : C.card, borderWidth: 1, borderColor: days & (1 << i) ? C.blue : C.line }}>
           <Text style={{ color: days & (1 << i) ? '#fff' : C.sub, fontWeight: '700', fontSize: 12 }}>{w[0]}</Text></Pressable>)}
       </View>
+      <Field label="GSTIN (for GST invoices)" value={f.gstin} onChangeText={(t) => setF({ ...f, gstin: t.toUpperCase() })} autoCapitalize="characters" placeholder="Not registered" />
       <Field label={admin ? 'Credit limit ₹ (0 = none)' : 'Credit limit ₹ (admin sets)'} value={f.credit_limit} editable={admin} placeholder="No limit"
         onChangeText={(t) => setF({ ...f, credit_limit: t })} keyboardType="decimal-pad" style={admin ? undefined : { color: C.sub }} />
       <View style={s.row}>

@@ -211,6 +211,8 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
           cost: swapped && pick[i] !== 'new' ? undefined : landingCost(it), // the bill sets the product's landing price
           // received as billed: the product takes the bill's exact name (not when a different item came)
           billName: same[i] ? it.name : undefined, billCode: same[i] ? it.code : undefined,
+          // the bill's HSN and GST % (5 / 12 / 18 / 40 or 0): used on GST tax invoices to shops (1.44.0)
+          ...(same[i] && it.hsn && it.amount > 0 ? { hsn: String(it.hsn).replace(/\D/g, ''), gst: [0, 5, 12, 18, 40].reduce((g, x) => Math.abs((it.tax || 0) / it.amount * 100 - x) < Math.abs((it.tax || 0) / it.amount * 100 - g) ? x : g, 0) } : {}),
         }];
       });
       for (const e of extra) if (Number(e.qty) > 0) lines.push({ productId: e.id, newProduct: undefined, units: Number(e.qty), cost: undefined, billName: undefined, billCode: undefined });

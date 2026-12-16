@@ -4,6 +4,7 @@
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
 
 export const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_items', 'payments', 'returns', 'stock_moves', 'crates', 'standing', 'purchases', 'deliveries', 'edits', 'days', 'rates', 'gcmmf', 'topups', 'transfers', 'requests', 'indent', 'expenses'];
+const NEW_FIELDS = { products: ['hsn', 'gst'], retailers: ['gstin'], orders: ['gst_no'] };
 /** Schema version a phone needs before it can take a table (older phones would stop syncing on an unknown table). */
 const MIN_V = { deliveries: 2, edits: 3, days: 4, rates: 5, gcmmf: 6, topups: 6, transfers: 7, requests: 8, indent: 8, expenses: 9 };
 // Who may write which table, and which tables they may delete from (a delete is a tombstone row).
@@ -107,6 +108,9 @@ export async function push(pool, me, body) {
         if (!('price_at' in d)) d = { ...d, price_at: theirs }; // an older app: it does not know the field, keep it
         else if (theirs > mine) d = { ...d, price: cur.d.price, mrp: cur.d.mrp, price_at: theirs };
       }
+      // 1.44.0 fields an older app does not know (GST invoices): keep the server's. A bill's GST invoice number, once given, never goes.
+      if (!del && cur && !cur.deleted) for (const f of NEW_FIELDS[ch.t] ?? []) if (!(f in d) && cur.d[f] != null) d = { ...d, [f]: cur.d[f] };
+      if (!del && ch.t === 'orders' && cur && !cur.deleted && cur.d.gst_no && !d.gst_no) d = { ...d, gst_no: cur.d.gst_no };
       // an older app saves the GCMMF day without the bank balance / expenses (1.26.0, 1.27.0): keep them
       if (!del && ch.t === 'gcmmf' && cur && !cur.deleted) for (const f of ['bank', 'expenses', 'exp_note']) if (!(f in d) && cur.d[f] != null) d = { ...d, [f]: cur.d[f] };
       const newD = del ? null : d, oldD = cur && !cur.deleted ? cur.d : null;

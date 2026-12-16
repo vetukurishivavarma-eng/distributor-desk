@@ -1222,3 +1222,69 @@ export const packTag = (p: { name: string; unit?: string | null }) => {
 };
 /** Product name as on the GCMMF bill, with the pack only when the name does not already say it. */
 export const pname = (p: { name: string; unit?: string | null }) => { const u = packTag(p); return u ? `${p.name} ${u}` : p.name; };
+
+// ---- GST tax invoice (1.44.0) ----
+/**
+ * HSN and GST % of a product for the GST tax invoice. From its last GCMMF bill when known; else from its name / category (dairy after
+ * GST 2.0, as GCMMF bills them): plain milk, cream, paneer 0 %; curd, buttermilk, lassi, butter, ghee, cheese, flavoured milk, milk powder,
+ * sweets, ice cream 5 %. `known` = it came from a bill.
+ */
+export function taxOf(p: { name: string; category?: string; hsn?: string; gst?: number | null }): { hsn: string; gst: number; known: boolean } {
+  // the GCMMF bill told us (1.44.0): HSN + GST % saved on the product when its bill was received
+  if (p.hsn && p.gst != null && p.gst >= 0) return { hsn: p.hsn, gst: p.gst, known: true };
+  const n = p.name.toLowerCase(), c = (p.category ?? '').toLowerCase();
+  const r = (hsn: string, gst: number) => ({ hsn: p.hsn || hsn, gst, known: false });
+  if (/ice ?cream|\bic\b|frozen dessert|kulfi|\bcone\b|sundae|tricone|cassata|\bfp\b/.test(n) || /ice cream/.test(c)) return r('2105', 5);
+  if (/chocolate|choco|\bchoc\b|wafer|compound|cocoa|milk minis|marzipan/.test(n) && !/kool|shake|drink|cookie|spread|lassi/.test(n) || /chocolate/.test(c) && !/\bmilk \d|\btp\b|pouch/.test(n)) return r('1806', 5);
+  if (/cookie|rusk|toast|nankhatai|cake|bread|khakhra/.test(n) || /bakery/.test(c)) return r('1905', 5);
+  if (/laddoo|laddu|burfi|barfi|peda|mysore pak|katri|rasmalai|ras malai|gulab|rosogolla|kheer|basundi|sweet/.test(n) || /sweets/.test(c)) return r('2106', 5);
+  if (/paneer|chena/.test(n) && !/nugget|samosa|paratha|tikka/.test(n)) return r('0406', 0);
+  if (/cheese|mozzarella|cheddar|gouda|emmental/.test(n)) return r('0406', 5);
+  if (/ghee/.test(n)) return r('0405', 5);
+  if (/margarine|delicious/.test(n)) return r('1517', 5);
+  if (/butter(?!milk)|fat spread/.test(n) && !/cookie|toast|cake|buttery|choco/.test(n)) return r('0405', 5);
+  if (/curd|dahi|yogurt|yoghurt|buttermilk|lassi|chaas|shrikhand|amrakhand|mishti/.test(n)) return r('0403', 5);
+  if (/powder|\bsmp\b|whitener|creamer|amulya|sagar|spray|nutramul|\bscm\b|condensed|mithaimate/.test(n) || /powder/.test(c)) return r('0402', 5);
+  if (/peanut|spread/.test(n)) return r('2008', 5);
+  if (/cream/.test(n)) return r('0401', 0);
+  if (/seltzer|\bcola\b|aerated/.test(n)) return r('2202', 40);
+  if (/kool|badam|shake|flav|kesar|haldi|coffee|caf[eé]|smoothie|protein|fruit|seltzer/.test(n) || /badam|beverage/.test(c)) return r('2202', 5);
+  if (/milk|taaza|gold|shakti|moti|toned|slim|buffalo/.test(n) || c === 'milk' || /milk & cream/.test(c)) return r('0401', 0);
+  return { hsn: p.hsn || '', gst: 5, known: false };
+}
+
+/** One GST invoice line. Rates include GST (as on shop bills): taxable = amount / (1 + GST). */
+export type GstLine = { name: string; hsn: string; gst: number; qty: number; unit: string; rate: number; amount: number; taxable: number };
+export type GstSlab = { gst: number; taxable: number; cgst: number; sgst: number; igst: number };
+export function gstInvoice(lines: { name: string; hsn: string; gst: number; qty: number; unit: string; rate: number }[], interstate = false) {
+  const out: GstLine[] = lines.filter((l) => l.qty > 0).map((l) => { const amount = round2(l.qty * l.rate); return { ...l, amount, taxable: round2(amount / (1 + l.gst / 100)) }; });
+  const by = new Map<number, number>();
+  for (const l of out) by.set(l.gst, round2((by.get(l.gst) ?? 0) + l.taxable));
+  const slabs: GstSlab[] = [...by].sort((a, b) => a[0] - b[0]).map(([gst, taxable]) => {
+    const half = round2(taxable * gst / 200), all = round2(taxable * gst / 100);
+    return interstate ? { gst, taxable, cgst: 0, sgst: 0, igst: all } : { gst, taxable, cgst: half, sgst: half, igst: 0 };
+  });
+  const taxable = round2(slabs.reduce((a, s) => a + s.taxable, 0));
+  const cgst = round2(slabs.reduce((a, s) => a + s.cgst, 0)), sgst = round2(slabs.reduce((a, s) => a + s.sgst, 0)), igst = round2(slabs.reduce((a, s) => a + s.igst, 0));
+  const exact = round2(taxable + cgst + sgst + igst), total = Math.round(exact);
+  return { lines: out, slabs, taxable, cgst, sgst, igst, tax: round2(cgst + sgst + igst), round: round2(total - exact), total };
+}
+
+const ONES = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+const TENS = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+const w99 = (n: number) => (n < 20 ? ONES[n] : TENS[Math.floor(n / 10)] + (n % 10 ? ' ' + ONES[n % 10] : ''));
+const w999 = (n: number) => (n >= 100 ? ONES[Math.floor(n / 100)] + ' Hundred' + (n % 100 ? ' ' : '') : '') + w99(n % 100);
+/** Indian words: 73015 -> "Seventy Three Thousand Fifteen", 241.66 -> "Two Hundred Forty One and Sixty Six paise". */
+export function inWords(x: number) {
+  let n = Math.floor(x + 1e-9); const paise = Math.round((x - n) * 100);
+  const parts: string[] = [];
+  for (const [d, t] of [[1e7, 'Crore'], [1e5, 'Lakh'], [1e3, 'Thousand']] as [number, string][]) if (n >= d) { parts.push(w999(Math.floor(n / d)) + ' ' + t); n %= d; }
+  if (n) parts.push(w999(n));
+  return (parts.join(' ') || 'Zero') + (paise ? ` and ${w99(paise)} paise` : '');
+}
+
+/** GST state code -> name (first 2 digits of a GSTIN). */
+export const GST_STATES: Record<string, string> = { '37': 'Andhra Pradesh', '36': 'Telangana', '33': 'Tamil Nadu', '29': 'Karnataka', '32': 'Kerala', '21': 'Odisha', '27': 'Maharashtra', '24': 'Gujarat', '07': 'Delhi', '22': 'Chhattisgarh' };
+export const gstinOk = (g: string) => /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(g.trim().toUpperCase());
+/** Indian financial year of a date: 16-Dec-2026 -> "26-27". */
+export function finYear(t: number) { const d = new Date(t), y = d.getFullYear() - (d.getMonth() < 3 ? 1 : 0); return `${String(y % 100).padStart(2, '0')}-${String((y + 1) % 100).padStart(2, '0')}`; }

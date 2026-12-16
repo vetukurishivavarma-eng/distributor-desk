@@ -4,7 +4,8 @@ import * as Sharing from 'expo-sharing';
 import * as Print from 'expo-print';
 import { Linking, Platform } from 'react-native';
 import * as XLSX from 'xlsx';
-import { Biz, Item, Order, Retailer } from './db';
+import { Biz, Item, Order, Retailer, type GstInvoiceData } from './db';
+import { gstInvoiceHtml } from './gstinvoice';
 import { packTag, inr, waLink, upiLink, sheetFileProblem } from './logic';
 
 const WEB = Platform.OS === 'web';
@@ -105,6 +106,17 @@ export async function invoicePdf(biz: Biz, r: Retailer, o: Order, items: (Item &
   const { uri } = await Print.printToFileAsync({ html, base64: false });
   // Give it a readable name so it shows up nicely in WhatsApp.
   const dest = new File(Paths.cache, `Invoice-${o.id}-${r.name.replace(/[^\w]+/g, '_').slice(0, 30)}.pdf`);
+  if (dest.exists) dest.delete();
+  new File(uri).move(dest);
+  return dest.uri;
+}
+
+/** GST tax invoice PDF of a bill (db.gstInvoiceOf). */
+export async function gstInvoicePdf(g: GstInvoiceData) {
+  const html = gstInvoiceHtml(g);
+  if (WEB) { await Print.printAsync({ html }); return ''; }
+  const { uri } = await Print.printToFileAsync({ html, base64: false });
+  const dest = new File(Paths.cache, `GST-Invoice-${g.no.replace(/[^\w-]+/g, '-')}-${g.shop.name.replace(/[^\w]+/g, '_').slice(0, 30)}.pdf`);
   if (dest.exists) dest.delete();
   new File(uri).move(dest);
   return dest.uri;

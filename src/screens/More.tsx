@@ -56,6 +56,10 @@ export default function More({ navigation }: any) {
           <Field label="Phone" value={b.phone} onChangeText={(t) => setB({ ...b, phone: t })} keyboardType="phone-pad" />
           <Field label="GSTIN" value={b.gstin} onChangeText={(t) => setB({ ...b, gstin: t.toUpperCase() })} autoCapitalize="characters" />
           <Field label="Address" value={b.address} onChangeText={(t) => setB({ ...b, address: t })} multiline />
+          <View style={s.row}>
+            <View style={{ flex: 1 }}><Field label="GST invoice prefix" value={b.gst_prefix} onChangeText={(t) => setB({ ...b, gst_prefix: t.toUpperCase() })} autoCapitalize="characters" placeholder={db.gstPrefix({ ...b, gst_prefix: '' })} /></View>
+            <View style={{ flex: 1 }}><Field label="Start GST invoices at no." value={b.gst_from} onChangeText={(t) => setB({ ...b, gst_from: t.replace(/\D/g, '') })} keyboardType="number-pad" placeholder="1" /></View>
+          </View>
           <Field label="UPI ID for payment links" value={b.upi} onChangeText={(t) => setB({ ...b, upi: t.trim() })} autoCapitalize="none" placeholder="yourname@okhdfcbank" />
           <Btn icon="checkmark" title="Save details" onPress={() => {
             if (b.upi && !isVpa(b.upi)) return Alert.alert('Check the UPI ID', 'It looks like name@bank, e.g. 9876543210@ybl.');

@@ -1610,6 +1610,23 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Shop page: "Old dues ₹… · Today's due ₹…" under the balance. Payment form: one-tap chips "Old dues ₹…", "Today's due ₹…", "Full due ₹…" (when both) and "Other amount" (clears the box to type). The Badam milk chip says "advance" for a negative due.
 - Checked in the browser (Retailers list with the split and Pay, Pay opens the form with the chips).
 
+## 1.44.0 — GST tax invoice for shop bills (not released yet)
+- Client 16-Dec-2026: "Add GST invoice option to shop bills in the app for dairy products on the above format" (the Tally tax invoice of
+  Shivaai Enterprises SE-906 they sent; first one made by hand: UTTAMAM INFRA -> H.Sai Priya Resorts UI/26-27/001).
+- Bill screen (ops / admin): "GST tax invoice". The first time it gives the bill the next number PREFIX/FY/NNN (db.nextGstNo: prefix =
+  settings gst_prefix or the business name's initials, "UI"; consecutive per financial year from settings gst_from) and keeps it
+  (orders.gst_no, never cleared: the server keeps it when an older app or an unsynced phone sends the bill without it). Shares the PDF
+  (src/gstinvoice.ts, the client's layout): seller + buyer GSTIN / state, HSN, GST rate, quantity kept (returns taken off), rate incl.
+  of tax, taxable value, CGST + SGST per rate (IGST when the shop's GSTIN is from another state), rounding, amounts in words.
+- HSN + GST %: from the product's last GCMMF bill (products.hsn / gst, saved when a bill is received: GST % from the line's tax /
+  amount), else logic.taxOf from the name (milk, cream, paneer 0 %; curd, buttermilk, butter, ghee, cheese, Badam / flavoured milk,
+  milk powder, sweets, ice cream 5 %; seltzer 40 %). Checked against the 10.12.26 price list: 1,368 of 1,417 products agree; the rest
+  are ice cream (list says 10 %) and snacks. Lines priced from the name are listed in the confirm box.
+- Shop form: "GSTIN (for GST invoices)" (retailers.gstin, checked: 15 characters). No GSTIN = "Unregistered" on the invoice.
+  More > Business details: "GST invoice prefix", "Start GST invoices at no.".
+- Tests: db-check (the client's sample bill gives 7,931 / CGST 120.83 like Tally; numbering 002, 003; IGST for a Telangana shop;
+  returns; bill sets HSN/GST; stock login cannot number), sync-check (gst_no and gstin survive an older app / unsynced phone).
+
 ## 1.43.11 — A bill upload changes only cost, never the price (released 16-Dec-2026)
 - Live 16-Dec: new butter prices were saved at 14:09; Mallina prasad uploaded GCMMF bill 1167156325 at 14:10 from a phone that had not pulled them,
   and the whole product row went up with the old price / MRP (only the cost was news). Client: "fix it so bills only change cost".

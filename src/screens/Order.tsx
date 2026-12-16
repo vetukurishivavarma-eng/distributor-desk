@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, useData, Btn, Pill, Sheet } from '../ui';
 import { inr, orderText, round2, packTag } from '../logic';
-import { fmtDate, invoicePdf, openWhatsApp, shareFile } from '../files';
+import { fmtDate, invoicePdf, gstInvoicePdf, openWhatsApp, shareFile } from '../files';
 import { Chip } from './Retailers';
 import { CorrectOrderSheet, CorrectedNote } from './Corrections';
 
@@ -17,7 +17,7 @@ export default function Order({ navigation, route }: any) {
     const o = db.order(id);
     return o ? { o, lines: db.orderLines(id), r: db.retailer(o.retailer_id)!, biz: db.getBiz(), cr: db.cratesOfOrder(id), dl: db.deliveryOf(id) } : null;
   }, [id]);
-  const [busy, setBusy] = useState<'' | 'wa' | 'pdf'>('');
+  const [busy, setBusy] = useState<'' | 'wa' | 'pdf' | 'gst'>('');
   const [returning, setReturning] = useState(false);
   const [correcting, setCorrecting] = useState(false);
 
@@ -38,6 +38,24 @@ export default function Order({ navigation, route }: any) {
     setBusy('pdf');
     try { await shareFile(await invoicePdf(biz, r, o, lines, r.due), 'application/pdf', `Invoice for ${r.name}`); }
     catch (e: any) { Alert.alert('Invoice', e.message); } finally { setBusy(''); }
+  };
+  // GST tax invoice (1.44.0): the first one gives the bill its invoice number (consecutive per financial year)
+  const makeGst = async () => {
+    setBusy('gst');
+    try { await shareFile(await gstInvoicePdf(db.gstInvoiceOf(o.id)), 'application/pdf', `GST invoice for ${r.name}`); }
+    catch (e: any) { Alert.alert('GST invoice', e.message); } finally { setBusy(''); }
+  };
+  const sendGst = () => {
+    let g: db.GstInvoiceData;
+    try { g = db.gstInvoiceOf(o.id, false); } catch (e: any) { return Alert.alert('GST invoice', e.message); }
+    const notes = [
+      !r.gstin ? `${r.name} has no GSTIN: the invoice says "Unregistered". Add it in the shop's Edit if they have one.` : '',
+      g.unknown.length ? `GST rate taken from the product name (no GCMMF bill yet) for: ${g.unknown.slice(0, 4).join(', ')}${g.unknown.length > 4 ? ` and ${g.unknown.length - 4} more` : ''}.` : '',
+    ].filter(Boolean);
+    if (o.gst_no && !notes.length) return makeGst();
+    Alert.alert(o.gst_no ? `GST invoice ${o.gst_no}` : `Make GST invoice ${db.nextGstNo(o.created_at)}?`,
+      [`Total ${inr(g.total)} · GST ${inr(g.tax)}`, ...notes, o.gst_no ? '' : 'The number is given to this bill for good.'].filter(Boolean).join('\n\n'),
+      [{ text: 'Cancel', style: 'cancel' }, { text: o.gst_no ? 'Share' : 'Make & share', onPress: makeGst }]);
   };
   const cancel = () => Alert.alert(locked ? 'Delete this delivered order?' : 'Cancel this order?', (locked ? 'Its delivery mark and returns are deleted too. ' : '') + 'Stock is returned and the retailer\'s due goes down by ' + inr(o.total) + '.', [
     { text: 'Keep', style: 'cancel' },
@@ -97,6 +115,7 @@ export default function Order({ navigation, route }: any) {
 
         <Btn kind="wa" icon="logo-whatsapp" title="Send order on WhatsApp" busy={busy === 'wa'} onPress={sendText} />
         <Btn kind="primary" icon="document-text-outline" title="Share invoice PDF" busy={busy === 'pdf'} onPress={sendPdf} />
+        {db.isOps() && <Btn kind="ghost" icon="receipt-outline" title={o.gst_no ? `GST tax invoice ${o.gst_no}` : 'GST tax invoice'} busy={busy === 'gst'} onPress={sendGst} />}
         <Text style={[s.sub, { textAlign: 'center' }]}>PDF opens the share sheet: pick WhatsApp, then the retailer.</Text>
         <CorrectedNote refId={o.id} />
         {canReturn && <Btn kind="ghost" icon="return-down-back-outline" title="Return from this order" onPress={() => setReturning(true)} />}
