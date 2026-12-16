@@ -33,8 +33,8 @@ var SPECS = [
   {
     t: "products",
     keys: ["id"],
-    cols: ["id", "code", "name", "category", "unit", "price", "mrp", "low_at", "updated_at", "cost", "per_crate"],
-    update: "code, name, category, unit, price, mrp, low_at, updated_at, cost, per_crate",
+    cols: ["id", "code", "name", "category", "unit", "price", "mrp", "low_at", "updated_at", "cost", "per_crate", "price_at"],
+    update: "code, name, category, unit, price, mrp, low_at, updated_at, cost, per_crate, price_at",
     children: [["stock_moves", "product_id"], ["standing", "product_id"], ["rates", "product_id"], ["requests", "product_id"], ["indent", "product_id"]]
   },
   {
@@ -81,7 +81,8 @@ var TABLES_SQL = `
 CREATE TABLE IF NOT EXISTS products(
   id INTEGER PRIMARY KEY, code TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, category TEXT NOT NULL DEFAULT '',
   unit TEXT NOT NULL DEFAULT '', price REAL NOT NULL, mrp REAL NOT NULL DEFAULT 0, stock REAL NOT NULL DEFAULT 0,
-  low_at REAL NOT NULL DEFAULT 5, updated_at INTEGER NOT NULL, cost REAL NOT NULL DEFAULT 0, per_crate INTEGER NOT NULL DEFAULT 0);
+  low_at REAL NOT NULL DEFAULT 5, updated_at INTEGER NOT NULL, cost REAL NOT NULL DEFAULT 0, per_crate INTEGER NOT NULL DEFAULT 0,
+  price_at INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS retailers(
   id INTEGER PRIMARY KEY, code TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '',
   area TEXT NOT NULL DEFAULT '', opening_due REAL NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
@@ -181,6 +182,8 @@ var ADDED_COLUMNS = [
   ["returns", "cost", "REAL NOT NULL DEFAULT 0"],
   ["products", "per_crate", "INTEGER NOT NULL DEFAULT 0"],
   // packets in one crate (from the product sheet / GCMMF bill)
+  ["products", "price_at", "INTEGER NOT NULL DEFAULT 0"],
+  // when price / MRP were last set on purpose: the server keeps the newest (1.43.11)
   ["retailers", "lat", "REAL"],
   // where the shop is (saved once at the shop by ops/admin; only admin corrects it) (1.15.0)
   ["retailers", "lng", "REAL"],
