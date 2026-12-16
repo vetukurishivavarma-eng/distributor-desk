@@ -3,7 +3,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
-import { C, s, useData } from '../ui';
+import { C, s, useData, Btn } from '../ui';
 import { inr, groupOf, packTag } from '../logic';
 import DateBar from './DateBar';
 
@@ -57,7 +57,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
           value={d.bill.bills ? inr(d.bill.amount) : d.bill.indented ? `≈ ${inr(d.bill.estimate)}` : 'No indent yet'} tone={d.bill.bills ? C.ink : '#8A5A0B'}
           sub={[`for ${ddmm(d.bill.supply)} supply`, d.bill.bills ? `${d.bill.bills} bill${d.bill.bills > 1 ? 's' : ''} uploaded` : d.bill.indented ? 'estimate from the indent, bill not uploaded yet' : '',
             d.bill.morningBills ? `this morning's bill ${inr(d.bill.morning)}` : ''].filter(Boolean).join(' · ')} />}
-        <Tile label="Unsold stock value" value={inr(d.b.value)}
+        <Tile label="Unsold stock value" value={inr(d.b.value)} onPress={() => navigation.navigate('UnsoldStock')}
           sub={`${d.b.totals.sellable} pkts at the stock point, at landing price${d.b.totals.held ? ` · +${d.b.totals.held} leaked held` : ''}`} />
         <Tile label="Crate balance" value={m.crates == null ? 'Not typed' : `${m.crates} crates`} sub={[old(m.cratesDay), m.shopCrates ? `${m.shopCrates} with shops` : ''].filter(Boolean).join(' · ') || undefined} />
       </View>}
@@ -253,6 +253,46 @@ export default function StockPointStock() {
           </View>
         </ScrollView>
         {!db.isStockUser() && <Text style={s.sub}>Stock value (landing price, without leaked): {inr(d.b.value)}</Text>}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+/** Tapping "Unsold stock value" (1.44.1, client 17-Dec-2026): what the unsold stock is, product by product, biggest value first. */
+export function UnsoldStock({ navigation }: any) {
+  const [d] = useData(() => { const day = db.workDay(); return { b: db.stockPointBoard(day) }; });
+  const rows = d.b.rows.filter((x) => x.sellable !== 0).map((x) => ({ ...x, value: Math.round(x.sellable * x.cost * 100) / 100 }))
+    .sort((a, b) => b.value - a.value);
+  const noCost = rows.filter((x) => x.sellable > 0 && !x.cost).length;
+  return (
+    <SafeAreaView style={s.screen} edges={['bottom']}>
+      <ScrollView contentContainerStyle={s.pad}>
+        <DateBar />
+        <View style={[s.card, { gap: 2 }]}>
+          <Text style={s.label}>Unsold stock at the Uttamam stock point</Text>
+          <Text style={[s.h1, { fontSize: 26 }]}>{inr(d.b.value)}</Text>
+          <Text style={s.sub}>{d.b.totals.sellable} good packets at landing price{d.b.totals.held ? ` · ${d.b.totals.held} leaked held not counted` : ''}{!d.b.checked ? ' · morning check not saved yet' : ''}</Text>
+          {noCost > 0 && <Text style={[s.sub, { color: '#8A5A0B' }]}>{noCost} product{noCost > 1 ? 's have' : ' has'} no landing price yet: counted at ₹0.</Text>}
+        </View>
+        <View style={[s.card, { gap: 0 }]}>
+          <View style={[s.row, { borderBottomWidth: 1, borderColor: C.line, paddingBottom: 6 }]}>
+            <Text style={[s.label, { flex: 1 }]}>Product</Text>
+            <Text style={[s.label, { width: 56, textAlign: 'right' }]}>Packets</Text>
+            <Text style={[s.label, { width: 92, textAlign: 'right' }]}>Value</Text>
+          </View>
+          {rows.length ? rows.map((x) => (
+            <View key={x.id} style={[s.row, { paddingVertical: 7, borderBottomWidth: 1, borderColor: C.line }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={[s.t, { fontSize: 14 }]} numberOfLines={2}>{x.name}{packTag(x) ? <Text style={s.sub}> {packTag(x)}</Text> : null}</Text>
+                <Text style={[s.sub, { fontSize: 12 }]}>{x.cost ? `${inr(x.cost)} each` : 'no landing price'}{x.per_crate > 1 && x.sellable >= x.per_crate ? ` · ${Math.floor(x.sellable / x.per_crate)} crates + ${Math.round((x.sellable % x.per_crate) * 1000) / 1000}` : ''}</Text>
+              </View>
+              <Text style={[s.num, { width: 56, textAlign: 'right', color: x.sellable < 0 ? C.red : C.ink }]}>{x.sellable}</Text>
+              <Text style={[s.num, { width: 92, textAlign: 'right', fontWeight: '700', color: x.value < 0 ? C.red : C.ink }]}>{inr(x.value)}</Text>
+            </View>
+          )) : <Text style={[s.sub, { paddingVertical: 8 }]}>Nothing unsold at the stock point.</Text>}
+          {rows.some((x) => x.sellable < 0) && <Text style={[s.sub, { color: C.red, marginTop: 6 }]}>Red = more went out than the app has: a bill or count is missing. It takes the value down.</Text>}
+        </View>
+        <Btn kind="ghost" icon="grid-outline" title="Full stock table" onPress={() => navigation.navigate('StockPointStock')} />
       </ScrollView>
     </SafeAreaView>
   );
