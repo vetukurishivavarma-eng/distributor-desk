@@ -1610,6 +1610,15 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Shop page: "Old dues ₹… · Today's due ₹…" under the balance. Payment form: one-tap chips "Old dues ₹…", "Today's due ₹…", "Full due ₹…" (when both) and "Other amount" (clears the box to type). The Badam milk chip says "advance" for a negative due.
 - Checked in the browser (Retailers list with the split and Pay, Pay opens the form with the chips).
 
+## 1.43.11 — A bill upload changes only cost, never the price (not released yet)
+- Live 16-Dec: new butter prices were saved at 14:09; Mallina prasad uploaded GCMMF bill 1167156325 at 14:10 from a phone that had not pulled them,
+  and the whole product row went up with the old price / MRP (only the cost was news). Client: "fix it so bills only change cost".
+- products.price_at (new synced column, ALTER for old phones): the moment price / MRP were last set on purpose (Products edit, price list import,
+  a new product). A bill upload never touches it. Server (sync push, products): when the server's price_at is newer than the phone's, the server
+  keeps its price, MRP and price_at and takes the rest (cost, name, code). An older app that does not send price_at keeps the server's price_at.
+- Tests: sync-check (admin raises price, ops uploads a bill 1 ms later unsynced: server + both phones end with new price AND new cost; a later
+  price set on purpose wins; an old app keeps price_at).
+
 ## 1.43.10 — The stock point login can change the date (released 11-Dec-2026)
 - Client 11-Dec-2026: "Show date change to deepika also." The date bar's Change now shows for the stock point login (Deepika) too: db.canChangeDay / workDay / setWorkDay include the stock role (delivery logins still always today). Her counts, loads, vans back and counter sales then go on the picked date; a closed day stays locked for her as for ops (assertOpen); no server change (it never checked dates for her rows).
 - Tests: db-check (stock login picks yesterday and back; delivery cannot).

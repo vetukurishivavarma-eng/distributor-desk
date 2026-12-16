@@ -277,6 +277,28 @@ assert.equal(new Set([A.id(), B.id(), D.id(), N.id()]).size, 4);
     assert.equal(P.q(`SELECT COUNT(*) n FROM ${t}`)[0].n, 0, `${t} cleared`);
   await assert.rejects(api('POST', '/admin/clear', {}, tokens.ops), /403/);
 }
+// price / MRP set on purpose win over a later bill upload from a phone that had not pulled them (1.43.11, live 16-Dec butter)
+{
+  const PX = A.id(), t0 = Date.now();
+  A.d.run('INSERT INTO products(id, name, price, mrp, cost, updated_at, price_at) VALUES (?,?,?,?,?,?,?)', PX, 'Butter 500', 283.96, 310, 274.68, t0, t0);
+  await A.sync(); await B.sync();
+  A.d.run('UPDATE products SET price = 297.7, mrp = 325, price_at = ?, updated_at = ? WHERE id = ?', t0 + 1, t0 + 1, PX); // admin raises the price
+  await A.sync();
+  B.d.run('UPDATE products SET cost = 287.97, updated_at = ? WHERE id = ?', t0 + 2, PX); // ops uploads the bill a moment later, not pulled yet
+  await B.sync();
+  const srv = (await pool.query("SELECT d FROM desk_rows WHERE t = 'products' AND k = $1", [String(PX)])).rows[0].d;
+  assert.deepEqual([srv.price, srv.mrp, srv.cost], [297.7, 325, 287.97], 'bill keeps the new price, brings the new cost');
+  assert.deepEqual({ ...B.q('SELECT price, mrp, cost FROM products WHERE id = ?', PX)[0] }, { price: 297.7, mrp: 325, cost: 287.97 }, 'the uploading phone gets the price back');
+  await A.sync();
+  assert.equal(A.q('SELECT cost FROM products WHERE id = ?', PX)[0].cost, 287.97);
+  B.d.run('UPDATE products SET price = 300, price_at = ?, updated_at = ? WHERE id = ?', Date.now() + 5, Date.now() + 5, PX); // a later price set on purpose wins
+  await B.sync(); await A.sync();
+  assert.equal(A.q('SELECT price FROM products WHERE id = ?', PX)[0].price, 300);
+  // an older app (no price_at in what it sends) keeps the server's price_at
+  await api('POST', '/sync/push', { changes: [{ t: 'products', k: String(PX), ts: Date.now() + 10, d: { id: PX, name: 'Butter 500', price: 300, mrp: 325, cost: 290, updated_at: 1 } }] }, tokens.ops);
+  const s2 = (await pool.query("SELECT d FROM desk_rows WHERE t = 'products' AND k = $1", [String(PX)])).rows[0].d;
+  assert.ok(s2.price_at > t0 && s2.cost === 290);
+}
 // 12. bills from before 1.17.0 (no by_name) get the name of the login that sent them; bills that have one keep it
 {
   const { initSync } = await import('../server/sync.mjs');

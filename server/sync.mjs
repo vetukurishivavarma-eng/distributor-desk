@@ -100,6 +100,13 @@ export async function push(pool, me, body) {
       // A shop's saved location: ops may fill it in once; moving or clearing it is admin only.
       if (!del && ch.t === 'retailers' && me.role !== 'admin' && cur && !cur.deleted && cur.d.lat != null && cur.d.lng != null)
         d = { ...d, lat: cur.d.lat, lng: cur.d.lng, loc_acc: cur.d.loc_acc ?? null, loc_at: cur.d.loc_at ?? null, loc_by: cur.d.loc_by ?? '' };
+      // A product's price / MRP: the newest one set ON PURPOSE wins (1.43.11). A phone that uploads a bill before it has pulled a new
+      // price sends the whole row with its old price; only its cost (and stock name / code) are news. Keep the server's newer price.
+      if (!del && ch.t === 'products' && cur && !cur.deleted) {
+        const mine = Number(d.price_at) || 0, theirs = Number(cur.d.price_at) || 0;
+        if (!('price_at' in d)) d = { ...d, price_at: theirs }; // an older app: it does not know the field, keep it
+        else if (theirs > mine) d = { ...d, price: cur.d.price, mrp: cur.d.mrp, price_at: theirs };
+      }
       // an older app saves the GCMMF day without the bank balance / expenses (1.26.0, 1.27.0): keep them
       if (!del && ch.t === 'gcmmf' && cur && !cur.deleted) for (const f of ['bank', 'expenses', 'exp_note']) if (!(f in d) && cur.d[f] != null) d = { ...d, [f]: cur.d[f] };
       const newD = del ? null : d, oldD = cur && !cur.deleted ? cur.d : null;

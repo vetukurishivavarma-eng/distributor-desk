@@ -6,8 +6,8 @@ export type Spec = { t: string; keys: string[]; cols: string[]; update?: string;
 /** Every synced table. `update` = the columns whose change counts (products.stock is derived, never synced or flagged). */
 export const SPECS: Spec[] = [
   { t: 'settings', keys: ['k'], cols: ['k', 'v'] },
-  { t: 'products', keys: ['id'], cols: ['id', 'code', 'name', 'category', 'unit', 'price', 'mrp', 'low_at', 'updated_at', 'cost', 'per_crate'],
-    update: 'code, name, category, unit, price, mrp, low_at, updated_at, cost, per_crate', children: [['stock_moves', 'product_id'], ['standing', 'product_id'], ['rates', 'product_id'], ['requests', 'product_id'], ['indent', 'product_id']] },
+  { t: 'products', keys: ['id'], cols: ['id', 'code', 'name', 'category', 'unit', 'price', 'mrp', 'low_at', 'updated_at', 'cost', 'per_crate', 'price_at'],
+    update: 'code, name, category, unit, price, mrp, low_at, updated_at, cost, per_crate, price_at', children: [['stock_moves', 'product_id'], ['standing', 'product_id'], ['rates', 'product_id'], ['requests', 'product_id'], ['indent', 'product_id']] },
   { t: 'retailers', keys: ['id'], cols: ['id', 'code', 'name', 'phone', 'area', 'opening_due', 'created_at', 'credit_limit', 'route', 'route_days', 'route_seq', 'lat', 'lng', 'loc_acc', 'loc_at', 'loc_by'],
     children: [['standing', 'retailer_id'], ['rates', 'retailer_id'], ['requests', 'retailer_id']] },
   { t: 'orders', keys: ['id'], cols: ['id', 'retailer_id', 'total', 'note', 'created_at', 'assigned_to', 'assigned_name', 'counter', 'by_name', 'line'],
@@ -44,7 +44,8 @@ export const TABLES_SQL = `
 CREATE TABLE IF NOT EXISTS products(
   id INTEGER PRIMARY KEY, code TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, category TEXT NOT NULL DEFAULT '',
   unit TEXT NOT NULL DEFAULT '', price REAL NOT NULL, mrp REAL NOT NULL DEFAULT 0, stock REAL NOT NULL DEFAULT 0,
-  low_at REAL NOT NULL DEFAULT 5, updated_at INTEGER NOT NULL, cost REAL NOT NULL DEFAULT 0, per_crate INTEGER NOT NULL DEFAULT 0);
+  low_at REAL NOT NULL DEFAULT 5, updated_at INTEGER NOT NULL, cost REAL NOT NULL DEFAULT 0, per_crate INTEGER NOT NULL DEFAULT 0,
+  price_at INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS retailers(
   id INTEGER PRIMARY KEY, code TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '',
   area TEXT NOT NULL DEFAULT '', opening_due REAL NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
@@ -137,6 +138,7 @@ export const ADDED_COLUMNS: [table: string, col: string, def: string][] = [
   ['order_items', 'cost', 'REAL NOT NULL DEFAULT 0'], // landing price at the time of the sale: profit history never changes
   ['returns', 'cost', 'REAL NOT NULL DEFAULT 0'],
   ['products', 'per_crate', 'INTEGER NOT NULL DEFAULT 0'], // packets in one crate (from the product sheet / GCMMF bill)
+  ['products', 'price_at', 'INTEGER NOT NULL DEFAULT 0'], // when price / MRP were last set on purpose: the server keeps the newest (1.43.11)
   ['retailers', 'lat', 'REAL'], // where the shop is (saved once at the shop by ops/admin; only admin corrects it) (1.15.0)
   ['retailers', 'lng', 'REAL'],
   ['retailers', 'loc_acc', 'REAL'], // GPS accuracy in metres when saved (null = placed by hand on the map)

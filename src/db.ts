@@ -173,6 +173,7 @@ export function applyPriceImport(changes: PriceChange[], added: ProductIn[], upd
   const now = stamp();
   db.withTransactionSync(() => {
     for (const c of changes) {
+      db.runSync('UPDATE products SET price_at = CASE WHEN price IS NOT ? OR mrp IS NOT ? THEN ? ELSE price_at END WHERE id = ?', c.newPrice, c.newMrp, now, c.id);
       db.runSync('UPDATE products SET price = ?, mrp = ?, cost = COALESCE(?, cost), per_crate = COALESCE(?, per_crate), name = COALESCE(?, name), unit = COALESCE(?, unit), code = COALESCE(?, code), updated_at = ? WHERE id = ?',
         c.newPrice, c.newMrp, c.newCost ?? null, c.perCrate ?? null, c.newName ?? null, c.newUnit ?? null, c.newCode ? (isGcmmfCode(c.code) && isGcmmfCode(c.newCode) ? addCode(c.code, c.newCode) : c.newCode) : null, now, c.id);
       if (updateStock && c.stock != null) {
@@ -183,8 +184,8 @@ export function applyPriceImport(changes: PriceChange[], added: ProductIn[], upd
     for (const p of added) {
       const stock = updateStock ? p.stock ?? 0 : 0; // a 'Case Qty' column is not stock unless the user says so
       const id = newId();
-      db.runSync('INSERT INTO products(id, code, name, category, unit, price, mrp, stock, updated_at, cost, per_crate) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-        id, p.code, p.name, p.category, p.unit, p.price, p.mrp, stock, now, p.cost ?? 0, p.perCrate ?? 0);
+      db.runSync('INSERT INTO products(id, code, name, category, unit, price, mrp, stock, updated_at, cost, per_crate, price_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+        id, p.code, p.name, p.category, p.unit, p.price, p.mrp, stock, now, p.cost ?? 0, p.perCrate ?? 0, now);
       if (stock) move(id, 'adj', stock, now);
     }
   });
@@ -206,12 +207,13 @@ export function saveProduct(p: Pick<Product, 'name' | 'code' | 'unit' | 'categor
     const old = p.id ? db.getFirstSync<{ stock: number }>('SELECT stock FROM products WHERE id = ?', p.id)!.stock : 0;
     if (p.id && p.stock !== old && !isAdmin()) throw new Error('Only admin can correct "Stock now". Use "+ Received" for new stock.');
     if ((!p.id || p.stock !== old || received) && !(p.stock + received >= 0)) throw new Error('Stock cannot be below 0.');
+    if (p.id) db.runSync('UPDATE products SET price_at = CASE WHEN price IS NOT ? OR mrp IS NOT ? THEN ? ELSE price_at END WHERE id = ?', p.price, p.mrp, now, p.id);
     if (p.id) db.runSync('UPDATE products SET name=?, code=?, unit=?, category=?, price=?, mrp=?, stock=?, low_at=?, updated_at=?, cost=COALESCE(?, cost) WHERE id=?',
       p.name, p.code, p.unit, p.category, p.price, p.mrp, p.stock + received, p.low_at, now, p.cost ?? null, p.id);
     else {
       id = newId();
-      db.runSync('INSERT INTO products(id, name, code, unit, category, price, mrp, stock, low_at, updated_at, cost) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-        id, p.name, p.code, p.unit, p.category, p.price, p.mrp, p.stock + received, p.low_at, now, p.cost ?? 0);
+      db.runSync('INSERT INTO products(id, name, code, unit, category, price, mrp, stock, low_at, updated_at, cost, price_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+        id, p.name, p.code, p.unit, p.category, p.price, p.mrp, p.stock + received, p.low_at, now, p.cost ?? 0, now);
     }
     if (p.stock !== old) move(id, 'adj', p.stock - old, now);
     if (received) move(id, 'recv', received, now);
@@ -1894,8 +1896,8 @@ export function receiveBill(bill: { bill_no: string; supplier: string; bill_date
         if (!l.newProduct) continue;
         const p = l.newProduct;
         id = newId();
-        db.runSync('INSERT INTO products(id, name, code, unit, category, price, mrp, stock, low_at, updated_at, cost) VALUES (?,?,?,?,?,?,?,0,5,?,?)',
-          id, p.name, p.code, p.unit, p.category, p.price, p.mrp, now, l.cost ?? 0);
+        db.runSync('INSERT INTO products(id, name, code, unit, category, price, mrp, stock, low_at, updated_at, cost, price_at) VALUES (?,?,?,?,?,?,?,0,5,?,?,?)',
+          id, p.name, p.code, p.unit, p.category, p.price, p.mrp, now, l.cost ?? 0, now);
       }
       // product names follow the GCMMF bill exactly (a line received as billed): "Taaza" becomes "Amul Taaza 24x500 ml Pouch"
       if (l.productId != null && l.billName?.trim())
