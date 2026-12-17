@@ -1610,7 +1610,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Shop page: "Old dues ₹… · Today's due ₹…" under the balance. Payment form: one-tap chips "Old dues ₹…", "Today's due ₹…", "Full due ₹…" (when both) and "Other amount" (clears the box to type). The Badam milk chip says "advance" for a negative due.
 - Checked in the browser (Retailers list with the split and Pay, Pay opens the form with the chips).
 
-## 1.44.1 — Every dashboard figure opens its detail (not released yet)
+## 1.44.1 — Every dashboard figure opens its detail (released 17-Dec-2026)
 - Client 17-Dec-2026: "while tapping the unsold stock in dash board it is not taking me to see what are the unsold stock". The tile had
   no tap. It now opens "Unsold stock" (Dashboard.tsx UnsoldStock): every product with good stock at the stock point, packets (and
   crates + loose), landing price each and value, biggest value first; the total = the tile. Negative stock in red, products with no
@@ -1740,3 +1740,7 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 - Client 10-Dec: "Yes, 10,531 was paid before 12:28": GCMMF at the end of 8-Dec set to ₹35,173.12 − ₹10,531 = ₹24,642.12 (gcm8b.mjs). 9-Dec then: ₹24,642.12 + paid ₹1,01,785 − bill ₹1,01,438 = ₹24,989.12 vs ₹26,189.12 = +₹1,200 (8 crates back, Available nets crate value); deposited ₹86,785 vs collected ₹86,737.15. 10-Dec: deposited ₹94,410 vs collected ₹94,409.90; GCMMF −₹91,013.03 until tonight's bill is uploaded; BOI ₹15,001.
 - Client 10-Dec: "Where is uttamam badam" (no Badam milk product had ever been added, old or new database) → "Badam milk 200 ml, buy 18, sell 20, MRP 25": product "Uttamam Badam Milk 200 ml" (id 999000000101, category 'Badam milk', unit 200 ml, cost ₹18, price ₹20, MRP ₹25, per crate 1, stock 0). Script: scratchpad badam.mjs.
 - Checks then: 9-Dec is ₹9,703 less than 8-Dec + paid − bills (receivables went up ₹9,703 with no GCMMF bill or payment in the app yet: likely today's bill, not scanned yet). 8-Dec does not follow from the 7-Dec ₹22,189, which was probably typed from another line of the GCMMF screen.
+
+Live data 17-Dec-2026: Nagamani's bill 3000006475 (delivered 08:04, Guru Murthy) corrected to what she got, as an admin correction
+(order_items qty Taaza 500 ml 10→8, Masti Dahi 120 g 10→20, Masti Curd 450 g 10→5; total 918.30 → 786.20), logged in edits
+999000000201 under Srinivasa varma, with desk_history. Her order had been modified at 09:14, after delivery, which does not change a bill.
