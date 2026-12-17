@@ -1744,3 +1744,25 @@ User chose: Tally = WORKING DATE + DAY CLOSING; pain points = hard to read/find,
 Live data 17-Dec-2026: Nagamani's bill 3000006475 (delivered 08:04, Guru Murthy) corrected to what she got, as an admin correction
 (order_items qty Taaza 500 ml 10→8, Masti Dahi 120 g 10→20, Masti Curd 450 g 10→5; total 918.30 → 786.20), logged in edits
 999000000201 under Srinivasa varma, with desk_history. Her order had been modified at 09:14, after delivery, which does not change a bill.
+
+## 1.45.0 — Balances: expected vs statement; BOI and Central Bank apart (not released yet)
+Client 17-Dec-2026: "keep bank balance and GCMMF balances as expected because some entries might happen in GCMMF balance and bank
+balance without our knowledge which we need to record and correct the balances along with the original balances. Keep BOI and Central
+Bank bank balances separate in dashboard." (Dairy has no WD code of its own yet: dairy stock comes on the milk WD code 1034045 or from
+other distributors, so ONE GCMMF account; a dairy WD code may start later.)
+- db `balanceBook(day)` per account BOI / Central Bank / GCMMF: expected = start statement (settings `book_from <acct>`, else the first
+  statement typed) + entries since (banks: deposits in − transfers out − expenses; GCMMF: + paid − bills ± (crates held at start − held
+  now) × deposit) + differences recorded; statement = last typed (banks rows / gcmmf.balance, unchanged stores); diff = statement −
+  expected on the statement's date. On live data, from the 8-Dec statement, GCMMF expected matches 9, 10 and 11-Dec to the rupee
+  (crates counted); 17-Dec expected −45,713.88.
+- Differences: days rows `adj <date> <id>` {acct, amount ±, reason, note} (`addBookAdjustment`, `deleteBookAdjustment`, ops; day open).
+  Reasons: Bank charges, Interest, GCMMF debit note, GCMMF credit note, Crate credit, Entry missed in app, Other.
+- New screen Balances (More, and the dashboard tiles): each account's expected, statement, difference, how expected is made, type the
+  statement for the work day, "Start expected again from this statement", record / delete differences.
+- Dashboard: separate tiles "BOI balance (expected)", "Central Bank balance (expected)", "GCMMF balance (expected)" with the statement
+  and "differs ±₹x: record it" / "matches ✓".
+- Bill reader: "Crate Account 6000004" is GCMMF's crate account NUMBER; a crate figure ≥ 100000 is not taken as crates
+  (1166105210 / 1166105315 had crates sent 6000004).
+- Found on the bill PDFs: both milk ("Route Fresh Product") and dairy ("Route GC07:…") bills are customer UTTAMAM INFRA (1034045);
+  dairy bills print "Customer Closing Balance" 87,391.88 (16-Dec), milk bills 0.00.
+- Tests: db-check balance block (expected, statement difference, record / delete, stock login refused).

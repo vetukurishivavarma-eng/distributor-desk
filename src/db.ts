@@ -2300,6 +2300,114 @@ export function gcmmfBalanceLive(day: number) {
   for (let d = keyDay(t.k) + DAY; d <= day; d += DAY) { paid += sentToGcmmf(d); billed += gcmmfBilledOn(d); }
   return { balance: round2(t.balance + paid - billed), typed: t.balance, k: t.k, paid: round2(paid), billed: round2(billed) };
 }
+// ---- 1.45.0 balance book: expected vs statement (client 17-Dec-2026: "keep bank balance and GCMMF balances as expected because some
+// entries might happen in GCMMF balance and bank balance without our knowledge which we need to record and correct the balances along
+// with the original balances. Keep BOI and Central Bank separate in dashboard") ----
+// Per account (BOI, Central Bank, GCMMF = the milk WD code 1034045, which also carries the dairy bills for now):
+//  expected = the balance it STARTS from (a statement figure) + every entry since (deposits in, transfers out, expenses paid from it;
+//             GCMMF: + paid to GCMMF − GCMMF bills ± crates (crates held at the start − crates held now) × deposit) + differences recorded;
+//  statement = the last balance typed from the bank / GCMMF (Close the day, the GCMMF screen or Balances), kept as typed;
+//  difference = statement − expected on the statement's date: something happened that the app does not know (bank charges, interest,
+//             a GCMMF debit / credit note…). Recording it (amount + reason) is a "differences" entry: expected moves, the statement stays.
+// Start = the date set on the Balances screen (settings 'book_from <acct>'), else the first statement typed.
+export const BOOK = ['BOI', 'Central Bank', 'GCMMF'] as const;
+export type BookAcct = typeof BOOK[number];
+export const BOOK_REASONS = ['Bank charges', 'Interest', 'GCMMF debit note', 'GCMMF credit note', 'Crate credit', 'Entry missed in app', 'Other'] as const;
+export type BookAdj = { k: string; key: string; acct: string; amount: number; reason: string; note: string; at: number; by: string };
+/** Every statement balance typed for an account, oldest first ('YYYY-MM-DD' = end of that day). */
+export function statementsOf(acct: BookAcct): { k: string; amount: number }[] {
+  if (acct === 'GCMMF') return db.getAllSync<{ k: string; balance: number }>('SELECT k, balance FROM gcmmf WHERE balance IS NOT NULL ORDER BY k').map((r) => ({ k: r.k, amount: r.balance }));
+  const out: { k: string; amount: number }[] = [];
+  for (const r of db.getAllSync<{ k: string; summary: string }>("SELECT k, summary FROM days WHERE k LIKE 'banks %' ORDER BY k")) {
+    let m: Record<string, number> = {}; try { m = JSON.parse(r.summary); } catch { /* bad row */ }
+    if (typeof m[acct] === 'number') out.push({ k: r.k.slice(6), amount: m[acct] });
+  }
+  return out;
+}
+export function bookAdjustments(acct?: string): BookAdj[] {
+  return db.getAllSync<{ k: string; closed_at: number; by_name: string; summary: string }>("SELECT k, closed_at, by_name, summary FROM days WHERE k LIKE 'adj %' ORDER BY k").map((r) => {
+    let m: { acct?: string; amount?: number; reason?: string; note?: string } = {}; try { m = JSON.parse(r.summary); } catch { /* bad row */ }
+    return { k: r.k.slice(4, 14), key: r.k, acct: m.acct ?? '', amount: Number(m.amount) || 0, reason: m.reason ?? '', note: m.note ?? '', at: r.closed_at, by: r.by_name };
+  }).filter((a) => !acct || a.acct === acct);
+}
+/** Record what made a difference (+ money came into the account, − went out), on the day it happened. */
+export function addBookAdjustment(acct: BookAcct, day: number, amount: number, reason: string, note = '') {
+  need('ops');
+  if (!(BOOK as readonly string[]).includes(acct)) throw new Error('Pick the account.');
+  if (!Number.isFinite(amount) || Math.abs(amount) < 0.005) throw new Error('Type the amount (minus for money that went out).');
+  if (!reason.trim()) throw new Error('Pick the reason.');
+  assertOpen(dayStart(day) + 12 * 3600e3);
+  db.runSync('INSERT INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', `adj ${dayKey(day)} ${newId()}`, Date.now(), editor,
+    JSON.stringify({ acct, amount: round2(amount), reason: reason.trim(), note: note.trim() }));
+  changed();
+}
+export function deleteBookAdjustment(key: string) {
+  need('ops');
+  if (!key.startsWith('adj ')) return;
+  assertOpen(keyDay(key.slice(4, 14)) + 12 * 3600e3);
+  db.runSync('DELETE FROM days WHERE k = ?', key); changed();
+}
+const bookFromKey = (acct: string) => `book_from ${acct}`;
+export const bookFrom = (acct: BookAcct) => db.getFirstSync<{ v: string }>('SELECT v FROM settings WHERE k = ?', bookFromKey(acct))?.v || '';
+/** Start the expected balance from the statement typed on `day` (ops). */
+export function setBookFrom(acct: BookAcct, day: number) {
+  need('ops');
+  const k = dayKey(day);
+  if (!statementsOf(acct).some((x) => x.k === k)) throw new Error(`No ${acct} statement balance typed for ${k.split('-').reverse().join('-')}.`);
+  db.runSync('INSERT OR REPLACE INTO settings(k, v) VALUES (?, ?)', bookFromKey(acct), k); changed();
+}
+/** Type a statement balance for one account on `day` (the end of that day). */
+export function saveStatement(acct: BookAcct, day: number, amount: number) {
+  if (!Number.isFinite(amount)) throw new Error('Type the balance (minus if overdrawn / we owe GCMMF).');
+  if (acct === 'GCMMF') { need('ops'); saveGcmmf(day, { balance: round2(amount) }); return; }
+  saveBankBalances(day, { [acct]: amount });
+}
+/** Crates held with GCMMF at the end of day `g`: typed on the GCMMF screen that day, else the last bill's closing balance up to the bill made that night. */
+function cratesHeldAt(g: number): number | null {
+  const typed = db.getFirstSync<{ c: number }>('SELECT crate_closing c FROM gcmmf WHERE k = ? AND crate_closing IS NOT NULL', dayKey(g));
+  if (typed) return typed.c;
+  const last = crateAccount().days.filter((d) => d.closing != null && d.k <= dayKey(g + DAY)).at(-1);
+  return last?.closing ?? null;
+}
+/** The entries the app knows on one account over whole days [from, to): money in (+) and out (−), and, for GCMMF, the crate change. */
+function bookMoves(acct: BookAcct, from: number, to: number) {
+  if (to <= from) return { inn: 0, out: 0, crates: 0, adj: 0 };
+  const adj = round2(bookAdjustments(acct).filter((a) => { const t = keyDay(a.k); return t >= from && t < to; }).reduce((x, a) => x + a.amount, 0));
+  if (acct === 'GCMMF') {
+    let inn = 0, out = 0;
+    for (let d = from; d < to; d += DAY) { inn += sentToGcmmf(d); out += gcmmfBilledOn(d); }
+    const a = cratesHeldAt(from - DAY), b = cratesHeldAt(to - DAY);
+    const crates = a != null && b != null ? round2((a - b) * crateRate()) : 0;
+    return { inn: round2(inn), out: round2(out), crates, adj };
+  }
+  const inn = db.getFirstSync<{ v: number }>("SELECT COALESCE(SUM(amount), 0) v FROM transfers WHERE kind = 'deposit' AND to_acct = ? AND at >= ? AND at < ?", acct, from, to)!.v;
+  const sent = db.getFirstSync<{ v: number }>("SELECT COALESCE(SUM(amount), 0) v FROM transfers WHERE kind NOT IN ('deposit', 'handover') AND from_acct = ? AND at >= ? AND at < ?", acct, from, to)!.v;
+  const exp = db.getFirstSync<{ v: number }>("SELECT COALESCE(SUM(amount), 0) v FROM expenses WHERE (paid_from = ? OR (? = 'BOI' AND paid_from = 'Bank')) AND at >= ? AND at < ?", acct, acct, from, to)!.v;
+  return { inn: round2(inn), out: round2(sent + exp), crates: 0, adj };
+}
+export type BookLine = { acct: BookAcct; start: { k: string; amount: number } | null; expected: number | null; statement: { k: string; amount: number } | null;
+  expectedAtStatement: number | null; diff: number | null; since: { inn: number; out: number; crates: number; adj: number } | null };
+/** Expected vs statement for each account at the end of `day`. */
+export function balanceBook(day: number): BookLine[] {
+  const end = dayStart(day) + DAY;
+  return BOOK.map((acct) => {
+    const all = statementsOf(acct).filter((x) => keyDay(x.k) < end), set = bookFrom(acct);
+    const start = (set ? all.find((x) => x.k === set) : null) ?? all[0] ?? null;
+    const statement = all.at(-1) ?? null;
+    if (!start) return { acct, start: null, expected: null, statement, expectedAtStatement: null, diff: null, since: null };
+    const s0 = keyDay(start.k) + DAY;
+    const tot = (m: { inn: number; out: number; crates: number; adj: number }) => m.inn - m.out + m.crates + m.adj;
+    const since = bookMoves(acct, s0, end);
+    const expected = round2(start.amount + tot(since));
+    let expectedAtStatement: number | null = null, diff: number | null = null;
+    if (statement && statement.k >= start.k) {
+      expectedAtStatement = round2(start.amount + tot(bookMoves(acct, s0, keyDay(statement.k) + DAY)));
+      diff = round2(statement.amount - expectedAtStatement);
+    }
+    return { acct, start, expected, statement, expectedAtStatement, diff, since };
+  });
+}
+
 /** Crates with shops at a moment: given out less taken back, all shops. */
 export const cratesWithShops = (at: number) => db.getFirstSync<{ n: number }>('SELECT COALESCE(SUM(given - taken), 0) n FROM crates WHERE created_at < ?', at)!.n;
 

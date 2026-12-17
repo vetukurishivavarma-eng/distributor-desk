@@ -1759,6 +1759,32 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.ok((D as any).dispatchOrders(day, 8501).some((o: any) => o.retailer_id === lc.id), 'new shop billed on the rider at once');
   D.setRole('stock', 10); assert.throws(() => D.riderLeaving(day, 8501, 'x', []), /cannot do this/); D.setRole('ops', 9);
 }
+// Balances (1.45.0): expected = start statement + entries since; a statement that differs shows it; a recorded difference closes it
+{
+  D.setRole('ops', 9);
+  const d0 = new Date(2027, 2, 1, 12).getTime(), d1 = new Date(2027, 2, 2, 12).getTime();
+  const line = (day: number, a: string) => D.balanceBook(day).find((x) => x.acct === a)!;
+  D.saveStatement('BOI', d0, 1000); D.setBookFrom('BOI', d0);
+  D.saveStatement('GCMMF', d0, 2000); D.setBookFrom('GCMMF', d0);
+  D.addTransfer(500, 'BOI', '', d1, 'Collection', 'deposit');
+  D.addTransfer(300, 'GCMMF', '', d1 + 3600e3, 'BOI', 'out');
+  assert.equal(line(d1, 'BOI').expected, 1200, 'BOI: 1000 + 500 in − 300 to GCMMF');
+  assert.equal(line(d1, 'GCMMF').expected, 2300, 'GCMMF: 2000 + 300 paid');
+  assert.equal(line(d1, 'BOI').diff, 0, 'statement of the start day matches');
+  D.saveStatement('BOI', d1, 1150);
+  assert.equal(line(d1, 'BOI').diff, -50, 'statement 50 less: something the app did not know');
+  assert.equal(line(d1, 'BOI').statement!.amount, 1150);
+  D.addBookAdjustment('BOI', d1, -50, 'Bank charges', 'SMS charges');
+  assert.deepEqual([line(d1, 'BOI').expected, line(d1, 'BOI').diff], [1150, 0], 'recorded: expected moves, statement stays');
+  assert.equal(line(d0, 'BOI').expected, 1000, 'a day before is unchanged');
+  const a = D.bookAdjustments('BOI').find((x) => x.reason === 'Bank charges')!;
+  assert.equal(a.amount, -50); assert.equal(a.note, 'SMS charges');
+  assert.throws(() => D.addBookAdjustment('BOI', d1, 10, ''), /reason/);
+  D.setRole('stock', 10); assert.throws(() => D.addBookAdjustment('BOI', d1, 10, 'Interest'), /cannot do this/); D.setRole('ops', 9);
+  D.deleteBookAdjustment(a.key);
+  assert.equal(line(d1, 'BOI').diff, -50, 'deleted: the difference shows again');
+  assert.equal(line(d1, 'Central Bank').acct, 'Central Bank');
+}
 // GST tax invoice of a shop bill (1.44.0): numbering, taxable value + CGST/SGST (IGST from another state), HSN/GST from the GCMMF bill
 {
   D.setRole('admin', 1);

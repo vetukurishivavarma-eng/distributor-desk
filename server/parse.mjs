@@ -87,7 +87,7 @@ export function parseBills(text) {
     const cp = line.match(/No\.?\s*of\s*Cases\s*\/\s*Packs\D*([\d.]+)\s*\/\s*([\d.]+)/i);
     if (cp) { cur.cases = q3(cp[1]); cur.packs = q3(cp[2]); }
     const cr = line.match(/Crate in Current Invoice\s*([\d.]+)/i);
-    if (cr) cur.crates_in_invoice = +cr[1];
+    if (cr && +cr[1] < 100000) cur.crates_in_invoice = +cr[1];
     const cb = line.match(/Closing Crate Balance\s*([\d.]+)/i); // crates of ours GCMMF counts as still out with us after this bill
     if (cb) cur.crate_closing = +cb[1];
     if (HSN_LINE.test(line)) {
@@ -127,7 +127,9 @@ export function parseRows(text) {
     const f = raw.split('|').map((s) => s.trim().replace(/^[*`]+|[*`]+$/g, ''));
     if (f.length < 3) continue;
     if (/^CRATES/i.test(f[0])) { // CRATES|<crate in current invoice>|<closing crate balance>
-      if (cur) { const a = n(f[1]), b = n(f[2]); if (Number.isFinite(a)) cur.crates_in_invoice = a; if (Number.isFinite(b) && f[2] !== '') cur.crate_closing = b; }
+      // 1.45.0: the bill also prints "Crate Account 6000004" (GCMMF's crate account NUMBER, not a count): a crate figure that big is
+      // that number read in the wrong box, so it is left out (bills 1166105210 / 1166105315 had crates sent 6000004)
+      if (cur) { const a = n(f[1]), b = n(f[2]); if (Number.isFinite(a) && a < 100000) cur.crates_in_invoice = a; if (Number.isFinite(b) && f[2] !== '' && b < 100000) cur.crate_closing = b; }
       continue;
     }
     if (/^BILL/i.test(f[0])) {
