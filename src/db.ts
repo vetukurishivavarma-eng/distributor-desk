@@ -3,7 +3,7 @@ import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION,
 import type { Sql } from './syncengine';
 import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct, pname } from './logic';
 import { lineOf, lineKey, LINES, isGcmmfLine, countKey, type BizLine } from './logic';
-import { setMoneyHidden, isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, splitModes, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart, loads, creditOver } from './logic';
+import { billDateKey, setMoneyHidden, isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, splitModes, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart, loads, creditOver } from './logic';
 import { gstinOk, taxOf, gstInvoice, finYear, GST_STATES } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
@@ -2190,7 +2190,20 @@ export const purchasesOn = (day: number) => allPurchases().filter((p) => supplyK
  * generated and paid by night"): the bill for the next morning's supply is made in the evening and paid that night, so it belongs to
  * this day's GCMMF balance, though it is scanned into the app the next morning.
  */
-export const gcmmfBilledOn = (day: number) => round2(purchasesOn(day + DAY).reduce((a, x) => a + (x.total ?? 0), 0));
+export const gcmmfBilledOn = (day: number) => { const dairy = dairyBillIds(); return round2(purchasesOn(day + DAY).filter((x) => !dairy.has(x.id!)).reduce((a, x) => a + (x.total ?? 0), 0)); };
+/**
+ * 1.45.0 (client 17-Dec-2026: "we use BOI for GCMMF milk code and Central Bank for GCMMF dairy code"): a GCMMF bill is on the DAIRY code
+ * when most of its lines are packaged dairy products (category 'Dairy · …': butter, cheese, ghee…), else on the milk code. The dairy
+ * code is billed on its bill date (bought in the day: 16-Dec 1167156325 and 1166105612 were added the same afternoon), not the night before.
+ */
+export function dairyBillIds() {
+  return new Set(db.getAllSync<{ id: number }>(`SELECT pu.id FROM purchases pu WHERE
+    (SELECT COUNT(*) FROM stock_moves m JOIN products p ON p.id = m.product_id WHERE m.kind = 'recv' AND m.created_at = pu.created_at AND p.category LIKE 'Dairy · %') * 2 >
+    (SELECT COUNT(*) FROM stock_moves m WHERE m.kind = 'recv' AND m.created_at = pu.created_at)`).map((r) => r.id));
+}
+const dairyKey = (p: { bill_date: string; created_at: number }) => billDateKey(p.bill_date) ?? dayKey(p.created_at);
+/** What the GCMMF dairy code billed on `day` (its bills by bill date). */
+export const gcmmfDairyBilledOn = (day: number) => { const dairy = dairyBillIds(), k = dayKey(day); return round2(allPurchases().filter((x) => dairy.has(x.id!) && dairyKey(x) === k).reduce((a, x) => a + (x.total ?? 0), 0)); };
 /**
  * 1.43.7 (client 10-Dec-2026: "Keep today's bill amount in dashboard with unsold stock value also"): the GCMMF bill made this evening (for
  * the next morning's supply, counted on this day since 1.43.3): the uploaded bill(s), else an estimate from that indent at landing prices;
