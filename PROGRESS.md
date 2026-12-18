@@ -1766,3 +1766,10 @@ other distributors, so ONE GCMMF account; a dairy WD code may start later.)
 - Found on the bill PDFs: both milk ("Route Fresh Product") and dairy ("Route GC07:…") bills are customer UTTAMAM INFRA (1034045);
   dairy bills print "Customer Closing Balance" 87,391.88 (16-Dec), milk bills 0.00.
 - Tests: db-check balance block (expected, statement difference, record / delete, stock login refused).
+- Realised profit tile (client 18-Dec-2026: "If I press realised profit tile it should give how I got that profit in a simple manner")
+  opens the new screen ProfitHow: a numbered ladder in plain words from `dayTally(day, true).pl` — you sold → cost at GCMMF price →
+  margin (%) → shop returns / damage → book profit → stock differences (by reason, packets and ₹) → money differences (cash, bank,
+  GCMMF; "not checked" when not typed both days) → expenses (by type) → realised profit; then the top 5 products by margin (and
+  products sold at a loss), and "Full day tally ›". Live 17-Dec: sold 1,24,904.38 − cost 1,20,169.27 = 4,735.11 − returns 33.70 =
+  book 4,701.41 − stock 857.46 (short from GCMMF −2,382.12, extra from GCMMF +2,385.36, not traceable −1,355.23, extra +494.53)
+  − expenses 0 = realised 3,843.95.
