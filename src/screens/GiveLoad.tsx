@@ -40,7 +40,13 @@ export default function GiveLoad() {
           const c = x.c, ok = c && !c.changed;
           return (
             <View key={x.uid} style={[s.card, { gap: 6 }]}>
-              <Pressable onPress={() => (open === x.uid ? setOpen(null) : start(x))} style={s.row} accessibilityRole="button">
+              {x.direct ? <View style={s.row}>
+                <Ionicons name="bicycle" size={22} color={C.sub} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[s.t, { fontWeight: '800', fontSize: 16 }]}>{x.name}<Text style={s.sub}>{x.routes.length ? ` · ${x.routes.join(', ')}` : ''}</Text></Text>
+                  <Text style={[s.sub, { color: C.blue, fontWeight: '700' }]}>Loads at the GCMMF godown: nothing to give from here · {x.packets} packets</Text>
+                </View>
+              </View> : <Pressable onPress={() => (open === x.uid ? setOpen(null) : start(x))} style={s.row} accessibilityRole="button">
                 <Ionicons name="bicycle" size={22} color={C.blue} />
                 <View style={{ flex: 1 }}>
                   <Text style={[s.t, { fontWeight: '800', fontSize: 16 }]}>{x.name}<Text style={s.sub}>{x.routes.length ? ` · ${x.routes.join(', ')}` : ''}</Text></Text>
@@ -52,7 +58,7 @@ export default function GiveLoad() {
                   {ok && c!.diffs.map((df) => <Text key={df.key} style={[s.sub, { color: '#8A5A0B' }]}>{df.name} {df.unit}: {df.loaded} given, {df.got} received</Text>)}
                 </View>
                 <Text style={{ color: C.blue, fontWeight: '700' }}>{open === x.uid ? 'Close' : x.given ? 'Change' : 'Give ›'}</Text>
-              </Pressable>
+              </Pressable>}
               {open === x.uid && (
                 <View style={{ gap: 6, borderTopWidth: 1, borderColor: C.line, paddingTop: 8 }}>
                   {lines.map((l) => {

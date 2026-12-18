@@ -1005,8 +1005,9 @@ export function giveLoad(day: number, uid: number, rider: string, lines: GivenLi
 /** The list a rider confirms: what the stock point gave (when entered), else the rider's bills. */
 export function riderLoad(day: number, uid: number) {
   const g = loadGiven(day, uid);
-  if (g) return { given: g, rows: g.lines.map((l) => ({ key: l.key, name: l.name, unit: l.unit, loaded: l.qty, kept: 0, back: 0 })) };
-  return { given: null, rows: loads(dispatchOrders(day, uid).filter((o) => !o.counter)).get(uid) ?? [] };
+  const direct = isDirectRider(uid);
+  if (g) return { given: g, direct, rows: g.lines.map((l) => ({ key: l.key, name: l.name, unit: l.unit, loaded: l.qty, kept: 0, back: 0 })) };
+  return { given: null, direct, rows: loads(dispatchOrders(day, uid).filter((o) => !o.counter)).get(uid) ?? [] };
 }
 /** Riders the stock point loads today: every route's rider and anyone with van bills; what is expected (bills, else orders) and the status. */
 export function loadPlan(day: number) {
@@ -1015,7 +1016,7 @@ export function loadPlan(day: number) {
   const riders = new Map<number, { uid: number; name: string; routes: string[] }>();
   for (const { route, who } of routeRiders()) if (who && who.id > 0) { const x = riders.get(who.id) ?? { uid: who.id, name: who.name, routes: [] }; x.routes.push(route); riders.set(who.id, x); }
   for (const o of os) { const x = riders.get(o.assigned_to) ?? { uid: o.assigned_to, name: o.assigned_name || 'Delivery', routes: [] }; if (o.route && o.note !== VAN_NOTE && !x.routes.includes(o.route)) x.routes.push(o.route); riders.set(o.assigned_to, x); } // selling extra to another route's shop does not take on that route
-  const reqs = dayRequests(day);
+  const reqs = dayRequests(day), direct = directRiders();
   const r3 = (n: number) => Math.round(n * 1000) / 1000;
   return [...riders.values()].map((x) => {
     const mine = os.filter((o) => o.assigned_to === x.uid);
@@ -1034,7 +1035,7 @@ export function loadPlan(day: number) {
     // extra on the van: given more than the rider's bills + the orders not billed yet (to sell on the way)
     const base = new Map(expected.map((l) => [l.key, l.qty]));
     const extra = given ? given.lines.map((l) => ({ key: l.key, name: l.name, unit: l.unit, qty: r3(l.qty - (base.get(l.key) ?? 0)) })).filter((e) => e.qty > 1e-9) : [];
-    return { ...x, from: mine.length ? 'bills' as const : 'orders' as const, expected, given, c, extra, packets: r3((given ? given.lines : expected).reduce((a, l) => a + l.qty, 0)) };
+    return { ...x, direct: direct.has(x.uid), from: mine.length ? 'bills' as const : 'orders' as const, expected, given, c, extra, packets: r3((given ? given.lines : expected).reduce((a, l) => a + l.qty, 0)) };
   }).filter((x) => x.expected.length || x.given).sort((a, b) => a.name.localeCompare(b.name));
 }
 // ---- load riders in one step (1.43.9, client 11-Dec-2026: "after receiving stock ops is getting confused giving orders to riders; the order
@@ -1059,7 +1060,7 @@ export function riderBoard(day: number) {
   const list = loadPlan(day);
   const P = new Map(products().map((p) => [p.id, p]));
   // riders with a route but nothing yet still show (so ops sees every van)
-  for (const { route, who } of routeRiders()) if (who && who.id > 0 && !list.some((x) => x.uid === who.id)) list.push({ uid: who.id, name: who.name, routes: [route], from: 'orders', expected: [], given: null, c: null, extra: [], packets: 0 } as any);
+  for (const { route, who } of routeRiders()) if (who && who.id > 0 && !list.some((x) => x.uid === who.id)) list.push({ uid: who.id, name: who.name, routes: [route], direct: isDirectRider(who.id), from: 'orders', expected: [], given: null, c: null, extra: [], packets: 0 } as any);
   for (const x of list) for (const { route, who } of routeRiders()) if (who?.id === x.uid && !x.routes.includes(route)) x.routes.push(route);
   return list.map((x) => {
     const given = x.given, extra = given?.extra ?? (given ? x.extra.map((e) => ({ key: e.key, product_id: e.key.startsWith('p') ? Number(e.key.slice(1)) : null, name: e.name, unit: e.unit, per_crate: P.get(Number(e.key.slice(1)))?.per_crate ?? 0, qty: e.qty })) : []);
@@ -1080,7 +1081,7 @@ export function riderBoard(day: number) {
       .filter((c) => c.diff > 1e-9) : [];
     const onVanExtra = given ? given.lines.map((l) => ({ key: l.key, name: l.name, unit: l.unit, per_crate: l.per_crate, qty: r3(l.qty - (liveMap.get(l.key) ?? 0)) })).filter((e) => e.qty > 1e-9) : [];
     const routes = new Set(x.routes);
-    return { uid: x.uid, name: x.name, routes: x.routes, lines: live, packets: r3(live.reduce((a, l) => a + l.qty, 0)), extra, extraPackets: r3(extra.reduce((a, l) => a + l.qty, 0)),
+    return { uid: x.uid, name: x.name, routes: x.routes, direct: x.direct, lines: live, packets: r3(live.reduce((a, l) => a + l.qty, 0)), extra, extraPackets: r3(extra.reduce((a, l) => a + l.qty, 0)),
       given, left: !!given, changes, onVanExtra, confirmed: x.c ? (x.c.changed ? 'again' as const : x.c.diffs.length ? 'diff' as const : 'ok' as const) : null, diffs: x.c?.diffs ?? [],
       toBill: plan.filter((b) => routes.has(b.r.route)).length, toFix: mism.filter((m) => routes.has(m.route)).length };
   }).sort((a, b) => a.name.localeCompare(b.name));
@@ -1211,7 +1212,39 @@ export function riderOrders(day: number, uid: number) {
 }
 /** Every rider with a load on the day and their load check (for ops and the stock point). */
 export function loadChecks(day: number) {
-  return loadPlan(day).map((x) => ({ uid: x.uid, name: x.name, routes: x.routes, packets: x.packets, c: x.c, given: x.given, extra: x.extra }));
+  return loadPlan(day).map((x) => ({ uid: x.uid, name: x.name, routes: x.routes, packets: x.packets, c: x.c, given: x.given, extra: x.extra, direct: x.direct }));
+}
+// ---- riders who load at the GCMMF godown (1.46.0, client 18-Dec-2026: "Ajay comes from the GCMMF godown directly to customers with the
+// data sent by ops; loading and counting with Deepika is not happening") ----
+// A setting (ops) lists the riders whose van is loaded at the GCMMF godown. Their packets are on the same GCMMF bill but never reach the
+// stock point shelf: the stock point does not give them a load, the rider counts what GCMMF loaded on My load, and the morning check
+// compares the shelf with the bill less these riders' loads. Unsold packets still come back to the stock point (vans back, final count).
+const DIRECT_KEY = 'gcmmf_direct';
+export function directRiders() {
+  const v = db.getFirstSync<{ v: string }>('SELECT v FROM settings WHERE k = ?', DIRECT_KEY)?.v || '';
+  return new Set(v.split(',').map(Number).filter((n) => n > 0));
+}
+export const isDirectRider = (uid: number) => directRiders().has(uid);
+export function setDirectRider(uid: number, on: boolean) {
+  need('ops');
+  const s = directRiders(); if (on) s.add(uid); else s.delete(uid);
+  db.runSync('INSERT OR REPLACE INTO settings(k, v) VALUES (?, ?)', DIRECT_KEY, [...s].sort((a, b) => a - b).join(','));
+  changed();
+}
+/**
+ * What the godown riders took from GCMMF on `day`, per product id: the rider's count on My load when done, else the load saved when
+ * ops tapped "is leaving", else its bills + the orders of its routes not billed yet. With where each rider's number came from (for the morning check).
+ */
+export function directLoads(day: number) {
+  const ids = directRiders(), total = new Map<number, number>();
+  const riders = loadPlan(day).filter((x) => ids.has(x.uid)).map((x) => {
+    // the rider's count, even if the bills changed after it (orders changed after leaving do not change what GCMMF put on the van)
+    const counted = !!(x.c && x.c.lines.length);
+    const lines = counted ? x.c!.lines.map((l) => ({ key: l.key, qty: l.got })) : (x.given ? x.given.lines : x.expected).map((l) => ({ key: l.key, qty: l.qty }));
+    for (const l of lines) { const pid = l.key.startsWith('p') ? Number(l.key.slice(1)) : NaN; if (pid > 0 && l.qty > 0) total.set(pid, round3((total.get(pid) ?? 0) + l.qty)); }
+    return { uid: x.uid, name: x.name, from: counted ? 'counted' as const : x.given ? 'loaded' as const : x.from, packets: round3(lines.reduce((a, l) => a + l.qty, 0)) };
+  });
+  return { total, riders };
 }
 
 // ---- packing per auto (client 6-Dec-2026) ----

@@ -186,7 +186,7 @@ export default function Dispatch({ navigation }: any) {
 /** Delivery login: my orders, in route order. Mark each shop delivered; less than loaded = unsold, back into stock. */
 export function MyDeliveries({ navigation }: any) {
   const me = cloud.session()?.user;
-  const [d] = useData(() => { const orders = me ? db.dispatchOrders(db.workDay(), me.id) : [], rl = me ? db.riderLoad(db.workDay(), me.id) : { given: null, rows: [] };
+  const [d] = useData(() => { const orders = me ? db.dispatchOrders(db.workDay(), me.id) : [], rl = me ? db.riderLoad(db.workDay(), me.id) : { given: null, direct: false, rows: [] };
     const ex = db.myVanExtra(), P = db.products();
     const extras = [...ex.entries()].map(([key, qty]) => { const p = P.find((x) => `p${x.id}` === key); return p ? { p, qty } : null; }).filter(Boolean) as { p: db.Product; qty: number }[];
     return { orders, rl, extras, ask: me ? db.riderOrders(db.workDay(), me.id) : [], ordConf: db.ordersConfirmed(db.workDay()), shops: db.retailers(), conf: me && rl.rows.length ? db.loadConfirm(db.workDay(), me.id, rl.rows.map((r) => ({ key: r.key, loaded: r.loaded }))) : null }; }, [me?.id]);
@@ -220,9 +220,9 @@ export function MyDeliveries({ navigation }: any) {
         {!d.orders.length && lrows.length > 0 && (
           <View style={[s.card, { gap: 6 }]}>
             <Text style={s.h2}>My load</Text>
-            {d.rl.given && <Text style={[s.sub, { fontWeight: '700' }]}>Load given by {d.rl.given.by || 'the stock point'} at {new Date(d.rl.given.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</Text>}
+            {d.rl.given && <Text style={[s.sub, { fontWeight: '700' }]}>{d.rl.direct ? 'Bills made' : 'Load given'} by {d.rl.given.by || 'the stock point'} at {new Date(d.rl.given.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</Text>}
             {lrows.map((r) => <View key={r.key} style={s.row}><Text style={[s.t, { flex: 1, fontSize: 14 }]}>{r.name} <Text style={s.sub}>{packTag(r)}</Text></Text><Text style={[s.sub, s.num]}>{r.loaded} given</Text></View>)}
-            <LoadCheck rows={lrows} conf={d.conf} edit={edit} setEdit={setEdit} />
+            <LoadCheck rows={lrows} conf={d.conf} edit={edit} setEdit={setEdit} direct={d.rl.direct} />
           </View>
         )}
         {d.extras.length > 0 && (
@@ -262,8 +262,8 @@ export function MyDeliveries({ navigation }: any) {
                 {r.back > 0 && <Text style={[s.num, { color: C.red, fontWeight: '700', fontSize: 13 }]}>  {r.back} to Uttamam stock point</Text>}
               </View>
             ))}
-            {d.rl.given && <Text style={[s.sub, { fontWeight: '700' }]}>Load given by {d.rl.given.by || 'the stock point'} at {new Date(d.rl.given.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}: {Math.round(lrows.reduce((a, r) => a + r.loaded, 0) * 1000) / 1000} packets</Text>}
-            <LoadCheck rows={lrows} conf={d.conf} edit={edit} setEdit={setEdit} />
+            {d.rl.given && <Text style={[s.sub, { fontWeight: '700' }]}>{d.rl.direct ? 'Bills made' : 'Load given'} by {d.rl.given.by || 'the stock point'} at {new Date(d.rl.given.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}: {Math.round(lrows.reduce((a, r) => a + r.loaded, 0) * 1000) / 1000} packets</Text>}
+            <LoadCheck rows={lrows} conf={d.conf} edit={edit} setEdit={setEdit} direct={d.rl.direct} />
             {done === d.orders.length && <Text style={[s.t, { color: C.green, fontWeight: '700' }]}>All done. Hand over {pkts(rows, 'back')} (unsold and leaked) at the Uttamam stock point.</Text>}
           </View>
           {d.orders.map((o) => {
@@ -288,25 +288,27 @@ export function MyDeliveries({ navigation }: any) {
 }
 
 /** My load: the rider confirms what it received from the stock point, "Received all" or the quantities that differ (client 6-Dec-2026). */
-function LoadCheck({ rows, conf, edit, setEdit }: { rows: LoadRow[]; conf: ReturnType<typeof db.loadConfirm>; edit: Record<string, string> | null; setEdit: (e: Record<string, string> | null) => void }) {
+function LoadCheck({ rows, conf, edit, setEdit, direct }: { rows: LoadRow[]; conf: ReturnType<typeof db.loadConfirm>; edit: Record<string, string> | null; setEdit: (e: Record<string, string> | null) => void; direct?: boolean }) {
   if (!rows.length) return null;
+  // 1.46.0: a rider loading at the GCMMF godown counts what GCMMF put on the van against the bills
+  const got = direct ? 'loaded by GCMMF' : 'received';
   const save = (got: (r: LoadRow) => number) => {
     try { db.confirmLoad(db.workDay(), rows.map((r) => ({ key: r.key, name: r.name, unit: r.unit, loaded: r.loaded, got: got(r) }))); setEdit(null); }
     catch (e: any) { Alert.alert('Not saved', e.message); }
   };
   if (edit) return (
     <View style={{ gap: 6, borderTopWidth: 1, borderColor: C.line, paddingTop: 8 }}>
-      <Text style={[s.t, { fontWeight: '800' }]}>Type what you received</Text>
+      <Text style={[s.t, { fontWeight: '800' }]}>{direct ? 'Type what GCMMF loaded on the van' : 'Type what you received'}</Text>
       {rows.map((r) => (
         <View key={r.key} style={[s.row, { gap: 8 }]}>
-          <Text style={[s.t, { flex: 1, fontSize: 14 }]} numberOfLines={2}>{r.name} <Text style={s.sub}>{packTag(r)} · {r.loaded} loaded</Text></Text>
+          <Text style={[s.t, { flex: 1, fontSize: 14 }]} numberOfLines={2}>{r.name} <Text style={s.sub}>{packTag(r)} · {r.loaded} {direct ? 'on the bills' : 'loaded'}</Text></Text>
           <TextInput value={edit[r.key] ?? ''} onChangeText={(v) => setEdit({ ...edit, [r.key]: v.replace(/[^0-9.]/g, '') })} keyboardType="decimal-pad"
             style={{ width: 80, borderWidth: 1, borderColor: Number(edit[r.key]) !== r.loaded ? '#F0C9B8' : C.line, borderRadius: 10, padding: 8, textAlign: 'right', fontSize: 16, color: C.ink }} />
         </View>
       ))}
       <View style={s.row}>
         <Btn small kind="ghost" title="Cancel" onPress={() => setEdit(null)} style={{ flex: 1 }} />
-        <Btn small kind="primary" icon="save-outline" title="Save what I received" onPress={() => save((r) => Number(edit[r.key] ?? r.loaded))} style={{ flex: 2 }} />
+        <Btn small kind="primary" icon="save-outline" title={direct ? 'Save the godown count' : 'Save what I received'} onPress={() => save((r) => Number(edit[r.key] ?? r.loaded))} style={{ flex: 2 }} />
       </View>
     </View>
   );
@@ -316,16 +318,16 @@ function LoadCheck({ rows, conf, edit, setEdit }: { rows: LoadRow[]; conf: Retur
       {ok ? (
         <View style={{ gap: 2 }}>
           <Text style={[s.t, { fontWeight: '800', color: conf.diffs.length ? '#8A5A0B' : C.green }]}>
-            {conf.diffs.length ? `Load confirmed with ${conf.diffs.length} difference${conf.diffs.length === 1 ? '' : 's'}` : 'Load received ✓ all as listed'} · {new Date(conf.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}
+            {conf.diffs.length ? `Load ${direct ? 'counted' : 'confirmed'} with ${conf.diffs.length} difference${conf.diffs.length === 1 ? '' : 's'}` : direct ? 'Godown count ✓ all as on the bills' : 'Load received ✓ all as listed'} · {new Date(conf.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}
           </Text>
-          {conf.diffs.map((x) => <Text key={x.key} style={s.sub}>{x.name} {x.unit}: {x.loaded} on the list, {x.got} received ({x.got > x.loaded ? '+' : ''}{Math.round((x.got - x.loaded) * 1000) / 1000})</Text>)}
+          {conf.diffs.map((x) => <Text key={x.key} style={s.sub}>{x.name} {x.unit}: {x.loaded} on the list, {x.got} {got} ({x.got > x.loaded ? '+' : ''}{Math.round((x.got - x.loaded) * 1000) / 1000})</Text>)}
           <Text onPress={() => setEdit(Object.fromEntries(rows.map((r) => [r.key, String(conf.lines.find((l) => l.key === r.key)?.got ?? r.loaded)])))} suppressHighlighting style={{ color: C.blue, fontWeight: '700', paddingTop: 2 }}>Change ›</Text>
         </View>
       ) : (
         <>
-          <Text style={[s.t, { fontWeight: '800', color: '#8A5A0B' }]}>{conf?.changed ? 'Your load changed after you confirmed: check it again' : 'Check the load before you leave'}</Text>
-          <Btn icon="checkmark-done" kind="primary" title="Received all ✓" onPress={() => save((r) => r.loaded)} />
-          <Btn icon="create-outline" kind="ghost" title="Some quantity is different" onPress={() => setEdit(Object.fromEntries(rows.map((r) => [r.key, String(r.loaded)])))} />
+          <Text style={[s.t, { fontWeight: '800', color: '#8A5A0B' }]}>{conf?.changed ? 'Your load changed after you confirmed: check it again' : direct ? 'Count the load at the GCMMF godown before you leave' : 'Check the load before you leave'}</Text>
+          <Btn icon="checkmark-done" kind="primary" title={direct ? 'GCMMF loaded all as on the bills ✓' : 'Received all ✓'} onPress={() => save((r) => r.loaded)} />
+          <Btn icon="create-outline" kind="ghost" title={direct ? 'GCMMF loaded a different quantity' : 'Some quantity is different'} onPress={() => setEdit(Object.fromEntries(rows.map((r) => [r.key, String(r.loaded)])))} />
         </>
       )}
     </View>
@@ -395,12 +397,12 @@ export function LoadChecks({ list }: { list: ReturnType<typeof db.loadChecks> })
             <View style={s.row}>
               <Text style={[s.t, { flex: 1, fontWeight: '700' }]}>{x.name}{x.routes.length ? <Text style={s.sub}> · {x.routes.join(', ')}</Text> : null}</Text>
               <Text style={{ fontWeight: '800', fontSize: 13, color: !ok ? C.sub : c!.diffs.length ? '#8A5A0B' : C.green }}>
-                {!c ? 'rider not confirmed' : c.changed ? 'load changed: not re-confirmed' : c.diffs.length ? `${c.diffs.length} different` : 'received all ✓'}
+                {!c ? (x.direct ? 'not counted at godown' : 'rider not confirmed') : c.changed ? 'load changed: not re-confirmed' : c.diffs.length ? `${c.diffs.length} different` : x.direct ? 'godown count matches ✓' : 'received all ✓'}
               </Text>
             </View>
-            <Text style={s.sub}>{x.given ? `Load given ${new Date(x.given.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}${x.given.by ? ` by ${x.given.by}` : ''} · ${x.packets} packets` : 'Load not given yet by the stock point'}</Text>
+            <Text style={s.sub}>{x.direct ? `Loads at the GCMMF godown${x.given ? ` · bills made ${new Date(x.given.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}` : ''} · ${x.packets} packets` : x.given ? `Load given ${new Date(x.given.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}${x.given.by ? ` by ${x.given.by}` : ''} · ${x.packets} packets` : 'Load not given yet by the stock point'}</Text>
             {x.extra.length > 0 && <Text style={[s.sub, { color: C.blue }]}>Extra on the van (no bill yet): {x.extra.map((e) => `${e.name} ${e.unit} ${e.qty}`).join(', ')}</Text>}
-            {ok && c!.diffs.map((d) => <Text key={d.key} style={[s.sub, { color: '#8A5A0B' }]}>{d.name} {d.unit}: {d.loaded} given, {d.got} received ({d.got > d.loaded ? '+' : ''}{Math.round((d.got - d.loaded) * 1000) / 1000})</Text>)}
+            {ok && c!.diffs.map((d) => <Text key={d.key} style={[s.sub, { color: '#8A5A0B' }]}>{d.name} {d.unit}: {d.loaded} {x.direct ? 'billed' : 'given'}, {d.got} {x.direct ? 'loaded by GCMMF' : 'received'} ({d.got > d.loaded ? '+' : ''}{Math.round((d.got - d.loaded) * 1000) / 1000})</Text>)}
           </View>
         );
       })}

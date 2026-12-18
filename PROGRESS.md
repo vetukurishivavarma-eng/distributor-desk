@@ -1773,3 +1773,22 @@ other distributors, so ONE GCMMF account; a dairy WD code may start later.)
   products sold at a loss), and "Full day tally ›". Live 17-Dec: sold 1,24,904.38 − cost 1,20,169.27 = 4,735.11 − returns 33.70 =
   book 4,701.41 − stock 857.46 (short from GCMMF −2,382.12, extra from GCMMF +2,385.36, not traceable −1,355.23, extra +494.53)
   − expenses 0 = realised 3,843.95.
+
+## 1.46.0 — Riders who load at the GCMMF godown (Ajay) (not released)
+Client 17/18-Dec-2026: "Ajay comes from the GCMMF godown directly to customers with the modified data sent by ops. The option to load
+and count with Deepika is not happening practically." Live data showed Deepika gave Ajay a load only twice since 7-Dec, and her
+morning check could not match the bill (Ajay's 1,300–2,000 packets are on the same GCMMF bill but never reach her shelf).
+- Setting `gcmmf_direct` (rider ids, ops): Load riders → open the rider's card → "Loads at the GCMMF godown? Tap if yes".
+  db `directRiders`, `isDirectRider`, `setDirectRider`; `loadPlan` / `riderBoard` / `loadChecks` / `riderLoad` carry `direct`.
+- Ops still taps "<rider> is leaving: make bills & give load" BEFORE the rider loads, so the phone shows the bills to load.
+- The rider's My load: "Count the load at the GCMMF godown", buttons "GCMMF loaded all as on the bills ✓" / "GCMMF loaded a different
+  quantity"; the differences show on ops' Load riders card as "x on the bills, y loaded by GCMMF (short / extra n)".
+- Stock point: "Load to riders" shows the godown rider with "nothing to give from here" (no Give button) and step 1b is done without it.
+- Morning check: `directLoads(day)` = the godown riders' packets per product (their count on My load, even if the bills changed after,
+  else the load ops saved, else bills + unbilled orders). The GCMMF bill column shows "−n van · m here"; Deepika types only what reached
+  the shelf; received = shelf + van, compared with the bill; the stock saved still holds the van's packets (its bills take them out).
+  A blue box lists each godown rider's packets and where the number came from (count / load / bills / orders).
+- Unchanged: unsold packets from the godown van come back to the stock point (vans back, final count); one GCMMF bill for everything.
+- Live check (harness, Ajay = id 5 switched on in a local copy only): 16-Dec 1,977, 17-Dec 2,143, 18-Dec 1,761 packets off the shelf
+  (Ajay's counts on My load).
+- Tests: db-check godown block (ops only, from orders → load → rider's count with 2 short, switched off).

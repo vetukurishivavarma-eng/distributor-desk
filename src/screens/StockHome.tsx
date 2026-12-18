@@ -28,6 +28,7 @@ export default function StockHome({ navigation }: any) {
       st: db.stockPointStatement(day), board: db.stockPointBoard(day), pack: db.autoPackLists(day), confToday: db.ordersConfirmed(day), packNext: db.autoPackLists(day + DAY), conf: db.ordersConfirmed(day + DAY), checks: db.loadChecks(day), back: db.vanBackPlan(day), billIn: db.stockPointsDay(day).godown.received };
   });
   const go = (screen: string, params?: object) => navigation.navigate(screen, params);
+  const give = d.checks.filter((x) => !x.direct); // riders loading at the GCMMF godown get nothing from the stock point
   const mOff = d.off.filter((m) => m.kind === 'mcount').length, fOff = d.off.filter((m) => m.kind === 'count').length;
 
   return (
@@ -49,8 +50,8 @@ export default function StockHome({ navigation }: any) {
           onPress={() => go('ShelfStock', { morning: true })} />
         <AutoPack lists={d.pack} day={d.day} conf={d.confToday} />
         <AutoPack lists={d.packNext} day={d.day + DAY} conf={d.conf} />
-        <Step n={1.5} label="1b" icon="bicycle-outline" title="Load to riders" done={d.checks.length > 0 && d.checks.every((x) => !!x.given)}
-          sub={d.checks.length ? `${d.checks.filter((x) => x.given).length} of ${d.checks.length} given · ${d.checks.filter((x) => x.c && !x.c.changed).length} confirmed by the rider` : 'Enter what you hand each rider; the rider confirms it'}
+        <Step n={1.5} label="1b" icon="bicycle-outline" title="Load to riders" done={give.length > 0 && give.every((x) => !!x.given)}
+          sub={give.length ? `${give.filter((x) => x.given).length} of ${give.length} given · ${d.checks.filter((x) => x.c && !x.c.changed).length} confirmed by the rider` : 'Enter what you hand each rider; the rider confirms it'}
           onPress={() => go('GiveLoad')} />
         <LoadChecks list={d.checks} />
         <Step n={2} icon="storefront-outline" title="Uttamam stock point sale" done={d.st.retail.length > 0}

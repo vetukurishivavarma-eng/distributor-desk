@@ -1759,6 +1759,32 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.ok((D as any).dispatchOrders(day, 8501).some((o: any) => o.retailer_id === lc.id), 'new shop billed on the rider at once');
   D.setRole('stock', 10); assert.throws(() => D.riderLeaving(day, 8501, 'x', []), /cannot do this/); D.setRole('ops', 9);
 }
+{ // 1.46.0: a rider loading at the GCMMF godown: no load from the stock point; the morning check leaves its packets out of the shelf
+  D.setRole('admin', 9); D.setWorkDay(Date.now());
+  const day = D.workDay();
+  const gp = D.saveProduct({ name: 'Godown test milk', code: 'GD01', unit: '500 ml', category: 'Milk', price: 30, mrp: 32, stock: 0, low_at: 0, cost: 27 });
+  const Gp = D.products().find((p) => p.id === gp)!;
+  D.saveRetailer({ name: 'Godown A', phone: '', area: '', code: 'Godown A', opening_due: 0, credit_limit: 0, route: 'Godown Van', route_days: 127, route_seq: 1 });
+  const ga = D.retailers().find((r) => r.name === 'Godown A')!;
+  D.setRouteRider('Godown Van', { id: 8601, name: 'Godown rider' });
+  D.setRole('stock', 10); assert.throws(() => D.setDirectRider(8601, true), /cannot do this/);
+  D.setRole('ops', 9); D.setDirectRider(8601, true);
+  assert.ok(D.isDirectRider(8601)); assert.ok(!D.isDirectRider(8501), 'other riders unchanged');
+  D.setRequest(ga.id, day, [{ product: Gp, qty: 12 }]);
+  let g = D.directLoads(day);
+  assert.equal(g.total.get(gp), 12, 'before leaving: from the orders'); assert.equal(g.riders.find((x) => x.uid === 8601)!.from, 'orders');
+  assert.ok(D.loadChecks(day).find((x) => x.uid === 8601)!.direct, 'marked on the load checks (stock point skips it)');
+  assert.ok(D.riderBoard(day).find((x) => x.uid === 8601)!.direct);
+  D.riderLeaving(day, 8601, 'Godown rider', []);
+  g = D.directLoads(day); assert.equal(g.total.get(gp), 12); assert.equal(g.riders.find((x) => x.uid === 8601)!.from, 'loaded');
+  D.setRole('delivery', 8601);
+  const rl = D.riderLoad(day, 8601); assert.ok(rl.direct, 'My load says: count at the godown');
+  D.confirmLoad(day, rl.rows.map((r) => ({ key: r.key, name: r.name, unit: r.unit, loaded: r.loaded, got: r.loaded - 2 })));
+  D.setRole('ops', 9);
+  g = D.directLoads(day); assert.equal(g.total.get(gp), 10, 'GCMMF loaded 2 short: the count is used'); assert.equal(g.riders.find((x) => x.uid === 8601)!.from, 'counted');
+  D.setDirectRider(8601, false); assert.equal(D.directLoads(day).total.size, 0, 'switched off');
+  assert.ok(!D.loadChecks(day).find((x) => x.uid === 8601)!.direct);
+}
 // Balances (1.45.0): expected = start statement + entries since; a statement that differs shows it; a recorded difference closes it
 {
   D.setRole('ops', 9);

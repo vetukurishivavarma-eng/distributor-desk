@@ -29,7 +29,7 @@ export default function LoadRiders({ navigation }: any) {
     const ex = exOf(x).map((l) => ({ ...l, qty: Number(l.qty) || 0 }));
     const plus = x.changes.filter((c) => c.diff > 0);
     const msg = !x.left
-      ? [`${x.packets} packets from the orders${ex.some((e) => e.qty > 0) ? ` + ${r3(ex.reduce((a, e) => a + e.qty, 0))} extra` : ''}.`, x.toBill || x.toFix ? `Bills: ${x.toBill ? `${x.toBill} made` : ''}${x.toBill && x.toFix ? ', ' : ''}${x.toFix ? `${x.toFix} corrected to the order` : ''}, all on ${x.name}.` : 'Bills already match the orders.', `${x.name} then confirms the load on the phone.`]
+      ? [`${x.packets} packets from the orders${ex.some((e) => e.qty > 0) ? ` + ${r3(ex.reduce((a, e) => a + e.qty, 0))} extra` : ''}.`, x.toBill || x.toFix ? `Bills: ${x.toBill ? `${x.toBill} made` : ''}${x.toBill && x.toFix ? ', ' : ''}${x.toFix ? `${x.toFix} corrected to the order` : ''}, all on ${x.name}.` : 'Bills already match the orders.', x.direct ? `${x.name} loads at the GCMMF godown and counts it on the phone.` : `${x.name} then confirms the load on the phone.`]
       : [plus.length ? `Sent to the van: ${plus.map((c) => `${c.name} +${c.diff}`).join(', ')}` : 'Extra changed.', 'The rider confirms it on the phone.'];
     Alert.alert(x.left ? `More for ${x.name}` : `${x.name} is leaving`, msg.filter(Boolean).join('\n'), [{ text: 'Not now', style: 'cancel' }, { text: x.left ? 'Sent' : 'Make bills and give load', onPress: () => {
       try {
@@ -48,7 +48,7 @@ export default function LoadRiders({ navigation }: any) {
         <View style={[s.card, { gap: 4, backgroundColor: '#EEF4FB' }]}>
           <Text style={[s.t, { fontWeight: '800' }]}>How it works</Text>
           <Text style={s.sub}>1. Change orders any time till a rider leaves. Each rider's list below follows the orders by itself.</Text>
-          <Text style={s.sub}>2. When a rider leaves, tap their button once: the bills are made and the load is saved.</Text>
+          <Text style={s.sub}>2. When a rider leaves, tap their button once: the bills are made and the load is saved. A rider loading at the GCMMF godown: tap it before they load, so their phone shows what to load.</Text>
           <Text style={s.sub}>3. Orders changed after the rider left go straight to the rider's bills on the phone. Less ordered = extra on the van (sell to another shop or bring back). Only when the van is short does the card turn red: send it, then tap the button.</Text>
         </View>
         {!d.today && <Text style={[s.sub, { color: '#8A5A0B' }]}>This is not today: riders are loaded on the delivery day itself.</Text>}
@@ -56,7 +56,8 @@ export default function LoadRiders({ navigation }: any) {
         {d.list.map((x) => {
           const isOpen = open === x.uid, changed = x.left && x.changes.length > 0, ex = exOf(x);
           const tone = !x.left ? 'blue' : changed ? 'red' : x.confirmed === 'ok' ? 'green' : 'butter';
-          const status = !x.left ? 'Packing' : changed ? 'Van short' : x.confirmed === 'ok' ? 'Left · rider confirmed' : x.confirmed === 'diff' ? `Left · rider: ${x.diffs.length} different` : 'Left · rider to confirm';
+          const status = !x.left ? (x.direct ? 'At GCMMF godown' : 'Packing') : changed ? 'Van short' : x.confirmed === 'ok' ? (x.direct ? 'Left · godown count matches' : 'Left · rider confirmed')
+            : x.confirmed === 'diff' ? `Left · ${x.direct ? 'godown' : 'rider'}: ${x.diffs.length} different` : x.direct ? 'Left · to count at godown' : 'Left · rider to confirm';
           const found = isOpen && find.trim() ? d.products.filter((p) => !ex.some((e) => e.key === `p${p.id}`) && `${p.name} ${p.code} ${p.unit}`.toLowerCase().includes(find.trim().toLowerCase())).slice(0, 6) : [];
           return (
             <View key={x.uid} style={[s.card, { gap: 6, borderColor: changed ? C.red : C.line, borderWidth: changed ? 2 : 1 }]}>
@@ -64,6 +65,7 @@ export default function LoadRiders({ navigation }: any) {
                 <Ionicons name="bicycle" size={24} color={changed ? C.red : C.blue} />
                 <View style={{ flex: 1 }}>
                   <Text style={[s.t, { fontWeight: '800', fontSize: 17 }]}>{x.name}</Text>
+                  {x.direct && <Text style={[s.sub, { color: C.blue, fontWeight: '700' }]}>Loads at the GCMMF godown</Text>}
                   <Text style={s.sub}>{x.routes.join(', ') || 'no route'} · {x.packets} pkts{x.extraPackets ? ` + ${x.extraPackets} extra` : ''}{x.left && x.given ? ` · left ${hm(x.given.first)}` : ''}</Text>
                 </View>
                 <Pill tone={tone} text={status} />
@@ -76,7 +78,8 @@ export default function LoadRiders({ navigation }: any) {
                 </View>
               )}
               {x.left && x.onVanExtra.length > 0 && <Text style={[s.sub, { color: C.blue }]}>Extra on the van now: {x.onVanExtra.map((e) => `${e.name} ${e.qty}`).join(', ')}</Text>}
-              {x.left && !changed && x.confirmed === 'diff' && x.diffs.map((df) => <Text key={df.key} style={[s.sub, { color: '#8A5A0B' }]}>{df.name}: {df.loaded} given, {df.got} received</Text>)}
+              {x.left && !changed && x.confirmed === 'diff' && x.diffs.map((df) => <Text key={df.key} style={[s.sub, { color: '#8A5A0B' }]}>{df.name}: {df.loaded} {x.direct ? 'on the bills' : 'given'}, {df.got} {x.direct ? `loaded by GCMMF (${df.got > df.loaded ? 'extra' : 'short'} ${r3(Math.abs(df.got - df.loaded))})` : 'received'}</Text>)}
+              {x.left && !changed && x.direct && x.confirmed === 'diff' && <Text style={s.sub}>Short at the godown: ask GCMMF or make the shop's order smaller. Extra: sell it on the way or it comes back to the stock point.</Text>}
               {isOpen && (
                 <View style={{ gap: 4, borderTopWidth: 1, borderColor: C.line, paddingTop: 8 }}>
                   <Text style={s.label}>{x.left ? 'Their bills now' : 'To load (live from the orders)'}</Text>
@@ -95,6 +98,9 @@ export default function LoadRiders({ navigation }: any) {
                         style={{ width: 80, borderWidth: 1, borderColor: C.line, borderRadius: 10, padding: 8, textAlign: 'right', fontSize: 16, color: C.ink }} />
                     </View>
                   ))}
+                  <Btn small kind="ghost" icon={x.direct ? 'checkbox-outline' : 'square-outline'} title={x.direct ? 'Loads at the GCMMF godown (tap to change)' : 'Loads at the GCMMF godown? Tap if yes'}
+                    onPress={() => { try { db.setDirectRider(x.uid, !x.direct); } catch (e: any) { Alert.alert('Not changed', e.message); } }} />
+                  {x.direct && <Text style={s.sub}>The stock point does not give {x.name} a load; {x.name} counts what GCMMF loaded on the phone, and the morning check leaves these packets out of the shelf.</Text>}
                   <Field label="Add extra" value={find} onChangeText={setFind} placeholder="Type to search, e.g. gold 500" />
                   {found.map((p) => (
                     <Pressable key={p.id} onPress={() => { setEx(x, [...ex, { key: `p${p.id}`, product_id: p.id, name: p.name, unit: p.unit, per_crate: p.per_crate, qty: 0 }]); setFind(''); }}
