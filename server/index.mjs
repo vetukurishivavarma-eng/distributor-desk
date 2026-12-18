@@ -352,6 +352,7 @@ const server = http.createServer(async (req, res) => {
   const del = req.method === 'DELETE' && path.match(/^\/bills\/(\d+)$/);
   const retry = req.method === 'POST' && path.match(/^\/bills\/(\d+)\/retry$/);
   const crates = req.method === 'POST' && path.match(/^\/bills\/(\d+)\/crates$/);
+  const billFile = req.method === 'GET' && path.match(/^\/bills\/(\d+)\/file$/); // 1.46.2: the original scanned / uploaded bill
   const fn = routes[`${req.method} ${path}`];
   let status = 200, out, me = null;
   const json = (r, st, o) => r.writeHead(st, { 'content-type': 'application/json' }).end(JSON.stringify(o));
@@ -362,7 +363,7 @@ const server = http.createServer(async (req, res) => {
       return res.writeHead(200, { 'content-type': PAGE[path][0], 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer',
         'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'" }).end(PAGE[path][1]);
     }
-    const known = fn || del || retry || crates || (req.method === 'GET' && path === '/app/apk') || path.startsWith('/auth/') || path.startsWith('/users') || path.startsWith('/sync/') || path.startsWith('/admin/') || path.startsWith('/track') || path === '/route/trip' || path.startsWith('/bank/') || path === '/history/stock' || path === '/ai/ask';
+    const known = fn || del || retry || crates || billFile || (req.method === 'GET' && path === '/app/apk') || path.startsWith('/auth/') || path.startsWith('/users') || path.startsWith('/sync/') || path.startsWith('/admin/') || path.startsWith('/track') || path === '/route/trip' || path.startsWith('/bank/') || path === '/history/stock' || path === '/ai/ask';
     if (!known) throw httpErr(404, 'Not found');
     const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress).split(',')[0].trim();
     const authBody = async () => await body(req, 20e3);
@@ -376,7 +377,7 @@ const server = http.createServer(async (req, res) => {
       if (publisher) return json(res, 200, await admin.uploadApk(pool, req));
       if (!me && !legacy) throw httpErr(401, 'Please log in.');
       // a login with "can upload GCMMF bills" (admin switch): upload a bill and see the list, nothing else in /bills
-      const billUploader = me?.can_bills && ((req.method === 'POST' && path === '/bills') || (req.method === 'GET' && path === '/bills'));
+      const billUploader = me?.can_bills && ((req.method === 'POST' && path === '/bills') || (req.method === 'GET' && path === '/bills') || billFile);
       if (me && !ACCESS[area(path)].includes(me.role) && !billUploader) throw httpErr(403, 'Your role cannot do this.');
     }
     if (path === '/auth/me') return json(res, 200, me);
@@ -423,6 +424,11 @@ const server = http.createServer(async (req, res) => {
     if (path === '/admin/app' && req.method === 'POST') return json(res, 200, await admin.uploadApk(pool, req));
     if (path === '/admin/clear' && req.method === 'POST') { const r = await admin.clearAll(pool); await sync.bump(pool); return json(res, 200, r); }
     if (crates) return json(res, 200, await billCrates(+crates[1]));
+    if (billFile) {
+      const { rows } = await pool.query('SELECT file_name, pdf FROM desk_bills WHERE id = $1', [billFile[1]]);
+      if (!rows[0]) throw httpErr(404, 'That bill is no longer on the server.');
+      return json(res, 200, { name: rows[0].file_name, pdf: Buffer.from(rows[0].pdf).toString('base64') });
+    }
     if (!fn && !del && !retry && path !== '/app/apk') throw httpErr(404, 'Not found');
     if (path === '/app/apk') {
       const a = await latestApk(); // from memory after the first download of a version

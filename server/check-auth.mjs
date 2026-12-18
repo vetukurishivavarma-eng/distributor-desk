@@ -44,6 +44,10 @@ assert.equal((await call('GET', '/bills', null, null, { 'x-key': 'legacy-key' })
 assert.equal((await call('GET', '/backup', null, null, { 'x-key': 'legacy-key' })).s, 401);
 // deleting an uploaded bill: admin only
 const billId = (await pool.query("INSERT INTO desk_bills(file_name, pdf, status) VALUES ('t.pdf', '\\x00', 'failed') RETURNING id")).rows[0].id;
+// the original bill file (1.46.2): ops / admin, not a rider
+assert.equal((await call('GET', `/bills/${billId}/file`, null, O)).j.pdf, 'AA==');
+assert.equal((await call('GET', `/bills/${billId}/file`, null, D)).s, 403);
+assert.equal((await call('GET', '/bills/999999/file', null, O)).s, 404);
 assert.equal((await call('DELETE', `/bills/${billId}`, null, O)).s, 403);
 assert.equal((await call('DELETE', `/bills/${billId}`, null, A)).s, 200);
 assert.equal((await call('DELETE', `/bills/${billId}`, null, A)).s, 404);

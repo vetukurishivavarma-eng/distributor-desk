@@ -5,9 +5,9 @@ import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import { s, C, Btn, Empty, Pill, Sheet, Search, ask, useData } from '../ui';
 import { isGcmmfLine, inr, matchLine, billUnits, productFromLine, landingCost, packTag, pname } from '../logic';
-import { Bill, Invoice, bills, deleteBill, retryBill, session, uploadBill } from '../cloud';
+import { Bill, Invoice, billFile, bills, deleteBill, retryBill, session, uploadBill } from '../cloud';
 import * as db from '../db';
-import { readBase64 } from '../files';
+import { openPdf, pdfTab, readBase64 } from '../files';
 import { scanBill } from '../scan';
 
 export default function Bills({ navigation }: any) {
@@ -67,6 +67,15 @@ export default function Bills({ navigation }: any) {
     catch (e: any) { Alert.alert('Could not retry', e.message); }
   };
 
+  /** 1.46.2 (client 18-Dec-2026: "show the scanned bill in view to see the original bill"): the PDF as uploaded / scanned. */
+  const view = async (b: Bill) => {
+    const tab = pdfTab();
+    setBusy(`view${b.id}`);
+    try { const f = await billFile(b.id); await openPdf(f.name || b.file_name, f.pdf, tab); }
+    catch (e: any) { tab?.close(); Alert.alert('Could not open the bill', e.message); } finally { setBusy(''); }
+  };
+  const viewBtn = (b: Bill) => <Btn small kind="ghost" icon="document-text-outline" title="View original bill" busy={busy === `view${b.id}`} onPress={() => view(b)} />;
+
   const remove = async (b: Bill) => {
     if (!(await ask('Delete this bill?', `${b.file_name}\n\nThis removes the uploaded PDF and its summary from the server, for everyone. Stock already added from it stays.`, 'Delete'))) return;
     try { await deleteBill(b.id); setList((l) => l.filter((x) => x.id !== b.id)); } catch (e: any) { Alert.alert('Could not delete', e.message); }
@@ -106,6 +115,7 @@ export default function Bills({ navigation }: any) {
               </View>
               <View style={s.row}>
                 {b.status === 'failed' && db.isOps() && <Btn small style={{ flex: 1 }} icon="refresh" title="Retry" onPress={() => retry(b)} />}
+                {viewBtn(b)}
                 {db.isAdmin() && <Btn small kind="danger" icon="trash-outline" title="Delete" onPress={() => remove(b)} />}
               </View>
             </View>
@@ -126,6 +136,7 @@ export default function Bills({ navigation }: any) {
                   : <Pill tone="butter" text={`${x.invoices.filter((i) => !received.has(i.bill_no)).length} to add to stock`} />}
               </View>
               <Text style={s.t}>{x.summary}</Text>
+              {viewBtn(b)}
               {isOpen && <>
                 {x.warnings?.map((w, i) => <Text key={i} style={{ color: C.red, fontSize: 13 }}>• {w}</Text>)}
                 {x.invoices.map((inv) => (

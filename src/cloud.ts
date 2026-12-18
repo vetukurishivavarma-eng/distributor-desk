@@ -96,6 +96,8 @@ export const retryBill = (id: number) => call('POST', `/bills/${id}/retry`);
 /** Read just the crate figures of a stored bill again (bills read before 1.18.0 have none); they are kept in its summary. */
 export const billCrates = (id: number) => call<{ invoices: { bill_no: string; crates_in_invoice: number | null; crate_closing: number | null }[] }>('POST', `/bills/${id}/crates`);
 export const deleteBill = (id: number) => call('DELETE', `/bills/${id}`);
+/** The original bill as uploaded / scanned (a PDF, base64). */
+export const billFile = (id: number) => call<{ name: string; pdf: string }>('GET', `/bills/${id}/file`);
 
 // ---- delivery logins for assigning orders (ops/admin); cached so Dispatch works offline ----
 export type Rider = { id: number; name: string };

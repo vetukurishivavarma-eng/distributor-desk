@@ -1,6 +1,8 @@
 import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
+import * as LegacyFS from 'expo-file-system/legacy';
+import * as IntentLauncher from 'expo-intent-launcher';
 import * as Print from 'expo-print';
 import { Linking, Platform } from 'react-native';
 import * as XLSX from 'xlsx';
@@ -70,6 +72,28 @@ export async function shareFile(uri: string, mimeType: string, dialogTitle: stri
   }
   if (!(await Sharing.isAvailableAsync())) throw new Error('Sharing is not available on this device.');
   await Sharing.shareAsync(uri, { mimeType, dialogTitle, UTI: mimeType === 'application/pdf' ? 'com.adobe.pdf' : undefined });
+}
+
+/** Website: a tab opened at the tap itself (a tab opened after waiting for the server is blocked by browsers), filled by openPdf. */
+export const pdfTab = (): Window | null => (WEB ? window.open('', '_blank') : null);
+/** Show a PDF (base64): website = that tab (else a download); phone = the phone's PDF viewer (else the share sheet to pick an app). */
+export async function openPdf(name: string, b64: string, tab: Window | null = null) {
+  const file = (/\.pdf$/i.test(name) ? name : `${name || 'bill'}.pdf`).replace(/[^\w.-]+/g, '_');
+  if (WEB) {
+    const bin = atob(b64), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+    if (tab && !tab.closed) { tab.location.href = url; return; }
+    webNames.set(url, file); await shareFile(url, 'application/pdf', file);
+    return;
+  }
+  const uri = `${LegacyFS.cacheDirectory}${file}`;
+  await LegacyFS.writeAsStringAsync(uri, b64, { encoding: LegacyFS.EncodingType.Base64 });
+  if (Platform.OS === 'android') {
+    try { await IntentLauncher.startActivityAsync('android.intent.action.VIEW', { data: await LegacyFS.getContentUriAsync(uri), type: 'application/pdf', flags: 1 }); return; }
+    catch { /* no PDF viewer: share sheet below */ }
+  }
+  await shareFile(uri, 'application/pdf', file);
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
