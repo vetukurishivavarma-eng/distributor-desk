@@ -1745,7 +1745,7 @@ Live data 17-Dec-2026: Nagamani's bill 3000006475 (delivered 08:04, Guru Murthy)
 (order_items qty Taaza 500 ml 10→8, Masti Dahi 120 g 10→20, Masti Curd 450 g 10→5; total 918.30 → 786.20), logged in edits
 999000000201 under Srinivasa varma, with desk_history. Her order had been modified at 09:14, after delivery, which does not change a bill.
 
-## 1.45.0 — Balances: expected vs statement; BOI and Central Bank apart (not released yet)
+## 1.45.0 — Balances: expected vs statement; BOI and Central Bank apart (released 18-Dec-2026)
 Client 17-Dec-2026: "keep bank balance and GCMMF balances as expected because some entries might happen in GCMMF balance and bank
 balance without our knowledge which we need to record and correct the balances along with the original balances. Keep BOI and Central
 Bank bank balances separate in dashboard." (Dairy has no WD code of its own yet: dairy stock comes on the milk WD code 1034045 or from
