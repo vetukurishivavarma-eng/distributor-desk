@@ -1802,7 +1802,7 @@ morning check could not match the bill (Ajay's 1,300–2,000 packets are on the 
   changed. Rider check on My load unchanged (it checks the typed numbers). Morning check uses a godown rider's typed load (unless the
   rider's own check came after it). Stock point step 1b done = every stock-point rider typed.
 
-## 1.46.1 — Load to riders follows the orders; bill differences flagged; packets returned from a van (not released)
+## 1.46.1 — Load to riders follows the orders; bill differences flagged; packets returned from a van (released 18-Dec-2026)
 Client 18-Dec-2026: "Load to riders is as per orders not as per bill". Live 18-Dec: Ganesh's two shops' orders were cut after their
 bills (Amul Gold 113 → 100, Taaza 153 → 149) but Load to riders still showed the bill numbers.
 - `loadPlan(day).expected` (the guide on Load to riders, the typed-load check, godown riders' morning figure, the extra on the van) now
