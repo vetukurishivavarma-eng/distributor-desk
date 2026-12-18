@@ -1792,3 +1792,12 @@ morning check could not match the bill (Ajay's 1,300–2,000 packets are on the 
 - Live check (harness, Ajay = id 5 switched on in a local copy only): 16-Dec 1,977, 17-Dec 2,143, 18-Dec 1,761 packets off the shelf
   (Ajay's counts on My load).
 - Tests: db-check godown block (ops only, from orders → load → rider's count with 2 short, switched off).
+- Typed loads (client 18-Dec-2026: "Make loading of packets manual by typing in Deepika user, ops and admin"; confirmed: "Ops types
+  Ajay's load, keep rider check, only show shortage"). Load to riders now opens with EMPTY crates + packets boxes, the bill (or order)
+  quantity beside each product only as a guide; every product on the bills must be typed (0 allowed). db `typeLoad(day, uid, rider,
+  lines)` checks that, saves the load with `typed: true` (loadGiven().typed; old rows count as typed), packets over the bills = extra on
+  the van, returns short / extra. A godown rider's load: ops / admin only ("ops types that load"). Ops' "is leaving" button now only
+  makes the bills (its load row is `typed: false`, "Bills made · load not typed") and offers "Type the load now"; the card has
+  "Type <rider>'s load ›" / "Load typed by X · change ›". Short of the bills: card red "Loaded short" with the products; bills NOT
+  changed. Rider check on My load unchanged (it checks the typed numbers). Morning check uses a godown rider's typed load (unless the
+  rider's own check came after it). Stock point step 1b done = every stock-point rider typed.

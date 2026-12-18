@@ -50,8 +50,8 @@ export default function StockHome({ navigation }: any) {
           onPress={() => go('ShelfStock', { morning: true })} />
         <AutoPack lists={d.pack} day={d.day} conf={d.confToday} />
         <AutoPack lists={d.packNext} day={d.day + DAY} conf={d.conf} />
-        <Step n={1.5} label="1b" icon="bicycle-outline" title="Load to riders" done={give.length > 0 && give.every((x) => !!x.given)}
-          sub={give.length ? `${give.filter((x) => x.given).length} of ${give.length} given · ${d.checks.filter((x) => x.c && !x.c.changed).length} confirmed by the rider` : 'Enter what you hand each rider; the rider confirms it'}
+        <Step n={1.5} label="1b" icon="bicycle-outline" title="Load to riders" done={give.length > 0 && give.every((x) => !!x.given?.typed)}
+          sub={give.length ? `${give.filter((x) => x.given?.typed).length} of ${give.length} typed · ${d.checks.filter((x) => x.c && !x.c.changed).length} confirmed by the rider` : 'Count and type the packets on each van; the rider checks it'}
           onPress={() => go('GiveLoad')} />
         <LoadChecks list={d.checks} />
         <Step n={2} icon="storefront-outline" title="Uttamam stock point sale" done={d.st.retail.length > 0}

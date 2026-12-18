@@ -986,21 +986,42 @@ const givenKey = (day: number, uid: number) => `given ${dayKey(day)} ${uid}`;
 export function loadGiven(day: number, uid: number) {
   const r = db.getFirstSync<{ closed_at: number; by_name: string; summary: string }>('SELECT closed_at, by_name, summary FROM days WHERE k = ?', givenKey(day, uid));
   if (!r) return null;
-  let lines: GivenLine[] = [], extra: GivenLine[] | null = null, first = r.closed_at;
-  try { const j = JSON.parse(r.summary); lines = j.lines ?? []; extra = Array.isArray(j.extra) ? j.extra : null; first = Number(j.first) || r.closed_at; } catch { /* bad row */ }
-  return { at: r.closed_at, first, by: r.by_name, lines, extra };
+  let lines: GivenLine[] = [], extra: GivenLine[] | null = null, first = r.closed_at, typed = true;
+  try { const j = JSON.parse(r.summary); lines = j.lines ?? []; extra = Array.isArray(j.extra) ? j.extra : null; first = Number(j.first) || r.closed_at; typed = j.typed !== false; } catch { /* bad row */ }
+  return { at: r.closed_at, first, by: r.by_name, lines, extra, typed };
 }
-/** `extra` (1.43.9): the packets on top of the bills (to sell on the way), kept apart so a later change of the bills is shown alone. */
-export function giveLoad(day: number, uid: number, rider: string, lines: GivenLine[], extra?: GivenLine[]) {
+/** `extra` (1.43.9): the packets on top of the bills (to sell on the way), kept apart so a later change of the bills is shown alone.
+ *  `typed` (1.46.0, client 18-Dec-2026: "make loading of packets manual by typing in Deepika, ops and admin"): true = the packets were
+ *  counted and typed on Load to riders; false = saved by ops' "is leaving" button from the bills (still to be typed). A rider loading at
+ *  the GCMMF godown is typed by ops / admin (from what the rider reads out), not by the stock point. */
+export function giveLoad(day: number, uid: number, rider: string, lines: GivenLine[], extra?: GivenLine[], typed = false) {
   need('stock');
+  if (typed && !isOps() && isDirectRider(uid)) throw new Error(`${rider} loads at the GCMMF godown: ops types that load.`);
   const tidy = (xs: GivenLine[]) => xs.filter((l) => l.qty > 0).map((l) => ({ key: l.key, product_id: l.product_id, name: l.name, unit: l.unit, per_crate: l.per_crate ?? 0, qty: Math.round(l.qty * 1000) / 1000 }));
   const clean = tidy(lines);
   if (!clean.length) throw new Error('Type the packets given.');
   if (lines.some((l) => !(l.qty >= 0) || !Number.isFinite(l.qty))) throw new Error('Packets must be 0 or more.');
   const was = loadGiven(day, uid);
   db.runSync('INSERT OR REPLACE INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', givenKey(day, uid), Date.now(), editor,
-    JSON.stringify({ rider, lines: clean, ...(extra ? { extra: tidy(extra) } : {}), first: was?.first ?? Date.now() }));
+    JSON.stringify({ rider, lines: clean, ...(extra ? { extra: tidy(extra) } : {}), first: was?.first ?? Date.now(), typed }));
   changed();
+}
+/**
+ * Save the load typed on Load to riders (1.46.0): every product on the rider's bills (or orders) must be typed, 0 allowed; packets over
+ * the bills are the extra on the van. Returns the differences from the bills: short (shown to ops, bills are not changed) and extra.
+ */
+export function typeLoad(day: number, uid: number, rider: string, lines: GivenLine[]) {
+  const r3 = (n: number) => Math.round(n * 1000) / 1000;
+  if (lines.some((l) => !(l.qty >= 0) || !Number.isFinite(l.qty))) throw new Error('Type the packets loaded for every product (0 if none).');
+  const exp = loadPlan(day).find((x) => x.uid === uid)?.expected ?? [];
+  const typed = keyLine(lines);
+  const missing = exp.filter((e) => !typed.has(e.key));
+  if (missing.length) throw new Error(`Type the packets for ${missing.slice(0, 3).map((e) => e.name).join(', ')}${missing.length > 3 ? '…' : ''} (0 if none loaded).`);
+  const base = keyLine(exp);
+  const diffs = lines.map((l) => ({ key: l.key, name: l.name, unit: l.unit, billed: base.get(l.key) ?? 0, loaded: r3(l.qty), diff: r3(l.qty - (base.get(l.key) ?? 0)) })).filter((d) => Math.abs(d.diff) > 1e-9);
+  const extra = diffs.filter((d) => d.diff > 0).map((d) => ({ ...lines.find((l) => l.key === d.key)!, qty: d.diff }));
+  giveLoad(day, uid, rider, lines, extra, true);
+  return { short: diffs.filter((d) => d.diff < 0), extra: diffs.filter((d) => d.diff > 0) };
 }
 /** The list a rider confirms: what the stock point gave (when entered), else the rider's bills. */
 export function riderLoad(day: number, uid: number) {
@@ -1123,7 +1144,7 @@ export function riderLeaving(day: number, uid: number, rider: string, extra: Giv
   }
   const lines = [...m.values()].filter((l) => l.qty > 0);
   if (!lines.length) throw new Error(`Nothing to load for ${rider}: no orders on ${[...routes].join(', ') || 'its routes'}.`);
-  giveLoad(day, uid, rider, lines, extra.filter((e) => e.qty > 0));
+  giveLoad(day, uid, rider, lines, extra.filter((e) => e.qty > 0), !!was?.typed);
   return { made: mine.length, fixed: fix.length, overCredit: plan.overCredit.filter((n) => retailers().some((r) => r.name === n && routes.has(r.route))), short: [...short],
     packets: r3(lines.reduce((a, l) => a + l.qty, 0)) };
 }
@@ -1238,11 +1259,13 @@ export function setDirectRider(uid: number, on: boolean) {
 export function directLoads(day: number) {
   const ids = directRiders(), total = new Map<number, number>();
   const riders = loadPlan(day).filter((x) => ids.has(x.uid)).map((x) => {
-    // the rider's count, even if the bills changed after it (orders changed after leaving do not change what GCMMF put on the van)
-    const counted = !!(x.c && x.c.lines.length);
+    // the load ops typed (what GCMMF put on the van) unless the rider counted it differently after; else the rider's count, even if the
+    // bills changed after it (orders changed after leaving do not change what GCMMF put on the van)
+    const typed = !!x.given?.typed, riderAfter = !!(x.c && x.c.lines.length && (!typed || (!x.c.changed && x.c.at >= x.given!.at)));
+    const counted = riderAfter;
     const lines = counted ? x.c!.lines.map((l) => ({ key: l.key, qty: l.got })) : (x.given ? x.given.lines : x.expected).map((l) => ({ key: l.key, qty: l.qty }));
     for (const l of lines) { const pid = l.key.startsWith('p') ? Number(l.key.slice(1)) : NaN; if (pid > 0 && l.qty > 0) total.set(pid, round3((total.get(pid) ?? 0) + l.qty)); }
-    return { uid: x.uid, name: x.name, from: counted ? 'counted' as const : x.given ? 'loaded' as const : x.from, packets: round3(lines.reduce((a, l) => a + l.qty, 0)) };
+    return { uid: x.uid, name: x.name, from: counted ? 'counted' as const : typed ? 'typed' as const : x.given ? 'loaded' as const : x.from, packets: round3(lines.reduce((a, l) => a + l.qty, 0)) };
   });
   return { total, riders };
 }

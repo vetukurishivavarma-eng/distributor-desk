@@ -1771,14 +1771,30 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.setRole('ops', 9); D.setDirectRider(8601, true);
   assert.ok(D.isDirectRider(8601)); assert.ok(!D.isDirectRider(8501), 'other riders unchanged');
   D.setRequest(ga.id, day, [{ product: Gp, qty: 12 }]);
+  // a stock-point rider: Deepika types the load
+  D.setRole('stock', 10); assert.ok(D.typeLoad(day, 8501, 'Leave rider', D.loadPlan(day).find((x) => x.uid === 8501)!.expected).short.length === 0); D.setRole('ops', 9);
   let g = D.directLoads(day);
   assert.equal(g.total.get(gp), 12, 'before leaving: from the orders'); assert.equal(g.riders.find((x) => x.uid === 8601)!.from, 'orders');
   assert.ok(D.loadChecks(day).find((x) => x.uid === 8601)!.direct, 'marked on the load checks (stock point skips it)');
   assert.ok(D.riderBoard(day).find((x) => x.uid === 8601)!.direct);
   D.riderLeaving(day, 8601, 'Godown rider', []);
   g = D.directLoads(day); assert.equal(g.total.get(gp), 12); assert.equal(g.riders.find((x) => x.uid === 8601)!.from, 'loaded');
+  assert.equal(D.loadGiven(day, 8601)!.typed, false, 'leaving makes bills: the load is not typed yet');
+  // typed by hand: every product, the stock point may not type a godown load, short of the bills is shown (bills unchanged)
+  const L = (q: number) => [{ key: `p${gp}`, product_id: gp, name: Gp.name, unit: Gp.unit, per_crate: Gp.per_crate, qty: q }];
+  assert.throws(() => D.typeLoad(day, 8601, 'Godown rider', []), /Type the packets/);
+  D.setRole('stock', 10); assert.throws(() => D.typeLoad(day, 8601, 'Godown rider', L(11)), /ops types/); D.setRole('ops', 9);
+  const t = D.typeLoad(day, 8601, 'Godown rider', L(11));
+  assert.equal(t.short.length, 1); assert.equal(t.short[0].diff, -1, 'typed 11, billed 12');
+  assert.ok(D.loadGiven(day, 8601)!.typed);
+  const card = D.riderBoard(day).find((x) => x.uid === 8601)!;
+  assert.equal(card.changes[0]?.diff, 1, 'ops sees the van 1 short'); assert.equal(D.dispatchOrders(day, 8601)[0].lines[0].qty, 12, 'bill unchanged');
+  g = D.directLoads(day); assert.equal(g.total.get(gp), 11); assert.equal(g.riders[0].from, 'typed');
+  const t2 = D.typeLoad(day, 8601, 'Godown rider', L(14)); assert.equal(t2.extra[0].diff, 2, 'typed over the bills: extra on the van');
+  assert.equal(D.riderBoard(day).find((x) => x.uid === 8601)!.extraPackets, 2);
+  D.typeLoad(day, 8601, 'Godown rider', L(12));
   D.setRole('delivery', 8601);
-  const rl = D.riderLoad(day, 8601); assert.ok(rl.direct, 'My load says: count at the godown');
+  const rl = D.riderLoad(day, 8601); assert.ok(rl.direct, 'My load says: count at the godown'); assert.equal(rl.rows[0].loaded, 12, 'the rider checks the typed load');
   D.confirmLoad(day, rl.rows.map((r) => ({ key: r.key, name: r.name, unit: r.unit, loaded: r.loaded, got: r.loaded - 2 })));
   D.setRole('ops', 9);
   g = D.directLoads(day); assert.equal(g.total.get(gp), 10, 'GCMMF loaded 2 short: the count is used'); assert.equal(g.riders.find((x) => x.uid === 8601)!.from, 'counted');

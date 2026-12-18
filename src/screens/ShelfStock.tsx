@@ -206,7 +206,7 @@ export default function ShelfStock({ route }: any) {
           {morning && d.godown.length > 0 && (
             <View style={{ backgroundColor: '#EEF4FB', borderRadius: 12, padding: 10, gap: 2 }}>
               <Text style={[s.t, { fontWeight: '800', color: C.blue }]}>Loaded at the GCMMF godown (not on this shelf)</Text>
-              {d.godown.map((g) => <Text key={g.uid} style={s.sub}>{g.name}: {g.packets} packets · {g.from === 'counted' ? `${g.name}'s count at the godown` : g.from === 'loaded' ? `load saved by ops, ${g.name} has not counted yet` : g.from === 'bills' ? `from the bills, ${g.name} has not counted yet` : 'from the orders (bills not made yet)'}</Text>)}
+              {d.godown.map((g) => <Text key={g.uid} style={s.sub}>{g.name}: {g.packets} packets · {g.from === 'counted' ? `${g.name}'s count at the godown` : g.from === 'typed' ? 'load typed by ops' : g.from === 'loaded' ? `load saved by ops, ${g.name} has not counted yet` : g.from === 'bills' ? `from the bills, ${g.name} has not counted yet` : 'from the orders (bills not made yet)'}</Text>)}
               <Text style={s.sub}>Count only what reached this shelf: the GCMMF bill column shows what should be here after these vans.</Text>
             </View>
           )}

@@ -58,7 +58,7 @@ export default function Dispatch({ navigation }: any) {
       <ScrollView contentContainerStyle={s.pad}>
         <DateBar />
         <LoadChecks list={d.checks} />
-        <Btn small kind="ghost" icon="bicycle-outline" title="Load to riders (what the stock point gives) ›" onPress={() => navigation.navigate('GiveLoad')} />
+        <Btn small kind="ghost" icon="bicycle-outline" title="Load to riders (type the packets loaded) ›" onPress={() => navigation.navigate('GiveLoad')} />
         <View style={[s.card, { gap: 8 }]}>
           <View style={[s.row, { justifyContent: 'space-between' }]}>
             <Text style={s.h2}>Delivery</Text>
@@ -400,7 +400,7 @@ export function LoadChecks({ list }: { list: ReturnType<typeof db.loadChecks> })
                 {!c ? (x.direct ? 'not counted at godown' : 'rider not confirmed') : c.changed ? 'load changed: not re-confirmed' : c.diffs.length ? `${c.diffs.length} different` : x.direct ? 'godown count matches ✓' : 'received all ✓'}
               </Text>
             </View>
-            <Text style={s.sub}>{x.direct ? `Loads at the GCMMF godown${x.given ? ` · bills made ${new Date(x.given.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}` : ''} · ${x.packets} packets` : x.given ? `Load given ${new Date(x.given.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}${x.given.by ? ` by ${x.given.by}` : ''} · ${x.packets} packets` : 'Load not given yet by the stock point'}</Text>
+            <Text style={s.sub}>{x.direct ? `Loads at the GCMMF godown${x.given ? ` · bills made ${new Date(x.given.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}` : ''} · ${x.packets} packets` : x.given ? `${x.given.typed ? 'Load typed' : 'Bills made, load not typed yet'} ${new Date(x.given.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}${x.given.by ? ` by ${x.given.by}` : ''} · ${x.packets} packets` : 'Load not typed yet'}</Text>
             {x.extra.length > 0 && <Text style={[s.sub, { color: C.blue }]}>Extra on the van (no bill yet): {x.extra.map((e) => `${e.name} ${e.unit} ${e.qty}`).join(', ')}</Text>}
             {ok && c!.diffs.map((d) => <Text key={d.key} style={[s.sub, { color: '#8A5A0B' }]}>{d.name} {d.unit}: {d.loaded} {x.direct ? 'billed' : 'given'}, {d.got} {x.direct ? 'loaded by GCMMF' : 'received'} ({d.got > d.loaded ? '+' : ''}{Math.round((d.got - d.loaded) * 1000) / 1000})</Text>)}
           </View>

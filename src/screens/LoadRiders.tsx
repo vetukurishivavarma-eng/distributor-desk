@@ -29,15 +29,17 @@ export default function LoadRiders({ navigation }: any) {
     const ex = exOf(x).map((l) => ({ ...l, qty: Number(l.qty) || 0 }));
     const plus = x.changes.filter((c) => c.diff > 0);
     const msg = !x.left
-      ? [`${x.packets} packets from the orders${ex.some((e) => e.qty > 0) ? ` + ${r3(ex.reduce((a, e) => a + e.qty, 0))} extra` : ''}.`, x.toBill || x.toFix ? `Bills: ${x.toBill ? `${x.toBill} made` : ''}${x.toBill && x.toFix ? ', ' : ''}${x.toFix ? `${x.toFix} corrected to the order` : ''}, all on ${x.name}.` : 'Bills already match the orders.', x.direct ? `${x.name} loads at the GCMMF godown and counts it on the phone.` : `${x.name} then confirms the load on the phone.`]
+      ? [`${x.packets} packets from the orders${ex.some((e) => e.qty > 0) ? ` + ${r3(ex.reduce((a, e) => a + e.qty, 0))} extra` : ''}.`, x.toBill || x.toFix ? `Bills: ${x.toBill ? `${x.toBill} made` : ''}${x.toBill && x.toFix ? ', ' : ''}${x.toFix ? `${x.toFix} corrected to the order` : ''}, all on ${x.name}.` : 'Bills already match the orders.', `Then type the packets loaded${x.direct ? ` (what ${x.name} reads out at the GCMMF godown)` : ' (or the stock point types them)'}; ${x.name} checks it on the phone.`]
       : [plus.length ? `Sent to the van: ${plus.map((c) => `${c.name} +${c.diff}`).join(', ')}` : 'Extra changed.', 'The rider confirms it on the phone.'];
     Alert.alert(x.left ? `More for ${x.name}` : `${x.name} is leaving`, msg.filter(Boolean).join('\n'), [{ text: 'Not now', style: 'cancel' }, { text: x.left ? 'Sent' : 'Make bills and give load', onPress: () => {
       try {
         const r = db.riderLeaving(d.day, x.uid, x.name, ex);
         setOpen(null); setExtra({ ...extra, [x.uid]: undefined as any });
-        Alert.alert('Done', [`${x.name}: ${r.packets} packets.`, r.made ? `${r.made} bill${r.made === 1 ? '' : 's'} made.` : '', r.fixed ? `${r.fixed} bill${r.fixed === 1 ? '' : 's'} corrected to the order.` : '',
+        const typedAlready = !!db.loadGiven(d.day, x.uid)?.typed;
+        Alert.alert('Bills made', [`${x.name}: ${r.packets} packets.`, r.made ? `${r.made} bill${r.made === 1 ? '' : 's'} made.` : '', r.fixed ? `${r.fixed} bill${r.fixed === 1 ? '' : 's'} corrected to the order.` : '',
           r.overCredit.length ? `\nNot billed, over the credit limit (admin can bill): ${r.overCredit.join(', ')}` : '',
-          r.short.length ? `\nMore than the app's stock (check the GCMMF bill / shelf count): ${r.short.slice(0, 8).join(', ')}` : ''].filter(Boolean).join('\n'));
+          r.short.length ? `\nMore than the app's stock (check the GCMMF bill / shelf count): ${r.short.slice(0, 8).join(', ')}` : ''].filter(Boolean).join('\n'),
+          typedAlready ? undefined : [{ text: 'Later' }, { text: 'Type the load now', onPress: () => navigation.navigate('GiveLoad', { uid: x.uid }) }]);
       } catch (e: any) { Alert.alert('Not done', e.message); }
     } }]);
   };
@@ -48,15 +50,16 @@ export default function LoadRiders({ navigation }: any) {
         <View style={[s.card, { gap: 4, backgroundColor: '#EEF4FB' }]}>
           <Text style={[s.t, { fontWeight: '800' }]}>How it works</Text>
           <Text style={s.sub}>1. Change orders any time till a rider leaves. Each rider's list below follows the orders by itself.</Text>
-          <Text style={s.sub}>2. When a rider leaves, tap their button once: the bills are made and the load is saved. A rider loading at the GCMMF godown: tap it before they load, so their phone shows what to load.</Text>
+          <Text style={s.sub}>2. When a rider leaves, tap their button once: the bills are made. Then the packets loaded are typed (the stock point, or ops for a rider loading at the GCMMF godown: tap the button before they load).</Text>
           <Text style={s.sub}>3. Orders changed after the rider left go straight to the rider's bills on the phone. Less ordered = extra on the van (sell to another shop or bring back). Only when the van is short does the card turn red: send it, then tap the button.</Text>
         </View>
         {!d.today && <Text style={[s.sub, { color: '#8A5A0B' }]}>This is not today: riders are loaded on the delivery day itself.</Text>}
         {!d.list.length && <Text style={s.sub}>No rider has a route yet. Set who takes which route at Load the vans (more options) below.</Text>}
         {d.list.map((x) => {
           const isOpen = open === x.uid, changed = x.left && x.changes.length > 0, ex = exOf(x);
-          const tone = !x.left ? 'blue' : changed ? 'red' : x.confirmed === 'ok' ? 'green' : 'butter';
-          const status = !x.left ? (x.direct ? 'At GCMMF godown' : 'Packing') : changed ? 'Van short' : x.confirmed === 'ok' ? (x.direct ? 'Left · godown count matches' : 'Left · rider confirmed')
+          const typed = !!x.given?.typed;
+          const tone = !x.left ? 'blue' : changed ? 'red' : !typed ? 'butter' : x.confirmed === 'ok' ? 'green' : 'butter';
+          const status = !x.left ? (x.direct ? 'At GCMMF godown' : 'Packing') : changed ? (typed ? 'Loaded short' : 'Van short') : !typed ? 'Bills made · load not typed' : x.confirmed === 'ok' ? (x.direct ? 'Left · godown count matches' : 'Left · rider confirmed')
             : x.confirmed === 'diff' ? `Left · ${x.direct ? 'godown' : 'rider'}: ${x.diffs.length} different` : x.direct ? 'Left · to count at godown' : 'Left · rider to confirm';
           const found = isOpen && find.trim() ? d.products.filter((p) => !ex.some((e) => e.key === `p${p.id}`) && `${p.name} ${p.code} ${p.unit}`.toLowerCase().includes(find.trim().toLowerCase())).slice(0, 6) : [];
           return (
@@ -72,9 +75,9 @@ export default function LoadRiders({ navigation }: any) {
               </Pressable>
               {changed && (
                 <View style={{ gap: 2, backgroundColor: '#FDECEC', borderRadius: 10, padding: 8 }}>
-                  <Text style={[s.sub, { color: C.red, fontWeight: '700' }]}>Orders now need more than the van has:</Text>
-                  {x.changes.map((c) => <Text key={c.key} style={[s.t, { fontSize: 14, fontWeight: '700' }]}>Send {c.diff} · {c.name} <Text style={s.sub}>{packTag(c)}{crt(c.diff, c.per_crate) ? ` · ${crt(c.diff, c.per_crate)}` : ''}</Text></Text>)}
-                  <Text style={s.sub}>Or make a shop's order smaller.</Text>
+                  <Text style={[s.sub, { color: C.red, fontWeight: '700' }]}>{typed ? `The load typed${x.given?.by ? ` by ${x.given.by}` : ''} is less than the bills:` : 'Orders now need more than the van has:'}</Text>
+                  {x.changes.map((c) => <Text key={c.key} style={[s.t, { fontSize: 14, fontWeight: '700' }]}>Short {c.diff} · {c.name} <Text style={s.sub}>{packTag(c)}{crt(c.diff, c.per_crate) ? ` · ${crt(c.diff, c.per_crate)}` : ''}</Text></Text>)}
+                  <Text style={s.sub}>The bills are not changed. Send the packets (then tap the button), or make a shop's order smaller.</Text>
                 </View>
               )}
               {x.left && x.onVanExtra.length > 0 && <Text style={[s.sub, { color: C.blue }]}>Extra on the van now: {x.onVanExtra.map((e) => `${e.name} ${e.qty}`).join(', ')}</Text>}
@@ -111,6 +114,7 @@ export default function LoadRiders({ navigation }: any) {
                 </View>
               )}
               {!x.left && <Btn icon="exit-outline" kind="primary" title={`${x.name} is leaving: make bills & give load`} onPress={() => go(x)} disabled={!x.lines.length && !ex.some((e) => Number(e.qty) > 0)} />}
+              {x.left && <Btn icon="create-outline" kind={typed ? 'ghost' : 'primary'} title={typed ? `Load typed by ${x.given?.by || '—'} ${hm(x.given!.at)} · change ›` : `Type ${x.name}'s load ›`} onPress={() => navigation.navigate('GiveLoad', { uid: x.uid })} />}
               {changed && <Btn icon="arrow-up-circle" kind="danger" title={`Sent the shortfall to ${x.name}`} onPress={() => go(x)} />}
               {x.left && !changed && isOpen && extra[x.uid] && <Btn icon="checkmark-done" kind="ghost" title="Save the extra" onPress={() => go(x)} />}
             </View>
