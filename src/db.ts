@@ -1007,8 +1007,8 @@ export function giveLoad(day: number, uid: number, rider: string, lines: GivenLi
   changed();
 }
 /**
- * Save the load typed on Load to riders (1.46.0): every product on the rider's bills (or orders) must be typed, 0 allowed; packets over
- * the bills are the extra on the van. Returns the differences from the bills: short (shown to ops, bills are not changed) and extra.
+ * Save the load typed on Load to riders (1.46.0): every product the rider's shops ordered must be typed, 0 allowed; packets over the
+ * orders are the extra on the van (1.46.1: orders, not bills). Returns the differences: short (shown to ops, bills not changed) and extra.
  */
 export function typeLoad(day: number, uid: number, rider: string, lines: GivenLine[]) {
   const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -1039,6 +1039,9 @@ export function loadPlan(day: number) {
   for (const o of os) { const x = riders.get(o.assigned_to) ?? { uid: o.assigned_to, name: o.assigned_name || 'Delivery', routes: [] }; if (o.route && o.note !== VAN_NOTE && !x.routes.includes(o.route)) x.routes.push(o.route); riders.set(o.assigned_to, x); } // selling extra to another route's shop does not take on that route
   const reqs = dayRequests(day), direct = directRiders();
   const r3 = (n: number) => Math.round(n * 1000) / 1000;
+  // 1.46.1 (client 18-Dec-2026: "Load to riders is as per orders, not as per bill"): a billed shop whose order changed after its bill
+  // (not delivered yet) counts at its ORDER: its bill follows the order when ops taps the leaving button / the rider delivers
+  const mism = billMismatches(day).filter((m) => !m.delivered);
   return [...riders.values()].map((x) => {
     const mine = os.filter((o) => o.assigned_to === x.uid);
     const m = new Map<string, GivenLine>();
@@ -1050,6 +1053,7 @@ export function loadPlan(day: number) {
     const billedShops = new Set(mine.filter((o) => o.note !== VAN_NOTE).map((o) => o.retailer_id)); // an extra-from-van bill is on top of the shop's order
     for (const o of mine) for (const l of o.lines) add(l.product_id, l.name, l.unit, l.qty);
     for (const r of reqs.filter((r) => x.routes.includes(r.route) && !billedShops.has(r.id))) for (const l of r.lines) { const p = l.product_id != null ? P.get(l.product_id) : undefined; add(l.product_id, p?.name ?? '?', p?.unit ?? '', l.qty); }
+    for (const mm of mism.filter((mm) => x.routes.includes(mm.route) && billedShops.has(mm.rid))) for (const [pid, dq] of orderMinusBill(mm.rid, day)) add(pid, P.get(pid)?.name ?? '?', P.get(pid)?.unit ?? '', dq);
     const expected = [...m.values()].filter((l) => l.qty > 0).sort((a, b) => a.name.localeCompare(b.name));
     const given = loadGiven(day, x.uid), rl = riderLoad(day, x.uid);
     const c = rl.rows.length ? loadConfirm(day, x.uid, rl.rows.map((r) => ({ key: r.key, loaded: r.loaded }))) : null;
@@ -1086,12 +1090,8 @@ export function riderBoard(day: number) {
   return list.map((x) => {
     const given = x.given, extra = given?.extra ?? (given ? x.extra.map((e) => ({ key: e.key, product_id: e.key.startsWith('p') ? Number(e.key.slice(1)) : null, name: e.name, unit: e.unit, per_crate: P.get(Number(e.key.slice(1)))?.per_crate ?? 0, qty: e.qty })) : []);
     // what the rider should have now = the live list (bills + orders not billed) + the extra; given = what was handed over
+    // x.expected already counts a billed shop whose order changed at its order (loadPlan)
     const want = new Map(x.expected.map((l) => [l.key, { ...l }]));
-    // a billed shop whose order changed (a new order, or a change the bill did not follow): its bill will follow the order
-    for (const m of mism.filter((m) => x.routes.includes(m.route))) for (const [pid, dq] of orderMinusBill(m.rid, day)) {
-      const key = `p${pid}`, w = want.get(key), p = P.get(pid);
-      if (w) w.qty = r3(w.qty + dq); else if (p) want.set(key, { key, product_id: pid, name: p.name, unit: p.unit, per_crate: p.per_crate, qty: dq });
-    }
     const live = [...want.values()].filter((l) => l.qty > 1e-9).map((l) => ({ ...l })).sort((a, b) => a.name.localeCompare(b.name));
     for (const e of extra) { const w = want.get(e.key); want.set(e.key, w ? { ...w, qty: r3(w.qty + e.qty) } : { ...e }); }
     const had = keyLine(given?.lines ?? []);

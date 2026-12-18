@@ -301,7 +301,7 @@ function LoadCheck({ rows, conf, edit, setEdit, direct }: { rows: LoadRow[]; con
       <Text style={[s.t, { fontWeight: '800' }]}>{direct ? 'Type what GCMMF loaded on the van' : 'Type what you received'}</Text>
       {rows.map((r) => (
         <View key={r.key} style={[s.row, { gap: 8 }]}>
-          <Text style={[s.t, { flex: 1, fontSize: 14 }]} numberOfLines={2}>{r.name} <Text style={s.sub}>{packTag(r)} · {r.loaded} {direct ? 'on the bills' : 'loaded'}</Text></Text>
+          <Text style={[s.t, { flex: 1, fontSize: 14 }]} numberOfLines={2}>{r.name} <Text style={s.sub}>{packTag(r)} · {r.loaded} {direct ? 'on the list' : 'loaded'}</Text></Text>
           <TextInput value={edit[r.key] ?? ''} onChangeText={(v) => setEdit({ ...edit, [r.key]: v.replace(/[^0-9.]/g, '') })} keyboardType="decimal-pad"
             style={{ width: 80, borderWidth: 1, borderColor: Number(edit[r.key]) !== r.loaded ? '#F0C9B8' : C.line, borderRadius: 10, padding: 8, textAlign: 'right', fontSize: 16, color: C.ink }} />
         </View>
@@ -318,7 +318,7 @@ function LoadCheck({ rows, conf, edit, setEdit, direct }: { rows: LoadRow[]; con
       {ok ? (
         <View style={{ gap: 2 }}>
           <Text style={[s.t, { fontWeight: '800', color: conf.diffs.length ? '#8A5A0B' : C.green }]}>
-            {conf.diffs.length ? `Load ${direct ? 'counted' : 'confirmed'} with ${conf.diffs.length} difference${conf.diffs.length === 1 ? '' : 's'}` : direct ? 'Godown count ✓ all as on the bills' : 'Load received ✓ all as listed'} · {new Date(conf.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}
+            {conf.diffs.length ? `Load ${direct ? 'counted' : 'confirmed'} with ${conf.diffs.length} difference${conf.diffs.length === 1 ? '' : 's'}` : direct ? 'Godown count ✓ all as listed' : 'Load received ✓ all as listed'} · {new Date(conf.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}
           </Text>
           {conf.diffs.map((x) => <Text key={x.key} style={s.sub}>{x.name} {x.unit}: {x.loaded} on the list, {x.got} {got} ({x.got > x.loaded ? '+' : ''}{Math.round((x.got - x.loaded) * 1000) / 1000})</Text>)}
           <Text onPress={() => setEdit(Object.fromEntries(rows.map((r) => [r.key, String(conf.lines.find((l) => l.key === r.key)?.got ?? r.loaded)])))} suppressHighlighting style={{ color: C.blue, fontWeight: '700', paddingTop: 2 }}>Change ›</Text>
@@ -326,7 +326,7 @@ function LoadCheck({ rows, conf, edit, setEdit, direct }: { rows: LoadRow[]; con
       ) : (
         <>
           <Text style={[s.t, { fontWeight: '800', color: '#8A5A0B' }]}>{conf?.changed ? 'Your load changed after you confirmed: check it again' : direct ? 'Count the load at the GCMMF godown before you leave' : 'Check the load before you leave'}</Text>
-          <Btn icon="checkmark-done" kind="primary" title={direct ? 'GCMMF loaded all as on the bills ✓' : 'Received all ✓'} onPress={() => save((r) => r.loaded)} />
+          <Btn icon="checkmark-done" kind="primary" title={direct ? 'GCMMF loaded all as listed ✓' : 'Received all ✓'} onPress={() => save((r) => r.loaded)} />
           <Btn icon="create-outline" kind="ghost" title={direct ? 'GCMMF loaded a different quantity' : 'Some quantity is different'} onPress={() => setEdit(Object.fromEntries(rows.map((r) => [r.key, String(r.loaded)])))} />
         </>
       )}

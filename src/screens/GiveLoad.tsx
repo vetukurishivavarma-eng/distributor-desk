@@ -15,9 +15,10 @@ type Plan = ReturnType<typeof db.loadPlan>[number];
 
 /**
  * Load to riders. 1.46.0 (client 18-Dec-2026: "make loading of packets manual by typing in Deepika, ops and admin"): the boxes start
- * EMPTY; the bill (or order) quantity shows beside each product only as a guide. Every product on the bills is typed (0 if none), in
- * crates + loose packets, and saved as the load given. Packets over the bills are the extra on the van; packets short of the bills are
- * shown to ops (the bills are not changed). A rider loading at the GCMMF godown is typed by ops / admin from what the rider reads out.
+ * EMPTY; the ORDER quantity (1.46.1, client: "Load to riders is as per orders, not as per bill": the latest orders, a changed order
+ * counted at its order even if its bill was made before) shows beside each product only as a guide. Every ordered product is typed (0 if
+ * none), in crates + loose packets, and saved as the load given. Packets over the orders are the extra on the van; packets short of the
+ * orders are shown to ops (bills are not changed by the load). A rider loading at the GCMMF godown is typed by ops / admin from what the rider reads out.
  * The rider still checks the load on My load.
  */
 export default function GiveLoad({ route }: any) {
@@ -50,16 +51,16 @@ export default function GiveLoad({ route }: any) {
       const r = db.typeLoad(d.day, x.uid, x.name, ls.map((l) => ({ ...l, qty: qtyOf(l) ?? 0 })));
       setOpen(null);
       Alert.alert('Load saved', [`${x.name}: ${r3(ls.reduce((a, l) => a + (qtyOf(l) ?? 0), 0))} packets loaded.`,
-        r.short.length ? `\nLess than the bills (ops is shown this):\n${r.short.map((y) => `${y.name}: billed ${y.billed}, loaded ${y.loaded} (short ${-y.diff})`).join('\n')}` : '',
+        r.short.length ? `\nLess than the orders (ops is shown this):\n${r.short.map((y) => `${y.name}: ordered ${y.billed}, loaded ${y.loaded} (short ${-y.diff})`).join('\n')}` : '',
         r.extra.length ? `\nExtra on the van to sell:\n${r.extra.map((y) => `${y.name} +${y.diff}`).join('\n')}` : '',
-        !r.short.length && !r.extra.length ? 'Everything as on the bills ✓' : '', `\n${x.name} checks it on the phone.`].filter(Boolean).join('\n'));
+        !r.short.length && !r.extra.length ? 'Everything as ordered ✓' : '', `\n${x.name} checks it on the phone.`].filter(Boolean).join('\n'));
     } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
   return (
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <ScrollView contentContainerStyle={s.pad} keyboardShouldPersistTaps="handled">
         <DateBar />
-        <Text style={s.sub}>Count the packets going on each van and type them: full crates and loose packets. The bill quantity is shown only as a guide. Type every product (0 if none). The rider then checks it on My load.</Text>
+        <Text style={s.sub}>Count the packets going on each van and type them: full crates and loose packets. The order quantity (latest orders) is shown only as a guide. Type every product (0 if none). The rider then checks it on My load.</Text>
         {!d.plan.length && <Text style={s.sub}>No rider has bills or orders today.</Text>}
         {d.plan.map((x) => {
           const c = x.c, ok = c && !c.changed, mine = !x.direct || d.ops;
@@ -73,10 +74,10 @@ export default function GiveLoad({ route }: any) {
                   <Text style={[s.t, { fontWeight: '800', fontSize: 16 }]}>{x.name}<Text style={s.sub}>{x.routes.length ? ` · ${x.routes.join(', ')}` : ''}</Text></Text>
                   {x.direct && <Text style={[s.sub, { color: C.blue, fontWeight: '700' }]}>Loads at the GCMMF godown{d.ops ? ': type what the rider reads out' : ': ops types this load'}</Text>}
                   <Text style={[s.sub, { color: typed ? C.green : '#8A5A0B', fontWeight: '700' }]}>
-                    {typed ? `Typed by ${x.given!.by || '—'} ${hm(x.given!.at)} · ${x.packets} packets` : `Not typed yet · ${r3(x.expected.reduce((a, l) => a + l.qty, 0))} packets on the ${x.from}`}
+                    {typed ? `Typed by ${x.given!.by || '—'} ${hm(x.given!.at)} · ${x.packets} packets` : `Not typed yet · ${r3(x.expected.reduce((a, l) => a + l.qty, 0))} packets ordered`}
                     {typed ? (!c ? ' · rider not checked' : c.changed ? ' · rider to check again' : c.diffs.length ? ` · rider: ${c.diffs.length} different` : ' · rider ✓') : ''}
                   </Text>
-                  {short.length > 0 && <Text style={[s.sub, { color: C.red, fontWeight: '700' }]}>Short of the bills: {short.map((e) => `${e.name} ${-e.d}`).join(', ')}</Text>}
+                  {short.length > 0 && <Text style={[s.sub, { color: C.red, fontWeight: '700' }]}>Short of the orders: {short.map((e) => `${e.name} ${-e.d}`).join(', ')}</Text>}
                   {typed && x.extra.length > 0 && <Text style={[s.sub, { color: C.blue }]}>Extra on the van: {x.extra.map((e) => `${e.name} ${e.qty}`).join(', ')}</Text>}
                   {ok && c!.diffs.map((df) => <Text key={df.key} style={[s.sub, { color: '#8A5A0B' }]}>{df.name} {df.unit}: {df.loaded} typed, {df.got} rider counted</Text>)}
                 </View>
@@ -85,7 +86,7 @@ export default function GiveLoad({ route }: any) {
               {isOpen && (
                 <View style={{ gap: 6, borderTopWidth: 1, borderColor: C.line, paddingTop: 8 }}>
                   <View style={[s.row, { gap: 6 }]}>
-                    <Text style={[s.label, { flex: 1 }]}>Product · {x.from === 'bills' ? 'bill' : 'order'}</Text>
+                    <Text style={[s.label, { flex: 1 }]}>Product · order</Text>
                     <Text style={[s.label, { width: 56, textAlign: 'center' }]}>Crates</Text>
                     <Text style={[s.label, { width: 56, textAlign: 'center' }]}>Packets</Text>
                   </View>
@@ -96,7 +97,7 @@ export default function GiveLoad({ route }: any) {
                       <View key={l.key} style={[s.row, { gap: 6 }]}>
                         <View style={{ flex: 1 }}>
                           <Text style={[s.t, { fontSize: 14 }]} numberOfLines={2}>{l.name} <Text style={s.sub}>{packTag(l)}</Text></Text>
-                          <Text style={[s.sub, { fontSize: 12 }]}>{exp ? `${x.from === 'bills' ? 'bill' : 'order'} ${exp}${crt(exp, l.per_crate) ? ` (${crt(exp, l.per_crate)})` : ''}` : 'extra'}
+                          <Text style={[s.sub, { fontSize: 12 }]}>{exp ? `order ${exp}${crt(exp, l.per_crate) ? ` (${crt(exp, l.per_crate)})` : ''}` : 'extra'}
                             {n != null && n !== exp ? <Text style={{ color: tone, fontWeight: '700' }}>{` · ${n} = ${n < exp ? `short ${r3(exp - n)}` : `+${r3(n - exp)}`}`}</Text> : n != null ? <Text style={{ color: C.green, fontWeight: '700' }}> · {n} ✓</Text> : null}</Text>
                         </View>
                         {per ? <TextInput value={cr[l.key] ?? ''} onChangeText={(v) => setCr({ ...cr, [l.key]: v.replace(/[^0-9]/g, '') })} keyboardType="number-pad" selectTextOnFocus

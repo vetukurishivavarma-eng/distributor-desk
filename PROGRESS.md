@@ -1801,3 +1801,14 @@ morning check could not match the bill (Ajay's 1,300–2,000 packets are on the 
   "Type <rider>'s load ›" / "Load typed by X · change ›". Short of the bills: card red "Loaded short" with the products; bills NOT
   changed. Rider check on My load unchanged (it checks the typed numbers). Morning check uses a godown rider's typed load (unless the
   rider's own check came after it). Stock point step 1b done = every stock-point rider typed.
+
+## 1.46.1 — Load to riders follows the orders, not the bills (not released)
+Client 18-Dec-2026: "Load to riders is as per orders not as per bill". Live 18-Dec: Ganesh's two shops' orders were cut after their
+bills (Amul Gold 113 → 100, Taaza 153 → 149) but Load to riders still showed the bill numbers.
+- `loadPlan(day).expected` (the guide on Load to riders, the typed-load check, godown riders' morning figure, the extra on the van) now
+  counts a billed shop whose order changed after its bill (not delivered) at its ORDER (`orderMinusBill`), only for shops billed on
+  that rider; `riderBoard` no longer adds that itself (it read `expected`), so ops' card is not counted twice.
+- Load to riders wording: "order N" beside each product, "Short of the orders", "Everything as ordered ✓"; the godown rider's My load
+  says "as listed".
+- Live check (harness): all three riders' lists now equal the orders (Ganesh 538, Guru Murthy 643, Ajay 1,837).
+- Tests: db-check (a hand-made bill of 7 against an order of 4: the list counts 4; the 1.38.1 block's orders made to match its bills).

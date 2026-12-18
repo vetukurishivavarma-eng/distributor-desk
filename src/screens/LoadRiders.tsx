@@ -75,13 +75,13 @@ export default function LoadRiders({ navigation }: any) {
               </Pressable>
               {changed && (
                 <View style={{ gap: 2, backgroundColor: '#FDECEC', borderRadius: 10, padding: 8 }}>
-                  <Text style={[s.sub, { color: C.red, fontWeight: '700' }]}>{typed ? `The load typed${x.given?.by ? ` by ${x.given.by}` : ''} is less than the bills:` : 'Orders now need more than the van has:'}</Text>
+                  <Text style={[s.sub, { color: C.red, fontWeight: '700' }]}>{typed ? `The load typed${x.given?.by ? ` by ${x.given.by}` : ''} is less than the orders:` : 'Orders now need more than the van has:'}</Text>
                   {x.changes.map((c) => <Text key={c.key} style={[s.t, { fontSize: 14, fontWeight: '700' }]}>Short {c.diff} · {c.name} <Text style={s.sub}>{packTag(c)}{crt(c.diff, c.per_crate) ? ` · ${crt(c.diff, c.per_crate)}` : ''}</Text></Text>)}
                   <Text style={s.sub}>The bills are not changed. Send the packets (then tap the button), or make a shop's order smaller.</Text>
                 </View>
               )}
               {x.left && x.onVanExtra.length > 0 && <Text style={[s.sub, { color: C.blue }]}>Extra on the van now: {x.onVanExtra.map((e) => `${e.name} ${e.qty}`).join(', ')}</Text>}
-              {x.left && !changed && x.confirmed === 'diff' && x.diffs.map((df) => <Text key={df.key} style={[s.sub, { color: '#8A5A0B' }]}>{df.name}: {df.loaded} {x.direct ? 'on the bills' : 'given'}, {df.got} {x.direct ? `loaded by GCMMF (${df.got > df.loaded ? 'extra' : 'short'} ${r3(Math.abs(df.got - df.loaded))})` : 'received'}</Text>)}
+              {x.left && !changed && x.confirmed === 'diff' && x.diffs.map((df) => <Text key={df.key} style={[s.sub, { color: '#8A5A0B' }]}>{df.name}: {df.loaded} {x.direct ? 'typed' : 'given'}, {df.got} {x.direct ? `loaded by GCMMF (${df.got > df.loaded ? 'extra' : 'short'} ${r3(Math.abs(df.got - df.loaded))})` : 'received'}</Text>)}
               {x.left && !changed && x.direct && x.confirmed === 'diff' && <Text style={s.sub}>Short at the godown: ask GCMMF or make the shop's order smaller. Extra: sell it on the way or it comes back to the stock point.</Text>}
               {isOpen && (
                 <View style={{ gap: 4, borderTopWidth: 1, borderColor: C.line, paddingTop: 8 }}>

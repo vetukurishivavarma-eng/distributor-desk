@@ -1399,6 +1399,8 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     assert.ok(D.loadChecks(day).find((x) => x.uid === 601)!.c!.changed, 'a bill added after confirming: check again');
     assert.equal(D.dayClosed(day), null, 'a load check is not a day close');
     // 1.38.1 the stock point gives the load (bills + 3 extra), the rider confirms what was given
+    // (1.46.1: the load follows the ORDERS; here the shops' orders are made to match their bills: Pack A 36 + 12, Pack B 5)
+    D.setRequest(shop('Pack A').id, day, [{ product: Pp, qty: 48 }]); D.setRequest(shop('Pack B').id, day, [{ product: Pp, qty: 5 }]);
     const pl = D.loadPlan(day).find((x) => x.uid === 601)!;
     assert.equal(pl.from, 'bills'); assert.equal(pl.expected.find((l) => l.product_id === pid)!.qty, 17); assert.equal(pl.given, null);
     D.setRole('stock', 10);
@@ -1798,6 +1800,17 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.confirmLoad(day, rl.rows.map((r) => ({ key: r.key, name: r.name, unit: r.unit, loaded: r.loaded, got: r.loaded - 2 })));
   D.setRole('ops', 9);
   g = D.directLoads(day); assert.equal(g.total.get(gp), 10, 'GCMMF loaded 2 short: the count is used'); assert.equal(g.riders.find((x) => x.uid === 8601)!.from, 'counted');
+  // 1.46.1: an order cut after its bill was made: Load to riders shows (and checks the typed load against) the order, not the bill
+  // (orders changed after leaving make the bills follow; a bill made by hand that differs from the order stays apart)
+  D.saveRetailer({ name: 'Godown B', phone: '', area: '', code: 'Godown B', opening_due: 0, credit_limit: 0, route: 'Godown Van', route_days: 127, route_seq: 2 });
+  const gb = D.retailers().find((r) => r.name === 'Godown B')!;
+  D.setRequest(gb.id, day, [{ product: Gp, qty: 4 }]);
+  D.syncSql.run('UPDATE products SET stock = 100 WHERE id = ?', gp);
+  D.assignOrders([D.placeOrder(gb.id, [{ product: Gp, qty: 7 }], '')], 8601, 'Godown rider');
+  assert.ok(D.dispatchOrders(day, 8601).some((o) => o.retailer_id === gb.id && o.lines[0].qty === 7), 'bill 7');
+  assert.equal(D.loadPlan(day).find((x) => x.uid === 8601)!.expected[0].qty, 16, 'load list = orders 12 + 4, not bills 12 + 7');
+  assert.equal(D.riderBoard(day).find((x) => x.uid === 8601)!.lines[0].qty, 16, 'ops card not counted twice');
+  const t3 = D.typeLoad(day, 8601, 'Godown rider', L(16)); assert.equal(t3.short.length + t3.extra.length, 0, '16 typed = as ordered');
   D.setDirectRider(8601, false); assert.equal(D.directLoads(day).total.size, 0, 'switched off');
   assert.ok(!D.loadChecks(day).find((x) => x.uid === 8601)!.direct);
 }
