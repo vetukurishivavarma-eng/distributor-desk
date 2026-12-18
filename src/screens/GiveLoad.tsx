@@ -22,8 +22,22 @@ type Plan = ReturnType<typeof db.loadPlan>[number];
  * The rider still checks the load on My load.
  */
 export default function GiveLoad({ route }: any) {
-  const [d] = useData(() => ({ day: db.workDay(), plan: db.loadPlan(db.workDay()), products: db.products(), ops: db.isOps() }));
-  const [open, setOpen] = useState<number | null>(route?.params?.uid ?? null);
+  const [d] = useData(() => ({ day: db.workDay(), plan: db.loadPlan(db.workDay()), board: db.riderBoard(db.workDay()), products: db.products(), ops: db.isOps() }));
+  const [open, setOpen] = useState<number | null>(route?.params?.ret ? null : route?.params?.uid ?? null);
+  // 1.46.2: packets handed back from a van (rider id being entered) and the packets typed per product
+  const [ret, setRet] = useState<number | null>(route?.params?.ret ? route.params.uid : null);
+  const [retQ, setRetQ] = useState<Record<string, string>>({});
+  const fixBills = (x: Plan) => {
+    try { const r = db.fixRiderBills(d.day, x.uid); Alert.alert('Bills corrected', `${r.fixed} shop bill${r.fixed === 1 ? '' : 's'} now as ordered.${r.short.length ? `\nMore than the app's stock: ${r.short.slice(0, 6).join(', ')}` : ''}`); }
+    catch (e: any) { Alert.alert('Not done', e.message); }
+  };
+  const saveRet = (x: Plan, rows: { key: string; name: string }[]) => {
+    try {
+      const r = db.returnFromVan(d.day, x.uid, x.name, rows.map((l) => ({ key: l.key, qty: Number(retQ[l.key] || 0) })));
+      setRet(null); setRetQ({});
+      Alert.alert('Return saved', `${r.packets} packets back from ${x.name}'s van to the stock point. ${x.name} checks the new load on the phone.`);
+    } catch (e: any) { Alert.alert('Not saved', e.message); }
+  };
   const [cr, setCr] = useState<Record<string, string>>({});
   const [pk, setPk] = useState<Record<string, string>>({});
   const [added, setAdded] = useState<db.GivenLine[]>([]);
@@ -65,7 +79,8 @@ export default function GiveLoad({ route }: any) {
         {d.plan.map((x) => {
           const c = x.c, ok = c && !c.changed, mine = !x.direct || d.ops;
           const typed = x.given?.typed, short = typed ? x.expected.map((e) => ({ ...e, d: r3((x.given!.lines.find((l) => l.key === e.key)?.qty ?? 0) - e.qty) })).filter((e) => e.d < 0) : [];
-          const isOpen = open === x.uid;
+          const isOpen = open === x.uid, b = d.board.find((y) => y.uid === x.uid);
+          const over = b?.onVanExtra ?? [], billDiffs = b?.billDiffs ?? [], returned = b?.returned ?? [];
           return (
             <View key={x.uid} style={[s.card, { gap: 6, borderColor: short.length ? C.red : C.line }]}>
               <Pressable disabled={!mine} onPress={() => (isOpen ? setOpen(null) : start(x))} style={s.row} accessibilityRole="button">
@@ -83,6 +98,45 @@ export default function GiveLoad({ route }: any) {
                 </View>
                 {mine && <Text style={{ color: C.blue, fontWeight: '700' }}>{isOpen ? 'Close' : typed ? 'Change' : 'Type ›'}</Text>}
               </Pressable>
+              {billDiffs.length > 0 && (
+                <View style={{ gap: 2, backgroundColor: C.butterSoft, borderRadius: 10, padding: 8 }}>
+                  <Text style={[s.sub, { color: '#8A5A0B', fontWeight: '800' }]}>Bills differ from the orders ({billDiffs.length} shop{billDiffs.length === 1 ? '' : 's'}):</Text>
+                  {billDiffs.map((m) => <Text key={m.rid} style={[s.sub, { color: C.ink }]}><Text style={{ fontWeight: '700' }}>{m.name}</Text>: {m.diffs.map((df) => `${df.name} bill ${df.billed}, order ${df.ordered}`).join(' · ')}</Text>)}
+                  {d.ops ? <Btn small icon="sync-outline" title="Correct these bills to the orders" onPress={() => fixBills(x)} /> : <Text style={s.sub}>Tell ops to correct these bills before the rider delivers.</Text>}
+                </View>
+              )}
+              {x.given && over.length > 0 && ret !== x.uid && (
+                <View style={{ gap: 2, backgroundColor: C.blueSoft, borderRadius: 10, padding: 8 }}>
+                  <Text style={[s.sub, { color: C.blue, fontWeight: '800' }]}>On the van more than ordered:</Text>
+                  <Text style={[s.sub, { color: C.ink }]}>{over.map((e) => `${e.name} ${e.qty}`).join(' · ')}</Text>
+                  <Text style={s.sub}>Extra to sell on the way, or take it back to the shelf.</Text>
+                  <Btn small kind="ghost" icon="return-down-back-outline" title="Packets returned from the van ›" onPress={() => { setRet(x.uid); setRetQ({}); setOpen(null); }} />
+                </View>
+              )}
+              {ret === x.uid && x.given && (() => {
+                const rows = x.given.lines.map((l) => ({ ...l, over: over.find((e) => e.key === l.key)?.qty ?? 0 })).sort((a, c) => c.over - a.over || a.name.localeCompare(c.name));
+                return (
+                  <View style={{ gap: 6, borderTopWidth: 1, borderColor: C.line, paddingTop: 8 }}>
+                    <Text style={[s.t, { fontWeight: '800' }]}>Packets returned from {x.name}'s van</Text>
+                    <Text style={s.sub}>Type only what came back to the shelf. The load comes down; the rider checks it again.</Text>
+                    {rows.map((l) => (
+                      <View key={l.key} style={[s.row, { gap: 8 }]}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={[s.t, { fontSize: 14 }]} numberOfLines={2}>{l.name} <Text style={s.sub}>{packTag(l)}</Text></Text>
+                          <Text style={[s.sub, { fontSize: 12 }]}>on the van {l.qty}{l.over ? <Text style={{ color: C.blue, fontWeight: '700' }}> · {l.over} more than ordered</Text> : null}</Text>
+                        </View>
+                        <TextInput value={retQ[l.key] ?? ''} onChangeText={(v) => setRetQ({ ...retQ, [l.key]: v.replace(/[^0-9.]/g, '') })} keyboardType="decimal-pad" placeholder="0"
+                          accessibilityLabel={`Packets returned: ${l.name}`} style={[box, { borderColor: retQ[l.key] ? C.blue : C.line }]} />
+                      </View>
+                    ))}
+                    <View style={s.row}>
+                      <Btn small kind="ghost" title="Cancel" onPress={() => setRet(null)} style={{ flex: 1 }} />
+                      <Btn small kind="primary" icon="checkmark-done" title="Save the return" onPress={() => saveRet(x, rows)} style={{ flex: 2 }} />
+                    </View>
+                  </View>
+                );
+              })()}
+              {returned.length > 0 && <Text style={[s.sub, { color: C.blue }]}>Returned from the van: {returned.map((r) => `${r.name} ${r.qty} (${r.by || '—'} ${hm(r.at)})`).join(' · ')}</Text>}
               {isOpen && (
                 <View style={{ gap: 6, borderTopWidth: 1, borderColor: C.line, paddingTop: 8 }}>
                   <View style={[s.row, { gap: 6 }]}>

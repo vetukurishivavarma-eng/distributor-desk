@@ -986,9 +986,9 @@ const givenKey = (day: number, uid: number) => `given ${dayKey(day)} ${uid}`;
 export function loadGiven(day: number, uid: number) {
   const r = db.getFirstSync<{ closed_at: number; by_name: string; summary: string }>('SELECT closed_at, by_name, summary FROM days WHERE k = ?', givenKey(day, uid));
   if (!r) return null;
-  let lines: GivenLine[] = [], extra: GivenLine[] | null = null, first = r.closed_at, typed = true;
-  try { const j = JSON.parse(r.summary); lines = j.lines ?? []; extra = Array.isArray(j.extra) ? j.extra : null; first = Number(j.first) || r.closed_at; typed = j.typed !== false; } catch { /* bad row */ }
-  return { at: r.closed_at, first, by: r.by_name, lines, extra, typed };
+  let lines: GivenLine[] = [], extra: GivenLine[] | null = null, first = r.closed_at, typed = true, returned: VanReturn[] = [];
+  try { const j = JSON.parse(r.summary); lines = j.lines ?? []; extra = Array.isArray(j.extra) ? j.extra : null; first = Number(j.first) || r.closed_at; typed = j.typed !== false; returned = Array.isArray(j.returned) ? j.returned : []; } catch { /* bad row */ }
+  return { at: r.closed_at, first, by: r.by_name, lines, extra, typed, returned };
 }
 /** `extra` (1.43.9): the packets on top of the bills (to sell on the way), kept apart so a later change of the bills is shown alone.
  *  `typed` (1.46.0, client 18-Dec-2026: "make loading of packets manual by typing in Deepika, ops and admin"): true = the packets were
@@ -1003,7 +1003,7 @@ export function giveLoad(day: number, uid: number, rider: string, lines: GivenLi
   if (lines.some((l) => !(l.qty >= 0) || !Number.isFinite(l.qty))) throw new Error('Packets must be 0 or more.');
   const was = loadGiven(day, uid);
   db.runSync('INSERT OR REPLACE INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', givenKey(day, uid), Date.now(), editor,
-    JSON.stringify({ rider, lines: clean, ...(extra ? { extra: tidy(extra) } : {}), first: was?.first ?? Date.now(), typed }));
+    JSON.stringify({ rider, lines: clean, ...(extra ? { extra: tidy(extra) } : {}), first: was?.first ?? Date.now(), typed, ...(was?.returned?.length ? { returned: was.returned } : {}) }));
   changed();
 }
 /**
@@ -1022,6 +1022,56 @@ export function typeLoad(day: number, uid: number, rider: string, lines: GivenLi
   const extra = diffs.filter((d) => d.diff > 0).map((d) => ({ ...lines.find((l) => l.key === d.key)!, qty: d.diff }));
   giveLoad(day, uid, rider, lines, extra, true);
   return { short: diffs.filter((d) => d.diff < 0), extra: diffs.filter((d) => d.diff > 0) };
+}
+/** Packets taken back off a van to the stock point (1.46.2): kept on the load row so the load, the rider's check and vans back follow. */
+export type VanReturn = { key: string; name: string; unit: string; qty: number; at: number; by: string };
+/**
+ * 1.46.2 (client 18-Dec-2026: "flag the differences in the loading to riders and also add return of the packets"): packets handed back
+ * from a van to the stock point (an order cut after loading, a shop that took nothing). The load given comes down by them (extra first,
+ * then the rest), the rider checks the new load, vans back expects that many less. Stock does not move: a load never takes stock out
+ * (the bills do). Stock point, ops, admin.
+ */
+export function returnFromVan(day: number, uid: number, rider: string, back: { key: string; qty: number }[]) {
+  need('stock');
+  const r3 = (n: number) => Math.round(n * 1000) / 1000;
+  const was = loadGiven(day, uid);
+  if (!was) throw new Error(`No load saved for ${rider} yet.`);
+  const take = back.filter((b) => b.qty > 0);
+  if (back.some((b) => !(b.qty >= 0) || !Number.isFinite(b.qty))) throw new Error('Packets must be 0 or more.');
+  if (!take.length) throw new Error('Type the packets returned.');
+  const lines = was.lines.map((l) => ({ ...l })), extra = (was.extra ?? []).map((l) => ({ ...l }));
+  const ret: VanReturn[] = [];
+  for (const b of take) {
+    const l = lines.find((x) => x.key === b.key);
+    if (!l || l.qty < b.qty - 1e-9) throw new Error(`${l?.name ?? 'That product'}: only ${l?.qty ?? 0} on ${rider}'s load.`);
+    l.qty = r3(l.qty - b.qty);
+    const e = extra.find((x) => x.key === b.key); if (e) e.qty = r3(Math.max(0, e.qty - b.qty));
+    ret.push({ key: b.key, name: l.name, unit: l.unit, qty: r3(b.qty), at: Date.now(), by: editor });
+  }
+  db.runSync('INSERT OR REPLACE INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', givenKey(day, uid), Date.now(), editor,
+    JSON.stringify({ rider, lines: lines.filter((l) => l.qty > 0), extra: extra.filter((l) => l.qty > 0), first: was.first, typed: was.typed, returned: [...was.returned, ...ret] }));
+  changed();
+  return { packets: r3(ret.reduce((a, x) => a + x.qty, 0)) };
+}
+/**
+ * Bills of a rider's routes that differ from the shops' orders (not delivered yet), per shop and product (1.46.2: flagged on the load
+ * screens; ops corrects them with fixRiderBills).
+ */
+export function riderBillDiffs(day: number, uid: number, routes?: string[]) {
+  const rs = new Set(routes ?? routeRiders().filter((r) => r.who?.id === uid).map((r) => r.route));
+  return billMismatches(day).filter((m) => !m.delivered && rs.has(m.route));
+}
+/** Ops: make the open bills of a rider's routes the same as the orders (smaller first, stock back, then bigger). */
+export function fixRiderBills(day: number, uid: number) {
+  need('ops');
+  const list = riderBillDiffs(day, uid, loadPlan(day).find((x) => x.uid === uid)?.routes);
+  const short = new Set<string>();
+  db.withTransactionSync(() => {
+    for (const x of list) syncBillIn(x.rid, day, true);
+    for (const x of list) for (const t of syncBillIn(x.rid, day).short) short.add(t);
+  });
+  changed();
+  return { fixed: list.length, short: [...short] };
 }
 /** The list a rider confirms: what the stock point gave (when entered), else the rider's bills. */
 export function riderLoad(day: number, uid: number) {
@@ -1104,7 +1154,8 @@ export function riderBoard(day: number) {
     const routes = new Set(x.routes);
     return { uid: x.uid, name: x.name, routes: x.routes, direct: x.direct, lines: live, packets: r3(live.reduce((a, l) => a + l.qty, 0)), extra, extraPackets: r3(extra.reduce((a, l) => a + l.qty, 0)),
       given, left: !!given, changes, onVanExtra, confirmed: x.c ? (x.c.changed ? 'again' as const : x.c.diffs.length ? 'diff' as const : 'ok' as const) : null, diffs: x.c?.diffs ?? [],
-      toBill: plan.filter((b) => routes.has(b.r.route)).length, toFix: mism.filter((m) => routes.has(m.route)).length };
+      toBill: plan.filter((b) => routes.has(b.r.route)).length, toFix: mism.filter((m) => routes.has(m.route)).length,
+      billDiffs: mism.filter((m) => routes.has(m.route)), returned: given?.returned ?? [] };
   }).sort((a, b) => a.name.localeCompare(b.name));
 }
 /** The rider leaves (or takes a change after leaving): bills of its routes made / corrected to the orders, then the load given = its bills
@@ -1176,7 +1227,10 @@ export function vanBackPlan(day: number) {
     const pidOf = (key: string) => (key.startsWith('p') ? Number(key.slice(1)) || null : null);
     // what the rider took: received on My load, else what the stock point entered as given, else the bills
     const os = dispatchOrders(day, x.uid).filter((o) => !o.counter);
-    if (x.c && x.c.lines.length) for (const l of x.c.lines) get(l.key, pidOf(l.key), l.name, l.unit).took += l.got;
+    if (x.c && x.c.lines.length) {
+      for (const l of x.c.lines) get(l.key, pidOf(l.key), l.name, l.unit).took += l.got;
+      for (const b of x.given?.returned ?? []) if (b.at > x.c.at) get(b.key, pidOf(b.key), b.name, b.unit).took -= b.qty; // handed back after the rider's check
+    }
     else if (x.given) for (const l of x.given.lines) get(l.key, l.product_id, l.name, l.unit).took += l.qty;
     else for (const o of os) for (const l of o.lines) get(keyOf(l.product_id, l.name, l.unit), l.product_id, l.name, l.unit).took += l.qty;
     for (const o of os) for (const l of o.lines) get(keyOf(l.product_id, l.name, l.unit), l.product_id, l.name, l.unit).sold += l.qty;

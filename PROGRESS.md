@@ -1802,7 +1802,7 @@ morning check could not match the bill (Ajay's 1,300–2,000 packets are on the 
   changed. Rider check on My load unchanged (it checks the typed numbers). Morning check uses a godown rider's typed load (unless the
   rider's own check came after it). Stock point step 1b done = every stock-point rider typed.
 
-## 1.46.1 — Load to riders follows the orders, not the bills (not released)
+## 1.46.1 — Load to riders follows the orders; bill differences flagged; packets returned from a van (not released)
 Client 18-Dec-2026: "Load to riders is as per orders not as per bill". Live 18-Dec: Ganesh's two shops' orders were cut after their
 bills (Amul Gold 113 → 100, Taaza 153 → 149) but Load to riders still showed the bill numbers.
 - `loadPlan(day).expected` (the guide on Load to riders, the typed-load check, godown riders' morning figure, the extra on the van) now
@@ -1812,3 +1812,16 @@ bills (Amul Gold 113 → 100, Taaza 153 → 149) but Load to riders still showed
   says "as listed".
 - Live check (harness): all three riders' lists now equal the orders (Ganesh 538, Guru Murthy 643, Ajay 1,837).
 - Tests: db-check (a hand-made bill of 7 against an order of 4: the list counts 4; the 1.38.1 block's orders made to match its bills).
+- Flags + returns (client 18-Dec-2026: "Flag the differences in the loading to riders and also add return of the packets"):
+  - `riderBoard(day)[i].billDiffs` = open bills of the rider's routes that differ from the orders (shop, product, bill, order); shown in
+    amber on Load to riders (stock point: "tell ops") and on ops' Load riders card with "Correct these bills to the orders"
+    (`fixRiderBills(day, uid)`, ops: smaller first, stock back, then bigger, like matchBills but for that rider's routes).
+  - "On the van more than ordered" (onVanExtra) shown on both screens with "Packets returned from the van ›": type what came back;
+    `returnFromVan(day, uid, rider, [{key, qty}])` (stock point / ops / admin) takes them off the load (and its extra), keeps
+    `returned: [{key, name, unit, qty, at, by}]` on the load row (kept when the load is typed again / a shortfall sent), the rider checks
+    the new load, vans back expects that many less (returns after the rider's check are taken off what the rider took). No stock moves.
+  - Live 18-Dec (local copy): Ganesh flagged "Falloda: Amul Gold bill 13, order 0; Taaza bill 4, order 0" (correcting removes that
+    bill); more on Ganesh's van than ordered: Gold 4, Masti Curd 450 g 1, Taaza 180 ml 1; Guru Murthy: Masti Curd 450 g 18, Dahi 120 g
+    19. Vee mart (route Endada, no rider) also has Butter 24 billed with no order: not on any rider's card.
+  - Tests: db-check (flag, stock login cannot correct, corrected to 4; order cut → 3 more on the van → returned 3, delivery login
+    refused, more than on the load refused, stock unchanged).

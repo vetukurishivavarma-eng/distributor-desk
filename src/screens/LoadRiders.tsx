@@ -80,7 +80,20 @@ export default function LoadRiders({ navigation }: any) {
                   <Text style={s.sub}>The bills are not changed. Send the packets (then tap the button), or make a shop's order smaller.</Text>
                 </View>
               )}
-              {x.left && x.onVanExtra.length > 0 && <Text style={[s.sub, { color: C.blue }]}>Extra on the van now: {x.onVanExtra.map((e) => `${e.name} ${e.qty}`).join(', ')}</Text>}
+              {x.billDiffs.length > 0 && (
+                <View style={{ gap: 2, backgroundColor: C.butterSoft, borderRadius: 10, padding: 8 }}>
+                  <Text style={[s.sub, { color: '#8A5A0B', fontWeight: '800' }]}>Bills differ from the orders:</Text>
+                  {x.billDiffs.map((m) => <Text key={m.rid} style={[s.sub, { color: C.ink }]}><Text style={{ fontWeight: '700' }}>{m.name}</Text>: {m.diffs.map((df) => `${df.name} bill ${df.billed}, order ${df.ordered}`).join(' · ')}</Text>)}
+                  <Btn small icon="sync-outline" title="Correct these bills to the orders" onPress={() => { try { const r = db.fixRiderBills(d.day, x.uid); Alert.alert('Bills corrected', `${r.fixed} shop bill${r.fixed === 1 ? '' : 's'} now as ordered.`); } catch (e: any) { Alert.alert('Not done', e.message); } }} />
+                </View>
+              )}
+              {x.left && x.onVanExtra.length > 0 && (
+                <View style={[s.row, { gap: 6 }]}>
+                  <Text style={[s.sub, { color: C.blue, flex: 1 }]}>More on the van than ordered: {x.onVanExtra.map((e) => `${e.name} ${e.qty}`).join(', ')}</Text>
+                  <Btn small kind="ghost" icon="return-down-back-outline" title="Returned ›" onPress={() => navigation.navigate('GiveLoad', { uid: x.uid, ret: true })} />
+                </View>
+              )}
+              {x.returned.length > 0 && <Text style={[s.sub, { color: C.blue }]}>Returned from the van: {x.returned.map((r) => `${r.name} ${r.qty}`).join(', ')}</Text>}
               {x.left && !changed && x.confirmed === 'diff' && x.diffs.map((df) => <Text key={df.key} style={[s.sub, { color: '#8A5A0B' }]}>{df.name}: {df.loaded} {x.direct ? 'typed' : 'given'}, {df.got} {x.direct ? `loaded by GCMMF (${df.got > df.loaded ? 'extra' : 'short'} ${r3(Math.abs(df.got - df.loaded))})` : 'received'}</Text>)}
               {x.left && !changed && x.direct && x.confirmed === 'diff' && <Text style={s.sub}>Short at the godown: ask GCMMF or make the shop's order smaller. Extra: sell it on the way or it comes back to the stock point.</Text>}
               {isOpen && (

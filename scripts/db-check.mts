@@ -1804,13 +1804,33 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   // (orders changed after leaving make the bills follow; a bill made by hand that differs from the order stays apart)
   D.saveRetailer({ name: 'Godown B', phone: '', area: '', code: 'Godown B', opening_due: 0, credit_limit: 0, route: 'Godown Van', route_days: 127, route_seq: 2 });
   const gb = D.retailers().find((r) => r.name === 'Godown B')!;
-  D.setRequest(gb.id, day, [{ product: Gp, qty: 4 }]);
   D.syncSql.run('UPDATE products SET stock = 100 WHERE id = ?', gp);
-  D.assignOrders([D.placeOrder(gb.id, [{ product: Gp, qty: 7 }], '')], 8601, 'Godown rider');
+  D.setRequest(gb.id, day, [{ product: Gp, qty: 7 }]); // the rider has left: billed at once
+  // the order changed where its bill did not follow (live 18-Dec: Falloda "no order" with a bill of 13 Gold): order 4, bill 7
+  D.syncSql.run('UPDATE requests SET qty = 4 WHERE retailer_id = ?', gb.id);
   assert.ok(D.dispatchOrders(day, 8601).some((o) => o.retailer_id === gb.id && o.lines[0].qty === 7), 'bill 7');
   assert.equal(D.loadPlan(day).find((x) => x.uid === 8601)!.expected[0].qty, 16, 'load list = orders 12 + 4, not bills 12 + 7');
   assert.equal(D.riderBoard(day).find((x) => x.uid === 8601)!.lines[0].qty, 16, 'ops card not counted twice');
   const t3 = D.typeLoad(day, 8601, 'Godown rider', L(16)); assert.equal(t3.short.length + t3.extra.length, 0, '16 typed = as ordered');
+  // 1.46.2: bills that differ from the orders are flagged on the load screens; ops corrects them in one tap
+  let bc = D.riderBoard(day).find((x) => x.uid === 8601)!;
+  assert.deepEqual(bc.billDiffs.map((m) => [m.name, m.diffs[0].billed, m.diffs[0].ordered]), [['Godown B', 7, 4]]);
+  D.setRole('stock', 10); assert.throws(() => D.fixRiderBills(day, 8601), /cannot do this/); D.setRole('ops', 9);
+  assert.equal(D.fixRiderBills(day, 8601).fixed, 1);
+  assert.ok(D.dispatchOrders(day, 8601).some((o) => o.retailer_id === gb.id && o.lines[0].qty === 4), 'bill now 4');
+  assert.equal(D.riderBoard(day).find((x) => x.uid === 8601)!.billDiffs.length, 0);
+  // packets returned from the van: an order cut to 1 leaves 3 more on the van than ordered; the stock point takes them back
+  D.setRequest(gb.id, day, [{ product: Gp, qty: 1 }]);
+  bc = D.riderBoard(day).find((x) => x.uid === 8601)!; assert.equal(bc.onVanExtra[0]?.qty, 3, '16 on the van, 13 ordered');
+  const st0 = D.products().find((p) => p.id === gp)!.stock;
+  D.setRole('delivery', 8601); assert.throws(() => D.returnFromVan(day, 8601, 'Godown rider', [{ key: `p${gp}`, qty: 3 }]), /cannot do this/);
+  D.setRole('stock', 10);
+  assert.throws(() => D.returnFromVan(day, 8601, 'Godown rider', [{ key: `p${gp}`, qty: 99 }]), /only 16/);
+  assert.equal(D.returnFromVan(day, 8601, 'Godown rider', [{ key: `p${gp}`, qty: 3 }]).packets, 3);
+  D.setRole('ops', 9);
+  const gv = D.loadGiven(day, 8601)!; assert.equal(gv.lines[0].qty, 13); assert.equal(gv.returned[0].qty, 3); assert.ok(gv.typed, 'still a typed load');
+  bc = D.riderBoard(day).find((x) => x.uid === 8601)!; assert.equal(bc.onVanExtra.length, 0); assert.equal(bc.returned.length, 1);
+  assert.equal(D.products().find((p) => p.id === gp)!.stock, st0, 'a return moves no stock (the bills did)');
   D.setDirectRider(8601, false); assert.equal(D.directLoads(day).total.size, 0, 'switched off');
   assert.ok(!D.loadChecks(day).find((x) => x.uid === 8601)!.direct);
 }
