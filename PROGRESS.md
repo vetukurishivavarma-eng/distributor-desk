@@ -1774,7 +1774,7 @@ other distributors, so ONE GCMMF account; a dairy WD code may start later.)
   book 4,701.41 − stock 857.46 (short from GCMMF −2,382.12, extra from GCMMF +2,385.36, not traceable −1,355.23, extra +494.53)
   − expenses 0 = realised 3,843.95.
 
-## 1.46.0 — Riders who load at the GCMMF godown (Ajay) (not released)
+## 1.46.0 — Riders who load at the GCMMF godown (Ajay); typed loads (released 18-Dec-2026)
 Client 17/18-Dec-2026: "Ajay comes from the GCMMF godown directly to customers with the modified data sent by ops. The option to load
 and count with Deepika is not happening practically." Live data showed Deepika gave Ajay a load only twice since 7-Dec, and her
 morning check could not match the bill (Ajay's 1,300–2,000 packets are on the same GCMMF bill but never reach her shelf).
