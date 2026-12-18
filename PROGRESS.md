@@ -1834,3 +1834,12 @@ Client 18-Dec-2026 (checking the GCMMF balance against the portal): "First show 
   phone's PDF viewer (else the share sheet); website: a tab opened at the tap (`pdfTab`, so the browser does not block it) shows the
   PDF (`openPdf` in files.ts; no tab → a download).
 - Browser check (local server, live bill 80's PDF): the tab gets the 0.5 MB PDF; no page errors.
+- Crate figures read right from every bill (client: "crates credited can be solved with consecutive bills"): `crateSense` in
+  parse.mjs, run on every read and on the crate re-read. Crates sent = the CRT lines (true on every bill read right so far); a sent
+  figure ≥150 that differs with no whole closing is the closing shifted one box (1166105755: 370); a closing with a fraction (a KG
+  weight, 1167156155: 347.706) or ≥100000 (Crate Account 6000004) is dropped; a bill with no CRT lines (dairy cartons) carries no
+  closing. Replayed over all 46 stored invoices: every change matches the figures read off the PDFs by hand. Not caught: a wrong
+  whole closing (1166105210 read 10, printed 331 — fixed by hand). The AI prompts say both are whole crates, never the account
+  number or a weight.
+- `fixBillYear`: a bill date more than 120 days from the upload takes the year closest to it (1167156452 was read 17-12-2025).
+  Live data: that purchase fixed to 2026-12-17 with crates sent 28 (its 28 CRT lines).

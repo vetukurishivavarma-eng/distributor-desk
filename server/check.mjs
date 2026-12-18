@@ -58,7 +58,25 @@ assert.equal(parseLine('no item here'), null);
 // crate figures printed on each invoice (the sample scan shows the milk bill's closing balance and the curd bill's crates sent)
 assert.equal(pb.invoices[0].crate_closing, 275); assert.equal(pb.invoices[1].crates_in_invoice, 40);
 const pr = (await import('./parse.mjs')).parseRows('BILL|1166103563|22.11.2026|91066|122/0\nCRATES|104|243\n040120 - STDCP01 - Amul Shakti|33|24|4|CRT|727.20|2908.80|0\nBILL|1167154079|22.11.2026|3038.10|5/0\nCRATES|32|\n040390 - CUDCP113 - Curd|10|80|5|CRT|607.62|3038.10|151.91');
-assert.deepEqual(pr.invoices.map((i) => [i.crates_in_invoice, i.crate_closing]), [[104, 243], [32, undefined]]);
+// 1.46.2: crates sent come from the CRT lines (this short sample has 4 and 5 CRT)
+assert.deepEqual(pr.invoices.map((i) => [i.crates_in_invoice, i.crate_closing]), [[4, 243], [5, undefined]]);
+{ const { crateSense } = await import('./parse.mjs');
+  const inv = (sent, close, items) => crateSense({ bill_no: 'x', crates_in_invoice: sent, crate_closing: close, items });
+  const crt = (n) => [{ qty: n, qty_unit: 'CRT' }, { qty: 1, qty_unit: 'CAR' }];
+  const cc = (i) => [i.crates_in_invoice, i.crate_closing];
+  assert.deepEqual(cc(inv(370, undefined, crt(102))), [102, 370]); // 1166105755: shifted one box left
+  assert.deepEqual(cc(inv(328, 347.706, crt(24))), [24, 328]); // 1167156155: closing was the gross weight
+  assert.deepEqual(cc(inv(6000004, 10, crt(94))), [94, 10]); // the crate account number in the sent box
+  assert.deepEqual(cc(inv(102, 370, crt(102))), [102, 370]); // read right: unchanged
+  assert.deepEqual(cc(inv(20, undefined, crt(28))), [28, undefined]); // small misread: not a closing
+  assert.deepEqual(cc(inv(0, 0, [{ qty: 7, qty_unit: 'CAR' }])), [0, undefined]); // dairy cartons: GCMMF prints no crates
+}
+{ const { fixBillYear } = await import('./parse.mjs'); const on = Date.UTC(2026, 11, 18);
+  assert.equal(fixBillYear({ bill_date: '2025-12-17' }, on).bill_date, '2026-12-17');
+  assert.equal(fixBillYear({ bill_date: '2026-12-17' }, on).bill_date, '2026-12-17');
+  assert.equal(fixBillYear({ bill_date: '2026-12-31' }, Date.UTC(2027, 0, 2)).bill_date, '2026-12-31'); // across new year: kept
+  assert.equal(fixBillYear({ bill_date: '2027-12-30' }, Date.UTC(2027, 0, 2)).bill_date, '2026-12-30');
+}
 const { parseCrateLines } = await import('./index.mjs');
 assert.deepEqual(parseCrateLines('Here:\nCRATES|1166104370|104|200\n**CRATES | 1167154964 | 32 |  **\nCRATES|12|1|2'),
   { '1166104370': { sent: 104, closing: 200 }, '1167154964': { sent: 32, closing: null } });

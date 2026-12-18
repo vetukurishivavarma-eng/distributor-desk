@@ -17,7 +17,7 @@ import { stockHistory } from './history.mjs';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { pdfText, ocrPdf, pagesForAi } from './pages.mjs';
-import { parseBills, parseRows, summarize } from './parse.mjs';
+import { parseBills, parseRows, summarize, crateSense, fixBillYear } from './parse.mjs';
 
 // the business runs on Indian time: day boundaries (tally, today's rider trails) are IST days
 process.env.TZ ||= 'Asia/Kolkata';
@@ -84,7 +84,7 @@ async function latestApk() {
 const PROMPT = `Scanned GCMMF (Amul) tax invoices; each page may be a separate invoice with its own Bill No.
 Copy every number exactly as printed. Output ONLY these text lines, no JSON, no commentary, no markdown:
 BILL|<bill no>|<bill date dd.mm.yyyy>|<Net Invoice Amount>|<No.of Cases>/<Packs>
-CRATES|<Crate in Current Invoice>|<Closing Crate Balance>   (leave a field empty if it is not printed)
+CRATES|<Crate in Current Invoice>|<Closing Crate Balance>   (both whole numbers of crates; never the Crate Account number or a weight in KG; leave a field empty if it is not printed)
 then one line per item row of that invoice:
 <HSN> - <material code> - <description>|<MRP>|<Unit/Case>|<quantity number>|<quantity unit CRT/CAR/EA>|<Basic Rate>|<Amount>|<CGST amount + SGST amount, 0 if none>`;
 
@@ -143,6 +143,7 @@ export async function readBill(pdfB64) {
   const pdf = Buffer.from(pdfB64, 'base64');
   const t0 = Date.now();
   const done = (r, source) => {
+    for (const inv of r.invoices) fixBillYear(inv);
     const b = { invoices: r.invoices }; checkTotals(b);
     b.warnings = r.ok ? [] : r.problems; b.source = source; b.summary = summarize(b);
     console.log('bill read by', source, `in ${((Date.now() - t0) / 1000).toFixed(0)}s`, r.ok ? 'proved' : `${r.problems.length} problems`);
@@ -180,7 +181,7 @@ export async function readBill(pdfB64) {
 const CRATE_PROMPT = `Scanned GCMMF (Amul) tax invoices; each page may be a separate invoice with its own Bill No.
 For each invoice output exactly one line, nothing else:
 CRATES|<Bill No. 10 digits>|<Crate in Current Invoice>|<Closing Crate Balance>
-Copy the numbers exactly as printed near "Crate Account". Leave a field empty if it is not printed.`;
+Copy the numbers exactly as printed near "Crate Account": both are whole numbers of crates, never the Crate Account number itself or a weight in KG. Leave a field empty if it is not printed.`;
 /** "CRATES|bill|sent|closing" lines -> { bill_no: { sent, closing } } (numbers or null). */
 export function parseCrateLines(text) {
   const out = {};
@@ -221,6 +222,7 @@ async function billCrates(id) {
     const v = f[inv.bill_no];
     if (v?.sent != null) inv.crates_in_invoice = v.sent;
     if (v?.closing != null) inv.crate_closing = v.closing;
+    crateSense(inv);
   }
   await pool.query('UPDATE desk_bills SET summary = $2 WHERE id = $1', [id, sum]);
   return { invoices: sum.invoices.map((i) => ({ bill_no: i.bill_no, crates_in_invoice: i.crates_in_invoice ?? null, crate_closing: i.crate_closing ?? null })) };

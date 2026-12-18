@@ -103,6 +103,7 @@ export function parseBills(text) {
 /** The same checks for every source (text, OCR, AI): lines + GST = printed net, cases/packs = printed counts. */
 export function prove(invoices, problems = []) {
   for (const inv of invoices) {
+    crateSense(inv);
     const sum = inv.items.reduce((a, i) => a + i.amount + i.tax, 0);
     if (!inv.items.length) problems.push(`bill ${inv.bill_no}: no lines`);
     else if (!inv.total) problems.push(`bill ${inv.bill_no}: net amount not found`);
@@ -161,6 +162,34 @@ export function parseRows(text) {
   }
   prove(invoices, problems);
   return { ok: invoices.length > 0 && problems.length === 0, invoices, problems };
+}
+
+/** 1.46.2: GCMMF's "Crate in Current Invoice" always equals the CRT count on the bill's lines (every bill read right so far), and
+ * "Closing Crate Balance" is a whole number of crates. Readers have shifted the figures one box left (bill 1166105755: crates
+ * sent 370 = the closing; 1167156155: closing 347.706 = the gross weight in KG) or taken the Crate Account number 6000004.
+ * So: the sent figure comes from the lines; a misread sent figure that looks like a closing becomes the closing when that is
+ * missing or not a whole number; a closing that is a weight or an account number is dropped; a bill with no crates
+ * (dairy cartons only) carries no closing, as GCMMF prints none there. */
+export function crateSense(inv) {
+  const { crt } = lineCrates(inv);
+  const whole = (v) => Number.isInteger(v) && v >= 0 && v < 100000;
+  const read = inv.crates_in_invoice, close = inv.crate_closing;
+  if (crt === 0) { delete inv.crate_closing; inv.crates_in_invoice = 0; return inv; }
+  if (!whole(close)) delete inv.crate_closing;
+  if (read != null && read !== crt && whole(read) && read >= 150 && inv.crate_closing == null) inv.crate_closing = read; // closings run 190-410
+  inv.crates_in_invoice = crt;
+  return inv;
+}
+
+/** 1.46.2: bills are uploaded within days of their date; a reader that got the year wrong (1167156452 read as 17-12-2025 on
+ * 18-12-2026) gets the year that puts the date closest to the upload. */
+export function fixBillYear(inv, now = Date.now()) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(inv.bill_date || '');
+  if (!m) return inv;
+  const y0 = new Date(now).getUTCFullYear(), at = (y) => Date.UTC(y, +m[2] - 1, +m[3]);
+  const best = [y0 - 1, y0, y0 + 1].sort((a, b) => Math.abs(at(a) - now) - Math.abs(at(b) - now))[0];
+  if (best !== +m[1] && Math.abs(at(+m[1]) - now) > 120 * 864e5) inv.bill_date = `${best}-${m[2]}-${m[3]}`;
+  return inv;
 }
 
 /** Crates (CRT) and cartons (CAR) on an invoice's lines. */
