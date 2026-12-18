@@ -1826,7 +1826,7 @@ bills (Amul Gold 113 → 100, Taaza 153 → 149) but Load to riders still showed
   - Tests: db-check (flag, stock login cannot correct, corrected to 4; order cut → 3 more on the van → returned 3, delivery login
     refused, more than on the load refused, stock unchanged).
 
-## 1.46.2 — View the original GCMMF bill (not released)
+## 1.46.2 — View the original GCMMF bill (released 18-Dec-2026)
 Client 18-Dec-2026 (checking the GCMMF balance against the portal): "First show the scanned bill in view to see the original bill".
 - Server `GET /bills/:id/file` → {name, pdf (base64)} from desk_bills (admin / ops, and a login allowed to upload bills; riders 403;
   gone → 404). check-auth covers it.
