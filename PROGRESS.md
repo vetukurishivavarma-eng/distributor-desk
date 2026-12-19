@@ -1856,3 +1856,6 @@ Client 19-Dec-2026: "Why profit is showing abnormal" (19-Dec realised ₹76,531 
   packets) as loaded at the godown; the morning check typed the FULL bill as received at the shelf, so each of his packets showed as
   "Extra from GCMMF" (+₹65,083).
 - Live data: curd bill 1167156574 date 10-Dec → 18-Dec (misread; uploaded 19-Dec 04:41).
+- Dashboard "Dairy stock" tile (client 19-Dec-2026: "add dairy stock tile to dashboard"): packaged dairy at the stock point at
+  landing price (live: ₹41,217 — butter 100 g 261, butter 500 g 60, cheese block 30, Moti 24), with products and packets; tap → the
+  unsold stock list filtered to dairy (UnsoldStock {group: 'dairy'}, titled "Dairy stock"). Browser check: tile and screen, no errors.

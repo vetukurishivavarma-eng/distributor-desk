@@ -131,7 +131,7 @@ export default function App() {
           <Stack.Screen name="Indent" component={Indent} options={{ title: 'Next day GCMMF indent' }} />
           <Stack.Screen name="Dues" component={Dues} options={{ title: 'Dues' }} />
           <Stack.Screen name="StockPointStock" component={StockPointStock} options={{ title: 'Uttamam stock point stock' }} />
-          <Stack.Screen name="UnsoldStock" component={UnsoldStock} options={{ title: 'Unsold stock' }} />
+          <Stack.Screen name="UnsoldStock" component={UnsoldStock} options={({ route }: any) => ({ title: route?.params?.group === 'dairy' ? 'Dairy stock' : 'Unsold stock' })} />
           <Stack.Screen name="DayTally" component={DayTally} options={{ title: 'Tally: profit & loss' }} />
           <Stack.Screen name="Expenses" component={Expenses} options={{ title: 'Expenses' }} />
           <Stack.Screen name="LeakedStock" component={LeakedStock} options={{ title: 'Leaked packets held' }} />
