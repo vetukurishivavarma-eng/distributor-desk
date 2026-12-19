@@ -1885,7 +1885,7 @@ admin to allot the shops".
 - db-check: rounds, order, no repeats, collector cannot allot, due / paid, amounts shown to a collector only. Browser: ops allots
   3 morning + 1 evening shop for a delivery login; that login's Home card, round (₹4,175 to collect) and shop page; no errors.
 
-## 1.46.5 — PhonePe shops list (not released)
+## 1.46.5 — PhonePe shops list (released 19-Dec-2026)
 Client 19-Dec-2026: "Othera are in Phone pay route" (the shops in no collection round pay by PhonePe themselves) → "Yes, build the
 PhonePe list".
 - Kept as collection "round" 0 (settings 'collect:0', its morning list): ops may save it like any collect:<n> (no server change);
