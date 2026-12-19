@@ -281,10 +281,16 @@ export function normalizePhone(raw: string): string {
 }
 
 /** Route (delivery) logins never see amounts (client 5-Dec-2026: "only ops and admin"): every amount the app shows goes through inr. */
-let moneyHidden = false;
-export const setMoneyHidden = (h: boolean) => { moneyHidden = h; };
-export const isMoneyHidden = () => moneyHidden;
-export const inr = (n: number) => moneyHidden ? '₹ —' :
+// 1.46.4: a delivery login with a collection round (e.g. Satish) collects money, so it sees amounts: `h` can be a check, asked at most
+// every 2 s (inr runs for every amount on a screen)
+let moneyHidden: boolean | (() => boolean) = false, cache = { at: 0, v: false };
+export const setMoneyHidden = (h: boolean | (() => boolean)) => { moneyHidden = h; cache = { at: 0, v: false }; };
+export const isMoneyHidden = () => {
+  if (typeof moneyHidden !== 'function') return moneyHidden;
+  const now = Date.now(); if (now - cache.at > 2000) cache = { at: now, v: moneyHidden() };
+  return cache.v;
+};
+export const inr = (n: number) => isMoneyHidden() ? '₹ —' :
   '₹' + (Math.round(n * 100) / 100).toLocaleString('en-IN', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
 
 export type Line = { name: string; unit: string; qty: number; price: number };

@@ -77,6 +77,16 @@ assert.equal((await call('GET', '/auth/me', null, D)).s, 401);
   await call('POST', '/users', { username: 'opsdel', password: 'opspass2', role: 'ops' }, A);
   const OD = (await call('POST', '/auth/login', { username: 'opsdel', password: 'opspass2' })).j.token;
   assert.equal((await call('DELETE', `/users/${v.id}`, null, OD)).s, 403, 'ops cannot delete users');
+  { // 1.46.4: ops may save collection rounds / godown riders / the Balances start, no other setting; a delivery login none
+    const set = (tok, k, v) => call('POST', '/sync/push', { changes: [{ t: 'settings', k, ts: Date.now(), d: { k, v } }] }, tok);
+    const ok = async (tok, k) => { const r = (await set(tok, k, '1')).j; return !(r.rejected ?? []).length; };
+    assert.ok(await ok(OD, 'collect:11'), 'ops: collection round');
+    assert.ok(await ok(OD, 'gcmmf_direct'), 'ops: godown riders');
+    assert.ok(await ok(OD, 'book_from GCMMF'), 'ops: Balances start');
+    assert.ok(!(await ok(OD, 'crate_rate')), 'ops: not the crate deposit');
+    assert.ok(!(await ok(OD, 'collect:11x')), 'ops: not a look-alike key');
+    assert.ok(!(await ok(V, 'collect:11')), 'delivery: no settings');
+  }
   assert.equal((await call('DELETE', `/users/${v.id}`, null, V)).s, 403, 'delivery cannot delete users');
   assert.equal((await call('DELETE', '/users/1', null, A)).s, 400, 'not yourself');
   assert.equal((await call('DELETE', `/users/${v.id}`, null, A)).s, 200);

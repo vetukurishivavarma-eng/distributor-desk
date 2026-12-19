@@ -11,6 +11,9 @@ const MIN_V = { deliveries: 2, edits: 3, days: 4, rates: 5, gcmmf: 6, topups: 6,
 const WRITE = { admin: TABLES, ops: TABLES.filter((t) => t !== 'settings' && t !== 'edits' && t !== 'topups'), // corrections log, partners' money: admin only
    delivery: ['payments', 'returns', 'crates', 'deliveries', 'days', 'orders', 'order_items'], // orders: only NEW "Extra from van" bills (checked below) // days: only its own "load <date> <id>" row (checked below)
    stock: ['stock_moves', 'products', 'orders', 'order_items', 'payments', 'days', 'retailers'], partner: [], checker: [] }; // partner (investor), checker: read only // stock point: shelf counts + NEW counter sales (checked below)
+// 1.46.4: the few settings ops may change (the app asks for ops on them): collection rounds, GCMMF-godown riders, the Balances start date.
+// Before, every settings write from an ops phone was rejected, so ops could not switch a godown rider or start the expected again.
+export const opsSetting = (k) => /^(collect:\d{1,9}|gcmmf_direct|book_from [A-Za-z ]{1,30})$/.test(String(k));
 const DELETE = { admin: TABLES, ops: ['orders', 'order_items', 'crates', 'payments', 'standing', 'rates', 'transfers', 'requests', 'indent', 'expenses'], delivery: [], stock: [], partner: [], checker: [] };
 const MAX_CHANGES = 500;
 
@@ -84,7 +87,7 @@ export async function push(pool, me, body) {
       const del = ch.d === null;
       if (!del && (typeof ch.d !== 'object' || Array.isArray(ch.d))) throw httpErr(400, 'Bad change.');
       const cur = (await c.query('SELECT t, k, d, ts, deleted, seq, by_user FROM desk_rows WHERE t = $1 AND k = $2', [ch.t, ch.k])).rows[0];
-      if (!(del ? canDelete : canWrite).includes(ch.t)) { rejected.push({ ...ch, cur: cur ? rowOut(cur) : null }); continue; }
+      if (!(del ? canDelete : canWrite).includes(ch.t) && !(me.role === 'ops' && ch.t === 'settings' && opsSetting(ch.k))) { rejected.push({ ...ch, cur: cur ? rowOut(cur) : null }); continue; }
       const ts = Math.min(ch.ts, now + 60_000); // a phone with a wrong clock cannot win forever
       // older than what the server has: ignored, and the phone gets the server's version back (its pull may already be past it)
       if (cur && Number(cur.ts) > ts) { stale.push(rowOut(cur)); continue; }

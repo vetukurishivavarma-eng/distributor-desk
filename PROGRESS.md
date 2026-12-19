@@ -1867,3 +1867,20 @@ Client 19-Dec-2026: "Why profit is showing abnormal" (19-Dec realised ₹76,531 
 - Dashboard "Dairy stock" tile (client 19-Dec-2026: "add dairy stock tile to dashboard"): packaged dairy at the stock point at
   landing price (live: ₹41,217 — butter 100 g 261, butter 500 g 60, cheese block 30, Moti 24), with products and packets; tap → the
   unsold stock list filtered to dairy (UnsoldStock {group: 'dairy'}, titled "Dairy stock"). Browser check: tile and screen, no errors.
+
+## 1.46.4 — Collection rounds (morning / evening) for Satish (not released)
+Client 19-Dec-2026: "For collection give the new user satish morning route, evening route for collection. Give chance to ops and
+admin to allot the shops".
+- Settings 'collect:<user id>' = {name, am: [shop ids], pm: [shop ids]} (visit order = order added). db: collectRoute(s),
+  setCollectRoute (ops / admin), collectList (each shop's due, old / today split, paid that day and by whom), collectedBy,
+  collectSlotNow (morning till 2 pm), hasCollectRound.
+- More → "Collection routes" (ops / admin): pick the collector (delivery logins), Morning / Evening, tick shops (search, "In this
+  round" filter, a shop in another round shows which), Save / Undo, "See the round".
+- The collector's Home: "My collection · morning/evening" card (shops still owing, to collect, paid today) → Collection screen:
+  the round in order with dues; tap a shop → its page with the payment box open. Payments are stamped with the collector's name.
+- A delivery login WITH a collection round sees amounts (other riders still see "₹ —"): logic.setMoneyHidden takes a check.
+- Server: ops may now save the settings collect:<id>, gcmmf_direct and book_from <acct>. Before, every settings write from an ops
+  phone was rejected, so ops could not really switch a GCMMF-godown rider or start the expected balance again (Ajay's flag was set
+  directly). check-auth covers it (no other setting for ops; none for a delivery login).
+- db-check: rounds, order, no repeats, collector cannot allot, due / paid, amounts shown to a collector only. Browser: ops allots
+  3 morning + 1 evening shop for a delivery login; that login's Home card, round (₹4,175 to collect) and shop page; no errors.

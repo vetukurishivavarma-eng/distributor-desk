@@ -1903,6 +1903,28 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   const of3 = D.placeOrder(shop.id, [{ product: P(cream), qty: 1 }], '');
   D.setRole('stock', 10); assert.throws(() => D.gstInvoiceOf(of3), /cannot do this/, 'only ops / admin give numbers'); D.setRole('ops', 9);
 }
+{ // 1.46.4 collection rounds: ops allot a collector's morning / evening shops; the collector sees what each owes and what was paid
+  D.setRole('ops', 9); D.setEditor('Ops');
+  const day = D.workDay(), base = { phone: '', area: 'Beach', credit_limit: 0, route: 'Beach', route_days: 127, route_seq: 1 };
+  D.saveRetailer({ ...base, name: 'Coll A', code: 'CA', opening_due: 500 }); D.saveRetailer({ ...base, name: 'Coll B', code: 'CB', opening_due: 0 });
+  const idA = D.retailers().find((r) => r.name === 'Coll A')!.id, idB = D.retailers().find((r) => r.name === 'Coll B')!.id;
+  D.setCollectRoute(8611, 'Collector', 'am', [idB, idA, idA]);
+  D.setCollectRoute(8611, '', 'pm', [idA]);
+  assert.deepEqual(D.collectRoute(8611), { uid: 8611, name: 'Collector', am: [idB, idA], pm: [idA] }, 'order kept, no repeats, name kept');
+  assert.ok(D.collectRoutes().some((c) => c.uid === 8611));
+  D.setRole('delivery', 8611); D.setEditor('Collector');
+  assert.throws(() => D.setCollectRoute(8611, 'x', 'am', []), /cannot do this/, 'a collector cannot allot');
+  const LC = await import('../src/logic.ts');
+  assert.equal(LC.inr(120), '₹120', 'a collector sees amounts');
+  D.addPayment(idA, 200, 'Cash', '');
+  const l = D.collectList(8611, 'am', day);
+  assert.deepEqual(l.shops.map((x) => [x.name, x.due, x.paid]), [['Coll B', 0, 0], ['Coll A', 300, 200]], 'round in order, due after payment');
+  assert.equal(l.due, 300); assert.equal(l.open, 1); assert.equal(D.collectedBy('Collector', day), 200);
+  D.setRole('ops', 9); D.setEditor('Ops');
+  D.setCollectRoute(8611, '', 'am', []); D.setCollectRoute(8611, '', 'pm', []);
+  assert.ok(!D.collectRoutes().some((c) => c.uid === 8611), 'emptied: gone');
+  D.setRole('delivery', 8611); assert.equal(LC.inr(120), '₹ —', 'no round: no amounts again'); D.setRole('ops', 9);
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);

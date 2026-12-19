@@ -88,7 +88,7 @@ export type Role = 'admin' | 'ops' | 'delivery' | 'stock' | 'partner' | 'checker
 let role: Role | null = null;
 let me = 0; // the logged-in user's id (a delivery login sees only the orders given to it)
 /** Set on login / logout. A new login starts on today (the working date of the previous login on this phone does not carry over). */
-export const setRole = (r: Role | null, userId = 0) => { if (userId !== me) work = 0; role = r; me = userId; setMoneyHidden(r === 'delivery'); changed(); };
+export const setRole = (r: Role | null, userId = 0) => { if (userId !== me) work = 0; role = r; me = userId; setMoneyHidden(r === 'delivery' ? () => !hasCollectRound(me) : false); changed(); };
 export const isDelivery = () => role === 'delivery';
 export const myId = () => me;
 export const isAdmin = () => role === 'admin';
@@ -1300,6 +1300,51 @@ export function directRiders() {
   return new Set(v.split(',').map(Number).filter((n) => n > 0));
 }
 export const isDirectRider = (uid: number) => directRiders().has(uid);
+
+// ---- collection routes (1.46.4, client 19-Dec-2026: "For collection give the new user satish morning route, evening route for
+// collection. Give chance to ops and admin to allot the shops"): a collection login has a morning and an evening list of shops,
+// allotted by ops / admin (settings 'collect:<user id>' = {name, am: [shop ids], pm: [shop ids]}, in visit order). The collector
+// sees those shops with what each owes, taps one and records the payment as usual (payments are stamped with who took them).
+export type CollectSlot = 'am' | 'pm';
+export type CollectRoute = { uid: number; name: string; am: number[]; pm: number[] };
+const collectKey = (uid: number) => `collect:${uid}`;
+const parseCollect = (uid: number, v: string | undefined): CollectRoute => {
+  let o: any = null; try { o = JSON.parse(v || 'null'); } catch { /* bad row */ }
+  const ids = (x: unknown) => (Array.isArray(x) ? [...new Set(x.map(Number).filter((n) => n > 0))] : []);
+  return { uid, name: String(o?.name ?? ''), am: ids(o?.am), pm: ids(o?.pm) };
+};
+export const collectRoute = (uid: number) => parseCollect(uid, db.getFirstSync<{ v: string }>('SELECT v FROM settings WHERE k = ?', collectKey(uid))?.v);
+/** A delivery login with a collection round sees amounts (it collects money); other riders never do. */
+export function hasCollectRound(uid: number) { try { const c = collectRoute(uid); return c.am.length + c.pm.length > 0; } catch { return false; } }
+/** Every collector with shops allotted. */
+export const collectRoutes = (): CollectRoute[] => db.getAllSync<{ k: string; v: string }>("SELECT k, v FROM settings WHERE k LIKE 'collect:%' ORDER BY k")
+  .map((r) => parseCollect(Number(r.k.slice(8)), r.v)).filter((c) => c.uid > 0 && (c.am.length || c.pm.length));
+/** Ops / admin: the shops of one collector's morning or evening round (the other round is kept). */
+export function setCollectRoute(uid: number, name: string, slot: CollectSlot, shopIds: number[]) {
+  need('ops');
+  if (!(uid > 0)) throw new Error('Pick the collector.');
+  const cur = collectRoute(uid), next = { name: name.trim() || cur.name, am: cur.am, pm: cur.pm, [slot]: [...new Set(shopIds.filter((n) => n > 0))] };
+  if (!next.am.length && !next.pm.length) db.runSync('DELETE FROM settings WHERE k = ?', collectKey(uid));
+  else db.runSync('INSERT OR REPLACE INTO settings(k, v) VALUES (?, ?)', collectKey(uid), JSON.stringify(next));
+  changed();
+}
+/** Morning round till 2 pm, evening after. */
+export const collectSlotNow = (at = Date.now()): CollectSlot => (new Date(at).getHours() < 14 ? 'am' : 'pm');
+/** One collector's round on `day`: each shop with what it owes (older dues / this day's bills) and what was paid that day, by anyone. */
+export function collectList(uid: number, slot: CollectSlot, day: number) {
+  const ids = collectRoute(uid)[slot];
+  const rs = new Map(retailers().map((r) => [r.id, r])), split = dueSplitMap(day);
+  const paid = new Map(db.getAllSync<{ id: number; v: number; who: string }>(`SELECT retailer_id id, SUM(amount) v, GROUP_CONCAT(DISTINCT by_name) who FROM payments
+      WHERE created_at >= ? AND created_at < ? GROUP BY retailer_id`, day, day + DAY).map((x) => [x.id, x]));
+  const shops = ids.map((id) => rs.get(id)).filter((r): r is RetailerRow => !!r).map((r) => {
+    const sp = split.get(r.id) ?? { prev: 0, today: 0 }, p = paid.get(r.id);
+    return { id: r.id, name: r.name, area: r.area, route: r.route, phone: r.phone, due: round2(r.due), prev: round2(sp.prev), today: round2(sp.today), paid: round2(p?.v ?? 0), paidBy: p?.who ?? '' };
+  });
+  return { shops, due: round2(shops.reduce((a, x) => a + Math.max(0, x.due), 0)), paid: round2(shops.reduce((a, x) => a + x.paid, 0)),
+    open: shops.filter((x) => x.due >= 1).length, missing: ids.length - shops.length };
+}
+/** What the logged-in collector took on `day` (payments stamped with their name). */
+export const collectedBy = (name: string, day: number) => round2(db.getFirstSync<{ v: number }>('SELECT COALESCE(SUM(amount), 0) v FROM payments WHERE by_name = ? AND created_at >= ? AND created_at < ?', name, day, day + DAY)!.v);
 export function setDirectRider(uid: number, on: boolean) {
   need('ops');
   const s = directRiders(); if (on) s.add(uid); else s.delete(uid);

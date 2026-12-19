@@ -36,6 +36,7 @@ export default function Home({ navigation }: any) {
       indentNext: ops ? db.indentOf(day + DAY).size : 0,
       orders: ops ? db.requestShops(day) : [], ordersNext: ops ? db.ordersSaved(day + DAY) : 0, confNext: ops ? db.ordersConfirmed(day + DAY) : null, sumNext: ops ? db.ordersSummary(day + DAY) : null, billNow: ops ? db.unbilledConfirmed(day) : null, vs: ops && day === db.workDay() ? db.ordersVsStock(day) : null, mm: ops ? db.billMismatches(day).length : 0, riders: ops ? db.riderBoard(day) : [], back: ops ? db.vanBackPlan(day) : [], cash: ops ? db.cashLedger(day) : null, // orders taken the night before / for tomorrow
       mine: db.isDelivery() ? db.myDay(day) : null, // a delivery login: only the orders given to it
+      coll: db.isDelivery() ? (() => { const c = db.collectRoute(db.myId()); if (!c.am.length && !c.pm.length) return null; const sl = db.collectSlotNow(); return { c, sl, l: db.collectList(db.myId(), sl, day) }; })() : null, // 1.46.4 collection rounds
       left: db.isDelivery() ? track.notMarked() : [], // shops not marked delivered yet (reminder)
     };
   });
@@ -67,6 +68,16 @@ export default function Home({ navigation }: any) {
           </>}
         </View>}
 
+        {d.coll && (
+          <Pressable onPress={() => go('Collect')} accessibilityRole="button" style={[s.card, { gap: 4, borderColor: C.blue, borderWidth: 1.5 }]}>
+            <View style={[s.row, { justifyContent: 'space-between' }]}>
+              <Text style={s.h2}>My collection · {d.coll.sl === 'am' ? 'morning' : 'evening'}</Text>
+              <Ionicons name="chevron-forward" size={20} color={C.blue} />
+            </View>
+            <Text style={s.sub}>{d.coll.l.open} of {d.coll.l.shops.length} shops still owe · to collect <Text style={{ fontWeight: '800', color: '#8A5A0B' }}>{inr(d.coll.l.due)}</Text> · paid today {inr(d.coll.l.paid)}</Text>
+            <Text style={s.sub}>Morning round {d.coll.c.am.length} shop{d.coll.c.am.length === 1 ? '' : 's'} · evening round {d.coll.c.pm.length} shop{d.coll.c.pm.length === 1 ? '' : 's'}</Text>
+          </Pressable>
+        )}
         {d.ops && <FinalCountGap day={d.day - DAY} />}
         <WrongDayCount />
         {d.ops && d.below.length > 0 && (
