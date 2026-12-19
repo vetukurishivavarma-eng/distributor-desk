@@ -1868,7 +1868,7 @@ Client 19-Dec-2026: "Why profit is showing abnormal" (19-Dec realised ₹76,531 
   landing price (live: ₹41,217 — butter 100 g 261, butter 500 g 60, cheese block 30, Moti 24), with products and packets; tap → the
   unsold stock list filtered to dairy (UnsoldStock {group: 'dairy'}, titled "Dairy stock"). Browser check: tile and screen, no errors.
 
-## 1.46.4 — Collection rounds (morning / evening) for Satish (not released)
+## 1.46.4 — Collection rounds (morning / evening) for Satish (released 19-Dec-2026)
 Client 19-Dec-2026: "For collection give the new user satish morning route, evening route for collection. Give chance to ops and
 admin to allot the shops".
 - Settings 'collect:<user id>' = {name, am: [shop ids], pm: [shop ids]} (visit order = order added). db: collectRoute(s),

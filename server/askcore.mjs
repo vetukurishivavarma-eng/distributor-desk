@@ -292,8 +292,10 @@ function stockDay(stockNow, day, after) {
   return { ...day, opening: r3(closing - net(day)), closing };
 }
 var moneyHidden = false;
+var cache = { at: 0, v: false };
 var setMoneyHidden = (h) => {
   moneyHidden = h;
+  cache = { at: 0, v: false };
 };
 function splitModes(rows) {
   const sum = (f) => round2(rows.filter((r) => f(r.mode)).reduce((a, r) => a + r.t, 0));
@@ -532,7 +534,7 @@ var setRole = (r, userId = 0) => {
   if (userId !== me) work = 0;
   role = r;
   me = userId;
-  setMoneyHidden(r === "delivery");
+  setMoneyHidden(r === "delivery" ? () => !hasCollectRound(me) : false);
   changed();
 };
 var isOps = () => role === "admin" || role === "ops";
@@ -679,6 +681,25 @@ function stockPointBoard(day) {
     },
     checked: active.some((x) => x.checked)
   };
+}
+var collectKey = (uid) => `collect:${uid}`;
+var parseCollect = (uid, v) => {
+  let o = null;
+  try {
+    o = JSON.parse(v || "null");
+  } catch {
+  }
+  const ids = (x) => Array.isArray(x) ? [...new Set(x.map(Number).filter((n) => n > 0))] : [];
+  return { uid, name: String(o?.name ?? ""), am: ids(o?.am), pm: ids(o?.pm) };
+};
+var collectRoute = (uid) => parseCollect(uid, db.getFirstSync("SELECT v FROM settings WHERE k = ?", collectKey(uid))?.v);
+function hasCollectRound(uid) {
+  try {
+    const c = collectRoute(uid);
+    return c.am.length + c.pm.length > 0;
+  } catch {
+    return false;
+  }
 }
 var GCMMF_SENT = "Sent to GCMMF";
 var GCMMF_BACK = "Received from GCMMF";
