@@ -1856,6 +1856,14 @@ Client 19-Dec-2026: "Why profit is showing abnormal" (19-Dec realised ₹76,531 
   packets) as loaded at the godown; the morning check typed the FULL bill as received at the shelf, so each of his packets showed as
   "Extra from GCMMF" (+₹65,083).
 - Live data: curd bill 1167156574 date 10-Dec → 18-Dec (misread; uploaded 19-Dec 04:41).
+- Cause 2 traced and corrected (client: "correct the morning check and add the warning"): the godown flag for Ajay was switched on
+  18-Dec 11:31; the morning checks of 17 and 18-Dec (before it) and 19-Dec (after it) all typed the full bill. 19-Dec 07:08: 13
+  products typed with Ajay's packets (Extra from GCMMF = exactly his packets, 1,809). Live: those counts lowered by his packets (extra
+  0, reason cleared); the 07:37 re-check (Gold 500 ml +24 / Taaza 500 ml −24 swap) kept, its counts less his packets (457 / 610).
+  19-Dec realised ₹69,282 → ₹4,170 (book ₹4,056 + ₹114 stock); Gold 1 L stock 0, Taaza 500 ml −2. Scripts: scratchpad mcfix*.mjs.
+- Morning check warning: a product typed at the whole bill or more while a godown rider took some of it is not saved. "These look like
+  Ajay's packets…": Cancel, or "Take Ajay's packets off" (each such product's count less his packets, then check and Save again). If
+  his packets really came to the stock point, ops switch off his godown flag first.
 - Dashboard "Dairy stock" tile (client 19-Dec-2026: "add dairy stock tile to dashboard"): packaged dairy at the stock point at
   landing price (live: ₹41,217 — butter 100 g 261, butter 500 g 60, cheese block 30, Moti 24), with products and packets; tap → the
   unsold stock list filtered to dairy (UnsoldStock {group: 'dairy'}, titled "Dairy stock"). Browser check: tile and screen, no errors.

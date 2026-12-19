@@ -146,6 +146,26 @@ export default function ShelfStock({ route }: any) {
   };
   const save = async () => {
     if (morning) {
+      // 1.46.3 (client 19-Dec-2026, "correct the morning check and add the warning"): the morning check typed the FULL bill, Ajay's
+      // 1,809 packets included, although he takes them at the GCMMF godown: each showed as "Extra from GCMMF" (+₹65,083 profit).
+      // A product received at least the whole bill while a godown rider took some of it is not saved: those packets are not here.
+      const theirs = entered.filter((x) => dirOf(x.p.id) > 0 && x.diff > 0 && x.diff >= dirOf(x.p.id) - 1e-9);
+      if (theirs.length) {
+        const who = d.godown.map((g: { name: string }) => g.name).join(', ') || 'the godown rider';
+        const pk = r3(theirs.reduce((a, x) => a + dirOf(x.p.id), 0));
+        const off = await new Promise<boolean>((res) => Alert.alert(`These look like ${who}'s packets`,
+          `${theirs.length} product${theirs.length > 1 ? 's' : ''} received the whole GCMMF bill or more: ${theirs.slice(0, 3).map((x) => `${x.p.name} ${x.qty} (bill ${billOf(x.p.id)}, ${who} ${dirOf(x.p.id)})`).join('; ')}${theirs.length > 3 ? '…' : ''}.\n\n` +
+          `${who} takes ${pk} of these packets at the GCMMF godown: they never reach this shelf. Type only what reached here (the grey numbers).\n\n` +
+          `If ${who}'s packets really came here today, ask ops to switch off "loads at GCMMF godown" for ${who} first.`,
+          [{ text: 'Cancel', style: 'cancel', onPress: () => res(false) }, { text: `Take ${who}'s packets off`, onPress: () => res(true) }], { cancelable: true, onDismiss: () => res(false) }));
+        if (off) {
+          const parts = theirs.map((x) => ({ id: x.p.id, ...split(r3(x.qty - dirOf(x.p.id)), x.p.per_crate > 1 ? x.p.per_crate : 0) }));
+          setTyped((m) => ({ ...m, ...Object.fromEntries(parts.map((x) => [x.id, String(x.loose)])) }));
+          setCrt((m) => ({ ...m, ...Object.fromEntries(parts.map((x) => [x.id, x.crates ? String(x.crates) : ''])) }));
+          Alert.alert('Taken off', `${pk} packets taken off ${theirs.length} product${theirs.length > 1 ? 's' : ''}. Check the numbers, then tap Save again.`);
+        }
+        return;
+      }
       const no = entered.filter((x) => x.diff < 0 && !reasonOf(x.p.id, x.diff));
       if (no.length) return Alert.alert('Reason needed', `Received less than the bill: choose why for ${no.map((x) => x.p.name).slice(0, 3).join(', ')}${no.length > 3 ? '…' : ''}.`);
       const m = `${entered.length} product${entered.length === 1 ? '' : 's'} received.` +
