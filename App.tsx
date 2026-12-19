@@ -57,7 +57,7 @@ import ProductOrders from './src/screens/ProductOrders';
 import GiveLoad from './src/screens/GiveLoad';
 import VanBack from './src/screens/VanBack';
 import CashHand from './src/screens/CashHand';
-import { Collect, CollectRoutes } from './src/screens/Collect';
+import { Collect, CollectRoutes, PhonePe } from './src/screens/Collect';
 import { session, onSession } from './src/cloud'; // also starts auto cloud backup
 import { startAutoUpdate } from './src/update';
 import { startSync } from './src/sync';
@@ -117,6 +117,7 @@ export default function App() {
           <Stack.Screen name="Route" component={Route} options={{ title: "Today's route" }} />
           <Stack.Screen name="Collect" component={Collect} options={{ title: 'Collection' }} />
           <Stack.Screen name="CollectRoutes" component={CollectRoutes} options={{ title: 'Collection routes' }} />
+          <Stack.Screen name="PhonePe" component={PhonePe} options={{ title: 'PhonePe shops' }} />
           <Stack.Screen name="RouteOrders" component={RouteOrders} options={{ title: 'Standing orders' }} />
           <Stack.Screen name="Reports" component={Reports} options={{ title: 'Reports' }} />
           <Stack.Screen name="Users" component={Users} options={{ title: 'Users' }} />

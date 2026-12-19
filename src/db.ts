@@ -1319,10 +1319,10 @@ export function hasCollectRound(uid: number) { try { const c = collectRoute(uid)
 /** Every collector with shops allotted. */
 export const collectRoutes = (): CollectRoute[] => db.getAllSync<{ k: string; v: string }>("SELECT k, v FROM settings WHERE k LIKE 'collect:%' ORDER BY k")
   .map((r) => parseCollect(Number(r.k.slice(8)), r.v)).filter((c) => c.uid > 0 && (c.am.length || c.pm.length));
-/** Ops / admin: the shops of one collector's morning or evening round (the other round is kept). */
+/** Ops / admin: the shops of one collector's morning or evening round (the other round is kept). uid 0 = the PhonePe list. */
 export function setCollectRoute(uid: number, name: string, slot: CollectSlot, shopIds: number[]) {
   need('ops');
-  if (!(uid > 0)) throw new Error('Pick the collector.');
+  if (!(uid >= 0) || !Number.isInteger(uid)) throw new Error('Pick the collector.');
   const cur = collectRoute(uid), next = { name: name.trim() || cur.name, am: cur.am, pm: cur.pm, [slot]: [...new Set(shopIds.filter((n) => n > 0))] };
   if (!next.am.length && !next.pm.length) db.runSync('DELETE FROM settings WHERE k = ?', collectKey(uid));
   else db.runSync('INSERT OR REPLACE INTO settings(k, v) VALUES (?, ?)', collectKey(uid), JSON.stringify(next));
@@ -1343,6 +1343,30 @@ export function collectList(uid: number, slot: CollectSlot, day: number) {
   return { shops, due: round2(shops.reduce((a, x) => a + Math.max(0, x.due), 0)), paid: round2(shops.reduce((a, x) => a + x.paid, 0)),
     open: shops.filter((x) => x.due >= 1).length, missing: ids.length - shops.length };
 }
+// ---- PhonePe shops (1.46.5, client 19-Dec-2026: "Others are in Phone pay route" → "Yes, build the PhonePe list"): shops that pay by
+// PhonePe themselves, nobody collects. Kept as collection "round" 0 (settings 'collect:0', morning list; ops may save it, as any
+// collect:<n>). The list shows what each owes and when it last paid: one that owes and has not paid for PHONEPE_LATE days stands out.
+export const PHONEPE = 0, PHONEPE_LATE = 3;
+export const phonepeShops = () => collectRoute(PHONEPE).am;
+export const setPhonepeShops = (ids: number[]) => setCollectRoute(PHONEPE, 'PhonePe', 'am', ids);
+export function phonepeList(day: number) {
+  const ids = phonepeShops(), end = day + DAY;
+  const rs = new Map(retailers().map((r) => [r.id, r])), split = dueSplitMap(day);
+  const last = new Map(db.getAllSync<{ id: number; at: number; amount: number; mode: string }>(`SELECT p.retailer_id id, p.created_at at, p.amount, p.mode FROM payments p
+      WHERE p.created_at < ? AND p.created_at = (SELECT MAX(q.created_at) FROM payments q WHERE q.retailer_id = p.retailer_id AND q.created_at < ?)`, end, end).map((x) => [x.id, x]));
+  const bill = new Map(db.getAllSync<{ id: number; at: number }>('SELECT retailer_id id, MAX(created_at) at FROM orders WHERE created_at < ? GROUP BY retailer_id', end).map((x) => [x.id, x.at]));
+  const paidToday = new Map(db.getAllSync<{ id: number; v: number }>('SELECT retailer_id id, SUM(amount) v FROM payments WHERE created_at >= ? AND created_at < ? GROUP BY retailer_id', day, end).map((x) => [x.id, x.v]));
+  const shops = ids.map((id) => rs.get(id)).filter((r): r is RetailerRow => !!r).map((r) => {
+    const sp = split.get(r.id) ?? { prev: 0, today: 0 }, lp = last.get(r.id) ?? null;
+    const days = lp ? Math.max(0, Math.round((dayStart(day) - dayStart(lp.at)) / DAY)) : null; // days since the last payment (0 = today)
+    const late = r.due >= 1 && (days == null || days >= PHONEPE_LATE);
+    return { id: r.id, name: r.name, route: r.route, due: round2(r.due), prev: round2(sp.prev), today: round2(sp.today), paidToday: round2(paidToday.get(r.id) ?? 0),
+      lastPaid: lp ? { at: lp.at, amount: round2(lp.amount), mode: lp.mode } : null, days, lastBill: bill.get(r.id) ?? null, late };
+  }).sort((a, b) => Number(b.late) - Number(a.late) || Number(b.due >= 1) - Number(a.due >= 1) || (b.days ?? 1e9) - (a.days ?? 1e9) || b.due - a.due); // not paying, then owing (longest unpaid first), then the rest
+  return { shops, due: round2(shops.reduce((a, x) => a + Math.max(0, x.due), 0)), paidToday: round2(shops.reduce((a, x) => a + x.paidToday, 0)),
+    late: shops.filter((x) => x.late).length, lateDue: round2(shops.filter((x) => x.late).reduce((a, x) => a + x.due, 0)), missing: ids.length - shops.length };
+}
+
 /** What the logged-in collector took on `day` (payments stamped with their name). */
 export const collectedBy = (name: string, day: number) => round2(db.getFirstSync<{ v: number }>('SELECT COALESCE(SUM(amount), 0) v FROM payments WHERE by_name = ? AND created_at >= ? AND created_at < ?', name, day, day + DAY)!.v);
 export function setDirectRider(uid: number, on: boolean) {

@@ -75,16 +75,19 @@ export function Collect({ navigation, route }: any) {
 export function CollectRoutes({ navigation, route }: any) {
   const [people, setPeople] = useState<cloud.Rider[]>(cloud.cachedRiders());
   useEffect(() => { cloud.riders().then(setPeople).catch(() => {}); }, []);
-  const [d, reload] = useData(() => ({ rs: db.retailers(), crs: db.collectRoutes() }));
+  const [d, reload] = useData(() => ({ rs: db.retailers(), crs: [...db.collectRoutes(), db.collectRoute(db.PHONEPE)] }));
   // the collectors: delivery logins, plus anyone who already has a round (e.g. a login made inactive)
   const who = useMemo(() => {
     const m = new Map(people.map((p) => [p.id, p.name]));
-    for (const c of d.crs) if (!m.has(c.uid)) m.set(c.uid, c.name || `User ${c.uid}`);
-    return [...m].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+    for (const c of d.crs) if (c.uid > 0 && !m.has(c.uid)) m.set(c.uid, c.name || `User ${c.uid}`);
+    // 1.46.5: the PhonePe list (shops that pay by PhonePe themselves) is picked like a collector, last
+    return [...[...m].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)), { id: db.PHONEPE, name: 'PhonePe' }];
   }, [people, d.crs]);
-  const [uid, setUid] = useState<number>(route?.params?.uid ?? 0);
-  const [slot, setSlot] = useState<db.CollectSlot>(route?.params?.slot ?? 'am');
-  const cur = uid ? db.collectRoute(uid) : null;
+  const [uid, setUid] = useState<number>(route?.params?.uid ?? -1);
+  const pp = uid === db.PHONEPE;
+  const [slot0, setSlot] = useState<db.CollectSlot>(route?.params?.slot ?? 'am');
+  const slot: db.CollectSlot = uid === db.PHONEPE ? 'am' : slot0; // the PhonePe list has one list
+  const cur = uid >= 0 ? db.collectRoute(uid) : null;
   const [picked, setPicked] = useState<number[] | null>(null); // unsaved changes of this collector + round
   const sel = picked ?? cur?.[slot] ?? [];
   const [q, setQ] = useState('');
@@ -97,7 +100,7 @@ export function CollectRoutes({ navigation, route }: any) {
     const m = new Map<number, string>();
     for (const c of d.crs) for (const k of ['am', 'pm'] as db.CollectSlot[]) {
       if (c.uid === uid && k === slot) continue;
-      for (const id of c[k]) m.set(id, `${c.uid === uid ? 'this' : c.name}${c.uid === uid ? ` ${k === 'am' ? 'morning' : 'evening'}` : ` ${k === 'am' ? 'am' : 'pm'}`}`);
+      for (const id of c[k]) m.set(id, c.uid === db.PHONEPE ? 'PhonePe' : `${c.uid === uid ? 'this' : c.name}${c.uid === uid ? ` ${k === 'am' ? 'morning' : 'evening'}` : ` ${k === 'am' ? 'am' : 'pm'}`}`);
     }
     return m;
   }, [d.crs, uid, slot]);
@@ -108,7 +111,7 @@ export function CollectRoutes({ navigation, route }: any) {
   const toggle = (id: number) => setPicked(set.has(id) ? sel.filter((x) => x !== id) : [...sel, id]);
   const save = () => {
     const name = who.find((w) => w.id === uid)?.name ?? '';
-    try { db.setCollectRoute(uid, name, slot, sel); setPicked(null); reload(); Alert.alert('Saved', `${name}'s ${slot === 'am' ? 'morning' : 'evening'} round: ${sel.length} shop${sel.length === 1 ? '' : 's'}.`); }
+    try { db.setCollectRoute(uid, name, slot, sel); setPicked(null); reload(); Alert.alert('Saved', pp ? `PhonePe list: ${sel.length} shop${sel.length === 1 ? '' : 's'}.` : `${name}'s ${slot === 'am' ? 'morning' : 'evening'} round: ${sel.length} shop${sel.length === 1 ? '' : 's'}.`); }
     catch (e: any) { Alert.alert('Not saved', e.message); }
   };
   return (
@@ -117,25 +120,26 @@ export function CollectRoutes({ navigation, route }: any) {
         <View style={[s.card, { gap: 8 }]}>
           <Text style={s.label}>Collector</Text>
           <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>
-            {who.map((w) => { const c = d.crs.find((x) => x.uid === w.id); return <Chip key={w.id} on={uid === w.id} text={`${w.name}${c ? ` · ${c.am.length}/${c.pm.length}` : ''}`} onPress={() => (picked ? Alert.alert('Save first', 'Save or undo the changes before picking another collector.') : pick(w.id))} />; })}
+            {who.map((w) => { const c = d.crs.find((x) => x.uid === w.id && (x.am.length || x.pm.length)); return <Chip key={w.id} on={uid === w.id} text={`${w.name}${c ? (w.id === db.PHONEPE ? ` · ${c.am.length}` : ` · ${c.am.length}/${c.pm.length}`) : ''}`} onPress={() => (picked ? Alert.alert('Save first', 'Save or undo the changes before picking another collector.') : pick(w.id))} />; })}
             {!who.length && <Text style={s.sub}>No delivery logins. Add one on Users (admin).</Text>}
           </View>
+          {pp && <Text style={s.sub}>Shops that pay by PhonePe themselves: nobody collects. Tick them here; the PhonePe list shows who has stopped paying.</Text>}
           {uid > 0 && <View style={[s.row, { gap: 8 }]}>{SLOTS.map((x) => <Chip key={x.k} on={slot === x.k} text={`${x.label} (${(x.k === slot ? sel : cur?.[x.k] ?? []).length})`} onPress={() => turn(x.k)} />)}</View>}
         </View>
-        {uid > 0 && <>
+        {uid >= 0 && <>
           <View style={[s.card, { gap: 6 }]}>
-            <Text style={s.t}>{sel.length} shop{sel.length === 1 ? '' : 's'} in the {slot === 'am' ? 'morning' : 'evening'} round · owe {inr(Math.round(due))}</Text>
-            <Text style={s.sub}>Tap a shop to add it or take it off. The round goes in the order the shops were added.</Text>
+            <Text style={s.t}>{sel.length} shop{sel.length === 1 ? '' : 's'} {pp ? 'on the PhonePe list' : `in the ${slot === 'am' ? 'morning' : 'evening'} round`} · owe {inr(Math.round(due))}</Text>
+            <Text style={s.sub}>Tap a shop to add it or take it off.{pp ? '' : ' The round goes in the order the shops were added.'}</Text>
             <View style={s.row}>
               <Btn icon="save-outline" title="Save" disabled={!picked} onPress={save} style={{ flex: 1 }} />
               {picked && <Btn kind="ghost" icon="arrow-undo-outline" title="Undo" onPress={() => setPicked(null)} style={{ flex: 1 }} />}
-              {!picked && <Btn kind="ghost" icon="eye-outline" title="See the round" onPress={() => navigation.navigate('Collect', { uid, slot })} style={{ flex: 1 }} />}
+              {!picked && <Btn kind="ghost" icon="eye-outline" title={pp ? 'See the PhonePe list' : 'See the round'} onPress={() => navigation.navigate(pp ? 'PhonePe' : 'Collect', { uid, slot })} style={{ flex: 1 }} />}
             </View>
           </View>
           <Search value={q} onChangeText={setQ} placeholder="Search shop, area or route" />
           <View style={[s.row, { gap: 8 }]}>
             <Chip on={!onlyMine} text={`All shops (${d.rs.length})`} onPress={() => setOnlyMine(false)} />
-            <Chip on={onlyMine} text={`In this round (${sel.length})`} onPress={() => setOnlyMine(true)} />
+            <Chip on={onlyMine} text={`${pp ? 'On the list' : 'In this round'} (${sel.length})`} onPress={() => setOnlyMine(true)} />
           </View>
           <View style={[s.card, { gap: 0 }]}>
             {list.slice(0, 300).map((r, i) => {
@@ -157,6 +161,55 @@ export function CollectRoutes({ navigation, route }: any) {
             {!list.length && <Text style={s.sub}>No shops match.</Text>}
           </View>
         </>}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+/** 1.46.5: shops that pay by PhonePe themselves: what each owes and when it last paid; one that owes and has not paid for 3 days or
+ * more is shown first, in red (client 19-Dec-2026: "Others are in Phone pay route"). */
+export function PhonePe({ navigation }: any) {
+  const [d] = useData(() => { const day = db.workDay(); return { day, l: db.phonepeList(day) }; });
+  const ago = (n: number | null) => (n == null ? 'never paid' : n === 0 ? 'paid today' : n === 1 ? 'last paid yesterday' : `last paid ${n} days ago`);
+  const dm = (t: number) => { const x = new Date(t); return `${String(x.getDate()).padStart(2, '0')}-${String(x.getMonth() + 1).padStart(2, '0')}`; };
+  return (
+    <SafeAreaView style={s.screen} edges={['bottom']}>
+      <ScrollView contentContainerStyle={s.pad}>
+        <DateBar />
+        <View style={[s.card, { gap: 4 }]}>
+          <Text style={s.label}>Shops paying by PhonePe</Text>
+          <View style={[s.row, { justifyContent: 'space-between' }]}>
+            <View><Text style={s.sub}>They owe</Text><Text style={[s.h1, { fontSize: 24, color: d.l.due ? '#8A5A0B' : C.ink }]}>{inr(d.l.due)}</Text></View>
+            <View style={{ alignItems: 'flex-end' }}><Text style={s.sub}>Paid today</Text><Text style={[s.h1, { fontSize: 24, color: C.green }]}>{inr(d.l.paidToday)}</Text></View>
+          </View>
+          <Text style={s.sub}>{d.l.shops.length} shop{d.l.shops.length === 1 ? '' : 's'}{d.l.late ? '' : ' · all paying'}</Text>
+          {d.l.late > 0 && <Text style={[s.t, { color: C.red, fontSize: 14 }]}>{d.l.late} owe {inr(d.l.lateDue)} and have not paid for {db.PHONEPE_LATE} days or more: call them.</Text>}
+        </View>
+        {!d.l.shops.length ? (
+          <View style={[s.card, { gap: 6 }]}>
+            <Text style={s.t}>No shops on the PhonePe list yet.</Text>
+            {db.isOps() && <Btn kind="ghost" icon="map-outline" title="Tick them in Collection routes" onPress={() => navigation.navigate('CollectRoutes', { uid: db.PHONEPE })} />}
+          </View>
+        ) : (
+          <View style={[s.card, { gap: 0 }]}>
+            {d.l.shops.map((x, i) => (
+              <Pressable key={x.id} onPress={() => navigation.navigate('Retailer', { id: x.id })} accessibilityRole="button"
+                style={[s.row, { paddingVertical: 9, borderTopWidth: i ? 1 : 0, borderColor: C.line, gap: 8 }]}>
+                {x.late ? <Ionicons name="alert-circle" size={18} color={C.red} accessibilityLabel="Not paying" /> : <View style={{ width: 18 }} />}
+                <View style={{ flex: 1 }}>
+                  <Text style={[s.t, { fontSize: 15 }]} numberOfLines={1}>{x.name}</Text>
+                  <Text style={[s.sub, { fontSize: 12, color: x.late ? C.red : C.sub }]} numberOfLines={1}>
+                    {ago(x.days)}{x.lastPaid ? ` · ${inr(x.lastPaid.amount)} ${x.lastPaid.mode}${x.days ? ` on ${dm(x.lastPaid.at)}` : ''}` : ''}</Text>
+                  <Text style={[s.sub, { fontSize: 12 }]} numberOfLines={1}>{[x.route, x.prev >= 1 ? `old ${inr(x.prev)}` : '', x.today >= 1 ? `today ${inr(x.today)}` : '', x.lastBill ? `last bill ${dm(x.lastBill)}` : ''].filter(Boolean).join(' · ')}</Text>
+                </View>
+                <Text style={[s.num, { fontWeight: '800', color: x.due >= 1 ? (x.late ? C.red : '#8A5A0B') : C.green }]}>{x.due >= 1 ? inr(x.due) : '✓'}</Text>
+                <Ionicons name="chevron-forward" size={16} color={C.sub} />
+              </Pressable>
+            ))}
+          </View>
+        )}
+        {db.isOps() && d.l.shops.length > 0 && <Btn kind="ghost" icon="create-outline" title="Change the PhonePe list" onPress={() => navigation.navigate('CollectRoutes', { uid: db.PHONEPE })} />}
+        {d.l.missing > 0 && <Text style={s.sub}>{d.l.missing} shop{d.l.missing > 1 ? 's were' : ' was'} deleted and left out.</Text>}
       </ScrollView>
     </SafeAreaView>
   );

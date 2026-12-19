@@ -1884,3 +1884,18 @@ admin to allot the shops".
   directly). check-auth covers it (no other setting for ops; none for a delivery login).
 - db-check: rounds, order, no repeats, collector cannot allot, due / paid, amounts shown to a collector only. Browser: ops allots
   3 morning + 1 evening shop for a delivery login; that login's Home card, round (₹4,175 to collect) and shop page; no errors.
+
+## 1.46.5 — PhonePe shops list (not released)
+Client 19-Dec-2026: "Othera are in Phone pay route" (the shops in no collection round pay by PhonePe themselves) → "Yes, build the
+PhonePe list".
+- Kept as collection "round" 0 (settings 'collect:0', its morning list): ops may save it like any collect:<n> (no server change);
+  1.46.4 phones ignore it (collectRoutes takes users > 0). db: PHONEPE, phonepeShops / setPhonepeShops (ops), phonepeList(day):
+  each shop's due (old / today), paid today, last payment (when, amount, mode), days since, last bill; late = owes ≥ ₹1 and no
+  payment for PHONEPE_LATE (3) days or never; late first, then owing (longest unpaid first), then the rest.
+- Collection routes: "PhonePe" after the collectors (one list, no morning / evening), "See the PhonePe list". More → "PhonePe shops
+  (who has stopped paying)": owed, paid today, "N owe ₹x and have not paid for 3 days or more: call them", each shop with a red mark
+  when late; tap → the shop. db-check covers it; browser: 3 shops ticked, list shown, no errors.
+- Live: the list = the 30 shops with a route in no round (₹95,140 owed; 5 late, ₹33,183: H.SAI PRIYA never paid, Falloda 6 days,
+  Greenland Hostel 4, Raj Kumar 3, New Shop 3).
+- Found: every payment of 12–19 Dec is entered as Cash (one Bank) — these shops' by Mallina prasad (125, ₹4,50,299). Asked the
+  client whether PhonePe payments are being saved as Cash (Cash in hand and the bank check would then be off).

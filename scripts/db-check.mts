@@ -1924,6 +1924,17 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.setCollectRoute(8611, '', 'am', []); D.setCollectRoute(8611, '', 'pm', []);
   assert.ok(!D.collectRoutes().some((c) => c.uid === 8611), 'emptied: gone');
   D.setRole('delivery', 8611); assert.equal(LC.inr(120), '₹ —', 'no round: no amounts again'); D.setRole('ops', 9);
+  // 1.46.5 PhonePe list: shops that pay themselves; one owing with no payment for 3+ days comes first, marked late
+  D.setPhonepeShops([idB, idA]);
+  assert.deepEqual(D.phonepeShops(), [idB, idA]);
+  assert.ok(!D.collectRoutes().some((c) => c.uid === D.PHONEPE), 'not a collector');
+  let pl = D.phonepeList(day);
+  assert.deepEqual(pl.shops.map((x) => [x.name, x.due, x.days, x.late]), [['Coll A', 300, 0, false], ['Coll B', 0, null, false]], 'A paid today, B owes nothing');
+  pl = D.phonepeList(day + 4 * 864e5);
+  assert.deepEqual(pl.shops.map((x) => [x.name, x.days, x.late]), [['Coll A', 4, true], ['Coll B', null, false]], '4 days later A is late');
+  assert.equal(pl.late, 1); assert.equal(pl.lateDue, 300);
+  D.setRole('delivery', 8611); assert.throws(() => D.setPhonepeShops([]), /cannot do this/); D.setRole('ops', 9);
+  D.setPhonepeShops([]);
 }
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
