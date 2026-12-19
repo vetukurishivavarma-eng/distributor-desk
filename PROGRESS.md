@@ -1899,3 +1899,6 @@ PhonePe list".
   Greenland Hostel 4, Raj Kumar 3, New Shop 3).
 - Found: every payment of 12–19 Dec is entered as Cash (one Bank) — these shops' by Mallina prasad (125, ₹4,50,299). Asked the
   client whether PhonePe payments are being saved as Cash (Cash in hand and the bank check would then be off).
+- Live data (client: "Yes, correct them to UPI"): the PhonePe-list shops' payments entered as Cash since 12-Dec → UPI: 128 payments,
+  ₹4,59,416.56, all by Mallina prasad (desk_history keeps the old rows; amounts, dates, by_name unchanged). Cash with people unchanged
+  (₹7,450: the Collection deposits already took UPI first). Script: scratchpad toupi.mjs.
