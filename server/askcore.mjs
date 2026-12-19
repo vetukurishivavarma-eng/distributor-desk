@@ -889,6 +889,43 @@ var bankAsOf = (day) => db.getFirstSync(
   "SELECT k, bank FROM gcmmf WHERE bank IS NOT NULL AND k <= ? ORDER BY k DESC LIMIT 1",
   dayKey(day)
 ) ?? null;
+function bookAdjustments(acct) {
+  return db.getAllSync("SELECT k, closed_at, by_name, summary FROM days WHERE k LIKE 'adj %' ORDER BY k").map((r) => {
+    let m = {};
+    try {
+      m = JSON.parse(r.summary);
+    } catch {
+    }
+    return { k: r.k.slice(4, 14), key: r.k, acct: m.acct ?? "", amount: Number(m.amount) || 0, reason: m.reason ?? "", note: m.note ?? "", at: r.closed_at, by: r.by_name };
+  }).filter((a) => !acct || a.acct === acct);
+}
+function cratesHeldAt(g) {
+  const typed = db.getFirstSync("SELECT crate_closing c FROM gcmmf WHERE k = ? AND crate_closing IS NOT NULL", dayKey(g));
+  if (typed) return typed.c;
+  const last = crateAccount().days.filter((d) => d.closing != null && d.k <= dayKey(g + DAY)).at(-1);
+  return last?.closing ?? null;
+}
+function bookMoves(acct, from, to) {
+  if (to <= from) return { inn: 0, out: 0, crates: 0, adj: 0 };
+  const adj = round2(bookAdjustments(acct).filter((a) => {
+    const t = keyDay(a.k);
+    return t >= from && t < to;
+  }).reduce((x, a) => x + a.amount, 0));
+  if (acct === "GCMMF") {
+    let inn2 = 0, out = 0;
+    for (let d = from; d < to; d += DAY) {
+      inn2 += sentToGcmmf(d);
+      out += gcmmfBilledOn(d);
+    }
+    const a = cratesHeldAt(from - DAY), b = cratesHeldAt(to - DAY);
+    const crates = a != null && b != null ? round2((a - b) * crateRate()) : 0;
+    return { inn: round2(inn2), out: round2(out), crates, adj };
+  }
+  const inn = db.getFirstSync("SELECT COALESCE(SUM(amount), 0) v FROM transfers WHERE kind = 'deposit' AND to_acct = ? AND at >= ? AND at < ?", acct, from, to).v;
+  const sent = db.getFirstSync("SELECT COALESCE(SUM(amount), 0) v FROM transfers WHERE kind NOT IN ('deposit', 'handover') AND from_acct = ? AND at >= ? AND at < ?", acct, from, to).v;
+  const exp = db.getFirstSync("SELECT COALESCE(SUM(amount), 0) v FROM expenses WHERE (paid_from = ? OR (? = 'BOI' AND paid_from = 'Bank')) AND at >= ? AND at < ?", acct, acct, from, to).v;
+  return { inn: round2(inn), out: round2(sent + exp), crates: 0, adj };
+}
 var cratesWithShops = (at2) => db.getFirstSync("SELECT COALESCE(SUM(given - taken), 0) n FROM crates WHERE created_at < ?", at2).n;
 function dayPosition(day) {
   const at2 = (d) => {
@@ -983,6 +1020,7 @@ function bankDay(day) {
   };
 }
 var CASH_FROM = new Date(2026, 11, 7).getTime();
+var sentToGcmmf = (day) => db.getFirstSync(`SELECT ROUND(COALESCE(SUM(amount), 0), 2) t FROM transfers WHERE to_acct = 'GCMMF' AND kind != 'deposit' AND at >= ? AND at < ?`, day, day + DAY).t;
 function bizSetup() {
   const m = Object.fromEntries(db.getAllSync("SELECT k, v FROM settings WHERE k LIKE 'biz_%'").map((r) => [r.k, r.v]));
   const n = (k, d) => m[k] != null && m[k] !== "" && Number.isFinite(Number(m[k])) ? Number(m[k]) : d;
@@ -1118,13 +1156,15 @@ function dayTally(day, lite = false) {
   const bills = gcmmfBilledOn(day);
   const billPending = !purchasesOn(day + DAY).length && indentOf(day + DAY).size > 0;
   const prevCash = cashAsOf(day - DAY), prevBank = bankAsOf(day - DAY), prevG = gcmmfBalanceAsOf(day - DAY);
+  const yk = dayKey(day - DAY), stale = { cash: !!prevCash && prevCash.k !== yk, bank: !!prevBank && prevBank.k !== yk, gcmmf: !!prevG && prevG.k !== yk };
+  const gmv = bookMoves("GCMMF", day, to);
   const typed = { cash: row?.cash ?? null, bank: row?.bank ?? null, gcmmf: row?.balance ?? null };
   const depCash = round2(Math.max(0, bk.deposited - m.upi - m.other));
   const expect = {
-    cash: prevCash ? round2(prevCash.cash + m.cash - depCash - expCash) : null,
+    cash: prevCash && !stale.cash ? round2(prevCash.cash + m.cash - depCash - expCash) : null,
     // expenses paid in cash
-    bank: prevBank ? round2(prevBank.bank + bk.deposited - sentOut - expBank) : null,
-    gcmmf: prevG ? round2(prevG.balance + toGcmmf - bills) : null
+    bank: prevBank && !stale.bank ? round2(prevBank.bank + bk.deposited - sentOut - expBank) : null,
+    gcmmf: prevG && !stale.gcmmf ? round2(prevG.balance + gmv.inn - gmv.out + gmv.crates + gmv.adj) : null
   };
   const diff = (a, b) => a != null && b != null ? round2(a - b) : null;
   const money = {
@@ -1148,6 +1188,9 @@ function dayTally(day, lite = false) {
     pendingOld: round2(split.prev),
     collectedOfToday: round2(Math.max(0, flow.booked - split.today)),
     prev: { cash: prevCash, bank: prevBank, gcmmf: prevG },
+    stale,
+    gcmmfCrates: gmv.crates,
+    gcmmfAdj: gmv.adj,
     typed,
     expect,
     diff: { cash: diff(typed.cash, expect.cash), bank: diff(typed.bank, expect.bank), gcmmf: billPending ? null : diff(typed.gcmmf, expect.gcmmf) },

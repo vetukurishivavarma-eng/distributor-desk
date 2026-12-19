@@ -1844,7 +1844,7 @@ Client 18-Dec-2026 (checking the GCMMF balance against the portal): "First show 
 - `fixBillYear`: a bill date more than 120 days from the upload takes the year closest to it (1167156452 was read 17-12-2025).
   Live data: that purchase fixed to 2026-12-17 with crates sent 28 (its 28 CRT lines).
 
-## 1.46.3 — Day's money check only against yesterday's figure (not released)
+## 1.46.3 — Day's money check only against yesterday's figure (released 19-Dec-2026)
 Client 19-Dec-2026: "Why profit is showing abnormal" (19-Dec realised ₹76,531 on ₹436 of sales).
 - Cause 1 (fixed): the day tally checked cash / bank / GCMMF against the last figure typed on ANY earlier day plus only this day's
   entries. GCMMF was last typed 11-Dec (₹15,258.12); 19-Dec's ₹26,685.12 made a +₹11,427 "difference" that ignored every payment and
