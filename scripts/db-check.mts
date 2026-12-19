@@ -1090,6 +1090,12 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.saveGcmmf(day, { cash: t1.money.expect.cash! - 20 }); // 20 short in hand
   const t2 = D.dayTally(day);
   assert.equal(t2.money.diff.cash, -20, 'cash short 20');
+  { // 1.46.3: a figure typed days ago is not this day's check (19-Dec: GCMMF 11-Dec + nothing = ₹11,427 "profit")
+    const later = day + 3 * 864e5, tl = D.dayTally(later);
+    assert.equal(tl.money.expect.cash, null, 'cash typed 3 days back: not checked');
+    assert.equal(tl.money.stale.cash, true, 'shown as yesterday not typed');
+    assert.equal(tl.money.diff.cash, null, 'no difference');
+  }
   D.saveShelfCount([{ id: pid, qty: P().stock - 1 }], false); // 1 short on the shelf
   const t3 = D.dayTally(day);
   assert.equal(Math.round((t3.pl.stockLoss - t2.pl.stockLoss) * 100) / 100, -10, 'shelf short 1 at landing price 10');

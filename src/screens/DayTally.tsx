@@ -87,12 +87,12 @@ function DayBody({ navigation }: any) {
         </Section>
 
         <Section n="4" icon="git-compare-outline" title="Cash, bank and GCMMF: expected vs typed">
-          <Check name="Cash in hand" prev={m.prev.cash ? { k: m.prev.cash.k, v: m.prev.cash.cash } : null}
+          <Check name="Cash in hand" stale={m.stale?.cash} prev={m.prev.cash ? { k: m.prev.cash.k, v: m.prev.cash.cash } : null}
             moves={[['+ cash collected', m.cash], ['− cash put in the bank', -(m.depCash ?? m.deposited)], ['− expenses paid in cash', -m.expCash]]} expect={m.expect.cash} typed={m.typed.cash} diff={m.diff.cash} />
-          <Check name="Bank (all accounts)" prev={m.prev.bank ? { k: m.prev.bank.k, v: m.prev.bank.bank } : null}
+          <Check name="Bank (all accounts)" stale={m.stale?.bank} prev={m.prev.bank ? { k: m.prev.bank.k, v: m.prev.bank.bank } : null}
             moves={[['+ deposited (cash or UPI)', m.deposited], ['− sent out (GCMMF, HDFC…)', -m.sentOut], ['− expenses paid from bank', -m.expBank]]} expect={m.expect.bank} typed={m.typed.bank} diff={m.diff.bank} />
-          <Check name="GCMMF balance" prev={m.prev.gcmmf ? { k: m.prev.gcmmf.k, v: m.prev.gcmmf.balance } : null}
-            moves={[['+ sent to GCMMF', m.toGcmmf], ['− GCMMF bill made tonight (next day\'s supply)', -m.gcmmfBills]]} expect={m.expect.gcmmf} typed={m.typed.gcmmf} diff={m.diff.gcmmf} />
+          <Check name="GCMMF balance" stale={m.stale?.gcmmf} prev={m.prev.gcmmf ? { k: m.prev.gcmmf.k, v: m.prev.gcmmf.balance } : null}
+            moves={[['+ sent to GCMMF', m.toGcmmf], ['− GCMMF bill made tonight (next day\'s supply)', -m.gcmmfBills], [(m.gcmmfCrates ?? 0) >= 0 ? '+ empty crates credited' : '− crates debited', m.gcmmfCrates ?? 0], ['± differences recorded (Balances)', m.gcmmfAdj ?? 0]]} expect={m.expect.gcmmf} typed={m.typed.gcmmf} diff={m.diff.gcmmf} />
           {m.billPending && m.typed.gcmmf != null && <Text style={[s.sub, { color: '#8A5A0B' }]}>GCMMF is checked once tonight's bill (next day's supply) is uploaded: GCMMF's screen already takes the order off, the app gets the bill tomorrow.</Text>}
           <Text style={s.sub}>Expected = yesterday's typed figure + today's entries. A difference is money not accounted for: cash short, a payment or transfer not entered, an expense not entered.</Text>
           {ops && <Btn small kind="ghost" icon="create-outline" title="Type today's cash, bank, GCMMF balance" onPress={() => go('DayClose')} />}
@@ -319,12 +319,13 @@ function Row({ k, v, tone: t, big, small, onPress }: { k: string; v: string; ton
     </Pressable>
   );
 }
-function Check({ name, prev, moves, expect, typed, diff }: { name: string; prev: { k: string; v: number } | null; moves: [string, number][]; expect: number | null; typed: number | null; diff: number | null }) {
+function Check({ name, prev, moves, expect, typed, diff, stale }: { name: string; prev: { k: string; v: number } | null; moves: [string, number][]; expect: number | null; typed: number | null; diff: number | null; stale?: boolean }) {
   return (
     <View style={{ gap: 3, paddingVertical: 6, borderTopWidth: 1, borderColor: C.line }}>
       <Text style={[s.t, { fontWeight: '800' }]}>{name}</Text>
       {prev ? <Row k={`Last typed (${dmy(prev.k)})`} v={inr(prev.v)} small /> : <Row k="Yesterday's figure" v="Not typed" small />}
-      {moves.filter(([, v]) => v).map(([k, v]) => <Row key={k} k={`   ${k}`} v={inr(Math.abs(v))} small />)}
+      {stale && <Text style={[s.sub, { color: '#8A5A0B' }]}>Yesterday's figure was not typed, so this day is not checked here (and does not count in the profit). The Balances screen checks it across the days since {prev ? dmy(prev.k) : 'then'}.</Text>}
+      {!stale && moves.filter(([, v]) => v).map(([k, v]) => <Row key={k} k={`   ${k}`} v={inr(Math.abs(v))} small />)}
       <Row k="Expected now" v={expect == null ? '—' : inr(expect)} />
       <Row k="Typed today" v={typed == null ? 'Not typed' : inr(typed)} tone={typed == null ? '#8A5A0B' : C.ink} />
       <Row k={diff == null ? 'Difference' : diff < 0 ? 'Short' : diff > 0 ? 'More' : 'Matches'} v={diff == null ? '—' : diff ? inr(Math.abs(diff)) : '✓'} tone={tone(diff)} />

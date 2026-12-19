@@ -2991,20 +2991,26 @@ export function dayTally(day: number, lite = false) {
   // the bill reaches the app next morning; till then the next day has an indent but no bill and the GCMMF check waits (not a −₹91,013 loss)
   const billPending = !purchasesOn(day + DAY).length && indentOf(day + DAY).size > 0;
   const prevCash = cashAsOf(day - DAY), prevBank = bankAsOf(day - DAY), prevG = gcmmfBalanceAsOf(day - DAY);
+  // 1.46.3 (client 19-Dec-2026: "Why profit is showing abnormal"): a day is checked only against the figure typed for the day before.
+  // Before, the last figure typed on any earlier day was used with only this day's entries (GCMMF 11-Dec ₹15,258 + nothing on 19-Dec
+  // vs ₹26,685 typed): every payment and bill of 12-18 Dec was missed and the whole gap showed as the day's profit. Across days the
+  // Balances screen (balanceBook) checks it, day by day.
+  const yk = dayKey(day - DAY), stale = { cash: !!prevCash && prevCash.k !== yk, bank: !!prevBank && prevBank.k !== yk, gcmmf: !!prevG && prevG.k !== yk };
+  const gmv = bookMoves('GCMMF', day, to); // + sent − billed ± crates credited (held at yesterday's end − today's) × deposit + reasons recorded
   const typed = { cash: row?.cash ?? null, bank: row?.bank ?? null, gcmmf: row?.balance ?? null };
   // a deposit entry is cash or UPI (1.43.2): it covers the day's UPI / bank payments first, the rest left someone's cash
   const depCash = round2(Math.max(0, bk.deposited - m.upi - m.other));
   const expect = {
-    cash: prevCash ? round2(prevCash.cash + m.cash - depCash - expCash) : null, // expenses paid in cash
-    bank: prevBank ? round2(prevBank.bank + bk.deposited - sentOut - expBank) : null,
-    gcmmf: prevG ? round2(prevG.balance + toGcmmf - bills) : null,
+    cash: prevCash && !stale.cash ? round2(prevCash.cash + m.cash - depCash - expCash) : null, // expenses paid in cash
+    bank: prevBank && !stale.bank ? round2(prevBank.bank + bk.deposited - sentOut - expBank) : null,
+    gcmmf: prevG && !stale.gcmmf ? round2(prevG.balance + gmv.inn - gmv.out + gmv.crates + gmv.adj) : null,
   };
   const diff = (a: number | null, b: number | null) => (a != null && b != null ? round2(a - b) : null);
   const money = {
     collected: m.total, cash: m.cash, upi: m.upi, other: m.other, deposited: bk.deposited, depCash, cashLeft: round2(m.total - bk.deposited),
     out: [...out].map(([acct, amount]) => ({ acct, amount })), sentOut, toGcmmf, gcmmfBills: bills, expenses, expCash, expBank, expTypes: [...expBy].map(([type, amount]) => ({ type, amount })), expNote: row?.exp_note ?? '',
     pendingToday: round2(split.today), pendingOld: round2(split.prev), collectedOfToday: round2(Math.max(0, flow.booked - split.today)),
-    prev: { cash: prevCash, bank: prevBank, gcmmf: prevG }, typed, expect,
+    prev: { cash: prevCash, bank: prevBank, gcmmf: prevG }, stale, gcmmfCrates: gmv.crates, gcmmfAdj: gmv.adj, typed, expect,
     diff: { cash: diff(typed.cash, expect.cash), bank: diff(typed.bank, expect.bank), gcmmf: billPending ? null : diff(typed.gcmmf, expect.gcmmf) }, billPending,
   };
   // 7-8: book profit, then realised (stock mismatch at landing price, money mismatch, expenses)
