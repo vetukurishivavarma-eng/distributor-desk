@@ -51,6 +51,7 @@ export default function DayClose({ navigation }: any) {
           <Row k="With shops (dues)" v={inr(T.dues)} />
           <Row k={`Crates with GCMMF (${T.crateBal ?? 0} × ${inr(T.rate)})`} v={inr(T.crates)} />
           <Row k="Stock (landing price)" v={inr(T.stock)} />
+          {T.suppliers ? <Row k="− Owed to other suppliers" v={inr(-T.suppliers)} tone={C.red} /> : null}
           <Row k="= Total in the business" v={inr(T.total)} big />
           <View style={{ borderTopWidth: 1, borderColor: C.line, marginTop: 4, paddingTop: 6, gap: 4 }}>
             <Row k="Total at the end of the day before" v={inr(P.prev.total)} />

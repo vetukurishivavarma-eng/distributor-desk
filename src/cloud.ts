@@ -81,8 +81,8 @@ export const deleteUser = (id: number) => call<{ ok: true }>('DELETE', `/users/$
 export type BillItem = { code: string; name: string; hsn?: string; batch?: string; mrp?: number; units_per_case: number; qty: number;
   qty_unit?: string; rate: number; amount: number; tax?: number; line_total?: number };
 export type Invoice = { supplier: string; bill_no: string; bill_date: string; po_no?: string; items: BillItem[];
-  items_sum: number; tax_sum: number; total: number; crates_in_invoice?: number; crate_closing?: number };
-export type Bill = { id: number; at: string; file_name: string; status: 'reading' | 'done' | 'failed'; error: string | null;
+  items_sum: number; tax_sum: number; total: number; crates_in_invoice?: number; crate_closing?: number; other?: boolean };
+export type Bill = { id: number; at: string; file_name: string; status: 'reading' | 'done' | 'failed'; error: string | null; other?: boolean;
   summary: { invoices: Invoice[]; total: number; summary: string; warnings: string[]; engine?: string } | null };
 export const bills = () => call<Bill[]>('GET', '/bills');
 /** Bank screenshots from the WhatsApp group -> the AI's TXN lines (logic.parseBankAi). */
@@ -91,7 +91,7 @@ export const readBankShots = (imgs: { mime: string; data: string }[]) => call<{ 
 export type BankMail = { id: string; at: number; sender: string; subject: string; body: string };
 export const bankMails = (check = false) => call<{ configured: boolean; error: string; mails: BankMail[] }>('GET', '/bank/mail' + (check ? '?check=1' : ''));
 export const markBankMails = (ids: string[], status: 'done' | 'ignored') => call<{ updated: number }>('POST', '/bank/mail/done', { ids, status });
-export const uploadBill = (name: string, pdf: string) => call<Bill>('POST', '/bills', { name, pdf });
+export const uploadBill = (name: string, pdf: string, other = false) => call<Bill>('POST', '/bills', { name, pdf, other });
 export const retryBill = (id: number) => call('POST', `/bills/${id}/retry`);
 /** Read just the crate figures of a stored bill again (bills read before 1.18.0 have none); they are kept in its summary. */
 export const billCrates = (id: number) => call<{ invoices: { bill_no: string; crates_in_invoice: number | null; crate_closing: number | null }[] }>('POST', `/bills/${id}/crates`);

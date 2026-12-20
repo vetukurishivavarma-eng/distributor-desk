@@ -83,6 +83,16 @@ assert.deepEqual(parseCrateLines('Here:\nCRATES|1166104370|104|200\n**CRATES | 1
 // summary: crates (CRT) and cartons (CAR) apart, as GCMMF's "Crate in Current Invoice" counts only crates (client: 102, not 105)
 // (summarize is imported at the top)
 assert.match(summarize({ invoices: [{ bill_no: '1166104366', bill_date: '2026-12-01', total: 77854, items: [{ qty: 102, qty_unit: 'CRT' }, { qty: 3, qty_unit: 'CAR' }] }] }), /102 crates \+ 3 cartons/);
+{ // 1.46.11 another supplier's bill: read by the AI with PROMPT_OTHER, proved by the sums; bill no. kept with the supplier's name
+  const { parseOther, summarize } = await import('./parse.mjs');
+  const r = parseOther('SUPPLIER|Sri Vijaya Dairy Products\nBILL|INV-101|19.12.2026|1,890.00\nITEM|Amul Butter 100 g|60|1|30|PCS|50|1500|75\nITEM|Cheese slices 200g|130|1|3|PCS|100|300|15');
+  assert.ok(r.ok, r.problems.join('; '));
+  assert.deepEqual([r.invoices[0].bill_no, r.invoices[0].supplier, r.invoices[0].bill_date, r.invoices[0].total, r.invoices[0].other], ['Sri Vijaya Dairy/INV-101', 'Sri Vijaya Dairy Products', '2026-12-19', 1890, true]);
+  assert.deepEqual(r.invoices[0].items.map((i) => [i.name, i.qty, i.units_per_case, i.rate, i.amount, i.tax]), [['Amul Butter 100 g', 30, 1, 50, 1500, 75], ['Cheese slices 200g', 3, 1, 100, 300, 15]]);
+  assert.ok(/Sri Vijaya Dairy Products bill INV-101/.test(summarize({ invoices: r.invoices })), 'summary names the supplier, no crates');
+  const bad = parseOther('SUPPLIER|X\nBILL|7|01.12.2026|999\nITEM|Ghee 1 L|600|1|2|PCS|500|1000|50');
+  assert.ok(!bad.ok && bad.problems.some((p) => /!= total/.test(p)), 'sums not matching the total: not proved');
+}
 console.log('code bill parser checks passed');
 
 await pool.query("DELETE FROM desk_users WHERE username = 'check-admin'");

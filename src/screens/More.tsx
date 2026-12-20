@@ -74,6 +74,7 @@ export default function More({ navigation }: any) {
           <Btn kind="ghost" icon="wallet-outline" title="Previous dues of shops" onPress={() => navigation.navigate('PrevDues')} />
           <Btn kind="ghost" icon="map-outline" title="Collection routes (morning / evening shops per collector)" onPress={() => navigation.navigate('CollectRoutes')} />
           <Btn kind="ghost" icon="phone-portrait-outline" title="PhonePe shops (who has stopped paying)" onPress={() => navigation.navigate('PhonePe')} />
+          <Btn kind="ghost" icon="business-outline" title="Other suppliers (bills not from GCMMF, what we owe)" onPress={() => navigation.navigate('Suppliers')} />
           <Btn kind="ghost" icon="cash-outline" title="Cash in hand (deposit / hand over)" onPress={() => navigation.navigate('CashHand')} />
           <Btn kind="ghost" icon="swap-horizontal-outline" title="Collections vs bank transfers" onPress={() => navigation.navigate('BankCheck')} />
           <Btn kind="ghost" icon="scale-outline" title="Balances: BOI, Central Bank, GCMMF (expected vs statement)" onPress={() => navigation.navigate('Balances')} />
@@ -91,7 +92,7 @@ export default function More({ navigation }: any) {
           {me?.role === 'admin' && <Btn kind="ghost" icon="create-outline" title="Corrections log (who changed what)" onPress={() => navigation.navigate('Corrections')} />}
           {me?.role === 'admin' && <Btn kind="danger" icon="trash-bin-outline" title="Start fresh: clear all data (admin)" onPress={() => setFresh(true)} />}
           <Btn icon="sync-outline" title="Sync now" busy={st.busy} onPress={() => run('sync', () => syncNow())} />
-          {cloud.canUploadBills() && <Btn kind="ghost" icon="document-text-outline" title={db.isOps() ? 'Bills: scan or upload, AI summary' : 'GCMMF bills: scan or upload'} onPress={() => navigation.navigate('Bills')} />}
+          {cloud.canUploadBills() && <Btn kind="ghost" icon="document-text-outline" title={db.isOps() ? 'Bills: scan or upload, AI summary' : 'Bills: scan or upload'} onPress={() => navigation.navigate('Bills')} />}
           <Btn kind="ghost" icon="log-out-outline" title="Log out" onPress={() => cloud.signOut()} />
           {Platform.OS !== 'web' && <Btn kind="ghost" icon="arrow-up-circle-outline" title={`Check for updates (this is ${appVersion()})`} busy={busy === 'update'} onPress={updateNow} />} {/* the website always loads the newest version */}
         </View>

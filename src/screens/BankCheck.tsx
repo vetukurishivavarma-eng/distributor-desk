@@ -126,7 +126,7 @@ export default function BankCheck({ navigation }: any) {
           <Text style={s.label}>From</Text>
           <View style={[s.row, { flexWrap: 'wrap' }]}>{db.BANKS.map((a) => <Chip key={a} on={from === a} text={a} onPress={() => setFrom(a)} />)}</View>
           <Text style={s.label}>Sent to</Text>
-          <View style={[s.row, { flexWrap: 'wrap' }]}>{[...db.TRANSFER_TO, 'Expense', 'Other'].map((a) => <Chip key={a} on={to === a} text={a} onPress={() => setTo(a)} />)}</View>
+          <View style={[s.row, { flexWrap: 'wrap' }]}>{[...db.TRANSFER_TO, ...db.otherSuppliers(), 'Expense', 'Other'].map((a) => <Chip key={a} on={to === a} text={a} onPress={() => setTo(a)} />)}</View>
           {to === 'Other' && <Field label="Paid to (account / person / what for)" value={other} onChangeText={setOther} placeholder="e.g. SBI current account, loan EMI, partner" />}
           {isExp && <>
             <Text style={s.label}>Expense</Text>
@@ -258,7 +258,7 @@ export function BankImport({ navigation, route }: any) {
               </View>}
               {r.on && r.kind === 'out' && <View style={[s.row, { flexWrap: 'wrap' }]}>
                 <Text style={[s.sub, !r.dest && { color: C.red }]}>Sent to:</Text>
-                {[...db.TRANSFER_TO, 'Other'].map((a) => <Chip key={a} on={r.dest === a} text={a} onPress={() => set(i, { dest: a })} />)}
+                {[...db.TRANSFER_TO, ...db.otherSuppliers(), 'Other'].map((a) => <Chip key={a} on={r.dest === a} text={a} onPress={() => set(i, { dest: a })} />)}
               </View>}
               {r.on && r.dir === 'in' && r.kind === 'out' && <Text style={[s.sub, { color: '#8A5A0B' }]}>This looks like money coming in, not a transfer out.</Text>}
               {r.on && r.kind === 'deposit' && <Text style={s.sub}>Only if this is collection cash put into the bank (a shop paying by UPI is already counted as collected).</Text>}

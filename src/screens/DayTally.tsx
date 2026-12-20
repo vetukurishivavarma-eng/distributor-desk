@@ -143,6 +143,7 @@ function DayBody({ navigation }: any) {
           <Row k="Pending with shops" v={inr(T.dues)} />
           <Row k="Crates with GCMMF" v={inr(T.crates)} />
           <Row k="Stock (landing price)" v={inr(T.stock)} />
+          {T.suppliers ? <Row k="− Owed to other suppliers" v={inr(-T.suppliers)} tone={C.red} /> : null}
           <Row k="= Total in the business" v={inr(T.total)} big />
           <Row k="Yesterday" v={inr(P.prev.total)} />
           <Row k="Change today" v={signed(P.change)} tone={P.change < 0 ? C.red : C.green} />

@@ -20,6 +20,7 @@ import BankCheck, { BankImport } from './src/screens/BankCheck';
 import Balances from './src/screens/Balances';
 import ProfitHow from './src/screens/ProfitHow';
 import BookProfit from './src/screens/BookProfit';
+import Suppliers from './src/screens/Suppliers';
 import BusinessAsOf from './src/screens/BusinessAsOf';
 import BadamDash from './src/screens/BadamDash';
 import LoadRiders from './src/screens/LoadRiders';
@@ -123,7 +124,7 @@ export default function App() {
           <Stack.Screen name="Reports" component={Reports} options={{ title: 'Reports' }} />
           <Stack.Screen name="Users" component={Users} options={{ title: 'Users' }} />
           <Stack.Screen name="PrevDues" component={PrevDues} options={{ title: 'Previous dues' }} />
-          <Stack.Screen name="Bills" component={Bills} options={{ title: 'GCMMF bills (purchase)' }} />
+          <Stack.Screen name="Bills" component={Bills} options={{ title: 'Bills (purchase)' }} />
           <Stack.Screen name="DayClose" component={DayClose} options={{ title: 'Close the day' }} />
           <Stack.Screen name="Corrections" component={CorrectionsLog} options={{ title: 'Corrections log' }} />
           <Stack.Screen name="StockPoints" component={StockPoints} options={{ title: 'Stock points' }} />
@@ -155,6 +156,7 @@ export default function App() {
           <Stack.Screen name="Balances" component={Balances} options={{ title: 'Balances: expected vs statement' }} />
           <Stack.Screen name="ProfitHow" component={ProfitHow} options={{ title: 'How the profit was made' }} />
           <Stack.Screen name="BookProfit" component={BookProfit} options={{ title: 'How the expected profit was made' }} />
+          <Stack.Screen name="Suppliers" component={Suppliers} options={{ title: 'Other suppliers' }} />
           <Stack.Screen name="BankImport" component={BankImport} options={{ title: 'Transfers from WhatsApp' }} />
           <Stack.Screen name="PickLocation" component={PickLocation} options={{ title: 'Save shop location' }} />
           <Stack.Screen name="RoutePlan" component={RoutePlan} options={({ route }: any) => ({ title: route.params?.route ? `Route map: ${route.params.route}` : 'Route & navigation' })} />

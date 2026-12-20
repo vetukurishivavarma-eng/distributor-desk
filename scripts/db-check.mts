@@ -1978,6 +1978,25 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.addPayment(lbShop, -40, 'Cash', 'refund');
   assert.equal(round(D.collectedProfit(day, day + 864e5).shops.find((x) => x.id === lbShop)!.profit), 6, 'refund: back to 30 paid, 6');
 }
+{ // 1.46.11 another supplier's bill: stock + expected profit; never the GCMMF bill / balance / crates; owed till paid (Bank → out)
+  D.setRole('ops', 9); D.setEditor('Ops');
+  const day = D.workDay(), g0 = D.gcmmfBilledOn(day - 864e5), gp0 = D.purchasesOn(day).length, lb0 = D.landedBook(day, day + 864e5).book, pos0 = D.dayPosition(day).today.total;
+  const gh = D.saveProduct({ name: 'OS Ghee 1 L', code: 'OSG', unit: '1 L', category: 'Dairy · Ghee', price: 620, mrp: 650, stock: 0, low_at: 0, cost: 0 });
+  D.receiveBill({ bill_no: 'Sri Vijaya/77', supplier: 'Sri Vijaya Dairy', bill_date: D.dayKey(day), total: 1050 }, [{ productId: gh, units: 2, cost: 525 }]);
+  assert.equal(D.products().find((p) => p.id === gh)!.stock, 2, 'in stock');
+  assert.equal(D.purchasesOn(day).length, gp0, 'not a GCMMF bill of the day');
+  assert.equal(D.gcmmfBilledOn(day - 864e5), g0, 'GCMMF balance not debited');
+  assert.equal(round(D.landedBook(day, day + 864e5).book - lb0), 190, 'expected profit 2 × (620 − 525)');
+  let o = D.suppliersOwed(); let v = o.list.find((x) => x.name === 'Sri Vijaya Dairy')!;
+  assert.deepEqual([v.billed, v.paid, v.owed], [1050, 0, 1050]);
+  assert.ok(D.otherSuppliers().includes('Sri Vijaya Dairy') && !D.otherSuppliers().some((x) => /gcmmf/i.test(x)));
+  assert.equal(round(D.dayPosition(day).today.suppliers), -1050, 'owed comes off the money in the business');
+  D.addTransfer(1000, 'Sri Vijaya Dairy', 'part', D.stamp(), 'BOI', 'out');
+  v = D.suppliersOwed().list.find((x) => x.name === 'Sri Vijaya Dairy')!;
+  assert.deepEqual([v.paid, v.owed], [1000, 50], 'paid from BOI: 50 still owed');
+  assert.ok(D.isGcmmfBill('GCMMF (Amul)') && D.isGcmmfBill('') && !D.isGcmmfBill('Sri Vijaya Dairy'));
+  void pos0;
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);

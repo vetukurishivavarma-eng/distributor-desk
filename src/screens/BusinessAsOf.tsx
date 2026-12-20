@@ -59,6 +59,7 @@ export default function BusinessAsOf({ navigation, route }: any) {
             <Row k="Pending from shops (dues)" v={inr(x.pending)} />
             <Row k={`GCMMF balance${x.gcmmf ? ` (${dmy(x.gcmmf.k)})` : ' (not entered)'}`} v={inr(x.gcmmf?.balance ?? 0)} tone={x.gcmmf ? C.ink : C.red} />
             <Row k="Stock (landing price)" v={inr(x.stock)} />
+            {x.owedSuppliers ? <Row k="− Owed to other suppliers" v={inr(x.owedSuppliers)} tone={C.red} /> : null}
             <Row k="= Total" v={inr(x.actual)} big />
             <Row k={x.gap < 0 ? 'Short of what should be there' : 'More than what should be there'} v={inr(Math.abs(x.gap))} big tone={x.gap < 0 ? C.red : C.green} />
             <Text style={s.sub}>Cash, bank and GCMMF balance are typed at Close the day; the latest entry is used. Crates are on the other side (taken off "should be").</Text>

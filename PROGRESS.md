@@ -1954,3 +1954,18 @@ Client 20-Dec: "Realised profit should be actuals" → (asked: collected / deliv
 Client 20-Dec: "Rename book profit today as expected profit today". Dashboard tile "Expected profit today", its screen "How the
 expected profit was made", and every "Book profit" label in the Day tally (day / week / month) and the realised-profit ladder. Code
 names (pl.book, landedBook, BookProfit screen) unchanged.
+
+## 1.46.11 — Bills from other suppliers (built, not released)
+Client 20-Dec: "Stock might be taken from other than GCMMF also which will be sent to scan" → (asked) "Track what we owe".
+- Bills: "GCMMF bill" / "Other supplier's bill" before scanning or picking the PDF. desk_bills.other; POST /bills {other}. The server
+  reads another supplier's bill with the AI only (PROMPT_OTHER: SUPPLIER / BILL / ITEM lines) and parse.parseOther proves it (rows
+  qty × rate = amount, rows + GST = total); bill no. kept as "<supplier>/<no>"; summary names the supplier, no crates.
+- Add to stock (Receive) for another supplier: matched against all products; no indent check, no crates; the bill's wording never
+  renames a product (no HSN / GST copied); landing price is still updated from the bill. Stored with the supplier's name.
+- db.isGcmmfBill(supplier) ('' or "GCMMF…"): only GCMMF bills feed purchasesOn / gcmmfBilledOn / crates / indent / GCMMF bill tonight.
+  Expected profit (landedBook) counts every bill's stock.
+- db.suppliersOwed(at): per other supplier, bills − paid (transfers out to its name) = owed, with bills and payments. Bank → out "Sent
+  to" offers the suppliers' names (and in bank-message import). Suppliers screen (More → Other suppliers); Dashboard tile "Owed to other
+  suppliers" (only once one exists). Owed comes off the money in the business: dayPosition (Close the day, Day tally), businessAsOf
+  (Business as on date), My money.
+- Bills screen title "Bills (purchase)". check.mjs: parseOther; db-check: other bill → stock + profit, GCMMF untouched, owed, paid.

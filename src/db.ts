@@ -2307,7 +2307,32 @@ type PurchaseCrates = { id?: number; bill_no: string; total: number; bill_date: 
 /** Supply date of a received bill: its bill date, else the day it was added to stock. */
 /** The day of a GCMMF bill = the day it was scanned and added to stock (= the day the goods are distributed), not its printed date. */
 const supplyKey = (p: { bill_date: string; created_at: number }) => dayKey(p.created_at);
-const allPurchases = () => db.getAllSync<PurchaseCrates>('SELECT id, bill_no, total, bill_date, created_at, crates_sent, crate_closing FROM purchases ORDER BY bill_no');
+/** 1.46.11: a GCMMF bill (every bill before other suppliers came; the GCMMF reader marks "GCMMF (Amul)"). Only these touch the GCMMF
+ * balance, crates, the indent check and "GCMMF bill tonight"; another supplier's bill only adds stock and what is owed to it. */
+export const isGcmmfBill = (supplier: string | null | undefined) => !supplier?.trim() || /^gcmmf/i.test(supplier.trim());
+const allPurchases = () => db.getAllSync<PurchaseCrates & { supplier: string }>('SELECT id, bill_no, supplier, total, bill_date, created_at, crates_sent, crate_closing FROM purchases ORDER BY bill_no')
+  .filter((p) => isGcmmfBill(p.supplier));
+/**
+ * 1.46.11 (client 20-Dec-2026: stock from suppliers other than GCMMF, "Track what we owe"): each other supplier's bills added to stock
+ * up to `at`, less what was paid to it (Bank → out to that supplier, its name as on the bill) = still owed. Newest bill first per supplier.
+ */
+export function suppliersOwed(at = Date.now() + DAY) {
+  const bills = db.getAllSync<{ supplier: string; bill_no: string; bill_date: string; total: number; created_at: number }>(
+    'SELECT supplier, bill_no, bill_date, total, created_at FROM purchases WHERE created_at < ? ORDER BY created_at DESC', at).filter((b) => !isGcmmfBill(b.supplier));
+  const key = (x: string) => x.trim().toLowerCase();
+  const paid = new Map<string, { amount: number; list: { at: number; amount: number; from: string; note: string }[] }>();
+  for (const t of db.getAllSync<{ to_acct: string; amount: number; at: number; from_acct: string; note: string }>(
+    "SELECT to_acct, amount, at, from_acct, note FROM transfers WHERE kind != 'deposit' AND at < ? ORDER BY at DESC", at)) {
+    const o = paid.get(key(t.to_acct)) ?? { amount: 0, list: [] }; o.amount += t.amount; o.list.push({ at: t.at, amount: t.amount, from: t.from_acct, note: t.note }); paid.set(key(t.to_acct), o);
+  }
+  const by = new Map<string, { name: string; billed: number; bills: typeof bills }>();
+  for (const b of bills) { const o = by.get(key(b.supplier)) ?? { name: b.supplier.trim(), billed: 0, bills: [] }; o.billed += b.total; o.bills.push(b); by.set(key(b.supplier), o); }
+  const list = [...by].map(([k, o]) => { const p = paid.get(k); return { name: o.name, billed: round2(o.billed), paid: round2(p?.amount ?? 0), owed: round2(o.billed - (p?.amount ?? 0)), bills: o.bills, payments: p?.list ?? [] }; })
+    .sort((a, b) => b.owed - a.owed);
+  return { list, owed: round2(list.reduce((a, x) => a + x.owed, 0)) };
+}
+/** Other suppliers' names (as on their bills), for "Bank → out: sent to". */
+export const otherSuppliers = () => [...new Set(db.getAllSync<{ supplier: string }>('SELECT DISTINCT supplier FROM purchases').map((r) => r.supplier.trim()).filter((x) => !isGcmmfBill(x)))].sort();
 /** GCMMF bills of one SUPPLY date (the bill date), with their crate figures. */
 /** A GCMMF bill in stock and its lines (the stock it added), for the admin to change or delete. */
 export function purchaseLines(id: number) {
@@ -2602,7 +2627,7 @@ export function dayPosition(day: number) {
     const crates = crateAccount().days.filter((x) => x.closing != null && x.k <= k).pop() ?? null;
     const rate = crateRate(), shopCrates = cratesWithShops(d + DAY), g = stockPointsDay(d).godown;
     const parts = { cash: cash?.cash ?? 0, bank: bank?.bank ?? 0, gcmmf: gb?.balance ?? 0, dues: duesAsOf(d + DAY),
-      crates: round2((crates?.closing ?? 0) * rate), stock: round2(g.value) };
+      crates: round2((crates?.closing ?? 0) * rate), stock: round2(g.value), suppliers: -suppliersOwed(d + DAY).owed }; // 1.46.11: owed to other suppliers
     return { k, ...parts, total: round2(Object.values(parts).reduce((a, v) => a + v, 0)), typed: cash != null && bank != null && gb != null,
       from: { cash: cash?.k ?? null, bank: bank?.k ?? null, gcmmf: gb?.k ?? null, crates: crates?.k ?? null },
       crateBal: crates?.closing ?? null, crateDay: crates && crates.k === k ? crates : null, shopCrates, rate, stockQty: g.closing };
@@ -2840,14 +2865,15 @@ export function businessAsOf(day: number) {
     missingDays, cratesHeld: (crates?.closing ?? 0) * rate, expensePerMonth: b.expensePerMonth, investment: b.investment, interestPerLakh: b.interestPerLakh });
   // what is actually there: cash typed, bank typed (1.27.0), shop dues, GCMMF balance typed, stock at landing price
   const cash = cashAsOf(day), bank = bankAsOf(day), gb = gcmmfBalanceAsOf(day), pending = duesAsOf(end), stock = stockPointsDay(day).godown.value;
-  const actual = round2((cash?.cash ?? 0) + (bank?.bank ?? 0) + pending + (gb?.balance ?? 0) + stock);
+  const owedSuppliers = suppliersOwed(end).owed; // 1.46.11: bills of other suppliers not paid yet
+  const actual = round2((cash?.cash ?? 0) + (bank?.bank ?? 0) + pending + (gb?.balance ?? 0) + stock - owedSuppliers);
   // expenses: the ones typed at Close the day from the first day typed; before that the monthly figure from the set-up
   const ex = expensesFrom(b.start, dayKey(day));
   const estDays = ex.first ? Math.max(0, Math.round((keyDay(ex.first) - start) / DAY)) : days;
   const expEst = round2(b.expensePerMonth * estDays / 30), expenses = round2(expEst + ex.t);
   return { setup: b, days, confirmedDays, appProfit: round2(appProfit), appDays, missingDays, topups: round2(top), crates, rate, ...calc,
     expenses, expEst, estDays, expTyped: round2(ex.t), expFirst: ex.first, afterCosts: round2(calc.should - expenses - calc.interest),
-    cash, bank, gcmmf: gb, pending, stock, actual, gap: round2(actual - calc.balance) };
+    cash, bank, gcmmf: gb, pending, stock, owedSuppliers, actual, gap: round2(actual - calc.balance) };
 }
 
 // ---- file copy (share sheet). Restoring a file is gone: the server holds the shared data, a restore would fork it. ----

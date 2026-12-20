@@ -9,6 +9,7 @@ import { Bill, Invoice, billFile, bills, deleteBill, retryBill, session, uploadB
 import * as db from '../db';
 import { openPdf, pdfTab, readBase64 } from '../files';
 import { scanBill } from '../scan';
+import { Chip } from './Retailers';
 
 export default function Bills({ navigation }: any) {
   const [list, setList] = useState<Bill[]>([]);
@@ -16,6 +17,7 @@ export default function Bills({ navigation }: any) {
   const [open, setOpen] = useState<number | null>(null);
   const [err, setErr] = useState('');
   const [receiving, setReceiving] = useState<Invoice | null>(null);
+  const [other, setOther] = useState(false); // 1.46.11: another supplier's bill (not GCMMF)
   const [received] = useData(db.receivedBillNos);
   const ready = !!session();
 
@@ -46,7 +48,7 @@ export default function Bills({ navigation }: any) {
   const send = async (name: string, pdf: string) => {
     setBusy('up');
     try {
-      const b = await uploadBill(name, pdf);
+      const b = await uploadBill(name, pdf, other);
       setList((l) => [b, ...l]); setOpen(b.id);
     } catch (e: any) { Alert.alert('Could not upload the bill', e.message); } finally { setBusy(''); }
   };
@@ -92,7 +94,12 @@ export default function Bills({ navigation }: any) {
         </Empty>
       ) : <>
         <View style={[s.card, { gap: 10 }]}>
-          <Text style={s.h2}>Upload a GCMMF bill</Text>
+          <Text style={s.h2}>Upload a bill</Text>
+          <View style={[s.row, { gap: 8, flexWrap: 'wrap' }]}>
+            <Chip on={!other} text="GCMMF bill" onPress={() => setOther(false)} />
+            <Chip on={other} text="Other supplier's bill" onPress={() => setOther(true)} />
+          </View>
+          {other && <Text style={[s.sub, { color: C.blue }]}>Stock bought from anyone other than GCMMF (another distributor, a dairy…). It adds stock and expected profit; the GCMMF balance, crates and indent are not touched. What is owed to the supplier shows in Suppliers (More) until paid (Bank → out, sent to the supplier).</Text>}
           {!db.isOps() && <Text style={[s.sub, { color: C.ink }]}>Scan or upload the GCMMF bill. The office checks it and adds it to stock.</Text>}
           {db.isOps() && <Text style={s.sub}>Scan the paper bill with the camera (all its pages in one go; the edges are found and straightened for you), or pick a PDF (scanned or sideways is fine; one PDF can hold several bills). It is read in about 30 seconds (up to a minute if the server was asleep); you can leave this screen meanwhile. Then "Add to stock" puts the packets into stock, ready to sell from New order.</Text>}
           <Btn icon="scan-outline" kind="butter" title="Scan bill with camera" busy={busy === 'scan' || busy === 'up'} onPress={scan} />
@@ -126,6 +133,7 @@ export default function Bills({ navigation }: any) {
               <View style={[s.row, { justifyContent: 'space-between' }]}>
                 <View style={{ flex: 1 }}>
                   <Text style={s.h2} numberOfLines={1}>{x.invoices.map((i) => i.bill_no).filter(Boolean).join(', ') || b.file_name}</Text>
+                  {b.other && <Text style={[s.sub, { color: C.blue }]}>Other supplier{x.invoices[0]?.supplier ? `: ${x.invoices[0].supplier}` : ''}</Text>}
                   <Text style={s.sub}>{x.invoices.length} bill{x.invoices.length === 1 ? '' : 's'} · scanned {new Date(b.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</Text>
                 </View>
                 <Text style={[s.h2, s.num]}>{inr(x.total || 0)}</Text>
@@ -187,9 +195,10 @@ type Pick = number | 'new' | null; // product id, create a new product, or skip
  */
 function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; onDone: () => void }) {
   const products = useMemo(db.products, []);
-  const matched = useMemo<Pick[]>(() => inv.items.map((it) => matchLine(it, products.filter((p) => isGcmmfLine(p.category ?? '')))?.id ?? 'new'), [inv, products]);
+  const other = !!inv.other || !db.isGcmmfBill(inv.supplier); // 1.46.11: another supplier: no indent, no crates, product names kept
+  const matched = useMemo<Pick[]>(() => inv.items.map((it) => matchLine(it, other ? products : products.filter((p) => isGcmmfLine(p.category ?? '')))?.id ?? 'new'), [inv, products]);
   // the indent sent to GCMMF for this bill's supply date: each line is checked against it (to keep bill and indent close)
-  const indent = useMemo(() => db.indentOf(db.workDay()), [inv]); // the indent of the day it is added (= the day distributed), not the printed date
+  const indent = useMemo(() => (other ? new Map<number, number>() : db.indentOf(db.workDay())), [inv]); // the indent of the day it is added (= the day distributed), not the printed date
   const [pick, setPick] = useState<Pick[]>(matched);
   const [same, setSame] = useState<boolean[]>(() => inv.items.map(() => true));
   const [got, setGot] = useState<string[]>(() => inv.items.map((it) => String(billUnits(it))));
@@ -221,20 +230,21 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
           units: unitsAt(i),
           cost: swapped && pick[i] !== 'new' ? undefined : landingCost(it), // the bill sets the product's landing price
           // received as billed: the product takes the bill's exact name (not when a different item came)
-          billName: same[i] ? it.name : undefined, billCode: same[i] ? it.code : undefined,
+          billName: same[i] && !other ? it.name : undefined, billCode: same[i] && !other ? it.code : undefined, // another supplier's wording never renames a product
           // the bill's HSN and GST % (5 / 12 / 18 / 40 or 0): used on GST tax invoices to shops (1.44.0)
-          ...(same[i] && it.hsn && it.amount > 0 ? { hsn: String(it.hsn).replace(/\D/g, ''), gst: [0, 5, 12, 18, 40].reduce((g, x) => Math.abs((it.tax || 0) / it.amount * 100 - x) < Math.abs((it.tax || 0) / it.amount * 100 - g) ? x : g, 0) } : {}),
+          ...(same[i] && !other && it.hsn && it.amount > 0 ? { hsn: String(it.hsn).replace(/\D/g, ''), gst: [0, 5, 12, 18, 40].reduce((g, x) => Math.abs((it.tax || 0) / it.amount * 100 - x) < Math.abs((it.tax || 0) / it.amount * 100 - g) ? x : g, 0) } : {}),
         }];
       });
       for (const e of extra) if (Number(e.qty) > 0) lines.push({ productId: e.id, newProduct: undefined, units: Number(e.qty), cost: undefined, billName: undefined, billCode: undefined });
       const num = (t: string) => (t.trim() === '' ? null : Number(t));
-      db.receiveBill({ ...inv, crates_sent: num(crSent), crate_closing: num(crClose) }, lines);
+      db.receiveBill(other ? { ...inv, supplier: inv.supplier || 'Other supplier', crates_sent: null, crate_closing: null } : { ...inv, crates_sent: num(crSent), crate_closing: num(crClose) }, lines);
       onClose();
-      const diffs = changed ? `\n${changed} line${changed === 1 ? '' : 's'} received differently from the bill: stock follows what really came. Take it up with GCMMF.` : '';
+      const diffs = changed ? `\n${changed} line${changed === 1 ? '' : 's'} received differently from the bill: stock follows what really came. Take it up with ${other ? inv.supplier || 'the supplier' : 'GCMMF'}.` : '';
       Alert.alert('Added to stock', (created
         ? `Bill ${inv.bill_no} is in stock and landing prices are updated from it. ${created} new product${created === 1 ? '' : 's'} added at landing price: set the rate to shops in Products before billing.`
         : `Bill ${inv.bill_no} is in stock and landing prices are updated from it. Sell it from New bill.`) + diffs
-        + `\n\nAdded on ${new Date(db.workDay()).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}: the stock and crates count on this day.`,
+        + `\n\nAdded on ${new Date(db.workDay()).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}: the stock${other ? '' : ' and crates'} count on this day.`
+        + (other ? `\n\n${inr(inv.total || 0)} is owed to ${inv.supplier || 'the supplier'} until paid (Bank → out, sent to ${inv.supplier || 'the supplier'}).` : ''),
         created ? [{ text: 'Later' }, { text: 'Open Products', onPress: onDone }] : undefined);
     } catch (e: any) { Alert.alert('Could not add', e.message); }
   };
@@ -316,7 +326,7 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
           <Text style={{ color: C.blue, fontWeight: '700' }}>+ Item received that is not on the bill</Text>
         </Pressable>
       </ScrollView>
-      <View style={{ gap: 6, borderTopWidth: 1, borderColor: C.line, paddingTop: 8 }}>
+      {other ? <Text style={[s.sub, { color: C.blue }]}>From {inv.supplier || 'another supplier'}: no crates or indent for this bill. Bill total {inr(inv.total || 0)} is owed to them until paid.</Text> : <View style={{ gap: 6, borderTopWidth: 1, borderColor: C.line, paddingTop: 8 }}>
         <Text style={[s.t, { fontWeight: '700' }]}>Crates on this bill</Text>
         <View style={s.row}>
           <Text style={[s.sub, { flex: 1 }]}>Crate in Current Invoice</Text>
@@ -328,7 +338,7 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
         </View>
         {Number(crSent) > 0 && <Text style={[s.sub, s.num]}>Crate deposit (separate from the goods): {crSent} × {inr(rate)} = {inr(Number(crSent) * rate)}</Text>}
         <Text style={s.sub}>Read from the bill: check them against the paper. Empty if not printed.</Text>
-      </View>
+      </View>}
       {indent.size > 0 && (() => { // indented products that are not on this bill at all
         const onBill = new Set(pick.filter((p): p is number => typeof p === 'number'));
         const missingP = [...indent.keys()].filter((id) => !onBill.has(id)).map((id) => products.find((p) => p.id === id)).filter(Boolean) as db.Product[];

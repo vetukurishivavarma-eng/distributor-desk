@@ -17,7 +17,7 @@ import { stockHistory } from './history.mjs';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { pdfText, ocrPdf, pagesForAi } from './pages.mjs';
-import { parseBills, parseRows, summarize, crateSense, fixBillYear } from './parse.mjs';
+import { parseBills, parseRows, parseOther, summarize, crateSense, fixBillYear } from './parse.mjs';
 
 // the business runs on Indian time: day boundaries (tally, today's rider trails) are IST days
 process.env.TZ ||= 'Asia/Kolkata';
@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS desk_bills(id SERIAL PRIMARY KEY, at TIMESTAMPTZ NOT 
 ALTER TABLE desk_bills ALTER COLUMN summary DROP NOT NULL;
 ALTER TABLE desk_bills ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'done';
 ALTER TABLE desk_bills ADD COLUMN IF NOT EXISTS error TEXT;
+ALTER TABLE desk_bills ADD COLUMN IF NOT EXISTS other BOOLEAN NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS desk_app(id INT PRIMARY KEY DEFAULT 1 CHECK (id = 1), version_code INT NOT NULL, version TEXT NOT NULL,
   apk BYTEA NOT NULL, at TIMESTAMPTZ NOT NULL DEFAULT now());`);
 
@@ -115,7 +116,7 @@ async function ask(engine, input, signal, prompt = PROMPT) {
 }
 
 /** Run attempts at once; resolve with the first answer that proves out (others are cancelled), else the closest one. */
-function race(attempts, timeoutMs = 90_000) {
+function race(attempts, timeoutMs = 90_000, parse = parseRows) {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), timeoutMs);
   const tried = [];
@@ -125,7 +126,7 @@ function race(attempts, timeoutMs = 90_000) {
     for (const { label, run } of attempts) {
       const t0 = Date.now();
       run(ac.signal).then((text) => {
-        const r = parseRows(text);
+        const r = parse(text);
         r.label = label;
         tried.push(r);
         console.log('bill try', label, `${((Date.now() - t0) / 1000).toFixed(0)}s`, r.ok ? 'PROVED' : r.problems.slice(0, 2).join(' | '));
@@ -139,6 +140,33 @@ const closest = (rs) => rs.filter((r) => r.invoices.some((i) => i.items.length))
   .sort((a, b) => a.problems.length - b.problems.length || b.invoices.reduce((s, i) => s + i.items.length, 0) - a.invoices.reduce((s, i) => s + i.items.length, 0))[0] ?? null;
 
 /** Code first (PDF text layer), then the free-model race. Summary + warnings always by code. */
+// 1.46.11 (client 20-Dec-2026: "Stock might be taken from other than GCMMF also which will be sent to scan"): any other supplier's
+// invoice (another distributor, a dairy, Uttamam…). No fixed layout, so the AI reads it and code checks the sums (parseOther).
+const PROMPT_OTHER = `A scanned purchase invoice from a supplier (not GCMMF). Copy every number exactly as printed. Output ONLY these text lines, no JSON, no commentary, no markdown:
+SUPPLIER|<the seller's business name as printed at the top>
+BILL|<invoice / bill number>|<invoice date dd.mm.yyyy>|<grand total / net amount payable>
+then one line per item row:
+ITEM|<item description>|<MRP, empty if not printed>|<packets per case / pack, 1 if sold loose>|<quantity>|<quantity unit as printed, e.g. PCS CRT BOX KG>|<rate>|<taxable amount>|<GST amount on that row (CGST+SGST or IGST), 0 if none>`;
+
+/** Another supplier's bill: AI only (any layout), first answer whose sums prove out, else the closest. */
+export async function readOtherBill(pdfB64) {
+  const t0 = Date.now(), pages = pagesForAi(Buffer.from(pdfB64, 'base64'));
+  const A = [];
+  for (const e of FAST) {
+    A.push({ label: `${e} pdf`, run: (s) => ask(e, { pdf: pdfB64 }, s, PROMPT_OTHER) });
+    for (const a of [0, 270, 90]) A.push({ label: `${e} ${a}`, run: async (s) => ask(e, { imgs: await (await pages).at(a) }, s, PROMPT_OTHER) });
+  }
+  for (const e of BACKUP) A.push({ label: `${e} 0`, run: async (s) => ask(e, { imgs: await (await pages).at(0) }, s, PROMPT_OTHER) });
+  const a = await race(A, 150_000, parseOther);
+  const r = a.best ?? closest(a.tried);
+  if (!r) throw new Error('Could not read this bill (all free AI models busy). Tap Retry in a minute.');
+  for (const inv of r.invoices) fixBillYear(inv);
+  const b = { invoices: r.invoices, other: true }; checkTotals(b);
+  b.warnings = r.ok ? [] : r.problems; b.source = r.label; b.summary = summarize(b);
+  console.log('other bill read by', r.label, `in ${((Date.now() - t0) / 1000).toFixed(0)}s`, r.ok ? 'proved' : `${r.problems.length} problems`);
+  return b;
+}
+
 export async function readBill(pdfB64) {
   const pdf = Buffer.from(pdfB64, 'base64');
   const t0 = Date.now();
@@ -256,10 +284,10 @@ async function readBank(b) {
 // Bills are read in the background, one at a time (free models take 1-2 min each and the server is small).
 let queue = Promise.resolve();
 const readLater = (id) => (queue = queue.then(async () => {
-  const { rows } = await pool.query('SELECT pdf FROM desk_bills WHERE id = $1', [id]);
+  const { rows } = await pool.query('SELECT pdf, other FROM desk_bills WHERE id = $1', [id]);
   if (!rows[0]) return;
   try {
-    const summary = await readBill(rows[0].pdf.toString('base64'));
+    const summary = await (rows[0].other ? readOtherBill : readBill)(rows[0].pdf.toString('base64'));
     await pool.query("UPDATE desk_bills SET status = 'done', summary = $2, error = NULL WHERE id = $1", [id, summary]);
   } catch (e) {
     await pool.query("UPDATE desk_bills SET status = 'failed', error = $2 WHERE id = $1", [id, e.message]);
@@ -316,16 +344,16 @@ const routes = {
     return rows[0];
   },
   'POST /bills': async (req) => {
-    const { name, pdf } = await body(req, 20e6);
+    const { name, pdf, other } = await body(req, 20e6);
     if (typeof pdf !== 'string' || !Buffer.from(pdf.slice(0, 8), 'base64').toString('latin1').startsWith('%PDF')) throw httpErr(400, 'That is not a PDF file');
-    const { rows } = await pool.query("INSERT INTO desk_bills(file_name, pdf, status) VALUES ($1, $2, 'reading') RETURNING id, at, file_name, summary, status, error",
-      [String(name || 'bill.pdf').slice(0, 200), Buffer.from(pdf, 'base64')]);
+    const { rows } = await pool.query("INSERT INTO desk_bills(file_name, pdf, status, other) VALUES ($1, $2, 'reading', $3) RETURNING id, at, file_name, summary, status, error, other",
+      [String(name || 'bill.pdf').slice(0, 200), Buffer.from(pdf, 'base64'), other === true]);
     readLater(rows[0].id);
     return rows[0];
   },
   'POST /bills/bank': async (req) => readBank(await body(req, 25e6)),
   'GET /app/latest': async () => (await pool.query('SELECT version_code, version, length(apk) bytes, at FROM desk_app')).rows[0] ?? { version_code: 0 },
-  'GET /bills': async () => (await pool.query('SELECT id, at, file_name, summary, status, error FROM desk_bills ORDER BY id DESC LIMIT 200')).rows
+  'GET /bills': async () => (await pool.query('SELECT id, at, file_name, summary, status, error, other FROM desk_bills ORDER BY id DESC LIMIT 200')).rows
     .map((r) => (r.summary?.invoices ? { ...r, summary: { ...r.summary, summary: summarize(r.summary) } } : r)), // current wording for old bills too
 };
 

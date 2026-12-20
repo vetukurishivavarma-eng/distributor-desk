@@ -192,6 +192,46 @@ export function fixBillYear(inv, now = Date.now()) {
   return inv;
 }
 
+/**
+ * 1.46.11: another supplier's invoice, read by the AI with PROMPT_OTHER ("SUPPLIER|name", "BILL|no|date|total", then
+ * "ITEM|description|mrp|per case|qty|unit|rate|amount|tax") -> { ok, invoices, problems }. Proved when every row is qty x rate =
+ * amount and the rows + GST come to the bill total (printed rounded). The bill number is kept as "<supplier>/<no>" so two suppliers'
+ * bill 101 are not taken as the same bill. No crates (GCMMF only).
+ */
+export function parseOther(text) {
+  const invoices = [], problems = [];
+  let cur = null, supplier = '';
+  const n = (x) => Number(String(x ?? '').replace(/[,₹\s]/g, '').replace(/^rs\.?/i, ''));
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    const f = raw.split('|').map((x) => x.trim().replace(/^[*`]+|[*`]+$/g, ''));
+    if (/^SUPPLIER$/i.test(f[0] ?? '')) { supplier = (f[1] ?? '').replace(/\s+/g, ' ').trim().slice(0, 60); continue; }
+    if (/^BILL$/i.test(f[0] ?? '') && f.length >= 3) {
+      const no = (f[1] ?? '').replace(/^(no\.?|bill\s*no\.?|invoice\s*no\.?)\s*:?\s*/i, '').trim();
+      if (!no) continue;
+      const d = (f[2] ?? '').match(/(\d{1,2})[.\-/](\d{1,2})[.\-/](\d{2,4})/);
+      const yr = d ? (d[3].length === 2 ? '20' + d[3] : d[3]) : '';
+      const who = supplier || 'Other supplier';
+      cur = { supplier: who, bill_no: `${who.split(' ').slice(0, 3).join(' ')}/${no}`.slice(0, 80), bill_date: d ? `${yr}-${d[2].padStart(2, '0')}-${d[1].padStart(2, '0')}` : '', items: [], total: n(f[3]) || 0, other: true };
+      invoices.push(cur); continue;
+    }
+    if (!cur || !/^ITEM$/i.test(f[0] ?? '') || f.length < 9) continue;
+    const [name, mrp, upc, qty, unit, rate, amount, tax] = f.slice(1, 9);
+    if (!name || !(n(qty) > 0)) continue;
+    const it = { hsn: '', code: '', name: name.replace(/\s+/g, ' '), mrp: n(mrp) || 0, units_per_case: n(upc) > 0 ? n(upc) : 1, qty: n(qty), qty_unit: String(unit || '').toUpperCase(),
+      rate: n(rate) || 0, amount: n(amount) || 0, tax: n(tax) || 0 };
+    if (!(it.amount > 0)) problems.push(`${it.name}: no amount`);
+    else if (it.rate && !near(it.qty * it.rate, it.amount, 0.05 + it.amount * 0.01)) problems.push(`${it.name}: ${it.qty} x ${it.rate} != ${it.amount}`);
+    cur.items.push(it);
+  }
+  for (const inv of invoices) {
+    if (!inv.items.length) problems.push(`Bill ${inv.bill_no}: no item rows`);
+    const sum = inv.items.reduce((a, i) => a + i.amount + i.tax, 0);
+    if (!(inv.total > 0)) inv.total = r2(sum);
+    else if (!near(sum, inv.total, Math.max(2, inv.total * 0.005))) problems.push(`Bill ${inv.bill_no}: items + GST ${r2(sum)} != total ${inv.total}`);
+  }
+  return { ok: invoices.length > 0 && problems.length === 0, invoices, problems };
+}
+
 /** Crates (CRT) and cartons (CAR) on an invoice's lines. */
 export const lineCrates = (inv) => ({
   crt: inv.items.filter((i) => /CRT/i.test(i.qty_unit || '')).reduce((a, i) => a + (i.qty || 0), 0),
@@ -206,6 +246,7 @@ export function summarize(b) {
     const units = inv.items.reduce((a, i) => a + (i.qty || 0) * (i.units_per_case || 1), 0);
     // CRT = crates (GCMMF's "Crate in Current Invoice" counts only these); CAR = cartons (paneer etc.), not crates
     const { crt, car } = lineCrates(inv);
+    if (inv.other) return `${inv.supplier} bill ${inv.bill_no.split('/').slice(1).join('/') || inv.bill_no} (${fmtDate(inv.bill_date)}): ${inv.items.length} items, ${units.toLocaleString('en-IN')} packets, ${inr(inv.total)}${tax ? ` incl. GST ${inr(tax)}` : ', no GST'}.`;
     return `Bill ${inv.bill_no} (${fmtDate(inv.bill_date)}): ${inv.items.length} items, ${crt} crates${car ? ` + ${car} cartons` : ''}, ${units.toLocaleString('en-IN')} packets, ${inr(inv.total)}${tax ? ` incl. GST ${inr(tax)}` : ', no GST'}.`;
   });
   const total = b.invoices.reduce((a, i) => a + (+i.total || 0), 0);

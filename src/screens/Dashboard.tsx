@@ -26,7 +26,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
     const day = db.workDay(), stock = db.isStockUser();
     return { day, m: db.dashMoney(day), b: db.stockPointBoard(day), pl: db.dayTally(day).pl,
       // 1.41.3 (client 8-Dec-2026: "show balances in dashboard"): live balances, not only the ones typed at Close the day
-      cash: stock ? null : db.cashLedger(day), banks: stock ? [] : db.bankBalancesAsOf(day), gl: stock ? null : db.gcmmfBalanceLive(day), book: stock ? [] : db.balanceBook(day), lines: stock ? [] : db.collectedByLine(day), biz: db.isAdmin() || db.isPartner() || db.isChecker() ? db.businessAsOf(day) : null, bill: stock ? null : db.billTonight(day), badam: stock || !db.hasBadam() || !db.canSeeBadam() ? null : db.badamDash(day), adj: db.isAdmin() || db.isPartner() || db.isChecker() ? db.adjustments(day) : null, shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
+      cash: stock ? null : db.cashLedger(day), banks: stock ? [] : db.bankBalancesAsOf(day), gl: stock ? null : db.gcmmfBalanceLive(day), book: stock ? [] : db.balanceBook(day), lines: stock ? [] : db.collectedByLine(day), biz: db.isAdmin() || db.isPartner() || db.isChecker() ? db.businessAsOf(day) : null, bill: stock ? null : db.billTonight(day), badam: stock || !db.hasBadam() || !db.canSeeBadam() ? null : db.badamDash(day), adj: db.isAdmin() || db.isPartner() || db.isChecker() ? db.adjustments(day) : null, sup: stock ? null : db.suppliersOwed(day + 864e5), shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
   });
   const [allShops, setAllShops] = useState(false);
   const m = d.m, today = db.dayKey(d.day);
@@ -62,6 +62,8 @@ export function Dashboard({ navigation }: { navigation: any }) {
           sub={`${d.b.totals.sellable} pkts at the stock point, at landing price${d.b.totals.held ? ` · +${d.b.totals.held} leaked held` : ''}`} />
         <Tile label="Dairy stock" value={inr(dairyValue)} onPress={() => navigation.navigate('UnsoldStock', { group: 'dairy' })}
           sub={dairy.length ? `${dairy.length} product${dairy.length > 1 ? 's' : ''} · ${r3(dairy.reduce((a, x) => a + x.sellable, 0))} pkts, at landing price` : 'No packaged dairy in stock'} />
+        {d.sup && d.sup.list.length > 0 && <Tile label="Owed to other suppliers" value={inr(d.sup.owed)} tone={d.sup.owed > 0 ? C.red : C.ink} onPress={() => navigation.navigate('Suppliers')}
+          sub={d.sup.list.filter((x) => Math.abs(x.owed) >= 1).slice(0, 3).map((x) => `${x.name.split(' ')[0]} ${inr(x.owed)}`).join(' · ') || 'all paid'} />}
         <Tile label="Crate balance" onPress={() => navigation.navigate('GcmmfAccount')} value={m.crates == null ? 'Not typed' : `${m.crates} crates`} sub={[old(m.cratesDay), m.shopCrates ? `${m.shopCrates} with shops` : ''].filter(Boolean).join(' · ') || undefined} />
       </View>}
       {money && d.badam && (
@@ -163,6 +165,7 @@ function MyMoney({ b, cash, banks, gl, navigation }: { b: NonNullable<ReturnType
     gl ? ['GCMMF balance', gl.balance, `typed ${ddmm(gl.k)}${gl.paid || gl.billed ? `, + paid ${inr(gl.paid)} − bills ${inr(gl.billed)}` : ''}`] : ['GCMMF balance', 0, 'not typed'],
     ['Stock', b.stock, 'landing price'],
     ['Crates with GCMMF', crates, `${crateCount} × ₹${b.rate}`],
+    ...(b.owedSuppliers ? [['− Owed to other suppliers', -b.owedSuppliers, 'bills not paid yet'] as [string, number, string?]] : []),
   ];
   const present = Math.round(parts.reduce((a, x) => a + x[1], 0) * 100) / 100, diff = Math.round((present - b.afterCosts) * 100) / 100;
   const Line = ({ t, v, sub, bold, tone }: { t: string; v: string; sub?: string; bold?: boolean; tone?: string }) => (
