@@ -33,7 +33,7 @@ export default function ProfitHow({ navigation }: any) {
       <View style={[s.card, { gap: 2 }]}>
         <Step n={nx()} text="Stock landed" sub="scanned bills (GCMMF, Badam) at the price you sell at" v={inr(pl.landed.sales)} />
         <Step n={nx()} text="That stock cost you" sub="at the GCMMF landing price" v={`−${inr(pl.landed.cost)}`} />
-        <Total text="Book profit" v={pl.book} />
+        <Total text="Expected profit" v={pl.book} />
         <Step n={nx()} text={pl.unsoldQty >= 0 ? 'Not sold yet' : 'Earlier stock sold'} sub={pl.unsoldQty >= 0 ? `${pl.unsoldQty} pkts landed but not billed: their margin comes when they are sold` : `${-pl.unsoldQty} pkts more billed than landed: margin of stock landed before`} v={sign(pl.unsold)} tone={pl.unsold < 0 ? C.red : undefined} />
         {pl.unsoldItems.filter((i) => Math.abs(i.value) >= 1).slice(0, 5).map((i) => <Small key={i.name + i.unit} text={`${i.name}: ${i.inn} in, ${i.out} billed`} v={sign(-i.value)} />)}
         <Step n={nx()} text="Shop rates and returns" sub={`shops' own rates, returns${pl.damageLoss > 0 ? ', damage' : ''} vs the list price`} v={sign(pl.rates)} tone={pl.rates < 0 ? C.red : undefined} />

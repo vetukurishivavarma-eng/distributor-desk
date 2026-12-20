@@ -1949,3 +1949,8 @@ Client 20-Dec: "Realised profit should be actuals" → (asked: collected / deliv
   → stock → money → expenses = realised. Day tally and week / month the same. Business "profit so far" still on the bills.
 - Live: 15–19 Dec collected profit ₹3,922 / 4,410 / 4,232 / 3,996 / 5,011 (≈4–5% of money paid), realised ₹3,391 / 4,269 / 3,374 /
   3,304 / 4,397; 20-Dec ₹0 (nothing collected yet).
+
+## 1.46.10 — "Book profit" renamed "Expected profit" (built, not released)
+Client 20-Dec: "Rename book profit today as expected profit today". Dashboard tile "Expected profit today", its screen "How the
+expected profit was made", and every "Book profit" label in the Day tally (day / week / month) and the realised-profit ladder. Code
+names (pl.book, landedBook, BookProfit screen) unchanged.

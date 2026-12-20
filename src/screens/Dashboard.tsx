@@ -42,7 +42,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
   return (
     <View style={{ gap: 10 }}>
       {money && <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>
-        <Tile label="Book profit today" value={inr(d.pl.book)} tone={d.pl.book < 0 ? C.red : C.green} onPress={() => navigation.navigate('BookProfit')} />
+        <Tile label="Expected profit today" value={inr(d.pl.book)} tone={d.pl.book < 0 ? C.red : C.green} onPress={() => navigation.navigate('BookProfit')} />
         <Tile label="Realised profit today" value={inr(d.pl.realised)} tone={d.pl.realised < 0 ? C.red : C.green} onPress={() => navigation.navigate('ProfitHow')} />
         <Tile label="Sales" value={inr(m.sales)} onPress={() => navigation.navigate('Reports', { tab: 'Sales' })} />
         <Tile label="Collected" value={inr(m.collected)} tone={C.green} onPress={() => navigation.navigate('Reports', { tab: 'Day book' })} sub={d.lines.length ? d.lines.map((l) => `${l.line === 'badam' ? 'Badam' : 'Amul'} ${inr(l.total)}`).join(' · ') : undefined} />
