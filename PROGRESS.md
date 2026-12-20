@@ -1914,7 +1914,7 @@ Client 19-Dec: "Give differentiate between pending dairy and milk".
 - Live 19-Dec: ₹97,369.98 owed = milk ₹70,867.34 + dairy ₹26,502.64 (H.SAI PRIYA ₹24,447, Vee mart ₹1,451.04, Suvidha SKML ₹604.60).
 - db-check: the newest bill covers what is owed; a previous due is milk.
 
-## 1.46.7 — Book profit on stock landed (built, not released)
+## 1.46.7 — Book profit on stock landed (released 20-Dec-2026)
 Client 20-Dec: "Profit to be booked should be when stock taken itself" → "book profit once it is landed in stock after scan, un sold
 stock will be seen in realised profit".
 - db.landedBook(from, to): stock received ('recv' moves: scanned GCMMF / dairy bills, Badam bottles, stock added in Products) at list
