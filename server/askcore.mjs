@@ -1154,6 +1154,7 @@ function landedBook(from, to) {
   }
   let sales = 0, cost = 0, book = 0, uncosted = 0, unsold = 0, unsoldQty = 0;
   const items = [];
+  const lines = [];
   for (const r of m.values()) {
     const mg = r.cost > 0 ? r.price - r.cost : 0;
     if (r.cost > 0) {
@@ -1161,6 +1162,7 @@ function landedBook(from, to) {
       cost += r.inn * r.cost;
       book += r.inn * mg;
     } else uncosted += r.inn * r.price;
+    if (r.inn) lines.push({ name: r.name, unit: r.unit, qty: r.inn, price: r.price, cost: r.cost, margin: round2(mg), profit: round2(r.inn * mg) });
     const left = round2(r.inn - r.out);
     if (Math.abs(left) > 1e-6) {
       unsold += left * mg;
@@ -1169,7 +1171,24 @@ function landedBook(from, to) {
     }
   }
   items.sort((a, b) => b.value - a.value);
-  return { sales: round2(sales), cost: round2(cost), book: round2(book), uncosted: round2(uncosted), unsold: round2(unsold), unsoldQty: round2(unsoldQty), items };
+  lines.sort((a, b) => b.profit - a.profit);
+  const bills = db.getAllSync(
+    "SELECT bill_no, supplier, bill_date, total, units FROM purchases WHERE created_at >= ? AND created_at < ? ORDER BY created_at",
+    from,
+    to
+  );
+  return {
+    sales: round2(sales),
+    cost: round2(cost),
+    book: round2(book),
+    uncosted: round2(uncosted),
+    unsold: round2(unsold),
+    unsoldQty: round2(unsoldQty),
+    items,
+    lines,
+    bills,
+    packets: round2(lines.reduce((a, l) => a + l.qty, 0))
+  };
 }
 function dayTally(day, lite = false) {
   const to = day + DAY, k = dayKey(day);

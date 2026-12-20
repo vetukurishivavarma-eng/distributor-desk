@@ -1928,7 +1928,7 @@ stock will be seen in realised profit".
 - Live: 20-Dec book ₹3,956.58 (₹1,04,203 landed), unsold −₹1,252.98 (970 pkts not billed yet), rates +₹134.52 → realised ₹2,838.12;
   19-Dec realised ₹3,441.41 unchanged.
 
-## 1.46.8 — Book profit tile shows how it is made (built, not released)
+## 1.46.8 — Book profit tile shows how it is made (released 20-Dec-2026)
 Client 20-Dec: "When tapped book profit today it is showing something different, show exactly how we have arrived. See with all the tiles also".
 - Dashboard "Book profit today" opened the Day tally (headed by realised profit). Now it opens BookProfit: the bills scanned in that day
   (bill no., packets, amount), the packets at selling price − at landing price = book profit (with a note when the bills' total differs
