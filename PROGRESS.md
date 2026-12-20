@@ -1902,3 +1902,5 @@ PhonePe list".
 - Live data (client: "Yes, correct them to UPI"): the PhonePe-list shops' payments entered as Cash since 12-Dec → UPI: 128 payments,
   ₹4,59,416.56, all by Mallina prasad (desk_history keeps the old rows; amounts, dates, by_name unchanged). Cash with people unchanged
   (₹7,450: the Collection deposits already took UPI first). Script: scratchpad toupi.mjs.
+- Live data (client 19-Dec: "Correct Falloda's bill to the order"): Falloda's 18-Dec order was nil; bill 3000006919 (Gold 13 / Taaza 4,
+  ₹558.25, made 09:00, never marked delivered) cancelled with its two lines (desk_history keeps them). Falloda due ₹2,417.90 → ₹1,859.65.
