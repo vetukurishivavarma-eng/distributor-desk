@@ -54,7 +54,7 @@ function DayBody({ navigation }: any) {
         <DateBar />
 
         <Big label={p.realised < 0 ? 'Realised loss today' : 'Realised profit today'} value={inr(Math.abs(p.realised))} bad={p.realised < 0}
-          sub={`Book profit ${inr(p.book)} · unsold ${signed(p.unsold)} · rates ${signed(p.rates)} · stock ${signed(p.stockLoss)} · money ${signed(p.moneyDiff)} · expenses − ${inr(p.expenses)}`} />
+          sub={`Book profit ${inr(p.book)} · unsold ${signed(p.unsold)} · rates ${signed(p.rates)} · not collected ${signed(p.uncollected)} · stock ${signed(p.stockLoss)} · money ${signed(p.moneyDiff)} · expenses − ${inr(p.expenses)}`} />
 
         <Grid>
         <Section n="1" icon="bus-outline" title="Orders, vans, delivery" onPress={() => go('StockPoints')}>
@@ -118,6 +118,9 @@ function DayBody({ navigation }: any) {
           <Row k={`${p.unsold <= 0 ? '−' : '+'} ${p.unsoldQty >= 0 ? `Unsold stock (${Math.abs(p.unsoldQty)} pkts not billed)` : `Earlier stock sold (${Math.abs(p.unsoldQty)} pkts)`}`} v={inr(Math.abs(p.unsold))} tone={p.unsold < 0 ? C.red : p.unsold > 0 ? C.green : C.ink} />
           {p.unsoldItems.filter((i) => Math.abs(i.value) >= 1).slice(0, 8).map((i) => <Row key={i.name + i.unit} k={`   ${i.name} ${i.inn} in · ${i.out} billed`} v={signed(-i.value)} small />)}
           <Row k={`${p.rates < 0 ? '−' : '+'} Shop rates, returns, damage (vs list price)`} v={inr(Math.abs(p.rates))} tone={p.rates < 0 ? C.red : C.ink} />
+          <Row k="= Profit on the bills" v={inr(p.sold)} />
+          <Row k={`${p.uncollected <= 0 ? '− Not collected yet' : '+ Collected from earlier bills'} (${inr(p.collectedPaid)} collected)`} v={inr(Math.abs(p.uncollected))} tone={p.uncollected < 0 ? C.red : C.ink} />
+          <Row k="= Profit on money collected" v={inr(p.collected)} />
           {p.stock.map((x) => <React.Fragment key={x.reason}>
             <Row k={`${x.value < 0 ? '−' : '+'} ${/gcmmf/i.test(x.reason) ? x.reason : `Stock ${x.qty < 0 ? 'short' : 'extra'}: ${x.reason}`} (${Math.abs(x.qty)} pkts)`} v={inr(Math.abs(x.value))} tone={x.value < 0 ? C.red : C.green} />
             {p.stockItems.filter((i) => i.reason === x.reason).map((i) => <Row key={i.name + i.kind} k={`   ${i.name} ${i.diff > 0 ? '+' : '−'}${Math.abs(i.diff)} · ${i.kind === 'mcount' ? 'morning check' : 'closing count'}`} v={inr(Math.abs(i.value))} small />)}
@@ -189,7 +192,7 @@ function PeriodBody({ navigation, mode, off, setOff }: { navigation: any; mode: 
       </View>
 
       <Big label={p.realised < 0 ? `Realised loss ${word}` : `Realised profit ${word}`} value={inr(Math.abs(p.realised))} bad={p.realised < 0}
-        sub={`Book profit ${inr(p.book)} · unsold ${signed(p.unsold)} · rates ${signed(p.rates)} · stock ${signed(p.stockLoss)} · money ${signed(p.moneyDiff)} · expenses − ${inr(p.expenses)}`} />
+        sub={`Book profit ${inr(p.book)} · unsold ${signed(p.unsold)} · rates ${signed(p.rates)} · not collected ${signed(p.uncollected)} · stock ${signed(p.stockLoss)} · money ${signed(p.moneyDiff)} · expenses − ${inr(p.expenses)}`} />
 
       <Grid>
         <Section n="1" icon="bus-outline" title="Orders, vans, delivery">
@@ -251,6 +254,7 @@ function PeriodBody({ navigation, mode, off, setOff }: { navigation: any; mode: 
           <Row k="Book profit (stock landed)" v={inr(p.book)} />
           <Row k={`${p.unsold <= 0 ? '−' : '+'} Unsold stock (${p.unsoldQty} pkts)`} v={inr(Math.abs(p.unsold))} tone={p.unsold < 0 ? C.red : C.ink} />
           <Row k={`${p.rates < 0 ? '−' : '+'} Shop rates, returns, damage (vs list price)`} v={inr(Math.abs(p.rates))} tone={p.rates < 0 ? C.red : C.ink} />
+          <Row k={`${p.uncollected <= 0 ? '− Not collected yet' : '+ Collected from earlier bills'} (${inr(p.collectedPaid)} collected)`} v={inr(Math.abs(p.uncollected))} tone={p.uncollected < 0 ? C.red : C.ink} />
           {p.stock.map((x) => <Row key={x.reason} k={`${x.value < 0 ? '−' : '+'} ${/gcmmf/i.test(x.reason) ? x.reason : `Stock ${x.qty < 0 ? 'short' : 'extra'}: ${x.reason}`} (${Math.abs(x.qty)} pkts)`} v={inr(Math.abs(x.value))} tone={x.value < 0 ? C.red : C.green} />)}
           {!p.stock.length && <Row k="Stock mismatch" v="None" />}
           <Row k="Cash, bank, GCMMF differences" v={signed(p.moneyDiff)} tone={tone(p.moneyDiff)} />

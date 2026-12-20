@@ -1099,7 +1099,7 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.saveShelfCount([{ id: pid, qty: P().stock - 1 }], false); // 1 short on the shelf
   const t3 = D.dayTally(day);
   assert.equal(Math.round((t3.pl.stockLoss - t2.pl.stockLoss) * 100) / 100, -10, 'shelf short 1 at landing price 10');
-  assert.equal(t3.pl.realised, Math.round((t3.pl.book + t3.pl.unsold + t3.pl.rates + t3.pl.stockLoss + t3.pl.moneyDiff - t3.pl.expenses) * 100) / 100, 'realised');
+  assert.equal(t3.pl.realised, Math.round((t3.pl.book + t3.pl.unsold + t3.pl.rates + t3.pl.uncollected + t3.pl.stockLoss + t3.pl.moneyDiff - t3.pl.expenses) * 100) / 100, 'realised');
   // GCMMF van short on the morning check: a loss of that same day
   D.receiveBill({ bill_no: 'TAL-1', supplier: 'GCMMF', bill_date: D.dayKey(day), total: 1 }, [{ productId: pid, units: 10 }]);
   const b4 = D.dayTally(day).pl.stockLoss;
@@ -1964,10 +1964,19 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal(round(after.book - before.book), 20, '10 landed × (10 − 8)');
   assert.equal(round(after.unsold - before.unsold), -8, '4 not billed × 2');
   assert.equal(round(after.sold - before.sold), 12, 'on the bills 6 × 2');
-  assert.equal(round(after.realised - before.realised), 12, 'realised = profit on the bills, as before');
+  assert.equal(round(after.realised - before.realised), 0, '1.46.9: nothing paid yet, nothing realised');
+  assert.equal(round(after.uncollected - before.uncollected), -12, 'not collected yet');
   const lb = D.landedBook(day, day + 864e5);
   assert.equal(round(lb.lines.reduce((a, l) => a + l.profit, 0)), lb.book, 'the Book profit screen lines add up to the tile');
   assert.equal(lb.book, after.book); assert.ok(lb.lines.some((l) => l.name === 'LB Milk' && l.qty === 10 && l.margin === 2));
+  // 1.46.9 realised on money collected: half the bill paid → half its profit; the rest when paid; a refund takes it back
+  const lbShop = D.retailers().find((r) => r.name === 'LB Shop')!.id;
+  D.addPayment(lbShop, 30, 'Cash', '');
+  assert.equal(round(D.dayTally(day, true).pl.collected - before.collected), 6, 'paid 30 of 60: 6 of the 12');
+  D.addPayment(lbShop, 40, 'Cash', '');
+  assert.equal(round(D.dayTally(day, true).pl.collected - before.collected), 12, 'paid 70 of 60: all 12, the 10 extra is an advance');
+  D.addPayment(lbShop, -40, 'Cash', 'refund');
+  assert.equal(round(D.collectedProfit(day, day + 864e5).shops.find((x) => x.id === lbShop)!.profit), 6, 'refund: back to 30 paid, 6');
 }
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');

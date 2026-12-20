@@ -3056,6 +3056,42 @@ export const duesAsOf = (at: number) => round2(db.getFirstSync<{ d: number }>(`S
   - COALESCE((SELECT SUM(qty * price) FROM returns WHERE retailer_id IS NOT NULL AND created_at < ?), 0) d`, at, at, at, at)!.d);
 
 /**
+ * 1.46.9 (client 20-Dec-2026: "Realised profit should be actuals"): profit is realised when the shop pays. Each shop's payments clear
+ * its previous due first (no profit known: from before the app), then its bills oldest first; a payment brings the profit share of the
+ * bill it clears (bill profit ÷ bill amount, both after returns). The profit realised in [from, to) = the share covered by all payments
+ * up to `to` less the share covered by payments before `from` (so a refund / negative payment takes it back). Money paid beyond every
+ * bill (an advance) brings none till a bill comes.
+ */
+export function collectedProfit(from: number, to: number) {
+  const pay = db.getAllSync<{ id: number; before: number; upto: number }>(`SELECT retailer_id id,
+      COALESCE(SUM(CASE WHEN created_at < ? THEN amount ELSE 0 END), 0) before, COALESCE(SUM(amount), 0) upto
+    FROM payments WHERE created_at < ? GROUP BY retailer_id HAVING SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) > 0`, from, to, from);
+  if (!pay.length) return { profit: 0, paid: 0, shops: [] as { id: number; name: string; paid: number; profit: number }[] };
+  const ids = pay.map((p) => p.id), inIds = `(${ids.join(',')})`;
+  const open = new Map(db.getAllSync<{ id: number; d: number }>(`SELECT id, CASE WHEN created_at < ? THEN opening_due ELSE 0 END d FROM retailers WHERE id IN ${inIds}`, to).map((r) => [r.id, r.d]));
+  const names = new Map(db.getAllSync<{ id: number; name: string }>(`SELECT id, name FROM retailers WHERE id IN ${inIds}`).map((r) => [r.id, r.name]));
+  const bills = db.getAllSync<{ rid: number; amt: number; prof: number }>(`SELECT o.retailer_id rid,
+      o.total - COALESCE((SELECT SUM(x.qty * x.price) FROM returns x WHERE x.order_id = o.id), 0) amt,
+      COALESCE((SELECT SUM(i.qty * (i.price - i.cost)) FROM order_items i WHERE i.order_id = o.id AND i.cost > 0), 0)
+      - COALESCE((SELECT SUM(CASE WHEN x.restock = 1 THEN x.qty * (x.price - x.cost) ELSE x.qty * x.price END) FROM returns x WHERE x.order_id = o.id AND (x.cost > 0 OR x.restock = 0)), 0) prof
+    FROM orders o WHERE o.retailer_id IN ${inIds} AND o.created_at < ? ORDER BY o.created_at, o.id`, to);
+  const by = new Map<number, { amt: number; prof: number }[]>();
+  for (const b of bills) (by.get(b.rid) ?? (by.set(b.rid, []), by.get(b.rid)!)).push(b);
+  // profit covered by `paid` rupees of this shop's payments
+  const covered = (rid: number, paid: number) => {
+    let left = paid - Math.max(0, open.get(rid) ?? 0), got = 0;
+    for (const b of by.get(rid) ?? []) {
+      if (left <= 0) break;
+      if (b.amt <= 0) continue;
+      const take = Math.min(left, b.amt); got += (take * b.prof) / b.amt; left -= take;
+    }
+    return got;
+  };
+  const shops = pay.map((p) => ({ id: p.id, name: names.get(p.id) ?? '', paid: round2(p.upto - p.before), profit: round2(covered(p.id, p.upto) - covered(p.id, p.before)) }))
+    .sort((a, b) => b.profit - a.profit);
+  return { profit: round2(shops.reduce((a, x) => a + x.profit, 0)), paid: round2(shops.reduce((a, x) => a + x.paid, 0)), shops };
+}
+/**
  * 1.46.7 (client 20-Dec-2026: "Profit to be booked should be when stock taken itself" -> "book profit once it is landed in stock after
  * scan, unsold stock will be seen in realised profit"): the margin on the stock received in [from, to) (scanned GCMMF bills, Badam
  * bottles, stock added in Products), at the list price less the landing price. With it, per product, what came in vs what went out on
@@ -3181,12 +3217,15 @@ export function dayTally(day: number, lite = false) {
   }
   const stockLoss = sum(mis.map((x) => x.value)); // negative = loss
   const moneyDiff = round2((money.diff.cash ?? 0) + (money.diff.bank ?? 0) + (money.diff.gcmmf ?? 0)); // a GCMMF credit / debit (adjustment) counts on its day
-  const realised = round2(pr.profit + stockLoss + moneyDiff - expenses);
+  // 1.46.9: realised = profit on the money actually collected (collectedProfit) + stock and money differences − expenses
+  const cp = collectedProfit(day, to), uncollected = round2(cp.profit - pr.profit);
+  const realised = round2(cp.profit + stockLoss + moneyDiff - expenses);
   // 1.46.7: book profit = margin on the stock landed this day; realised takes off the margin on what was not sold (unsold) and the
   // difference between list price and what the bills really got (shop rates, returns, damage) = rates; realised itself is unchanged
   const lb = landedBook(day, to), rates = round2(pr.profit - lb.book + lb.unsold);
   const pl = { sales: pr.sales, cost: pr.cost, gross: pr.gross, returnsLoss: pr.returnsLoss, damageLoss: pr.damageLoss, book: lb.book, sold: pr.profit, margin: pr.margin,
     landed: { sales: lb.sales, cost: lb.cost, uncosted: lb.uncosted }, unsold: -lb.unsold, unsoldQty: lb.unsoldQty, unsoldItems: lb.items, rates,
+    collected: cp.profit, collectedPaid: cp.paid, collectedShops: cp.shops, uncollected,
     uncosted: pr.uncosted, stock: [...byReason].map(([reason, v]) => ({ reason, ...v })), stockItems: items.map(({ name, unit, kind, diff, value, reason }) => ({ name, unit, kind, diff, value, reason })), stockLoss, gcmmfSettle, cashDiff: money.diff.cash, bankDiff: money.diff.bank, gcmmfDiff: money.diff.gcmmf,
     moneyDiff, expenses, realised };
   // 9: the business: invested, profit, where the money is
@@ -3276,6 +3315,7 @@ export function periodTally(from: number, to: number) {
     book, sold, margin: sales > 0 ? Math.round((sold / sales) * 1000) / 10 : 0, uncosted: sum((t) => t.pl.uncosted),
     landed: { sales: sum((t) => t.pl.landed.sales), cost: sum((t) => t.pl.landed.cost), uncosted: sum((t) => t.pl.landed.uncosted) },
     unsold: sum((t) => t.pl.unsold), unsoldQty: sum((t) => t.pl.unsoldQty), rates: sum((t) => t.pl.rates),
+    collected: sum((t) => t.pl.collected), collectedPaid: sum((t) => t.pl.collectedPaid), uncollected: sum((t) => t.pl.uncollected),
     stock: merge((t) => t.pl.stock, (x) => x.reason, (x) => [x.qty, x.value]).map(([reason, [qty, value]]) => ({ reason, qty, value })),
     stockLoss: sum((t) => t.pl.stockLoss), moneyDiff: sum((t) => t.pl.moneyDiff), expenses: sum((t) => t.pl.expenses), realised: sum((t) => t.pl.realised) };
   const start = days.length ? dayPosition(days[0].day).prev : null, endPos = days.length ? dayPosition(last) : null;

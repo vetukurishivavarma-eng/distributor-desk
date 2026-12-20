@@ -7,7 +7,8 @@ import DateBar from './DateBar';
 
 /**
  * 1.45.0 (client 18-Dec-2026: "If I press realised profit tile it should give how I got that profit in a simple manner"): the day's
- * realised profit as a short ladder in plain words (1.46.7: book profit on the stock landed → not sold yet → shop rates) → stock
+ * realised profit as a short ladder in plain words (1.46.7: book profit on the stock landed → not sold yet → shop rates; 1.46.9: → not
+ * collected yet = profit on the money collected) → stock
  * differences (by reason) → money differences → expenses → realised. Then the products the margin came from. Figures from dayTally.
  */
 const sign = (v: number) => (v < 0 ? `−${inr(-v)}` : `+${inr(v)}`);
@@ -26,7 +27,7 @@ export default function ProfitHow({ navigation }: any) {
       <View style={[s.card, { gap: 4, alignItems: 'center' }]}>
         <Text style={s.label}>Realised profit</Text>
         <Text style={[s.h1, s.num, { fontSize: 30, color: pl.realised < 0 ? C.red : C.green }]}>{inr(pl.realised)}</Text>
-        <Text style={[s.sub, { textAlign: 'center' }]}>What you really kept from this day's sales, after packets lost or found and expenses.</Text>
+        <Text style={[s.sub, { textAlign: 'center' }]}>The actual profit: on the money shops paid this day, after packets lost or found, money differences and expenses.</Text>
       </View>
 
       <View style={[s.card, { gap: 2 }]}>
@@ -35,7 +36,11 @@ export default function ProfitHow({ navigation }: any) {
         <Total text="Book profit" v={pl.book} />
         <Step n={nx()} text={pl.unsoldQty >= 0 ? 'Not sold yet' : 'Earlier stock sold'} sub={pl.unsoldQty >= 0 ? `${pl.unsoldQty} pkts landed but not billed: their margin comes when they are sold` : `${-pl.unsoldQty} pkts more billed than landed: margin of stock landed before`} v={sign(pl.unsold)} tone={pl.unsold < 0 ? C.red : undefined} />
         {pl.unsoldItems.filter((i) => Math.abs(i.value) >= 1).slice(0, 5).map((i) => <Small key={i.name + i.unit} text={`${i.name}: ${i.inn} in, ${i.out} billed`} v={sign(-i.value)} />)}
-        <Step n={nx()} text="Shop rates and returns" sub={`shops' own rates, returns${pl.damageLoss > 0 ? ', damage' : ''} vs the list price (profit on the bills ${inr(pl.sold)})`} v={sign(pl.rates)} tone={pl.rates < 0 ? C.red : undefined} />
+        <Step n={nx()} text="Shop rates and returns" sub={`shops' own rates, returns${pl.damageLoss > 0 ? ', damage' : ''} vs the list price`} v={sign(pl.rates)} tone={pl.rates < 0 ? C.red : undefined} />
+        <Total text="Profit on the bills" v={pl.sold} />
+        <Step n={nx()} text={pl.uncollected <= 0 ? 'Not collected yet' : 'Collected from earlier bills'} sub={`profit is realised when the shop pays: ${inr(pl.collectedPaid)} collected today brought ${inr(pl.collected)} profit (payments clear the oldest bills first)`} v={sign(pl.uncollected)} tone={pl.uncollected < 0 ? C.red : undefined} />
+        {pl.collectedShops.filter((x) => Math.abs(x.profit) >= 1).slice(0, 5).map((x) => <Small key={x.id} text={`${x.name}: paid ${inr(x.paid)}`} v={sign(x.profit)} />)}
+        <Total text="Profit on money collected" v={pl.collected} />
         <Step n={nx()} text="Stock differences" sub={pl.stock.length ? 'packets counted more (+) or less (−) than the app, at landing price' : 'shelf counts matched the app'} v={sign(pl.stockLoss)} tone={pl.stockLoss < 0 ? C.red : undefined} />
         {pl.stock.map((x) => <Small key={x.reason} text={`${x.reason}: ${x.qty > 0 ? '+' : ''}${x.qty} pkts`} v={sign(x.value)} />)}
         <Step n={nx()} text="Money differences" sub={moneyOk ? 'cash, bank and GCMMF typed vs what the entries say' : 'not checked: cash, bank and GCMMF must be typed at Close the day, this day and the day before'} v={sign(pl.moneyDiff)} tone={pl.moneyDiff < 0 ? C.red : undefined} />

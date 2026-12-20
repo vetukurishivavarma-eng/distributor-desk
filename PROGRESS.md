@@ -1938,3 +1938,14 @@ Client 20-Dec: "When tapped book profit today it is showing something different,
   ₹0 = Day book; pending old ₹97,369.98 / today ₹1,03,728.44 = Dues; BOI ₹6,941, Central Bank ₹0, GCMMF ₹50,998.12 = Balances (how
   expected is made); cash with people ₹7,450.45 = Cash in hand; typed cash ₹0 (07-12) = Close the day; unsold ₹45,784.52 = Unsold
   stock; dairy ₹40,631.84 = Dairy stock; crates 350 = GCMMF account. Only the book profit tile opened something else.
+
+## 1.46.9 — Realised profit on money collected (built, not released)
+Client 20-Dec: "Realised profit should be actuals" → (asked: collected / delivered / money position) "How you recommend" → collected.
+- db.collectedProfit(from, to): per shop, payments clear the previous due first (no profit: before the app), then bills oldest first;
+  each rupee brings its bill's profit ÷ amount (both after returns). Day's share = covered by payments up to the day's end − before it
+  (refunds take it back; an advance brings nothing till a bill). Per-shop list.
+- dayTally pl.collected / collectedPaid / collectedShops / uncollected (= collected − profit on the bills); realised = collected + stock
+  + money − expenses. Ladder: book (landed) → unsold → shop rates = profit on the bills → not collected yet = profit on money collected
+  → stock → money → expenses = realised. Day tally and week / month the same. Business "profit so far" still on the bills.
+- Live: 15–19 Dec collected profit ₹3,922 / 4,410 / 4,232 / 3,996 / 5,011 (≈4–5% of money paid), realised ₹3,391 / 4,269 / 3,374 /
+  3,304 / 4,397; 20-Dec ₹0 (nothing collected yet).
