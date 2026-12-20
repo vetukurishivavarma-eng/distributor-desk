@@ -1939,7 +1939,7 @@ Client 20-Dec: "When tapped book profit today it is showing something different,
   expected is made); cash with people ₹7,450.45 = Cash in hand; typed cash ₹0 (07-12) = Close the day; unsold ₹45,784.52 = Unsold
   stock; dairy ₹40,631.84 = Dairy stock; crates 350 = GCMMF account. Only the book profit tile opened something else.
 
-## 1.46.9 — Realised profit on money collected (built, not released)
+## 1.46.9 — Realised profit on money collected (released 20-Dec-2026)
 Client 20-Dec: "Realised profit should be actuals" → (asked: collected / delivered / money position) "How you recommend" → collected.
 - db.collectedProfit(from, to): per shop, payments clear the previous due first (no profit: before the app), then bills oldest first;
   each rupee brings its bill's profit ÷ amount (both after returns). Day's share = covered by payments up to the day's end − before it
