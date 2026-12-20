@@ -1927,3 +1927,14 @@ stock will be seen in realised profit".
   stock → money → expenses. Realised-profit ladder (ProfitHow) the same. Dashboard tile "Book profit today" = landed.
 - Live: 20-Dec book ₹3,956.58 (₹1,04,203 landed), unsold −₹1,252.98 (970 pkts not billed yet), rates +₹134.52 → realised ₹2,838.12;
   19-Dec realised ₹3,441.41 unchanged.
+
+## 1.46.8 — Book profit tile shows how it is made (built, not released)
+Client 20-Dec: "When tapped book profit today it is showing something different, show exactly how we have arrived. See with all the tiles also".
+- Dashboard "Book profit today" opened the Day tally (headed by realised profit). Now it opens BookProfit: the bills scanned in that day
+  (bill no., packets, amount), the packets at selling price − at landing price = book profit (with a note when the bills' total differs
+  from the packets at the Products landing price), then every product: packets × (selling price − landing price) = profit; total = tile.
+  db.landedBook returns lines, bills, packets.
+- All tiles walked on a copy of the live data (20-Dec): realised ₹4,296.05 = ProfitHow; sales ₹1,03,728.44 = Reports Sales; collected
+  ₹0 = Day book; pending old ₹97,369.98 / today ₹1,03,728.44 = Dues; BOI ₹6,941, Central Bank ₹0, GCMMF ₹50,998.12 = Balances (how
+  expected is made); cash with people ₹7,450.45 = Cash in hand; typed cash ₹0 (07-12) = Close the day; unsold ₹45,784.52 = Unsold
+  stock; dairy ₹40,631.84 = Dairy stock; crates 350 = GCMMF account. Only the book profit tile opened something else.

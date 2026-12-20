@@ -1965,6 +1965,9 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal(round(after.unsold - before.unsold), -8, '4 not billed × 2');
   assert.equal(round(after.sold - before.sold), 12, 'on the bills 6 × 2');
   assert.equal(round(after.realised - before.realised), 12, 'realised = profit on the bills, as before');
+  const lb = D.landedBook(day, day + 864e5);
+  assert.equal(round(lb.lines.reduce((a, l) => a + l.profit, 0)), lb.book, 'the Book profit screen lines add up to the tile');
+  assert.equal(lb.book, after.book); assert.ok(lb.lines.some((l) => l.name === 'LB Milk' && l.qty === 10 && l.margin === 2));
 }
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');

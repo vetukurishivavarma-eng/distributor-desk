@@ -3074,14 +3074,21 @@ export function landedBook(from: number, to: number) {
   for (const r of out) { const o = m.get(r.id) ?? { ...r, inn: 0, out: 0 }; o.out = r.q; m.set(r.id, o); }
   let sales = 0, cost = 0, book = 0, uncosted = 0, unsold = 0, unsoldQty = 0;
   const items: { name: string; unit: string; inn: number; out: number; left: number; value: number }[] = [];
+  // every product landed: packets × (selling price − landing price) = its book profit (the Book profit screen)
+  const lines: { name: string; unit: string; qty: number; price: number; cost: number; margin: number; profit: number }[] = [];
   for (const r of m.values()) {
     const mg = r.cost > 0 ? r.price - r.cost : 0;
     if (r.cost > 0) { sales += r.inn * r.price; cost += r.inn * r.cost; book += r.inn * mg; } else uncosted += r.inn * r.price;
+    if (r.inn) lines.push({ name: r.name, unit: r.unit, qty: r.inn, price: r.price, cost: r.cost, margin: round2(mg), profit: round2(r.inn * mg) });
     const left = round2(r.inn - r.out);
     if (Math.abs(left) > 1e-6) { unsold += left * mg; unsoldQty += left; items.push({ name: r.name, unit: r.unit, inn: r.inn, out: r.out, left, value: round2(left * mg) }); }
   }
-  items.sort((a, b) => b.value - a.value);
-  return { sales: round2(sales), cost: round2(cost), book: round2(book), uncosted: round2(uncosted), unsold: round2(unsold), unsoldQty: round2(unsoldQty), items };
+  items.sort((a, b) => b.value - a.value); lines.sort((a, b) => b.profit - a.profit);
+  // the bills scanned in [from, to) whose packets these are; stock added in Products (no bill) is the rest
+  const bills = db.getAllSync<{ bill_no: string; supplier: string; bill_date: string; total: number; units: number }>(
+    'SELECT bill_no, supplier, bill_date, total, units FROM purchases WHERE created_at >= ? AND created_at < ? ORDER BY created_at', from, to);
+  return { sales: round2(sales), cost: round2(cost), book: round2(book), uncosted: round2(uncosted), unsold: round2(unsold), unsoldQty: round2(unsoldQty), items, lines, bills,
+    packets: round2(lines.reduce((a, l) => a + l.qty, 0)) };
 }
 /**
  * The day's business, in the order it happens (client 6-Dec-2026): orders -> loaded on the vans -> delivered & returns -> sale booked

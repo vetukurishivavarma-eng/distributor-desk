@@ -19,6 +19,7 @@ import GcmmfAccount from './src/screens/GcmmfAccount';
 import BankCheck, { BankImport } from './src/screens/BankCheck';
 import Balances from './src/screens/Balances';
 import ProfitHow from './src/screens/ProfitHow';
+import BookProfit from './src/screens/BookProfit';
 import BusinessAsOf from './src/screens/BusinessAsOf';
 import BadamDash from './src/screens/BadamDash';
 import LoadRiders from './src/screens/LoadRiders';
@@ -153,6 +154,7 @@ export default function App() {
           <Stack.Screen name="BankCheck" component={BankCheck} options={{ title: 'Collections vs bank' }} />
           <Stack.Screen name="Balances" component={Balances} options={{ title: 'Balances: expected vs statement' }} />
           <Stack.Screen name="ProfitHow" component={ProfitHow} options={{ title: 'How the profit was made' }} />
+          <Stack.Screen name="BookProfit" component={BookProfit} options={{ title: 'How the book profit was made' }} />
           <Stack.Screen name="BankImport" component={BankImport} options={{ title: 'Transfers from WhatsApp' }} />
           <Stack.Screen name="PickLocation" component={PickLocation} options={{ title: 'Save shop location' }} />
           <Stack.Screen name="RoutePlan" component={RoutePlan} options={({ route }: any) => ({ title: route.params?.route ? `Route map: ${route.params.route}` : 'Route & navigation' })} />
