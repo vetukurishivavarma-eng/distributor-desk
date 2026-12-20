@@ -4,7 +4,7 @@ import type { Sql } from './syncengine';
 import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct, pname } from './logic';
 import { lineOf, lineKey, LINES, isGcmmfLine, countKey, type BizLine } from './logic';
 import { setMoneyHidden, isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, splitModes, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart, loads, creditOver } from './logic';
-import { gstinOk, taxOf, gstInvoice, finYear, GST_STATES } from './logic';
+import { gstinOk, taxOf, gstInvoice, finYear, GST_STATES, groupOf } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
 export const db = openDatabaseSync('desk2.db');
@@ -2986,6 +2986,43 @@ export function duesSplitByShop(day: number) {
   const rs = new Map(db.getAllSync<{ id: number; name: string; area: string; route: string }>('SELECT id, name, area, route FROM retailers').map((r) => [r.id, r]));
   return [...end].map(([id, e]) => ({ ...rs.get(id)!, ...splitDue({ start: start.get(id) ?? 0, billed: billed.get(id) ?? 0, end: e }) }))
     .filter((x) => x.prev > 0 || x.today > 0);
+}
+/**
+ * 1.46.6 (client 19-Dec-2026: "Give differentiate between pending dairy and milk"): what each shop still owes at the end of `day`,
+ * split milk / dairy. Payments are not marked milk or dairy, so they clear the oldest bills first: what is owed is the newest bills,
+ * each split by its lines ("Dairy · " products = dairy; milk, curd, buttermilk, paneer = milk). A previous due (from before the app)
+ * or anything not covered by bills counts as milk.
+ */
+export function duesMilkDairy(day: number) {
+  const end = day + DAY, dues = duesByShopAsOf(end);
+  const rs = new Map(db.getAllSync<{ id: number; name: string; area: string; route: string }>('SELECT id, name, area, route FROM retailers').map((r) => [r.id, r]));
+  const bills = new Map<number, { total: number; milk: number; dairy: number }[]>();
+  const lines = db.getAllSync<{ id: number; rid: number; total: number; v: number; cat: string | null }>(`SELECT o.id, o.retailer_id rid, o.total,
+    oi.qty * oi.price v, p.category cat FROM orders o LEFT JOIN order_items oi ON oi.order_id = o.id LEFT JOIN products p ON p.id = oi.product_id
+    WHERE o.created_at < ? ORDER BY o.created_at DESC, o.id DESC`, end);
+  let last = -1;
+  for (const l of lines) {
+    const xs = bills.get(l.rid) ?? (bills.set(l.rid, []), bills.get(l.rid)!);
+    if (l.id !== last) { xs.push({ total: l.total, milk: 0, dairy: 0 }); last = l.id; }
+    const b = xs[xs.length - 1];
+    if (groupOf(l.cat ?? '') === 'dairy') b.dairy += l.v ?? 0; else b.milk += l.v ?? 0;
+  }
+  const shops = [];
+  for (const [id, owed] of dues) {
+    if (owed < 0.5) continue;
+    let left = owed, milk = 0, dairy = 0;
+    for (const b of bills.get(id) ?? []) {
+      if (left <= 0.005) break;
+      if (b.total <= 0) continue;
+      const take = Math.min(left, b.total), lines = b.milk + b.dairy;
+      const d = lines > 0 ? (take * b.dairy) / lines : 0;
+      dairy += d; milk += take - d; left -= take;
+    }
+    milk += left;
+    shops.push({ ...rs.get(id)!, id, due: round2(owed), milk: round2(milk), dairy: round2(dairy) });
+  }
+  shops.sort((a, b) => b.dairy - a.dairy || b.due - a.due);
+  return { shops, milk: round2(shops.reduce((a, x) => a + x.milk, 0)), dairy: round2(shops.reduce((a, x) => a + x.dairy, 0)), due: round2(shops.reduce((a, x) => a + x.due, 0)) };
 }
 /** Each shop's due split for `day`: old dues (from before the day) and the day's own bills still unpaid (Retailers list, payment chips). */
 export const dueSplitMap = (day: number) => new Map(duesSplitByShop(day).map((x) => [x.id, { prev: x.prev, today: x.today }]));

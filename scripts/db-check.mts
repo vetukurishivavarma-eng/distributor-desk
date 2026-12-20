@@ -1936,6 +1936,23 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.setRole('delivery', 8611); assert.throws(() => D.setPhonepeShops([]), /cannot do this/); D.setRole('ops', 9);
   D.setPhonepeShops([]);
 }
+{ // 1.46.6 pending dues milk / dairy: payments clear the oldest bills; the newest unpaid bills split by their lines; a previous due is milk
+  D.setRole('ops', 9); D.setEditor('Ops');
+  const base = { phone: '', area: '', credit_limit: 0, route: 'MD', route_days: 127, route_seq: 1 };
+  D.saveRetailer({ ...base, name: 'MD Shop', code: 'MDS', opening_due: 30 });
+  const id = D.retailers().find((r) => r.name === 'MD Shop')!.id;
+  const mk = D.saveProduct({ name: 'MD Milk', code: 'MDM', unit: '500 ml', category: 'Milk', price: 10, mrp: 11, stock: 100, low_at: 0 });
+  const bt = D.saveProduct({ name: 'MD Butter', code: 'MDB', unit: '100 g', category: 'Dairy · Butter', price: 20, mrp: 22, stock: 100, low_at: 0 });
+  const PP = (x: number) => D.products().find((p) => p.id === x)!;
+  D.placeOrder(id, [{ product: PP(mk), qty: 10 }], '');                               // 100 milk (older)
+  D.placeOrder(id, [{ product: PP(mk), qty: 6 }, { product: PP(bt), qty: 2 }], '');   // 60 milk + 40 dairy (newest)
+  D.addPayment(id, 150, 'Cash', '');                                                  // 30 + 100 + 100 - 150 = 80 owed
+  const md = D.duesMilkDairy(D.workDay()), x = md.shops.find((r) => r.id === id)!;
+  assert.deepEqual([x.due, x.milk, x.dairy], [80, 48, 32], 'the newest bill covers the 80: 60/40 of it');
+  D.addPayment(id, -100, 'Cash', '');                                                 // owes 180: both bills + 0 of the opening
+  const y = D.duesMilkDairy(D.workDay()).shops.find((r) => r.id === id)!;
+  assert.deepEqual([y.due, y.milk, y.dairy], [180, 140, 40]);
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);

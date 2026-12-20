@@ -1904,3 +1904,12 @@ PhonePe list".
   (₹7,450: the Collection deposits already took UPI first). Script: scratchpad toupi.mjs.
 - Live data (client 19-Dec: "Correct Falloda's bill to the order"): Falloda's 18-Dec order was nil; bill 3000006919 (Gold 13 / Taaza 4,
   ₹558.25, made 09:00, never marked delivered) cancelled with its two lines (desk_history keeps them). Falloda due ₹2,417.90 → ₹1,859.65.
+
+## 1.46.6 — Pending dues: milk vs dairy (released 20-Dec-2026)
+Client 19-Dec: "Give differentiate between pending dairy and milk".
+- Dues → "Milk / dairy" tab: milk pending and dairy pending tiles, then each shop with its milk and dairy parts (dairy owers first;
+  "Owing for dairy" filter). db.duesMilkDairy(day): dues at the end of the day; payments are not marked milk or dairy, so they clear the
+  oldest bills first and what is owed is the newest bills, each split by its lines (groupOf: "Dairy · " = dairy; milk, curd, buttermilk,
+  paneer = milk); a previous due or anything not covered by bills is milk. A delivery login sees only its shops.
+- Live 19-Dec: ₹97,369.98 owed = milk ₹70,867.34 + dairy ₹26,502.64 (H.SAI PRIYA ₹24,447, Vee mart ₹1,451.04, Suvidha SKML ₹604.60).
+- db-check: the newest bill covers what is owed; a previous due is milk.
