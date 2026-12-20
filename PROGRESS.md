@@ -1955,7 +1955,7 @@ Client 20-Dec: "Rename book profit today as expected profit today". Dashboard ti
 expected profit was made", and every "Book profit" label in the Day tally (day / week / month) and the realised-profit ladder. Code
 names (pl.book, landedBook, BookProfit screen) unchanged.
 
-## 1.46.11 — Bills from other suppliers (built, not released)
+## 1.46.11 — Bills from other suppliers (released 20-Dec-2026)
 Client 20-Dec: "Stock might be taken from other than GCMMF also which will be sent to scan" → (asked) "Track what we owe".
 - Bills: "GCMMF bill" / "Other supplier's bill" before scanning or picking the PDF. desk_bills.other; POST /bills {other}. The server
   reads another supplier's bill with the AI only (PROMPT_OTHER: SUPPLIER / BILL / ITEM lines) and parse.parseOther proves it (rows

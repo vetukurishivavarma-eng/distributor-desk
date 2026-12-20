@@ -881,7 +881,37 @@ var stockMismatch = (day) => db.getAllSync(
 var crateRate = () => Number(db.getFirstSync("SELECT v FROM settings WHERE k = 'crate_rate'")?.v) || CRATE_RATE;
 var gcmmfRow = (day) => db.getFirstSync("SELECT * FROM gcmmf WHERE k = ?", dayKey(day)) ?? null;
 var supplyKey = (p) => dayKey(p.created_at);
-var allPurchases = () => db.getAllSync("SELECT id, bill_no, total, bill_date, created_at, crates_sent, crate_closing FROM purchases ORDER BY bill_no");
+var isGcmmfBill = (supplier) => !supplier?.trim() || /^gcmmf/i.test(supplier.trim());
+var allPurchases = () => db.getAllSync("SELECT id, bill_no, supplier, total, bill_date, created_at, crates_sent, crate_closing FROM purchases ORDER BY bill_no").filter((p) => isGcmmfBill(p.supplier));
+function suppliersOwed(at2 = Date.now() + DAY) {
+  const bills = db.getAllSync(
+    "SELECT supplier, bill_no, bill_date, total, created_at FROM purchases WHERE created_at < ? ORDER BY created_at DESC",
+    at2
+  ).filter((b) => !isGcmmfBill(b.supplier));
+  const key2 = (x) => x.trim().toLowerCase();
+  const paid = /* @__PURE__ */ new Map();
+  for (const t of db.getAllSync(
+    "SELECT to_acct, amount, at, from_acct, note FROM transfers WHERE kind != 'deposit' AND at < ? ORDER BY at DESC",
+    at2
+  )) {
+    const o = paid.get(key2(t.to_acct)) ?? { amount: 0, list: [] };
+    o.amount += t.amount;
+    o.list.push({ at: t.at, amount: t.amount, from: t.from_acct, note: t.note });
+    paid.set(key2(t.to_acct), o);
+  }
+  const by = /* @__PURE__ */ new Map();
+  for (const b of bills) {
+    const o = by.get(key2(b.supplier)) ?? { name: b.supplier.trim(), billed: 0, bills: [] };
+    o.billed += b.total;
+    o.bills.push(b);
+    by.set(key2(b.supplier), o);
+  }
+  const list = [...by].map(([k, o]) => {
+    const p = paid.get(k);
+    return { name: o.name, billed: round2(o.billed), paid: round2(p?.amount ?? 0), owed: round2(o.billed - (p?.amount ?? 0)), bills: o.bills, payments: p?.list ?? [] };
+  }).sort((a, b) => b.owed - a.owed);
+  return { list, owed: round2(list.reduce((a, x) => a + x.owed, 0)) };
+}
 var purchasesOn = (day) => allPurchases().filter((p) => supplyKey(p) === dayKey(day));
 var gcmmfBilledOn = (day) => round2(purchasesOn(day + DAY).reduce((a, x) => a + (x.total ?? 0), 0));
 function crateAccount() {
@@ -959,7 +989,8 @@ function dayPosition(day) {
       gcmmf: gb?.balance ?? 0,
       dues: duesAsOf(d + DAY),
       crates: round2((crates?.closing ?? 0) * rate),
-      stock: round2(g.value)
+      stock: round2(g.value),
+      suppliers: -suppliersOwed(d + DAY).owed
     };
     return {
       k,
@@ -1093,7 +1124,8 @@ function businessAsOf(day) {
     interestPerLakh: b.interestPerLakh
   });
   const cash = cashAsOf(day), bank = bankAsOf(day), gb = gcmmfBalanceAsOf(day), pending2 = duesAsOf(end), stock = stockPointsDay(day).godown.value;
-  const actual = round2((cash?.cash ?? 0) + (bank?.bank ?? 0) + pending2 + (gb?.balance ?? 0) + stock);
+  const owedSuppliers = suppliersOwed(end).owed;
+  const actual = round2((cash?.cash ?? 0) + (bank?.bank ?? 0) + pending2 + (gb?.balance ?? 0) + stock - owedSuppliers);
   const ex = expensesFrom(b.start, dayKey(day));
   const estDays = ex.first ? Math.max(0, Math.round((keyDay(ex.first) - start) / DAY)) : days;
   const expEst = round2(b.expensePerMonth * estDays / 30), expenses = round2(expEst + ex.t);
@@ -1119,6 +1151,7 @@ function businessAsOf(day) {
     gcmmf: gb,
     pending: pending2,
     stock,
+    owedSuppliers,
     actual,
     gap: round2(actual - calc.balance)
   };
