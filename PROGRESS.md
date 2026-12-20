@@ -1913,3 +1913,17 @@ Client 19-Dec: "Give differentiate between pending dairy and milk".
   paneer = milk); a previous due or anything not covered by bills is milk. A delivery login sees only its shops.
 - Live 19-Dec: ₹97,369.98 owed = milk ₹70,867.34 + dairy ₹26,502.64 (H.SAI PRIYA ₹24,447, Vee mart ₹1,451.04, Suvidha SKML ₹604.60).
 - db-check: the newest bill covers what is owed; a previous due is milk.
+
+## 1.46.7 — Book profit on stock landed (built, not released)
+Client 20-Dec: "Profit to be booked should be when stock taken itself" → "book profit once it is landed in stock after scan, un sold
+stock will be seen in realised profit".
+- db.landedBook(from, to): stock received ('recv' moves: scanned GCMMF / dairy bills, Badam bottles, stock added in Products) at list
+  price less landing price (products' current price / cost; no landing price = left out, shown). Per product: in vs billed (less
+  packets returned to stock) → margin on stock not sold (or earlier stock sold).
+- dayTally pl: book = landed book; sold = profit on the bills (old book); unsold (− margin of packets not billed); rates = sold − book +
+  unsold (shop rates, returns, damage vs list price). realised = book + unsold + rates + stock + money − expenses = unchanged.
+  Week / month sum them; the period's "net profit" (vs money position, stock at cost) stays on the bills.
+- Day tally 5 "Book profit (on stock landed)" with the bills' profit below; 6 realised: book → unsold stock (top products) → shop rates →
+  stock → money → expenses. Realised-profit ladder (ProfitHow) the same. Dashboard tile "Book profit today" = landed.
+- Live: 20-Dec book ₹3,956.58 (₹1,04,203 landed), unsold −₹1,252.98 (970 pkts not billed yet), rates +₹134.52 → realised ₹2,838.12;
+  19-Dec realised ₹3,441.41 unchanged.

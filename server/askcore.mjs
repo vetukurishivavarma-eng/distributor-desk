@@ -1138,6 +1138,39 @@ var duesAsOf = (at2) => round2(db.getFirstSync(`SELECT
   + COALESCE((SELECT SUM(total) FROM orders WHERE created_at < ?), 0)
   - COALESCE((SELECT SUM(amount) FROM payments WHERE created_at < ?), 0)
   - COALESCE((SELECT SUM(qty * price) FROM returns WHERE retailer_id IS NOT NULL AND created_at < ?), 0) d`, at2, at2, at2, at2).d);
+function landedBook(from, to) {
+  const got = db.getAllSync(`SELECT p.id, p.name, p.unit, p.price, p.cost, SUM(m.qty) q FROM stock_moves m JOIN products p ON p.id = m.product_id
+    WHERE m.kind = 'recv' AND m.created_at >= ? AND m.created_at < ? GROUP BY p.id`, from, to);
+  const out = db.getAllSync(`SELECT p.id, p.name, p.unit, p.price, p.cost, SUM(x.q) q FROM (
+      SELECT i.product_id pid, i.qty q FROM order_items i JOIN orders o ON o.id = i.order_id WHERE o.created_at >= ? AND o.created_at < ?
+      UNION ALL SELECT product_id, -qty FROM returns WHERE retailer_id IS NOT NULL AND restock = 1 AND created_at >= ? AND created_at < ?) x
+    JOIN products p ON p.id = x.pid GROUP BY p.id`, from, to, from, to);
+  const m = /* @__PURE__ */ new Map();
+  for (const r of got) m.set(r.id, { ...r, inn: r.q, out: 0 });
+  for (const r of out) {
+    const o = m.get(r.id) ?? { ...r, inn: 0, out: 0 };
+    o.out = r.q;
+    m.set(r.id, o);
+  }
+  let sales = 0, cost = 0, book = 0, uncosted = 0, unsold = 0, unsoldQty = 0;
+  const items = [];
+  for (const r of m.values()) {
+    const mg = r.cost > 0 ? r.price - r.cost : 0;
+    if (r.cost > 0) {
+      sales += r.inn * r.price;
+      cost += r.inn * r.cost;
+      book += r.inn * mg;
+    } else uncosted += r.inn * r.price;
+    const left = round2(r.inn - r.out);
+    if (Math.abs(left) > 1e-6) {
+      unsold += left * mg;
+      unsoldQty += left;
+      items.push({ name: r.name, unit: r.unit, inn: r.inn, out: r.out, left, value: round2(left * mg) });
+    }
+  }
+  items.sort((a, b) => b.value - a.value);
+  return { sales: round2(sales), cost: round2(cost), book: round2(book), uncosted: round2(uncosted), unsold: round2(unsold), unsoldQty: round2(unsoldQty), items };
+}
 function dayTally(day, lite = false) {
   const to = day + DAY, k = dayKey(day);
   const book = dayBook(day), pr = profit(day, to), bk = bankDay(day);
@@ -1251,14 +1284,21 @@ function dayTally(day, lite = false) {
   const stockLoss = sum(mis.map((x) => x.value));
   const moneyDiff = round2((money.diff.cash ?? 0) + (money.diff.bank ?? 0) + (money.diff.gcmmf ?? 0));
   const realised = round2(pr.profit + stockLoss + moneyDiff - expenses);
+  const lb = landedBook(day, to), rates = round2(pr.profit - lb.book + lb.unsold);
   const pl = {
     sales: pr.sales,
     cost: pr.cost,
     gross: pr.gross,
     returnsLoss: pr.returnsLoss,
     damageLoss: pr.damageLoss,
-    book: pr.profit,
+    book: lb.book,
+    sold: pr.profit,
     margin: pr.margin,
+    landed: { sales: lb.sales, cost: lb.cost, uncosted: lb.uncosted },
+    unsold: -lb.unsold,
+    unsoldQty: lb.unsoldQty,
+    unsoldItems: lb.items,
+    rates,
     uncosted: pr.uncosted,
     stock: [...byReason].map(([reason, v]) => ({ reason, ...v })),
     stockItems: items.map(({ name, unit, kind, diff: diff2, value, reason }) => ({ name, unit, kind, diff: diff2, value, reason })),
@@ -1345,7 +1385,7 @@ function periodTally(from, to) {
     diff: { cash: sum((t) => t.money.diff.cash), bank: sum((t) => t.money.diff.bank), gcmmf: sum((t) => t.money.diff.gcmmf) },
     checked: { cash: typedDays((t) => t.money.diff.cash), bank: typedDays((t) => t.money.diff.bank), gcmmf: typedDays((t) => t.money.diff.gcmmf) }
   };
-  const sales = sum((t) => t.pl.sales), book = sum((t) => t.pl.book);
+  const sales = sum((t) => t.pl.sales), book = sum((t) => t.pl.book), sold = sum((t) => t.pl.sold);
   const pl = {
     sales,
     cost: sum((t) => t.pl.cost),
@@ -1353,8 +1393,13 @@ function periodTally(from, to) {
     returnsLoss: sum((t) => t.pl.returnsLoss),
     damageLoss: sum((t) => t.pl.damageLoss),
     book,
-    margin: sales > 0 ? Math.round(book / sales * 1e3) / 10 : 0,
+    sold,
+    margin: sales > 0 ? Math.round(sold / sales * 1e3) / 10 : 0,
     uncosted: sum((t) => t.pl.uncosted),
+    landed: { sales: sum((t) => t.pl.landed.sales), cost: sum((t) => t.pl.landed.cost), uncosted: sum((t) => t.pl.landed.uncosted) },
+    unsold: sum((t) => t.pl.unsold),
+    unsoldQty: sum((t) => t.pl.unsoldQty),
+    rates: sum((t) => t.pl.rates),
     stock: merge((t) => t.pl.stock, (x) => x.reason, (x) => [x.qty, x.value]).map(([reason, [qty, value]]) => ({ reason, qty, value })),
     stockLoss: sum((t) => t.pl.stockLoss),
     moneyDiff: sum((t) => t.pl.moneyDiff),
@@ -1363,7 +1408,7 @@ function periodTally(from, to) {
   };
   const start = days.length ? dayPosition(days[0].day).prev : null, endPos = days.length ? dayPosition(last) : null;
   const top = db.getFirstSync("SELECT COALESCE(SUM(amount), 0) t FROM topups WHERE at >= ? AND at < ?", dayStart(from), last + DAY).t;
-  const net2 = round2(book - pl.expenses), change = start && endPos ? round2(endPos.today.total - start.total) : 0;
+  const net2 = round2(sold - pl.expenses), change = start && endPos ? round2(endPos.today.total - start.total) : 0;
   const pos = start && endPos ? { start, end: endPos.today, change, net: net2, topups: round2(top), unexplained: round2(change - net2 - top), checked: start.typed && endPos.today.typed } : null;
   const biz = days.length ? businessAsOf(last) : null;
   const invested = biz ? round2(biz.setup.opening + biz.topups) : null;

@@ -7,7 +7,7 @@ import DateBar from './DateBar';
 
 /**
  * 1.45.0 (client 18-Dec-2026: "If I press realised profit tile it should give how I got that profit in a simple manner"): the day's
- * realised profit as a short ladder in plain words: sold → cost at GCMMF price → margin → returns / damage → book profit → stock
+ * realised profit as a short ladder in plain words (1.46.7: book profit on the stock landed → not sold yet → shop rates) → stock
  * differences (by reason) → money differences → expenses → realised. Then the products the margin came from. Figures from dayTally.
  */
 const sign = (v: number) => (v < 0 ? `−${inr(-v)}` : `+${inr(v)}`);
@@ -30,12 +30,12 @@ export default function ProfitHow({ navigation }: any) {
       </View>
 
       <View style={[s.card, { gap: 2 }]}>
-        <Step n={nx()} text="You sold" sub="milk and products billed to shops and at the stock point" v={inr(pl.sales)} />
-        <Step n={nx()} text="Those packets cost you" sub="at the GCMMF landing price" v={`−${inr(pl.cost)}`} />
-        <Total text={`Margin on sales${pl.sales > 0 ? ` (${Math.round((pl.gross / pl.sales) * 1000) / 10}%)` : ''}`} v={pl.gross} />
-        {pl.returnsLoss > 0 && <Step n={nx()} text="Shops gave back" sub="margin lost on returned packets" v={`−${inr(pl.returnsLoss)}`} />}
-        {pl.damageLoss > 0 && <Step n={nx()} text="Damaged at the stock point" sub="at landing price" v={`−${inr(pl.damageLoss)}`} />}
+        <Step n={nx()} text="Stock landed" sub="scanned bills (GCMMF, Badam) at the price you sell at" v={inr(pl.landed.sales)} />
+        <Step n={nx()} text="That stock cost you" sub="at the GCMMF landing price" v={`−${inr(pl.landed.cost)}`} />
         <Total text="Book profit" v={pl.book} />
+        <Step n={nx()} text={pl.unsoldQty >= 0 ? 'Not sold yet' : 'Earlier stock sold'} sub={pl.unsoldQty >= 0 ? `${pl.unsoldQty} pkts landed but not billed: their margin comes when they are sold` : `${-pl.unsoldQty} pkts more billed than landed: margin of stock landed before`} v={sign(pl.unsold)} tone={pl.unsold < 0 ? C.red : undefined} />
+        {pl.unsoldItems.filter((i) => Math.abs(i.value) >= 1).slice(0, 5).map((i) => <Small key={i.name + i.unit} text={`${i.name}: ${i.inn} in, ${i.out} billed`} v={sign(-i.value)} />)}
+        <Step n={nx()} text="Shop rates and returns" sub={`shops' own rates, returns${pl.damageLoss > 0 ? ', damage' : ''} vs the list price (profit on the bills ${inr(pl.sold)})`} v={sign(pl.rates)} tone={pl.rates < 0 ? C.red : undefined} />
         <Step n={nx()} text="Stock differences" sub={pl.stock.length ? 'packets counted more (+) or less (−) than the app, at landing price' : 'shelf counts matched the app'} v={sign(pl.stockLoss)} tone={pl.stockLoss < 0 ? C.red : undefined} />
         {pl.stock.map((x) => <Small key={x.reason} text={`${x.reason}: ${x.qty > 0 ? '+' : ''}${x.qty} pkts`} v={sign(x.value)} />)}
         <Step n={nx()} text="Money differences" sub={moneyOk ? 'cash, bank and GCMMF typed vs what the entries say' : 'not checked: cash, bank and GCMMF must be typed at Close the day, this day and the day before'} v={sign(pl.moneyDiff)} tone={pl.moneyDiff < 0 ? C.red : undefined} />
@@ -46,6 +46,7 @@ export default function ProfitHow({ navigation }: any) {
         {d.exp.map((x) => <Small key={x.type} text={x.type} v={`−${inr(x.amount)}`} />)}
         <Total text="Realised profit" v={pl.realised} big />
       </View>
+      {pl.landed.uncosted > 0 && <Text style={[s.sub, { color: '#8A5A0B' }]}>{inr(pl.landed.uncosted)} of stock landed is left out: those products have no landing price yet (Products).</Text>}
       {pl.uncosted > 0 && <Text style={[s.sub, { color: '#8A5A0B' }]}>{inr(pl.uncosted)} of sales are left out: those products have no landing price yet (Products).</Text>}
 
       {good.length > 0 && <View style={[s.card, { gap: 4 }]}>

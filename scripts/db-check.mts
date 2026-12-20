@@ -1084,7 +1084,7 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.addTransfer(30, 'GCMMF', 'next bill', D.stamp(), 'BOI', 'out');
   const t1 = D.dayTally(day);
   assert.equal(Math.round((t1.flow.booked - t0.flow.booked) * 100) / 100, 60, 'sale booked + 60');
-  assert.equal(Math.round((t1.pl.book - t0.pl.book) * 100) / 100, 10, 'book profit 5 x (12 - 10)');
+  assert.equal(Math.round((t1.pl.sold - t0.pl.sold) * 100) / 100, 10, 'profit on the bills 5 x (12 - 10)');
   assert.equal(t1.money.expect.cash, Math.round((1000 + t1.money.cash - Math.max(0, t1.money.deposited - t1.money.upi - (t1.money.other ?? 0)) - 50) * 100) / 100, 'expected cash');
   assert.equal(t1.money.toGcmmf - t0.money.toGcmmf, 30, 'sent to GCMMF for the next bill');
   D.saveGcmmf(day, { cash: t1.money.expect.cash! - 20 }); // 20 short in hand
@@ -1099,7 +1099,7 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.saveShelfCount([{ id: pid, qty: P().stock - 1 }], false); // 1 short on the shelf
   const t3 = D.dayTally(day);
   assert.equal(Math.round((t3.pl.stockLoss - t2.pl.stockLoss) * 100) / 100, -10, 'shelf short 1 at landing price 10');
-  assert.equal(t3.pl.realised, Math.round((t3.pl.book + t3.pl.stockLoss + t3.pl.moneyDiff - t3.pl.expenses) * 100) / 100, 'realised');
+  assert.equal(t3.pl.realised, Math.round((t3.pl.book + t3.pl.unsold + t3.pl.rates + t3.pl.stockLoss + t3.pl.moneyDiff - t3.pl.expenses) * 100) / 100, 'realised');
   // GCMMF van short on the morning check: a loss of that same day
   D.receiveBill({ bill_no: 'TAL-1', supplier: 'GCMMF', bill_date: D.dayKey(day), total: 1 }, [{ productId: pid, units: 10 }]);
   const b4 = D.dayTally(day).pl.stockLoss;
@@ -1952,6 +1952,19 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.addPayment(id, -100, 'Cash', '');                                                 // owes 180: both bills + 0 of the opening
   const y = D.duesMilkDairy(D.workDay()).shops.find((r) => r.id === id)!;
   assert.deepEqual([y.due, y.milk, y.dairy], [180, 140, 40]);
+}
+{ // 1.46.7 book profit on the stock landed; what is not billed comes off in realised (unsold); shop rates are the rest; realised unchanged
+  D.setRole('ops', 9); D.setEditor('Ops');
+  const day = D.workDay(), before = D.dayTally(day, true).pl;
+  const lp = D.saveProduct({ name: 'LB Milk', code: 'LBM', unit: '500 ml', category: 'Milk', price: 10, mrp: 11, stock: 0, low_at: 0, cost: 8 }, 10);
+  const pr = D.products().find((p) => p.id === lp)!;
+  D.saveRetailer({ phone: '', area: '', credit_limit: 0, route: 'LB', route_days: 127, route_seq: 1, name: 'LB Shop', code: 'LBS', opening_due: 0 });
+  D.placeOrder(D.retailers().find((r) => r.name === 'LB Shop')!.id, [{ product: pr, qty: 6 }], '');
+  const after = D.dayTally(day, true).pl;
+  assert.equal(round(after.book - before.book), 20, '10 landed × (10 − 8)');
+  assert.equal(round(after.unsold - before.unsold), -8, '4 not billed × 2');
+  assert.equal(round(after.sold - before.sold), 12, 'on the bills 6 × 2');
+  assert.equal(round(after.realised - before.realised), 12, 'realised = profit on the bills, as before');
 }
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');

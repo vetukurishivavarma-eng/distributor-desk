@@ -54,7 +54,7 @@ function DayBody({ navigation }: any) {
         <DateBar />
 
         <Big label={p.realised < 0 ? 'Realised loss today' : 'Realised profit today'} value={inr(Math.abs(p.realised))} bad={p.realised < 0}
-          sub={`Book profit ${inr(p.book)} · stock ${signed(p.stockLoss)} · money ${signed(p.moneyDiff)} · expenses − ${inr(p.expenses)}`} />
+          sub={`Book profit ${inr(p.book)} · unsold ${signed(p.unsold)} · rates ${signed(p.rates)} · stock ${signed(p.stockLoss)} · money ${signed(p.moneyDiff)} · expenses − ${inr(p.expenses)}`} />
 
         <Grid>
         <Section n="1" icon="bus-outline" title="Orders, vans, delivery" onPress={() => go('StockPoints')}>
@@ -99,18 +99,25 @@ function DayBody({ navigation }: any) {
           {ops && <Btn small kind="ghost" icon="receipt-outline" title="Add expenses (diesel, salary, rent, loading…)" onPress={() => go('Expenses')} />}
         </Section>
 
-        <Section n="5" icon="trending-up-outline" title="Profit / loss (on the bills)" onPress={() => go('Reports', { tab: 'Profit' })}>
-          <Row k="Sales (with landing price)" v={inr(p.sales)} />
-          <Row k="− Landing cost (GCMMF price)" v={inr(p.cost)} />
-          <Row k="= Gross margin" v={inr(p.gross)} />
-          {p.returnsLoss ? <Row k="− Margin lost on returns / leaked" v={inr(p.returnsLoss)} tone={C.red} /> : null}
-          {p.damageLoss ? <Row k="− Damaged at the Uttamam stock point" v={inr(p.damageLoss)} tone={C.red} /> : null}
-          <Row k={`= Book profit (${p.margin}% of sales)`} v={inr(p.book)} big tone={p.book < 0 ? C.red : C.green} />
+        <Section n="5" icon="trending-up-outline" title="Book profit (on stock landed)" onPress={() => go('Reports', { tab: 'Profit' })}>
+          <Row k="Stock landed (scanned bills) at selling price" v={inr(p.landed.sales)} />
+          <Row k="− Landing cost (GCMMF price)" v={inr(p.landed.cost)} />
+          <Row k="= Book profit" v={inr(p.book)} big tone={p.book < 0 ? C.red : C.green} />
+          {p.landed.uncosted > 0 && <Text style={[s.sub, { color: '#8A5A0B' }]}>{inr(p.landed.uncosted)} of the stock landed has no landing price, so it is not in the profit. Add the landing price in Products.</Text>}
+          <Text style={[s.label, { marginTop: 6 }]}>On the bills to shops</Text>
+          <Row k="Sales" v={inr(p.sales)} small />
+          <Row k="− Landing cost" v={inr(p.cost)} small />
+          {p.returnsLoss ? <Row k="− Margin lost on returns / leaked" v={inr(p.returnsLoss)} small /> : null}
+          {p.damageLoss ? <Row k="− Damaged at the Uttamam stock point" v={inr(p.damageLoss)} small /> : null}
+          <Row k={`= Profit on the bills (${p.margin}% of sales)`} v={inr(p.sold)} small />
           {p.uncosted > 0 && <Text style={[s.sub, { color: '#8A5A0B' }]}>{inr(p.uncosted)} of sales have no landing price, so they are not in the profit. Add the landing price in Products.</Text>}
         </Section>
 
         <Section n="6" icon="shield-checkmark-outline" title="Realised profit / loss">
-          <Row k="Book profit" v={inr(p.book)} />
+          <Row k="Book profit (stock landed)" v={inr(p.book)} />
+          <Row k={`${p.unsold <= 0 ? '−' : '+'} ${p.unsoldQty >= 0 ? `Unsold stock (${Math.abs(p.unsoldQty)} pkts not billed)` : `Earlier stock sold (${Math.abs(p.unsoldQty)} pkts)`}`} v={inr(Math.abs(p.unsold))} tone={p.unsold < 0 ? C.red : p.unsold > 0 ? C.green : C.ink} />
+          {p.unsoldItems.filter((i) => Math.abs(i.value) >= 1).slice(0, 8).map((i) => <Row key={i.name + i.unit} k={`   ${i.name} ${i.inn} in · ${i.out} billed`} v={signed(-i.value)} small />)}
+          <Row k={`${p.rates < 0 ? '−' : '+'} Shop rates, returns, damage (vs list price)`} v={inr(Math.abs(p.rates))} tone={p.rates < 0 ? C.red : C.ink} />
           {p.stock.map((x) => <React.Fragment key={x.reason}>
             <Row k={`${x.value < 0 ? '−' : '+'} ${/gcmmf/i.test(x.reason) ? x.reason : `Stock ${x.qty < 0 ? 'short' : 'extra'}: ${x.reason}`} (${Math.abs(x.qty)} pkts)`} v={inr(Math.abs(x.value))} tone={x.value < 0 ? C.red : C.green} />
             {p.stockItems.filter((i) => i.reason === x.reason).map((i) => <Row key={i.name + i.kind} k={`   ${i.name} ${i.diff > 0 ? '+' : '−'}${Math.abs(i.diff)} · ${i.kind === 'mcount' ? 'morning check' : 'closing count'}`} v={inr(Math.abs(i.value))} small />)}
@@ -136,7 +143,7 @@ function DayBody({ navigation }: any) {
           <Row k="= Total in the business" v={inr(T.total)} big />
           <Row k="Yesterday" v={inr(P.prev.total)} />
           <Row k="Change today" v={signed(P.change)} tone={P.change < 0 ? C.red : C.green} />
-          <Row k="Net profit (book − expenses)" v={signed(P.net)} />
+          <Row k="Net profit (on the bills − expenses)" v={signed(P.net)} />
           {P.topups ? <Row k="Partners' top-ups" v={signed(P.topups)} /> : null}
           <Row k="Difference (not explained)" v={P.checked ? signed(P.unexplained) : 'Type cash, bank, GCMMF for both days'} big={P.checked} tone={P.checked ? tone(P.unexplained) : C.sub} />
         </Section>
@@ -182,7 +189,7 @@ function PeriodBody({ navigation, mode, off, setOff }: { navigation: any; mode: 
       </View>
 
       <Big label={p.realised < 0 ? `Realised loss ${word}` : `Realised profit ${word}`} value={inr(Math.abs(p.realised))} bad={p.realised < 0}
-        sub={`Book profit ${inr(p.book)} · stock ${signed(p.stockLoss)} · money ${signed(p.moneyDiff)} · expenses − ${inr(p.expenses)}`} />
+        sub={`Book profit ${inr(p.book)} · unsold ${signed(p.unsold)} · rates ${signed(p.rates)} · stock ${signed(p.stockLoss)} · money ${signed(p.moneyDiff)} · expenses − ${inr(p.expenses)}`} />
 
       <Grid>
         <Section n="1" icon="bus-outline" title="Orders, vans, delivery">
@@ -226,18 +233,24 @@ function PeriodBody({ navigation, mode, off, setOff }: { navigation: any; mode: 
           <Text style={s.sub}>Each day's typed figure against what was expected from the day before. A day counts only when it and the day before were typed.</Text>
         </Section>
 
-        <Section n="5" icon="trending-up-outline" title="Profit / loss (on the bills)">
-          <Row k="Sales (with landing price)" v={inr(p.sales)} />
-          <Row k="− Landing cost" v={inr(p.cost)} />
-          <Row k="= Gross margin" v={inr(p.gross)} />
-          {p.returnsLoss ? <Row k="− Margin lost on returns / leaked" v={inr(p.returnsLoss)} tone={C.red} /> : null}
-          {p.damageLoss ? <Row k="− Damaged" v={inr(p.damageLoss)} tone={C.red} /> : null}
-          <Row k={`= Book profit (${p.margin}% of sales)`} v={inr(p.book)} big tone={p.book < 0 ? C.red : C.green} />
+        <Section n="5" icon="trending-up-outline" title="Book profit (on stock landed)">
+          <Row k="Stock landed at selling price" v={inr(p.landed.sales)} />
+          <Row k="− Landing cost" v={inr(p.landed.cost)} />
+          <Row k="= Book profit" v={inr(p.book)} big tone={p.book < 0 ? C.red : C.green} />
+          {p.landed.uncosted > 0 && <Text style={[s.sub, { color: '#8A5A0B' }]}>{inr(p.landed.uncosted)} of the stock landed has no landing price: not in the profit.</Text>}
+          <Text style={[s.label, { marginTop: 6 }]}>On the bills to shops</Text>
+          <Row k="Sales" v={inr(p.sales)} small />
+          <Row k="− Landing cost" v={inr(p.cost)} small />
+          {p.returnsLoss ? <Row k="− Margin lost on returns / leaked" v={inr(p.returnsLoss)} small /> : null}
+          {p.damageLoss ? <Row k="− Damaged" v={inr(p.damageLoss)} small /> : null}
+          <Row k={`= Profit on the bills (${p.margin}% of sales)`} v={inr(p.sold)} small />
           {p.uncosted > 0 && <Text style={[s.sub, { color: '#8A5A0B' }]}>{inr(p.uncosted)} of sales have no landing price: not in the profit.</Text>}
         </Section>
 
         <Section n="6" icon="shield-checkmark-outline" title="Realised profit / loss">
-          <Row k="Book profit" v={inr(p.book)} />
+          <Row k="Book profit (stock landed)" v={inr(p.book)} />
+          <Row k={`${p.unsold <= 0 ? '−' : '+'} Unsold stock (${p.unsoldQty} pkts)`} v={inr(Math.abs(p.unsold))} tone={p.unsold < 0 ? C.red : C.ink} />
+          <Row k={`${p.rates < 0 ? '−' : '+'} Shop rates, returns, damage (vs list price)`} v={inr(Math.abs(p.rates))} tone={p.rates < 0 ? C.red : C.ink} />
           {p.stock.map((x) => <Row key={x.reason} k={`${x.value < 0 ? '−' : '+'} ${/gcmmf/i.test(x.reason) ? x.reason : `Stock ${x.qty < 0 ? 'short' : 'extra'}: ${x.reason}`} (${Math.abs(x.qty)} pkts)`} v={inr(Math.abs(x.value))} tone={x.value < 0 ? C.red : C.green} />)}
           {!p.stock.length && <Row k="Stock mismatch" v="None" />}
           <Row k="Cash, bank, GCMMF differences" v={signed(p.moneyDiff)} tone={tone(p.moneyDiff)} />
@@ -254,7 +267,7 @@ function PeriodBody({ navigation, mode, off, setOff }: { navigation: any; mode: 
             <Row k="   cash · bank · GCMMF" v={`${inr(P.end.cash)} · ${inr(P.end.bank)} · ${inr(P.end.gcmmf)}`} small />
             <Row k="   shops · crates · stock" v={`${inr(P.end.dues)} · ${inr(P.end.crates)} · ${inr(P.end.stock)}`} small />
             <Row k="Change" v={signed(P.change)} tone={P.change < 0 ? C.red : C.green} />
-            <Row k="Net profit (book − expenses)" v={signed(P.net)} />
+            <Row k="Net profit (on the bills − expenses)" v={signed(P.net)} />
             {P.topups ? <Row k="Partners' top-ups" v={signed(P.topups)} /> : null}
             <Row k="Difference (not explained)" v={P.checked ? signed(P.unexplained) : 'Type cash, bank, GCMMF at both ends'} big={P.checked} tone={P.checked ? tone(P.unexplained) : C.sub} />
           </>}
