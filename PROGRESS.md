@@ -1970,7 +1970,7 @@ Client 20-Dec: "Stock might be taken from other than GCMMF also which will be se
   (Business as on date), My money.
 - Bills screen title "Bills (purchase)". check.mjs: parseOther; db-check: other bill → stock + profit, GCMMF untouched, owed, paid.
 
-## 1.46.12 — Other suppliers' bills: pieces are packets, one bill received once (built, not released)
+## 1.46.12 — Other suppliers' bills: pieces are packets, one bill received once (released 21-Dec-2026)
 Client 21-Dec: "Why 1152 is showing in app wrt amul fresh cream" → "1152 is wrongly read". Metro bill TORD10426906587 (24 × Amul
 Fresh Cream 1 L, ₹5,700.13) was read as 24 × pack of 24 = 576 packets at ₹9.90 and received twice (once as Reliance, once as Metro):
 1,152 in stock, Deepika counted 24 and wrote off 1,128. Live data fixed 21-Dec (creamfix.mjs: Reliance copy deleted, Metro bill
