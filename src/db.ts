@@ -3088,38 +3088,50 @@ export const duesAsOf = (at: number) => round2(db.getFirstSync<{ d: number }>(`S
   - COALESCE((SELECT SUM(qty * price) FROM returns WHERE retailer_id IS NOT NULL AND created_at < ?), 0) d`, at, at, at, at)!.d);
 
 /**
- * 1.46.9 (client 20-Dec-2026: "Realised profit should be actuals"): profit is realised when the shop pays. Each shop's payments clear
- * its previous due first (no profit known: from before the app), then its bills oldest first; a payment brings the profit share of the
+ * 1.46.9 (client 20-Dec-2026: "Realised profit should be actuals"): profit is realised when the shop pays. Within each business, a shop's payments clear
+ * its Amul opening due first on Amul bills (no profit known: from before the app), then its bills oldest first; a payment brings the profit share of the
  * bill it clears (bill profit ÷ bill amount, both after returns). The profit realised in [from, to) = the share covered by all payments
  * up to `to` less the share covered by payments before `from` (so a refund / negative payment takes it back). Money paid beyond every
  * bill (an advance) brings none till a bill comes.
  */
 export function collectedProfit(from: number, to: number) {
-  const pay = db.getAllSync<{ id: number; before: number; upto: number }>(`SELECT retailer_id id,
-      COALESCE(SUM(CASE WHEN created_at < ? THEN amount ELSE 0 END), 0) before, COALESCE(SUM(amount), 0) upto
-    FROM payments WHERE created_at < ? GROUP BY retailer_id HAVING SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) > 0`, from, to, from);
+  // Include shops billing against earlier advances, even without a new payment.
+  const pay = db.getAllSync<{ id: number; badam: number; before: number; upto: number }>(`SELECT retailer_id id,
+      CASE WHEN line = 'badam' THEN 1 ELSE 0 END badam,
+      SUM(CASE WHEN created_at < ? THEN amount ELSE 0 END) before, SUM(amount) upto
+    FROM payments WHERE created_at < ? AND retailer_id IN (
+      SELECT retailer_id FROM payments WHERE created_at >= ? AND created_at < ?
+      UNION SELECT retailer_id FROM orders WHERE created_at >= ? AND created_at < ?
+    ) GROUP BY retailer_id, 2`, from, to, from, to, from, to);
   if (!pay.length) return { profit: 0, paid: 0, shops: [] as { id: number; name: string; paid: number; profit: number }[] };
-  const ids = pay.map((p) => p.id), inIds = `(${ids.join(',')})`;
+  const ids = [...new Set(pay.map((p) => p.id))], inIds = `(${ids.join(',')})`;
   const open = new Map(db.getAllSync<{ id: number; d: number }>(`SELECT id, CASE WHEN created_at < ? THEN opening_due ELSE 0 END d FROM retailers WHERE id IN ${inIds}`, to).map((r) => [r.id, r.d]));
   const names = new Map(db.getAllSync<{ id: number; name: string }>(`SELECT id, name FROM retailers WHERE id IN ${inIds}`).map((r) => [r.id, r.name]));
-  const bills = db.getAllSync<{ rid: number; amt: number; prof: number }>(`SELECT o.retailer_id rid,
+  const bills = db.getAllSync<{ rid: number; at: number; line: string; amt: number; prof: number }>(`SELECT o.retailer_id rid, o.created_at at, o.line,
       o.total - COALESCE((SELECT SUM(x.qty * x.price) FROM returns x WHERE x.order_id = o.id), 0) amt,
       COALESCE((SELECT SUM(i.qty * (i.price - i.cost)) FROM order_items i WHERE i.order_id = o.id AND i.cost > 0), 0)
       - COALESCE((SELECT SUM(CASE WHEN x.restock = 1 THEN x.qty * (x.price - x.cost) ELSE x.qty * x.price END) FROM returns x WHERE x.order_id = o.id AND (x.cost > 0 OR x.restock = 0)), 0) prof
     FROM orders o WHERE o.retailer_id IN ${inIds} AND o.created_at < ? ORDER BY o.created_at, o.id`, to);
-  const by = new Map<number, { amt: number; prof: number }[]>();
+  const by = new Map<number, typeof bills>();
   for (const b of bills) (by.get(b.rid) ?? (by.set(b.rid, []), by.get(b.rid)!)).push(b);
-  // profit covered by `paid` rupees of this shop's payments
-  const covered = (rid: number, paid: number) => {
-    let left = paid - Math.max(0, open.get(rid) ?? 0), got = 0;
+  // Compare coverage using only bills that existed at each boundary.
+  const covered = (rid: number, badam: boolean, paid: number, until: number) => {
+    let left = paid - (badam ? 0 : Math.max(0, open.get(rid) ?? 0)), got = 0;
     for (const b of by.get(rid) ?? []) {
-      if (left <= 0) break;
-      if (b.amt <= 0) continue;
+      if (left <= 0 || b.at >= until) break;
+      if (b.amt <= 0 || (b.line === 'badam') !== badam) continue;
       const take = Math.min(left, b.amt); got += (take * b.prof) / b.amt; left -= take;
     }
     return got;
   };
-  const shops = pay.map((p) => ({ id: p.id, name: names.get(p.id) ?? '', paid: round2(p.upto - p.before), profit: round2(covered(p.id, p.upto) - covered(p.id, p.before)) }))
+  const totals = new Map(ids.map(id => [id, { id, name: names.get(id) ?? '', paid: 0, profit: 0 }]));
+  for (const p of pay) {
+    const shop = totals.get(p.id)!;
+    shop.paid += p.upto - p.before;
+    shop.profit += covered(p.id, !!p.badam, p.upto, to) - covered(p.id, !!p.badam, p.before, from);
+  }
+  const shops = [...totals.values()].map(s => ({ ...s, paid: round2(s.paid), profit: round2(s.profit) }))
+    .filter(s => s.paid !== 0 || s.profit !== 0)
     .sort((a, b) => b.profit - a.profit);
   return { profit: round2(shops.reduce((a, x) => a + x.profit, 0)), paid: round2(shops.reduce((a, x) => a + x.paid, 0)), shops };
 }

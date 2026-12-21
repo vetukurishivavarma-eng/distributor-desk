@@ -27,7 +27,7 @@ export default function ProfitHow({ navigation }: any) {
       <View style={[s.card, { gap: 4, alignItems: 'center' }]}>
         <Text style={s.label}>Realised profit</Text>
         <Text style={[s.h1, s.num, { fontSize: 30, color: pl.realised < 0 ? C.red : C.green }]}>{inr(pl.realised)}</Text>
-        <Text style={[s.sub, { textAlign: 'center' }]}>The actual profit: on the money shops paid this day, after packets lost or found, money differences and expenses.</Text>
+        <Text style={[s.sub, { textAlign: 'center' }]}>Profit on paid bills, including advances applied this day, adjusted for stock differences, money differences and expenses.</Text>
       </View>
 
       <View style={[s.card, { gap: 2 }]}>
@@ -38,8 +38,8 @@ export default function ProfitHow({ navigation }: any) {
         {pl.unsoldItems.filter((i) => Math.abs(i.value) >= 1).slice(0, 5).map((i) => <Small key={i.name + i.unit} text={`${i.name}: ${i.inn} in, ${i.out} billed`} v={sign(-i.value)} />)}
         <Step n={nx()} text="Shop rates and returns" sub={`shops' own rates, returns${pl.damageLoss > 0 ? ', damage' : ''} vs the list price`} v={sign(pl.rates)} tone={pl.rates < 0 ? C.red : undefined} />
         <Total text="Profit on the bills" v={pl.sold} />
-        <Step n={nx()} text={pl.uncollected <= 0 ? 'Not collected yet' : 'Collected from earlier bills'} sub={`profit is realised when the shop pays: ${inr(pl.collectedPaid)} collected today brought ${inr(pl.collected)} profit (payments clear the oldest bills first)`} v={sign(pl.uncollected)} tone={pl.uncollected < 0 ? C.red : undefined} />
-        {pl.collectedShops.filter((x) => Math.abs(x.profit) >= 1).slice(0, 5).map((x) => <Small key={x.id} text={`${x.name}: paid ${inr(x.paid)}`} v={sign(x.profit)} />)}
+        <Step n={nx()} text={pl.uncollected <= 0 ? 'Not collected yet' : 'Collected from earlier bills'} sub={`Collected this day ${inr(pl.collectedPaid)}. Profit on paid bills ${inr(pl.collected)}. Amul and Badam payments clear their own oldest bills first. Advances count when billed.`} v={sign(pl.uncollected)} tone={pl.uncollected < 0 ? C.red : undefined} />
+        {pl.collectedShops.filter((x) => Math.abs(x.profit) >= 1).slice(0, 5).map((x) => <Small key={x.id} text={`${x.name}: paid this day ${inr(x.paid)}`} v={sign(x.profit)} />)}
         <Total text="Profit on money collected" v={pl.collected} />
         <Step n={nx()} text="Stock differences" sub={pl.stock.length ? 'packets counted more (+) or less (−) than the app, at landing price' : 'shelf counts matched the app'} v={sign(pl.stockLoss)} tone={pl.stockLoss < 0 ? C.red : undefined} />
         {pl.stock.map((x) => <Small key={x.reason} text={`${x.reason}: ${x.qty > 0 ? '+' : ''}${x.qty} pkts`} v={sign(x.value)} />)}

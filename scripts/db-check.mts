@@ -1999,6 +1999,30 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.ok(D.isGcmmfBill('GCMMF (Amul)') && D.isGcmmfBill('') && !D.isGcmmfBill('Sri Vijaya Dairy'));
   void pos0;
 }
+{
+  D.setRole('ops', 9);
+  const day = D.workDay(), end = day + 864e5;
+  D.saveRetailer({ phone: '', area: '', credit_limit: 0, route: 'FIFO', route_days: 127, route_seq: 1, name: 'FIFO Shop', code: 'FIFO', opening_due: 20 });
+  const id = D.retailers().find(r => r.code === 'FIFO')!.id;
+  const mid = D.saveProduct({ name: 'FIFO Milk', code: 'FML', unit: '1', category: 'Milk', price: 10, mrp: 10, stock: 0, low_at: 0, cost: 8 }, 4);
+  const milk = D.products().find(p => p.id === mid)!;
+  const result = (from: number, to: number) => {
+    const rows = D.collectedProfit(from, to).shops.filter(s => s.id === id);
+    return rows.map(s => [s.paid, s.profit]);
+  };
+  D.db.runSync('UPDATE retailers SET created_at=? WHERE id=?', day - 2, id);
+  D.addPayment(id, 50, 'Cash', '');
+  D.db.runSync('UPDATE payments SET created_at=? WHERE retailer_id=?', day - 1, id);
+  D.placeOrder(id, [{ product: milk, qty: 4 }], '');
+  assert.deepEqual(result(day - 864e5, day), [[50, 0]]);
+  assert.deepEqual(result(day, end), [[0, 6]], 'advance after opening due covers 30 of milk');
+  D.addPayment(id, 40, 'Cash', '', 'badam');
+  assert.deepEqual(result(day, end), [[40, 6]], 'Badam payment cannot clear milk');
+  const pid = D.saveProduct({ name: 'FIFO Badam', code: 'FBM', unit: '1', category: 'Badam', price: 40, mrp: 40, stock: 0, low_at: 0, cost: 25 }, 2);
+  D.placeOrder(id, [{ product: D.products().find(p => p.id === pid)!, qty: 1 }], '');
+  assert.deepEqual(result(day, end), [[40, 21]]);
+  assert.deepEqual(result(day - 864e5, end), [[90, 21]]);
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);
