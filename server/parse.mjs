@@ -198,6 +198,7 @@ export function fixBillYear(inv, now = Date.now()) {
  * amount and the rows + GST come to the bill total (printed rounded). The bill number is kept as "<supplier>/<no>" so two suppliers'
  * bill 101 are not taken as the same bill. No crates (GCMMF only).
  */
+const CASES = /^(CS|CASES?|CRTS?|CRATES?|BOX(ES)?|BX|CTNS?|CARTONS?|CAR|TRAYS?|OUTERS?|DOZ(EN)?)\.?$/i;
 export function parseOther(text) {
   const invoices = [], problems = [];
   let cur = null, supplier = '';
@@ -219,6 +220,9 @@ export function parseOther(text) {
     if (!name || !(n(qty) > 0)) continue;
     const it = { hsn: '', code: '', name: name.replace(/\s+/g, ' '), mrp: n(mrp) || 0, units_per_case: n(upc) > 0 ? n(upc) : 1, qty: n(qty), qty_unit: String(unit || '').toUpperCase(),
       rate: n(rate) || 0, amount: n(amount) || 0, tax: n(tax) || 0 };
+    // 21-Dec-2026: "24 PCS" of 1 L cream read as 24 x 24 = 576 packets at Rs 9.90. Quantity in pieces = packets: never times a pack size.
+    // a pack size only when the bill counts in cases / boxes / crates (a blank unit is pieces: the 21-Dec re-scan had no unit and no rate)
+    if (it.units_per_case > 1 && (!CASES.test(it.qty_unit) || (it.mrp > 0 && it.rate >= it.mrp * 0.5 && it.rate <= it.mrp * 1.2))) it.units_per_case = 1;
     if (!(it.amount > 0)) problems.push(`${it.name}: no amount`);
     else if (it.rate && !near(it.qty * it.rate, it.amount, 0.05 + it.amount * 0.01)) problems.push(`${it.name}: ${it.qty} x ${it.rate} != ${it.amount}`);
     cur.items.push(it);

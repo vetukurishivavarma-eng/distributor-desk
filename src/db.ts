@@ -2073,6 +2073,12 @@ export function receiveBill(bill: { bill_no: string; supplier: string; bill_date
   assertOpen(now);
   db.withTransactionSync(() => {
     if (db.getFirstSync('SELECT 1 FROM purchases WHERE bill_no = ?', bill.bill_no)) throw new Error(`Bill ${bill.bill_no} is already in stock.`);
+    // 21-Dec-2026: one bill read twice gave two supplier names ("Reliance…/TORD1…" and "Metro…/TORD1…"): the number alone decides
+    const no = bill.bill_no.includes('/') ? bill.bill_no.slice(bill.bill_no.lastIndexOf('/') + 1).trim() : '';
+    // a long number is enough; a short one ("77") must also have the same total (two suppliers can both have a bill 77)
+    const twin = no ? db.getAllSync<{ bill_no: string; supplier: string; total: number }>("SELECT bill_no, supplier, total FROM purchases WHERE bill_no LIKE ? ESCAPE '\\'", `%/${no.replace(/[\\%_]/g, (c) => '\\' + c)}`)
+      .find((p) => no.length >= 6 || Math.abs((p.total || 0) - (bill.total || 0)) < 1) : null;
+    if (twin) throw new Error(`Bill ${no} is already in stock (received as ${twin.supplier || twin.bill_no}).`);
     let units = 0;
     for (const l of lines) {
       if (!(l.units > 0)) continue;

@@ -92,6 +92,15 @@ assert.match(summarize({ invoices: [{ bill_no: '1166104366', bill_date: '2026-12
   assert.ok(/Sri Vijaya Dairy Products bill INV-101/.test(summarize({ invoices: r.invoices })), 'summary names the supplier, no crates');
   const bad = parseOther('SUPPLIER|X\nBILL|7|01.12.2026|999\nITEM|Ghee 1 L|600|1|2|PCS|500|1000|50');
   assert.ok(!bad.ok && bad.problems.some((p) => /!= total/.test(p)), 'sums not matching the total: not proved');
+  // 21-Dec-2026: 24 PCS of 1 L cream read with a pack size of 24 became 576 packets at Rs 9.90: pieces are packets
+  const cr = parseOther('SUPPLIER|Metro Cash and Carry India Ltd.\nBILL|TORD10426906587|20.12.2026|5700.13\nITEM|AMUL FRESH CREAM 1L||24|24|PCS|226.2|5428.69|271.44');
+  assert.equal(cr.invoices[0].items[0].units_per_case, 1, 'PCS: one packet each');
+  const cr2 = parseOther('SUPPLIER|X Dairy\nBILL|9|20.12.2026|500\nITEM|Cream 1 L|250|24|2|BOX|240|480|20');
+  assert.equal(cr2.invoices[0].items[0].units_per_case, 1, 'rate close to the MRP: priced per packet, not per box');
+  const blank = parseOther('SUPPLIER|Reliance Cash and Carry Limited\nBILL|TORD10426906587|20.12.2026|5700.13\nITEM|AMUL FRESH CREAM 1L||24|24|||5700.13|0');
+  assert.equal(blank.invoices[0].items[0].units_per_case, 1, 'no unit printed: pieces');
+  const box = parseOther('SUPPLIER|X Dairy\nBILL|10|20.12.2026|1000\nITEM|Butter 100 g|60|20|1|BOX|1000|1000|0');
+  assert.equal(box.invoices[0].items[0].units_per_case, 20, 'a real box of 20 stays 20');
 }
 console.log('code bill parser checks passed');
 

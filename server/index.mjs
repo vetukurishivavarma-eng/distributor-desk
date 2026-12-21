@@ -146,7 +146,7 @@ const PROMPT_OTHER = `A scanned purchase invoice from a supplier (not GCMMF). Co
 SUPPLIER|<the seller's business name as printed at the top>
 BILL|<invoice / bill number>|<invoice date dd.mm.yyyy>|<grand total / net amount payable>
 then one line per item row:
-ITEM|<item description>|<MRP, empty if not printed>|<packets per case / pack, 1 if sold loose>|<quantity>|<quantity unit as printed, e.g. PCS CRT BOX KG>|<rate>|<taxable amount>|<GST amount on that row (CGST+SGST or IGST), 0 if none>`;
+ITEM|<item description>|<MRP, empty if not printed>|<packets per case: ONLY when the quantity is counted in cases / boxes / crates, else 1 (quantity in PCS, NOS, EA, units, packets, KG, L → 1). Never multiply the quantity yourself>|<quantity>|<quantity unit as printed, e.g. PCS CRT BOX KG>|<rate>|<taxable amount>|<GST amount on that row (CGST+SGST or IGST), 0 if none>`;
 
 /** Another supplier's bill: AI only (any layout), first answer whose sums prove out, else the closest. */
 export async function readOtherBill(pdfB64) {

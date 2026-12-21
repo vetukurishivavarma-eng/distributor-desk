@@ -1983,6 +1983,8 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   const day = D.workDay(), g0 = D.gcmmfBilledOn(day - 864e5), gp0 = D.purchasesOn(day).length, lb0 = D.landedBook(day, day + 864e5).book, pos0 = D.dayPosition(day).today.total;
   const gh = D.saveProduct({ name: 'OS Ghee 1 L', code: 'OSG', unit: '1 L', category: 'Dairy · Ghee', price: 620, mrp: 650, stock: 0, low_at: 0, cost: 0 });
   D.receiveBill({ bill_no: 'Sri Vijaya/77', supplier: 'Sri Vijaya Dairy', bill_date: D.dayKey(day), total: 1050 }, [{ productId: gh, units: 2, cost: 525 }]);
+  // 21-Dec-2026: the same bill read again under another supplier's name is refused
+  assert.throws(() => D.receiveBill({ bill_no: 'Other Name/77', supplier: 'Other Name', bill_date: D.dayKey(day), total: 1050 }, [{ productId: gh, units: 2, cost: 525 }]), /already in stock/);
   assert.equal(D.products().find((p) => p.id === gh)!.stock, 2, 'in stock');
   assert.equal(D.purchasesOn(day).length, gp0, 'not a GCMMF bill of the day');
   assert.equal(D.gcmmfBilledOn(day - 864e5), g0, 'GCMMF balance not debited');

@@ -1969,3 +1969,13 @@ Client 20-Dec: "Stock might be taken from other than GCMMF also which will be se
   suppliers" (only once one exists). Owed comes off the money in the business: dayPosition (Close the day, Day tally), businessAsOf
   (Business as on date), My money.
 - Bills screen title "Bills (purchase)". check.mjs: parseOther; db-check: other bill → stock + profit, GCMMF untouched, owed, paid.
+
+## 1.46.12 — Other suppliers' bills: pieces are packets, one bill received once (built, not released)
+Client 21-Dec: "Why 1152 is showing in app wrt amul fresh cream" → "1152 is wrongly read". Metro bill TORD10426906587 (24 × Amul
+Fresh Cream 1 L, ₹5,700.13) was read as 24 × pack of 24 = 576 packets at ₹9.90 and received twice (once as Reliance, once as Metro):
+1,152 in stock, Deepika counted 24 and wrote off 1,128. Live data fixed 21-Dec (creamfix.mjs: Reliance copy deleted, Metro bill
+24 packets, cost ₹237.51, count write-off 0). Deepika re-scanned it 21-Dec 07:05 (desk_bills 92): 576 again, not to be received.
+- parse.parseOther: a pack size (units_per_case) is kept only when the bill counts in cases / boxes / crates (CASES); pieces, a blank
+  unit, or a rate close to the MRP mean one packet each. PROMPT_OTHER says the same and "never multiply the quantity yourself".
+- db.receiveBill: another supplier's bill number already received under any supplier name is refused ("already in stock"); a short
+  number (< 6 characters) must also have the same total. check.mjs: PCS / blank unit / rate≈MRP → 1, a real box stays; db-check: re-receive refused.
