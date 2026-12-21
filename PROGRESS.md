@@ -1979,3 +1979,10 @@ Fresh Cream 1 L, ₹5,700.13) was read as 24 × pack of 24 = 576 packets at ₹9
   unit, or a rate close to the MRP mean one packet each. PROMPT_OTHER says the same and "never multiply the quantity yourself".
 - db.receiveBill: another supplier's bill number already received under any supplier name is refused ("already in stock"); a short
   number (< 6 characters) must also have the same total. check.mjs: PCS / blank unit / rate≈MRP → 1, a real box stays; db-check: re-receive refused.
+
+## 1.46.13 (139) — 22 Dec 2026
+- New backend https://distributor-desk-2maq.onrender.com on Singapore Free, same active Postgres database. Keep the old migration variables unset. Old endpoint distributor-desk-cloud was suspended for usage. Do not rely on it.
+- Install the signed APK over 1.46.12 once per device. Never clear data or uninstall for the switch. Check login, pending sync and More > Check for updates after installation.
+- Includes confirmed deliveries during payment collection, advance recognition at billing and separate profit allocation. npm test and tsc --noEmit passed on Windows.
+- Cloud builds: push the version bump in app.json (version and increasing android.versionCode) to private main or run Android workflow manually on main. GitHub Actions builds ARM64 and signs on a separate runner. Download Distributor-Desk-signed from the successful run. Never upload the unsigned artifact. No local keystore needed for cloud builds.
+- Publishing is separate. Only signed APKs belong in vetukurishivavarma-eng/distributor-desk-releases (public). Never push source there. The update server accepts signed builds through the authenticated admin upload.

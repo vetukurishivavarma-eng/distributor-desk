@@ -5,7 +5,7 @@
 # Usage: PUBLISH_KEY=... scripts/publish.sh [apk]   (default: the release APK from the last build)
 set -e
 APK="${1:-$(dirname "$0")/../android/app/build/outputs/apk/release/app-release.apk}"
-SERVER="${SERVER:-https://distributor-desk-cloud.onrender.com}"
+SERVER="${SERVER:-https://distributor-desk-2maq.onrender.com}"
 BT=$(ls -d "${ANDROID_HOME:-/root/android-sdk}"/build-tools/* | sort -V | tail -1)
 AS="$BT/apksigner"; [ -f "$AS.bat" ] && AS="$AS.bat" # Windows (Git Bash)
 [ -n "$PUBLISH_KEY" ] || { echo "PUBLISH_KEY is not set"; exit 1; }

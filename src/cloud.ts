@@ -8,7 +8,7 @@ const get = (k: string) => db.getFirstSync<{ v: string }>('SELECT v FROM cloud W
 const put = (k: string, v: string) => db.runSync('INSERT OR REPLACE INTO cloud(k, v) VALUES (?, ?)', k, v);
 
 // The website is served by the server itself (/web): talk to whichever server the page came from.
-export const SERVER_URL = Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : 'https://distributor-desk-cloud.onrender.com';
+export const SERVER_URL = Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : 'https://distributor-desk-2maq.onrender.com';
 export type Role = 'admin' | 'ops' | 'delivery' | 'stock' | 'partner' | 'checker';
 export type User = { id: number; username: string; name: string; role: Role; can_bills?: boolean };
 export type AppUser = User & { active: boolean };

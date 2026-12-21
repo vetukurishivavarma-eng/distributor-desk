@@ -1,0 +1,79 @@
+name: Distributor Desk Android
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [app.json]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: npm ci --no-audit
+      - run: npx expo prebuild -p android --no-install
+      - run: npm test && npx tsc --noEmit
+      - name: Build unsigned ARM64 release
+        working-directory: android
+        run: |
+          sed -i '/^        release {$/,/^        }$/s/signingConfig signingConfigs.debug/signingConfig null/' app/build.gradle
+          grep -q 'signingConfig null' app/build.gradle
+          chmod +x gradlew
+          NODE_ENV=production ./gradlew :app:assembleRelease --no-daemon --max-workers=2 -PreactNativeArchitectures=arm64-v8a
+          cp app/build/outputs/apk/release/app-release-unsigned.apk ../unsigned.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned
+          path: unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+  sign:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned
+      - name: Verify package and sign
+        env:
+          STORE: ${{ secrets.DESK_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.DESK_STORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.DESK_KEY_PASSWORD }}
+        run: |
+          set -eu
+          bt=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          pkg=$("$bt/aapt2" dump badging unsigned.apk | sed -n '1p')
+          [[ "$pkg" == "package: name='com.distributordesk.app' "* ]]
+          v=$(echo "$pkg" | sed -n "s/.*versionName='\([0-9.]*\)'.*/\1/p")
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          out="Distributor-Desk-$v.apk"
+          umask 077
+          ks=$(mktemp)
+          trap 'rm -f "$ks"' EXIT
+          printf '%s' "$STORE" | base64 -d > "$ks"
+          "$bt/apksigner" sign --ks "$ks" --ks-key-alias deskkey --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --out "$out" unsigned.apk
+          "$bt/apksigner" verify --print-certs "$out" | grep -F 'f1a9c01460c368da02a60ad075e2c086b4bcf43e3c9dc9c192f026868f95d7ec'
+          sha256sum "$out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Distributor-Desk-signed
+          path: Distributor-Desk-*.apk
+          if-no-files-found: error
+          retention-days: 14
+
