@@ -79,6 +79,19 @@ assert.ok(D.syncSql.all('SELECT * FROM outbox').length > 20, 'triggers recorded 
   const d = D.dispatchOrders(D.workDay()).find((o) => o.id === o2)!;
   assert.ok(d.delivered_at && d.lines[0].returned === 2);
   assert.equal(D.dispatchOrders(D.workDay(), 77).length, 1, 'rider sees only own orders');
+  const day = D.workDay();
+  D.setCollectRoute(78, 'Collector', 'pm', [r1.id, r2.id]);
+  D.setRole('delivery', 78);
+  assert.equal(D.ordersOf(r2.id).length, 0, 'the bill remains assigned to the other rider');
+  const delivery = D.collectionDeliveries(r2.id, day)!;
+  assert.deepEqual(delivery.map((bill) => bill.id), [o2]);
+  assert.deepEqual(delivery[0].lines.map(({ kept, returned, amount }) => [kept, returned, amount]), [[8, 2, 216]]);
+  assert.deepEqual(D.collectionDeliveries(r1.id, day), [], 'a pending order is not a delivery');
+  assert.deepEqual(D.collectionDeliveries(r2.id, day - 864e5), [], 'only deliveries on the selected day');
+  D.setRole('delivery', 79);
+  assert.equal(D.collectionDeliveries(r2.id, day), null, 'shops outside the collector’s rounds are excluded');
+  D.setRole('admin');
+  D.setCollectRoute(78, '', 'pm', []);
   // a later shop return against order 1: capped at what was delivered, priced at that order
   const lT = D.orderLines(o1).find((l) => l.product_id === p1)!;
   assert.throws(() => D.addOrderReturn(o1, { [lT.id]: 41 }, 'Leaked', false), /only 40 can come back/);

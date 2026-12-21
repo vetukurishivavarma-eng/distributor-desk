@@ -1651,6 +1651,28 @@ export const ordersOf = (rid: number) => isDelivery()
   ? db.getAllSync<Order>('SELECT * FROM orders WHERE retailer_id = ? AND assigned_to = ? ORDER BY created_at DESC', rid, me)
   : db.getAllSync<Order>('SELECT * FROM orders WHERE retailer_id = ? ORDER BY created_at DESC', rid);
 
+/** Confirmed deliveries for a shop while taking payment. A collector can review shops on either of their rounds. */
+export function collectionDeliveries(rid: number, day: number) {
+  if (isDelivery()) {
+    const { am, pm } = collectRoute(me);
+    if (!am.includes(rid) && !pm.includes(rid)) return null;
+  } else if (!isOps()) return null;
+
+  const deliveries = db.getAllSync<{ id: number; at: number; line: string }>(`
+    SELECT o.id, MIN(d.at) at, o.line
+    FROM orders o JOIN deliveries d ON d.order_id = o.id
+    WHERE o.retailer_id = ?
+    GROUP BY o.id
+    HAVING MIN(d.at) >= ? AND MIN(d.at) < ?
+    ORDER BY at DESC, o.id DESC`, rid, day, day + DAY);
+  return deliveries.map((delivery) => ({
+    ...delivery,
+    lines: orderLines(delivery.id).map(({ id, name, unit, left, returned, price }) => ({
+      id, name, unit, kept: left, returned, amount: round2(left * price),
+    })),
+  }));
+}
+
 // ---- routes + standing orders ----
 export type Saved = { product_id: number | null; qty: number };
 export const routes = () => db.getAllSync<{ route: string }>("SELECT DISTINCT route FROM retailers WHERE route != '' ORDER BY route").map((r) => r.route);

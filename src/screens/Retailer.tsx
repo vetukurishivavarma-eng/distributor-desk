@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ScrollView, Text, View, Pressable, Alert, Linking } from 'react-native';
+import { ScrollView, Text, View, Pressable, Alert, Linking, Keyboard } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
@@ -135,6 +135,7 @@ export default function Retailer({ navigation, route }: any) {
       </ScrollView>
 
       <Sheet visible={pay} onClose={() => setPay(false)} title={`Payment from ${r.name}`}>
+        {pay && <PaymentDeliveries retailerId={r.id} />}
         {/* 1.43.1 (client 9-Dec-2026): one tap for old dues, today's due, the full due, or type another amount */}
         {r.due > 0 && <View style={[s.row, { flexWrap: 'wrap' }]}>
           {split.prev > 0 && <Chip on={amt === String(split.prev)} text={`Old dues ${inr(split.prev)}`} onPress={() => setAmt(String(split.prev))} />}
@@ -157,6 +158,41 @@ export default function Retailer({ navigation, route }: any) {
       <RetailerForm value={edit} onClose={() => setEdit(null)} onDeleted={() => navigation.goBack()} />
       {fix && <CorrectEntrySheet entry={fix} onClose={() => setFix(null)} />}
     </SafeAreaView>
+  );
+}
+
+function PaymentDeliveries({ retailerId }: { retailerId: number }) {
+  const [expanded, setExpanded] = useState(false);
+  const [deliveries] = useData(() => db.collectionDeliveries(retailerId, db.workDay()), [retailerId]);
+  if (!deliveries) return null;
+
+  return (
+    <View style={{ gap: 6 }}>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded }} style={s.row} onPress={() => {
+        if (!expanded) Keyboard.dismiss();
+        setExpanded(!expanded);
+      }}>
+        <Text style={[s.t, { flex: 1, color: C.blue }]}>Delivered products</Text>
+        <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={C.blue} />
+      </Pressable>
+      {expanded && <ScrollView style={{ maxHeight: 150 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">
+        {!deliveries.length && <Text style={s.sub}>No deliveries recorded for this shop on the selected day.</Text>}
+        {deliveries.map((delivery) => (
+          <View key={delivery.id} style={{ paddingVertical: 6, borderTopWidth: 1, borderColor: C.line }}>
+            <Text style={s.label}>{LINES[delivery.line === 'badam' ? 'badam' : 'amul'].name} · {fmtDate(delivery.at)}</Text>
+            {delivery.lines.map((item) => (
+              <View key={item.id} style={[s.row, { paddingVertical: 4, gap: 8 }]}>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.t}>{[item.name, packTag(item)].filter(Boolean).join(' · ')}</Text>
+                  <Text style={s.sub}>{item.kept} kept{item.returned > 0 ? ` · ${item.returned} returned` : ''}</Text>
+                </View>
+                <Text style={s.num}>{inr(item.amount)}</Text>
+              </View>
+            ))}
+          </View>
+        ))}
+      </ScrollView>}
+    </View>
   );
 }
 
