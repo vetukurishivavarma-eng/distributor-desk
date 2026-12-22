@@ -83,10 +83,9 @@ jobs:
             exit 1
           fi
           "$bt/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/desk-apk-certificates.txt"
-          cert=$(awk '/^Signer .*certificate SHA-256 digest:/ { print tolower($NF) }' "$RUNNER_TEMP/desk-apk-certificates.txt" | tr -d '\r' | sort -u)
+          cert=$(awk '/certificate SHA-256 digest:/ { print tolower($NF) }' "$RUNNER_TEMP/desk-apk-certificates.txt" | tr -d '\r' | sort -u)
           if [[ "$cert" != "f1a9c01460c368da02a60ad075e2c086b4bcf43e3c9dc9c192f026868f95d7ec" ]]; then
-            echo "::error::APK certificate differs from the production signing certificate."
-            grep -i 'certificate SHA-256 digest' "$RUNNER_TEMP/desk-apk-certificates.txt" || true
+            echo "::error::APK certificate differs from the production signing certificate. Found: $(printf '%s' "$cert" | tr '\n' ' ')"
             exit 1
           fi
           sha256sum "$apk"
