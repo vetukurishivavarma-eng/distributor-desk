@@ -82,9 +82,11 @@ jobs:
             echo "::error::APK version does not match the requested release. $line"
             exit 1
           fi
-          cert=$("$bt/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr -d '\r')
+          "$bt/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/desk-apk-certificates.txt"
+          cert=$(awk '/^Signer .*certificate SHA-256 digest:/ { print tolower($NF) }' "$RUNNER_TEMP/desk-apk-certificates.txt" | tr -d '\r' | sort -u)
           if [[ "$cert" != "f1a9c01460c368da02a60ad075e2c086b4bcf43e3c9dc9c192f026868f95d7ec" ]]; then
             echo "::error::APK certificate differs from the production signing certificate."
+            grep -i 'certificate SHA-256 digest' "$RUNNER_TEMP/desk-apk-certificates.txt" || true
             exit 1
           fi
           sha256sum "$apk"
