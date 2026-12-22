@@ -2070,6 +2070,8 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.setRole('admin');
   D.receiveBill({ bill_no: 'MORNING-RECEIPT-CHANGED', supplier: 'GCMMF', bill_date: '', total: 130 }, [{ productId: id, units: 13 }]);
   assert.equal(D.countsSaved(day, true).get(id)!.received_count, 12, 'adding a later bill cannot change the physical count');
+  const board = () => D.stockPointBoard(day).rows.find((row) => row.id === id);
+  assert.deepEqual([board()?.morningReceived, board()?.morning], [12, 17], 'show the exact entry alongside the morning balance');
 
   // The receipt travels through the standard stock movement sync schema.
   const changes = [
@@ -2083,9 +2085,48 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal(bsql.first("SELECT received_count FROM stock_moves WHERE product_id = ? AND kind = 'mcount'", id).received_count, received_count);
 
   D.setRole('stock', 105);
-  D.saveShelfCount([{ id, qty: 5, receivedCount: 0 }], true);
+  D.saveShelfCount([{ id, qty: 0, receivedCount: 0 }], true);
   assert.equal(D.countsSaved(day, true).get(id)!.received_count, 0, 'an explicitly recounted zero overrides the old value');
+  assert.deepEqual([board()?.checked, board()?.morningReceived, board()?.sellable], [true, 0, 0], 'show a saved zero even when all stock balances are zero');
   D.setRole('admin');
+}
+{
+  D.setRole('admin');
+  const day = D.workDay();
+  const id = D.saveProduct({ name: 'Fresh Cream 1 L', code: 'METRO-CREAM', unit: '1 L', category: 'Dairy', price: 200, mrp: 210, stock: 0, low_at: 0 });
+  const receive = (bill_no: string, supplier: string, units: number) =>
+    D.receiveBill({ bill_no, supplier, bill_date: D.dayKey(day), total: units * 150 }, [{ productId: id, units, cost: 150 }]);
+  const board = () => D.stockPointBoard(day).rows.find((x) => x.id === id)!;
+  const stock = () => D.products().find((p) => p.id === id)!.stock;
+
+  receive('Metro/BEFORE-COUNT', 'Metro', 5);
+  assert.deepEqual([board().receivedLater, board().sellable], [0, 5], 'receipts are counted once before a morning count');
+  D.saveShelfCount([{ id, qty: 5 }], true);
+  D.db.runSync("UPDATE stock_moves SET created_at = ? WHERE product_id = ? AND kind = 'recv'", day, id);
+  D.db.runSync("UPDATE stock_moves SET created_at = ? WHERE product_id = ? AND kind = 'mcount'", day + 1, id);
+  receive('Metro/AFTER-COUNT', 'Metro', 24);
+  assert.equal(stock(), 29);
+  assert.deepEqual([board().morning, board().receivedLater, board().sellable], [5, 24, 29]);
+
+  const tagged = D.db.getFirstSync<{ at: number; reason: string }>("SELECT created_at at, reason FROM stock_moves WHERE product_id = ? AND kind = 'recv' AND created_at > ?", id, day + 1)!;
+  assert.equal(tagged.reason, 'Other supplier receipt');
+  D.db.runSync("UPDATE stock_moves SET reason = '' WHERE product_id = ? AND created_at = ? AND kind = 'recv'", id, tagged.at);
+  D.notifyChanged();
+  assert.equal(stock(), 29, 'an older receipt is recovered using the original purchase timestamp');
+  assert.deepEqual([board().morning, board().receivedLater, board().sellable], [5, 24, 29]);
+}
+{
+  D.setRole('admin');
+  const day = D.workDay();
+  const id = D.saveProduct({ name: 'Final shelf count test', code: 'FSC-TEST', unit: '1', category: 'Dairy', price: 10, mrp: 10, stock: 0, low_at: 0 });
+  const board = () => D.stockPointBoard(day).rows.find((row) => row.id === id);
+  D.saveShelfCount([{ id, qty: 0 }]);
+  assert.deepEqual([board()?.finalCounted, board()?.closing], [true, 0], 'a product with a saved final zero stays visible');
+  D.saveShelfCount([{ id, qty: 7 }]);
+  D.receiveBill({ bill_no: 'Metro/FINAL-COUNT-TEST', supplier: 'Metro', bill_date: D.dayKey(day), total: 50 }, [{ productId: id, units: 5, cost: 10 }]);
+  assert.deepEqual([board()?.sellable, board()?.closing], [5, 7], 'a bill added after saving can change the calculation while closing keeps the physical count');
+  assert.equal(D.countsSaved(day).get(id)?.counted, 7);
+  assert.equal(D.stockPointBoard(day + 864e5).rows.find((row) => row.id === id)?.opening, 7);
 }
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');

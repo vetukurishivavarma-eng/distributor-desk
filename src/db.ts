@@ -1,5 +1,5 @@
 import { openDatabaseSync } from './sqlite'; // phone: expo-sqlite; website: sql.js (sqlite.web.ts)
-import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION, deriveCounts } from './schema';
+import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION, deriveCounts, OTHER_SUPPLIER_RECEIPT, otherSupplierReceiptTimes, isOtherSupplierReceipt } from './schema';
 import type { Sql } from './syncengine';
 import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct, pname } from './logic';
 import { lineOf, lineKey, LINES, isGcmmfLine, countKey, type BizLine } from './logic';
@@ -51,6 +51,12 @@ export const syncSql: Sql = {
   all: (sql, ...p) => db.getAllSync(sql, ...p) as any[], first: (sql, ...p) => (db.getFirstSync(sql, ...p) ?? undefined) as any,
   run: (sql, ...p) => { db.runSync(sql, ...p); }, exec: (sql) => db.execSync(sql), tx: (fn) => db.withTransactionSync(fn),
 };
+
+// Restore receipts already on this phone, even if the first sync after updating has no new rows.
+if (!state('supplier_receipt_stock')) {
+  restock();
+  setState('supplier_receipt_stock', '1');
+}
 
 // ---- types ----
 /** price = what shops pay us; cost = landing price (what one packet costs us from GCMMF); mrp = what the shop sells it for. */
@@ -797,17 +803,17 @@ export function placeOrder(retailerId: number, lines: BillLine[], note: string, 
  */
 /**
  * Stock point stock per product for a day (client 5-Dec-2026):
- *   stock point = morning physical count - loaded on all routes - counter sales + returned + leaked packets brought back.
+ *   stock point = morning physical count + later supplier receipts - loaded on all routes - counter sales + returned + leaked packets brought back.
  * The morning count already holds yesterday's closing (opening) and the GCMMF bill, so the opening is shown, not added again.
  * Bills and returns made BEFORE that product's morning check are already in the count, so only those after it are taken.
- * No morning check yet: opening + GCMMF bill stands in for it (checked = false). Leaked packets are kept apart (not sellable).
+ * No morning check yet: opening + all receipts stands in for it (checked = false). Leaked packets are kept apart (not sellable).
  * Closing = the final shelf count when saved, else the sellable stock; it is the next day's opening.
  */
 export function stockPointBoard(day: number) {
   const to = day + DAY, r3 = (n: number) => Math.round(n * 1000) / 1000;
   const rep = new Map(stockReport(day).map((r) => [r.p.id, r]));
-  const lastBy = (kind: string) => new Map(db.getAllSync<{ p: number; counted: number; at: number }>(
-    'SELECT product_id p, counted, created_at at FROM stock_moves WHERE kind = ? AND counted IS NOT NULL AND created_at >= ? AND created_at < ? ORDER BY created_at, id', kind, day, to).map((x) => [x.p, x]));
+  const lastBy = (kind: string) => new Map(db.getAllSync<{ id: number; p: number; counted: number; received_count: number | null; at: number }>(
+    'SELECT id, product_id p, counted, received_count, created_at at FROM stock_moves WHERE kind = ? AND counted IS NOT NULL AND created_at >= ? AND created_at < ? ORDER BY created_at, id', kind, day, to).map((x) => [x.p, x]));
   const mc = lastBy('mcount'), fc = lastBy('count');
   const items = db.getAllSync<{ p: number; counter: number; qty: number; at: number }>(`SELECT i.product_id p, o.counter, i.qty, o.created_at at FROM order_items i
     JOIN orders o ON o.id = i.order_id WHERE i.product_id IS NOT NULL AND o.created_at >= ? AND o.created_at < ?`, day, to);
@@ -815,6 +821,10 @@ export function stockPointBoard(day: number) {
     retailer_id shop FROM returns WHERE product_id IS NOT NULL AND created_at >= ? AND created_at < ?`, day, to);
   const heldNow = leakHeld(to);
   const gb = db.getAllSync<{ p: number; qty: number; at: number }>("SELECT product_id p, qty, created_at at FROM stock_moves WHERE kind = 'leak' AND reason = ? AND created_at >= ? AND created_at < ?", GCMMF_BACK, day, to);
+  const supplierTimes = otherSupplierReceiptTimes((sql, ...params) => db.getAllSync(sql, ...params), day, to);
+  const supplierReceipts = db.getAllSync<{ id: number; p: number; qty: number; at: number; reason: string }>(
+    "SELECT id, product_id p, qty, created_at at, reason FROM stock_moves WHERE kind = 'recv' AND created_at >= ? AND created_at < ?", day, to)
+    .filter((row) => isOtherSupplierReceipt(row.reason, row.at, supplierTimes));
   const rows = products().map((p) => {
     const r = rep.get(p.id), m = mc.get(p.id), f = fc.get(p.id), from = m?.at ?? -1, until = f?.at ?? Infinity;
     const live = (t: number) => t >= from && t < until; // after the morning check, before the final count
@@ -826,15 +836,18 @@ export function stockPointBoard(day: number) {
     const returned = r3(sum(back.filter((x) => x.shop != null && x.restock)) - sum(back.filter((x) => x.shop == null))); // less damaged at the stock point
     const leaked = sum(back.filter((x) => x.shop != null && !x.restock && /leak/i.test(x.reason)));
     const fromGcmmf = sum(gb.filter((x) => x.p === p.id && live(x.at))); // good packets given back for leaked ones (before the morning check they are in it)
-    const sellable = r3(morning - routes - counter + returned + fromGcmmf);
+    const receivedLater = m ? sum(supplierReceipts.filter((x) => x.p === p.id &&
+      (!f || x.at < f.at || (x.at === f.at && x.id < f.id)) &&
+      (x.at > m.at || (x.at === m.at && x.id > m.id)))) : 0;
+    const sellable = r3(morning + receivedLater - routes - counter + returned + fromGcmmf);
     const held = heldNow.get(p.id) ?? 0; // leaked packets held: physical stock, not for sale
-    return { id: p.id, held, physical: r3(sellable + held), name: p.name, unit: p.unit, per_crate: p.per_crate, cost: p.cost ?? 0, category: p.category, opening, recv, checked: !!m, morning,
+    return { id: p.id, held, physical: r3(sellable + held), name: p.name, unit: p.unit, per_crate: p.per_crate, cost: p.cost ?? 0, category: p.category, opening, recv, checked: !!m, morning, morningReceived: m?.received_count ?? null, receivedLater,
       routes, counter, returned, fromGcmmf, leaked, sellable, total: r3(sellable + leaked), closing: f ? f.counted : sellable, finalCounted: !!f };
   });
-  const active = rows.filter((x) => [x.opening, x.morning, x.routes, x.counter, x.returned, x.fromGcmmf, x.leaked, x.sellable, x.closing, x.held].some((v) => v !== 0));
-  const add = (k: 'opening' | 'morning' | 'routes' | 'counter' | 'returned' | 'fromGcmmf' | 'leaked' | 'sellable' | 'total' | 'closing' | 'held' | 'physical') => r3(active.reduce((a, x) => a + x[k], 0));
+  const active = rows.filter((x) => x.checked || x.finalCounted || [x.opening, x.morning, x.receivedLater, x.routes, x.counter, x.returned, x.fromGcmmf, x.leaked, x.sellable, x.closing, x.held].some((v) => v !== 0));
+  const add = (k: 'opening' | 'morning' | 'receivedLater' | 'routes' | 'counter' | 'returned' | 'fromGcmmf' | 'leaked' | 'sellable' | 'total' | 'closing' | 'held' | 'physical') => r3(active.reduce((a, x) => a + x[k], 0));
   return { rows: active, value: round2(active.reduce((a, x) => a + x.sellable * x.cost, 0)),
-    totals: { opening: add('opening'), morning: add('morning'), routes: add('routes'), counter: add('counter'), returned: add('returned'), fromGcmmf: add('fromGcmmf'), leaked: add('leaked'),
+    totals: { opening: add('opening'), morning: add('morning'), receivedLater: add('receivedLater'), routes: add('routes'), counter: add('counter'), returned: add('returned'), fromGcmmf: add('fromGcmmf'), leaked: add('leaked'),
       sellable: add('sellable'), total: add('total'), closing: add('closing'), held: add('held'), physical: add('physical') }, checked: active.some((x) => x.checked) };
 }
 // ---- orders confirmed for a delivery day (client 6-Dec-2026) ----
@@ -2141,7 +2154,7 @@ export function receiveBill(bill: { bill_no: string; supplier: string; bill_date
       else db.runSync('UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?', l.units, now, id);
       // the bill's HSN and GST % (GST tax invoices to shops, 1.44.0)
       if (l.hsn && l.gst != null && l.gst >= 0) db.runSync('UPDATE products SET hsn = ?, gst = ? WHERE id = ? AND (hsn IS NOT ? OR gst IS NOT ?)', l.hsn, l.gst, id, l.hsn, l.gst);
-      move(id, 'recv', l.units, now);
+      move(id, 'recv', l.units, now, null, isGcmmfBill(bill.supplier) ? '' : OTHER_SUPPLIER_RECEIPT);
       units += l.units;
     }
     db.runSync('INSERT INTO purchases(id, bill_no, supplier, bill_date, total, units, created_at, crates_sent, crate_closing) VALUES (?,?,?,?,?,?,?,?,?)',

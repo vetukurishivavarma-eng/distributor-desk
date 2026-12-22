@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, useData, Btn } from '../ui';
-import { inr, groupOf, packTag } from '../logic';
+import { inr, groupOf, packTag, countKey } from '../logic';
 import DateBar from './DateBar';
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -221,19 +221,40 @@ export function Tile({ label, value, sub, tone = C.ink, onPress }: { label: stri
 }
 
 const COLS = [
-  ['opening', 'Opening'], ['morning', 'Morning count'], ['routes', '− Routes'], ['counter', '− Uttamam stock point sale'], ['returned', '+ Returned'], ['fromGcmmf', '+ From GCMMF (leaked replaced)'],
+  ['opening', 'Opening'], ['morning', 'Morning stock'], ['receivedLater', '+ Later supplier receipts'], ['routes', '− Routes'], ['counter', '− Uttamam stock point sale'], ['returned', '+ Returned'], ['fromGcmmf', '+ From GCMMF (leaked replaced)'],
   ['sellable', '= Good stock (for sale)'], ['held', '+ Leaked held'], ['physical', '= Physical stock'], ['closing', 'Closing → next day opening'],
 ] as const;
 
 /** Every product, how its Uttamam stock point stock is made, and the closing that becomes the next day's opening. */
 export default function StockPointStock() {
-  const [d] = useData(() => { const day = db.workDay(); return { day, b: db.stockPointBoard(day) }; });
+  const [d] = useData(() => {
+    const b = db.stockPointBoard(db.workDay());
+    const finalCounts = new Map<number, string>();
+    const grouped = new Map<string, { firstId: number; total: number; rows: number }>();
+    for (const row of b.rows) {
+      if (!row.finalCounted) continue;
+      const key = countKey(row.name);
+      if (!key) {
+        finalCounts.set(row.id, `Final shelf count ${row.closing}`);
+        continue;
+      }
+      const group = grouped.get(key) ?? { firstId: row.id, total: 0, rows: 0 };
+      group.firstId = Math.min(group.firstId, row.id);
+      group.total += row.closing;
+      group.rows++;
+      grouped.set(key, group);
+    }
+    for (const { firstId, total, rows } of grouped.values()) {
+      finalCounts.set(firstId, `Final shelf count${rows > 1 ? ' (all cartons)' : ''} ${r3(total)}`);
+    }
+    return { b, finalCounts };
+  });
   const W = 74;
   return (
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <ScrollView contentContainerStyle={s.pad}>
         <DateBar />
-        <Text style={s.sub}>Good stock = morning physical count − all routes − Uttamam stock point sales + returned + good packets GCMMF gave back for leaked ones. Leaked packets held stay in the physical stock (kept apart, not for sale) until sent to GCMMF or destroyed: physical stock = good + leaked held. Closing (good packets) is the final shelf count when saved, else the good stock; it is the next day's opening.</Text>
+        <Text style={s.sub}>Good stock = morning physical count + later supplier receipts − all routes − Uttamam stock point sales + returned + good packets GCMMF gave back for leaked ones. Leaked packets held stay in the physical stock (kept apart, not for sale) until sent to GCMMF or destroyed: physical stock = good + leaked held. Closing (good packets) is the final shelf count when saved, else the good stock; it is the next day's opening.</Text>
         <ScrollView horizontal>
           <View>
             <View style={[s.row, { gap: 0, borderBottomWidth: 1, borderColor: C.line, paddingBottom: 6, alignItems: 'flex-end' }]}>
@@ -242,7 +263,11 @@ export default function StockPointStock() {
             </View>
             {d.b.rows.map((x) => (
               <View key={x.id} style={[s.row, { gap: 0, paddingVertical: 6, borderBottomWidth: 1, borderColor: C.line }]}>
-                <Text style={[s.t, { width: 150, fontSize: 13 }]} numberOfLines={3}>{x.name}{packTag(x) ? ` ${packTag(x)}` : ''}</Text>
+                <View style={{ width: 150, gap: 2 }}>
+                  <Text style={[s.t, { fontSize: 13 }]} numberOfLines={3}>{x.name}{packTag(x) ? ` ${packTag(x)}` : ''}</Text>
+                  {x.morningReceived != null && <Text style={[s.sub, { fontSize: 12, color: C.green }]}>Morning received (physical) {x.morningReceived}</Text>}
+                  {d.finalCounts.has(x.id) && <Text style={[s.sub, { fontSize: 12, color: C.green }]}>{d.finalCounts.get(x.id)}</Text>}
+                </View>
                 {COLS.map(([k]) => (
                   <View key={k} style={{ width: W, alignItems: 'flex-end' }}>
                     <Text style={[s.num, { fontSize: 14, fontWeight: k === 'physical' || k === 'closing' ? '800' : '500', color: k === 'held' && x[k] ? C.red : (x[k] as number) < 0 ? C.red : C.ink }]}>{x[k]}</Text>

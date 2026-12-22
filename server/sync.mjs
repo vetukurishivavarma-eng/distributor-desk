@@ -155,7 +155,7 @@ async function checkLinked(c, me, t, k, d) {
       if (existing?.kind === 'recv') return same(existing) === same(d) ? existing : 'A stock login cannot change a receipt movement.';
       if (d.kind === 'recv' && me.can_receive_bills) {
         return !existing && Number.isFinite(d.qty) && d.qty > 0 && await live(c, 'products', d.product_id)
-          ? { ...d, counted: null, reason: '' } : 'A receipt movement needs a product and a positive quantity.';
+          ? { ...d, counted: null, reason: d.reason === 'Other supplier receipt' ? d.reason : '' } : 'A receipt movement needs a product and a positive quantity.';
       }
       if (d.kind === 'count' || d.kind === 'mcount') return d;
       if (d.kind !== 'leak') return 'The stock point login can only save shelf counts and leaked packets.';
