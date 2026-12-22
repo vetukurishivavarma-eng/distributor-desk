@@ -1458,6 +1458,16 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
       x = vb(); l = x.lines.find((y) => y.key === `p${pid}`)!;
       assert.deepEqual([l.good, l.leaked, l.missing, x.missing, x.leaked], [4, 1, 1, 1, 1]); assert.ok(x.saved);
       assert.equal(D.products().find((p) => p.id === pid)!.stock, st0, 'the van check changes no stock');
+      const paneer = D.saveProduct({ name: 'Paneer van return test', code: 'VBPN', unit: '200 g', category: 'Dairy', price: 90, mrp: 95, stock: 0, low_at: 0 });
+      const paneerKey = `p${paneer}`;
+      assert.ok(!vb().lines.some((y) => y.key === paneerKey), 'paneer has no load or bill on this van');
+      D.setRole('stock', 10);
+      D.saveVanBack(day, 601, 'Load rider', [{ key: `p${pid}`, good: 4, leaked: 1 }, { key: paneerKey, good: 2, leaked: 1 }]);
+      const extra = vb().lines.find((y) => y.key === paneerKey)!;
+      assert.deepEqual([extra.name, extra.expected, extra.good, extra.leaked, vb().extra], ['Paneer van return test', 0, 2, 1, 3]);
+      assert.equal(D.products().find((p) => p.id === paneer)!.stock, 0, 'extra packets are recorded in the van check only');
+      D.saveVanBack(day, 601, 'Load rider', [{ key: `p${pid}`, good: 4, leaked: 1 }]);
+      D.setRole('ops', 9);
       assert.equal(D.dayClosed(day), null, 'a van check is not a day close'); }
   }
   // 1.38.3 bills from the confirmed orders: only on the day; stock shared out in route order; never twice
@@ -2046,6 +2056,32 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.receiveBill(bill, lines);
   assert.ok(D.receivedBillNos().has(bill.bill_no));
   assert.throws(() => D.receiveBill(bill, lines), /already in stock/);
+  D.setRole('admin');
+}
+{
+  const day = D.workDay();
+  const id = D.saveProduct({ name: 'Morning receipt test', code: 'MRC', unit: '1', category: 'Milk', price: 10, mrp: 10, stock: 0, low_at: 0 });
+  D.setRole('stock', 105);
+  D.saveShelfCount([{ id, qty: 17, receivedCount: 12 }], true);
+  assert.equal(D.countsSaved(day, true).get(id)!.received_count, 12);
+  D.setRole('admin');
+  D.receiveBill({ bill_no: 'MORNING-RECEIPT-CHANGED', supplier: 'GCMMF', bill_date: '', total: 130 }, [{ productId: id, units: 13 }]);
+  assert.equal(D.countsSaved(day, true).get(id)!.received_count, 12, 'adding a later bill cannot change the physical count');
+
+  // The receipt travels through the standard stock movement sync schema.
+  const changes = [
+    { t: 'products', d: D.db.getFirstSync('SELECT * FROM products WHERE id = ?', id) },
+    { t: 'stock_moves', d: D.db.getFirstSync("SELECT * FROM stock_moves WHERE product_id = ? AND kind = 'mcount'", id) },
+  ].map(({ t, d }) => ({ t, d, k: String((d as { id: number }).id), ts: Date.now() }));
+  assert.deepEqual((await tr.push(changes)).rejected, []);
+  const { received_count, ...oldPhoneRow } = changes[1].d as Record<string, unknown>;
+  assert.deepEqual((await tr.push([{ ...changes[1], ts: Date.now() + 1, d: oldPhoneRow }])).rejected, []);
+  await E.pullAll(bsql, tr);
+  assert.equal(bsql.first("SELECT received_count FROM stock_moves WHERE product_id = ? AND kind = 'mcount'", id).received_count, received_count);
+
+  D.setRole('stock', 105);
+  D.saveShelfCount([{ id, qty: 5, receivedCount: 0 }], true);
+  assert.equal(D.countsSaved(day, true).get(id)!.received_count, 0, 'an explicitly recounted zero overrides the old value');
   D.setRole('admin');
 }
 console.log('db ok');

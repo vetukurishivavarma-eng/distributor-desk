@@ -197,9 +197,9 @@ export function applyPriceImport(changes: PriceChange[], added: ProductIn[], upd
 }
 
 /** Every stock change that isn't an order or a return is logged here, so the day-wise stock report adds up. */
-const move = (id: number, kind: 'recv' | 'adj' | 'count' | 'mcount' | 'leak', qty: number, at = stamp(), counted: number | null = null, reason = '') =>
-  db.runSync('INSERT INTO stock_moves(id, product_id, kind, qty, created_at, counted, reason, saved_at) VALUES (?,?,?,?,?,?,?,?)', newId(), id, kind, qty, at, counted, reason,
-    kind === 'count' || kind === 'mcount' || kind === 'leak' ? Date.now() : null); // a shelf count remembers when it was really saved
+const move = (id: number, kind: 'recv' | 'adj' | 'count' | 'mcount' | 'leak', qty: number, at = stamp(), counted: number | null = null, reason = '', receivedCount: number | null = null) =>
+  db.runSync('INSERT INTO stock_moves(id, product_id, kind, qty, created_at, counted, reason, saved_at, received_count) VALUES (?,?,?,?,?,?,?,?,?)', newId(), id, kind, qty, at, counted, reason,
+    kind === 'count' || kind === 'mcount' || kind === 'leak' ? Date.now() : null, receivedCount); // a shelf count remembers when it was really saved
 
 /** `stock` = the "stock now" field (changing it on an existing product is a correction: admin only); `received` is added on top. */
 export function saveProduct(p: Pick<Product, 'name' | 'code' | 'unit' | 'category' | 'price' | 'mrp' | 'stock' | 'low_at'> & { id?: number; cost?: number }, received = 0) {
@@ -1247,6 +1247,12 @@ export function vanBackPlan(day: number) {
       o.returned += t.qty; if (!t.restock && /leak/i.test(t.reason)) o.leakedRet += t.qty;
     }
     const saved = vanBackSaved(day, x.uid), sv = new Map((saved?.lines ?? []).map((l) => [l.key, l]));
+    for (const l of sv.values()) {
+      if (m.has(l.key) || (!l.good && !l.leaked)) continue;
+      const pid = pidOf(l.key);
+      const product = pid == null ? undefined : P.get(pid);
+      get(l.key, pid, product?.name ?? 'Product no longer in catalogue', product?.unit ?? '');
+    }
     const lines = [...m.values()].map((o) => {
       const expected = r3(Math.max(0, o.took - o.sold) + o.returned), b = sv.get(o.key);
       const good = saved ? b?.good ?? 0 : null, leaked = saved ? b?.leaked ?? 0 : null;
@@ -2137,7 +2143,7 @@ export function receiveBill(bill: { bill_no: string; supplier: string; bill_date
 // that day's closing = the count. A product counted with no difference still gets a 0 move: it shows as counted.
 /** Why the shelf is short (client): a leak goes back to GCMMF the next day and is written off; not traceable = misplaced / lost. */
 export const SHORT_REASONS = ['Leak', 'Not traceable'] as const;
-export type ShelfLine = { id: number; qty: number; reason?: string };
+export type ShelfLine = { id: number; qty: number; reason?: string; receivedCount?: number };
 /**
  * `morning` = the morning stock check, done AFTER the GCMMF bill is in: the shelf should hold yesterday's closing + the bill
  * (sales are not taken off: see morningExpected). Like the evening count it is compared with the app's stock at the moment of counting, so a bill is
@@ -2160,6 +2166,8 @@ export function saveShelfCount(lines: ShelfLine[], morning = false) {
   // stock right now, so after saving, stock = exactly what was counted; bills made after the check come off as usual
   // a morning check: a final count already saved on today is last night's (finished after midnight): put it on yesterday first,
   // or it would cancel this count (and the morning's bill) at the end of the day
+  if (morning && lines.some(({ receivedCount }) => receivedCount != null && (!Number.isFinite(receivedCount) || receivedCount < 0)))
+    throw new Error('Packets received must be 0 or more.');
   if (morning && dayStart(now) === today0() && finalCountsOn(now) > 0) moveCountsToPrevDay(now, true);
   const app = appStockAt(now);
   lines = joinCounted(lines, app);
@@ -2169,7 +2177,7 @@ export function saveShelfCount(lines: ShelfLine[], morning = false) {
       if (!app.has(l.id)) continue;
       const diff = Math.round((l.qty - app.get(l.id)!) * 1000) / 1000;
       if (diff) db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', diff, l.id);
-      move(l.id, morning ? 'mcount' : 'count', diff, now, l.qty, diff < 0 ? l.reason || 'Not traceable' : diff > 0 && morning ? l.reason || '' : '');
+      move(l.id, morning ? 'mcount' : 'count', diff, now, l.qty, diff < 0 ? l.reason || 'Not traceable' : diff > 0 && morning ? l.reason || '' : '', morning ? l.receivedCount ?? null : null);
       if (diff < 0) short -= diff; else extra += diff;
       n++;
     }
@@ -2194,7 +2202,9 @@ export function joinCounted(lines: ShelfLine[], app: Map<number, number>): Shelf
     let left = round3(g.reduce((a, l) => a + l.qty, 0));
     const reason = g.find((l) => l.reason)?.reason;
     const share = ids.slice(1).map((id) => { const q = Math.min(Math.max(0, app.get(id) ?? 0), left); left = round3(left - q); return { id, qty: q, reason }; });
-    out.push({ id: ids[0], qty: left, reason }, ...share);
+    const typed = g.flatMap((l) => l.receivedCount == null ? [] : [l.receivedCount]);
+    const receivedCount = typed.length ? round3(typed.reduce((a, qty) => a + qty, 0)) : undefined;
+    out.push({ id: ids[0], qty: left, reason, receivedCount }, ...share);
   }
   return out;
 }
@@ -2297,12 +2307,16 @@ export function belowZero(at: number) {
   return products().map((p) => ({ id: p.id, name: p.name, unit: p.unit, stock: st.get(p.id) ?? p.stock }))
     .filter((p) => p.stock < 0).sort((a, b) => a.stock - b.stock);
 }
-/** Products counted on the day starting at `day`: the latest count's difference per product (+ when). */
-/** What a day's morning check / final count saved per product: the difference from the app (morning: received - bill) and the reason given last. */
-export const countsSaved = (day: number, morning = false) => new Map(db.getAllSync<{ product_id: number; diff: number; reason: string; counted: number }>(
-  `SELECT product_id, SUM(qty) diff, (SELECT reason FROM stock_moves x WHERE x.product_id = m.product_id AND x.kind = m.kind AND x.created_at >= ? AND x.created_at < ? ORDER BY x.created_at DESC, x.rowid DESC LIMIT 1) reason,
-    (SELECT counted FROM stock_moves x WHERE x.product_id = m.product_id AND x.kind = m.kind AND x.created_at >= ? AND x.created_at < ? ORDER BY x.created_at DESC, x.rowid DESC LIMIT 1) counted
-   FROM stock_moves m WHERE kind = ? AND created_at >= ? AND created_at < ? GROUP BY product_id`, day, day + DAY, day, day + DAY, morning ? 'mcount' : 'count', day, day + DAY).map((r) => [r.product_id, r]));
+/** The day's net stock adjustment and latest saved count per product. */
+export type SavedShelfCount = { product_id: number; diff: number; reason: string; counted: number; received_count: number | null };
+export const countsSaved = (day: number, morning = false) => new Map(db.getAllSync<SavedShelfCount>(
+  `WITH counts AS (
+    SELECT product_id, reason, counted, received_count,
+      SUM(qty) OVER (PARTITION BY product_id) diff,
+      ROW_NUMBER() OVER (PARTITION BY product_id ORDER BY created_at DESC, id DESC) latest
+    FROM stock_moves WHERE kind = ? AND created_at >= ? AND created_at < ?
+  ) SELECT product_id, diff, reason, counted, received_count FROM counts WHERE latest = 1`,
+  morning ? 'mcount' : 'count', day, day + DAY).map((r) => [r.product_id, r]));
 export const shelfCountsOn = (day: number, morning = false) => db.getAllSync<{ product_id: number; diff: number; at: number }>(
   `SELECT product_id, SUM(qty) diff, MAX(created_at) at FROM stock_moves WHERE kind = ? AND created_at >= ? AND created_at < ? GROUP BY product_id`,
   morning ? 'mcount' : 'count', day, day + DAY);

@@ -19,7 +19,7 @@ const split = (n: number, per: number) => (per > 0 && n > 0 ? { crates: Math.flo
  * line; db.saveShelfCount (joinCounted) shares the packets out between the cartons.
  */
 function joinRows<P extends { id: number; name: string; stock: number; per_crate: number }>(d: { ps: P[]; parts: Map<number, any> | null; mc: Set<number>;
-  counted: Map<number, { diff: number }>; saved: Map<number, { diff: number; counted: number; reason: string; product_id: number }>; held: Map<number, number>; dir: Map<number, number> }) {
+  counted: Map<number, { diff: number }>; saved: Map<number, db.SavedShelfCount>; held: Map<number, number>; dir: Map<number, number> }) {
   const groups = new Map<string, P[]>();
   for (const p of d.ps) { const k = countKey(p.name); if (k) groups.set(k, [...(groups.get(k) ?? []), p]); }
   for (const [k, g] of groups) {
@@ -35,8 +35,10 @@ function joinRows<P extends { id: number; name: string; stock: number; per_crate
     if (ids.some((id) => d.mc.has(id))) d.mc.add(main.id);
     const cs = ids.map((id) => d.counted.get(id)).filter(Boolean) as { diff: number }[];
     if (cs.length) d.counted.set(main.id, { ...cs[0], diff: add((id) => d.counted.get(id)?.diff ?? 0) });
-    const sv = ids.map((id) => d.saved.get(id)).filter(Boolean) as { diff: number; counted: number; reason: string; product_id: number }[];
-    if (sv.length) d.saved.set(main.id, { ...sv[0], diff: add((id) => d.saved.get(id)?.diff ?? 0), counted: add((id) => d.saved.get(id)?.counted ?? 0) });
+    const sv = ids.flatMap((id) => { const saved = d.saved.get(id); return saved ? [saved] : []; });
+    if (sv.length) d.saved.set(main.id, { ...sv[0], diff: add((id) => d.saved.get(id)?.diff ?? 0),
+      counted: add((id) => d.saved.get(id)?.counted ?? 0),
+      received_count: sv.some((r) => r.received_count != null) ? add((id) => d.saved.get(id)?.received_count ?? 0) : null });
     const h = add((id) => d.held.get(id) ?? 0); if (h) d.held.set(main.id, h);
     const dr = add((id) => d.dir.get(id) ?? 0); if (dr) d.dir.set(main.id, dr);
   }
@@ -173,7 +175,7 @@ export default function ShelfStock({ route }: any) {
         (!short && !extra ? '\nEverything as on the bill.' : '') + '\n\nMorning stock = opening + received.';
       if (!(await ask('Save morning stock?', m, 'Save'))) return;
       try {
-        db.saveShelfCount(entered.map((x) => ({ id: x.p.id, qty: x.stock, reason: reasonOf(x.p.id, x.diff) })), true);
+        db.saveShelfCount(entered.map((x) => ({ id: x.p.id, qty: x.stock, receivedCount: x.qty, reason: reasonOf(x.p.id, x.diff) })), true);
         setTyped({}); setCrt({}); setWhy({}); setFrom(null);
         Alert.alert('Morning stock saved', 'Morning stock = opening + received. Next: sales.');
       } catch (e: any) { Alert.alert('Not saved', e.message); }
@@ -271,7 +273,9 @@ export default function ShelfStock({ route }: any) {
           const crates = crt[p.id] ?? '', loose = typed[p.id] ?? '';
           // what should be there, as a light grey hint in the boxes (not saved until typed)
           // saved already today: the boxes show what was SAVED (morning: received = bill + difference; closing: the count), in green
-          const sv = d.saved.get(p.id), savedQty = sv ? r3(morning ? Math.max(0, inBill + sv.diff - dir) : sv.counted) : null;
+          const sv = d.saved.get(p.id);
+          const savedQty = sv ? (morning ? sv.received_count : sv.counted) : null;
+          const savedBillDiff = savedQty == null ? null : r3(savedQty + dir - inBill);
           const hintQty = savedQty ?? Math.max(0, morning ? r3(inBill - dir) : p.stock), hint = split(hintQty, per);
           const hintColor = savedQty != null ? C.green : '#C4C9CC';
           return (
@@ -283,7 +287,7 @@ export default function ShelfStock({ route }: any) {
                   {!morning && <Text style={s.sub}>In app{d.today ? '' : ' that day'}: <Text style={{ fontWeight: '700', color: p.stock < 0 ? C.red : C.ink }}>{p.stock}</Text></Text>}
                   {!morning && c ? <Text style={s.sub}>{c.diff ? `${countWord} ${d.today ? 'today' : 'that day'}: app was ${c.diff > 0 ? `${c.diff} short of` : `${-c.diff} over`} the shelf, corrected` : `${countWord} ${d.today ? 'today' : 'that day'}: matched ✓`}</Text> : null}
                   {(d.held.get(p.id) ?? 0) > 0 && <Text style={[s.sub, { color: C.red }]}>+ {d.held.get(p.id)} leaked held (kept apart: do not count here)</Text>}
-                  {morning && <Text style={s.sub}>Opening <Text style={{ fontWeight: '700', color: C.ink }}>{op}</Text>{has ? <> · on shelf <Text style={{ fontWeight: '800', color: C.ink }}>{morningStock(p, qty)}</Text>{dir ? ` · godown riders ${dir}` : ''}{billedOut(p.id) ? ` · today's bills ${billedOut(p.id)} · left ${r3(morningStock(p, qty + dir) - billedOut(p.id))}` : ''}</> : d.mc.has(p.id) && savedQty != null ? ` · on shelf ${morningStock(p, savedQty)}${dir ? ` · godown riders ${dir}` : ''}${billedOut(p.id) ? ` · today's bills ${billedOut(p.id)} · left ${p.stock}` : ''}` : ''}</Text>}
+                  {morning && <Text style={s.sub}>Opening <Text style={{ fontWeight: '700', color: C.ink }}>{op}</Text>{has ? <> · on shelf <Text style={{ fontWeight: '800', color: C.ink }}>{morningStock(p, qty)}</Text>{dir ? ` · godown riders ${dir}` : ''}{billedOut(p.id) ? ` · today's bills ${billedOut(p.id)} · left ${r3(morningStock(p, qty + dir) - billedOut(p.id))}` : ''}</> : d.mc.has(p.id) ? `${dir ? ` · godown riders ${dir}` : ''}${billedOut(p.id) ? ` · today's bills ${billedOut(p.id)} · left ${p.stock}` : ''}` : ''}</Text>}
                 </View>
                 {morning && (
                   <View style={{ width: 62, alignItems: 'center' }} accessibilityLabel={`GCMMF bill: ${inBill} packets`}>
@@ -318,11 +322,12 @@ export default function ShelfStock({ route }: any) {
                     <Text style={{ fontSize: 13, fontWeight: '700', color: on ? '#fff' : C.ink }}>{r}</Text>
                   </Pressable>); })}
               </View>}
+              {!has && morning && sv && savedQty == null && <Text style={s.sub}>Morning check saved. The original received quantity is unavailable for this older entry.</Text>}
               {!has && sv && savedQty != null && (
                 <View style={[s.row, { gap: 6, flexWrap: 'wrap' }]}>
                   <Pill tone="green" text="Saved ✓" />
                   <Text style={[s.sub, { fontSize: 12, color: C.green, fontWeight: '700' }]}>
-                    {morning ? `Received ${savedQty}${dir ? ` here + ${dir} on the van` : ''}${per ? ` (${hint.crates} cr${hint.loose ? ` + ${hint.loose}` : ''})` : ''}${sv.diff ? ` · ${sv.diff > 0 ? `${r3(sv.diff)} more` : `${r3(-sv.diff)} less`} than bill` : ' · as on bill'}` : `Counted ${savedQty}`}{sv.reason ? ` · ${sv.reason}` : ''}
+                    {morning ? `Received ${savedQty}${per ? ` (${hint.crates} cr${hint.loose ? ` + ${hint.loose}` : ''})` : ''}${savedBillDiff ? ` · ${savedBillDiff > 0 ? `${savedBillDiff} more` : `${-savedBillDiff} less`} than current bill` : ' · matches current bill'}` : `Counted ${savedQty}`}{sv.reason ? ` · ${sv.reason}` : ''}
                   </Text>
                   <Text style={[s.sub, { fontSize: 12 }]}>Type to change</Text>
                 </View>
