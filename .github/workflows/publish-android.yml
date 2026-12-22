@@ -66,10 +66,27 @@ jobs:
           set -euo pipefail
           apk="signed/Distributor-Desk-$VERSION.apk"
           bt=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
-          line=$("$bt/aapt2" dump badging "$apk" | sed -n '1p')
-          [[ "$line" == "package: name='com.distributordesk.app' versionCode='$VERSION_CODE' versionName='$VERSION'"* ]]
-          cert=$("$bt/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
-          [[ "$cert" == "f1a9c01460c368da02a60ad075e2c086b4bcf43e3c9dc9c192f026868f95d7ec" ]]
+          if [[ ! -f "$apk" ]]; then
+            echo "::error::Expected APK $apk was not in the signed artifact."
+            find signed -type f -print
+            exit 1
+          fi
+          # Read the APK metadata without making icon or locale resource checks a publishing dependency.
+          line=$("$bt/aapt2" dump packagename "$apk")
+          if [[ "$line" != com.distributordesk.app ]]; then
+            echo "::error::Unexpected APK package: $line"
+            exit 1
+          fi
+          line=$("$bt/aapt2" dump badging "$apk" | sed -n '/^package: /p')
+          if [[ "$line" != *"versionCode='$VERSION_CODE'"* || "$line" != *"versionName='$VERSION'"* ]]; then
+            echo "::error::APK version does not match the requested release. $line"
+            exit 1
+          fi
+          cert=$("$bt/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr -d '\r')
+          if [[ "$cert" != "f1a9c01460c368da02a60ad075e2c086b4bcf43e3c9dc9c192f026868f95d7ec" ]]; then
+            echo "::error::APK certificate differs from the production signing certificate."
+            exit 1
+          fi
           sha256sum "$apk"
       - name: Upload to the production update server
         env:
