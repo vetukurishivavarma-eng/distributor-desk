@@ -26,7 +26,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
     const day = db.workDay(), stock = db.isStockUser();
     return { day, m: db.dashMoney(day), b: db.stockPointBoard(day), pl: db.dayTally(day).pl,
       // 1.41.3 (client 8-Dec-2026: "show balances in dashboard"): live balances, not only the ones typed at Close the day
-      cash: stock ? null : db.cashLedger(day), banks: stock ? [] : db.bankBalancesAsOf(day), gl: stock ? null : db.gcmmfBalanceLive(day), book: stock ? [] : db.balanceBook(day), lines: stock ? [] : db.collectedByLine(day), biz: db.isAdmin() || db.isPartner() || db.isChecker() ? db.businessAsOf(day) : null, bill: stock ? null : db.billTonight(day), badam: stock || !db.hasBadam() || !db.canSeeBadam() ? null : db.badamDash(day), adj: db.isAdmin() || db.isPartner() || db.isChecker() ? db.adjustments(day) : null, sup: stock ? null : db.suppliersOwed(day + 864e5), shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
+      cash: stock ? null : db.cashLedger(day), banks: stock ? [] : db.bankBalancesAsOf(day), gl: stock ? null : db.gcmmfBalanceLive(day), book: stock ? [] : db.balanceBook(day), lines: stock ? [] : db.collectedByLine(day).filter((line) => line.cash || line.upi), biz: db.isAdmin() || db.isPartner() || db.isChecker() ? db.businessAsOf(day) : null, bill: stock ? null : db.billTonight(day), adj: db.isAdmin() || db.isPartner() || db.isChecker() ? db.adjustments(day) : null, sup: stock ? null : db.suppliersOwed(day + 864e5), shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
   });
   const [allShops, setAllShops] = useState(false);
   const m = d.m, today = db.dayKey(d.day);
@@ -66,17 +66,6 @@ export function Dashboard({ navigation }: { navigation: any }) {
           sub={d.sup.list.filter((x) => Math.abs(x.owed) >= 1).slice(0, 3).map((x) => `${x.name.split(' ')[0]} ${inr(x.owed)}`).join(' · ') || 'all paid'} />}
         <Tile label="Crate balance" onPress={() => navigation.navigate('GcmmfAccount')} value={m.crates == null ? 'Not typed' : `${m.crates} crates`} sub={[old(m.cratesDay), m.shopCrates ? `${m.shopCrates} with shops` : ''].filter(Boolean).join(' · ') || undefined} />
       </View>}
-      {money && d.badam && (
-        <Pressable onPress={() => navigation.navigate('BadamDash')} style={[s.card, { gap: 4 }]} accessibilityRole="button">
-          <View style={s.row}><Ionicons name="nutrition-outline" size={20} color={C.blue} /><Text style={[s.h2, { flex: 1 }]}>Badam milk (Uttamam)</Text><Text style={{ color: C.blue, fontWeight: '700' }}>Open ›</Text></View>
-          <View style={[s.row, { flexWrap: 'wrap', gap: 4 }]}>
-            {([['Sold today', `${d.badam.today.bottles} btl · ${inr(d.badam.today.sales)}`], ['Profit today', inr(d.badam.today.profit)], ['Collected today', inr(d.badam.today.collected)],
-              ['On hand', `${d.badam.bottlesOnHand} btl`], ['With shops', inr(d.badam.dues)], ['Owed to Uttamam', inr(d.badam.owedUttamam)]] as [string, string][]).map(([k, v]) => (
-              <View key={k} style={{ flexBasis: '31%', flexGrow: 1 }}><Text style={[s.sub, { fontSize: 11 }]}>{k}</Text><Text style={[s.t, s.num, { fontWeight: '700', fontSize: 14 }]}>{v}</Text></View>
-            ))}
-          </View>
-        </Pressable>
-      )}
       {money && d.adj && (d.adj.count > 0 || db.isAdmin()) && <Adjustments a={d.adj} navigation={navigation} />}
       {money && d.biz && <MyMoney b={d.biz} cash={d.cash?.total ?? 0} banks={d.banks} gl={d.gl} navigation={navigation} />}
       {money && <Text style={s.sub}>Bank, typed cash and GCMMF balance come from Close the day (Enter money). Cash with people is worked out from the payments entered and the cash given (Cash in hand).</Text>}

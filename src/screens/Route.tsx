@@ -88,7 +88,7 @@ export default function Route({ navigation, route: nav }: any) {
 /** One screen to review and edit every shop's standing order for today, then save them all as real orders. */
 export function RouteOrders({ navigation, route: nav }: any) {
   const [d] = useData(() => {
-    const done = db.orderedOn(db.workDay()), ps = db.products();
+    const done = db.orderedOn(db.workDay()), ps = db.activeProducts();
     // the working date's weekday (like Today's route); shops that already have a bill that day are left out (no double bills)
     const shops = routeToday(db.retailers(), nav.params.route, db.workDay() + 12 * 3600e3).filter((r) => !done.has(r.id));
     // what the shop asked for that day (request) comes first, else its standing order

@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, Btn, Search, Pill, useData, ask } from '../ui';
-import { DAY, groupOf, inr, pointOf, MAIN_POINT, parseShelfSheet, shelfTemplate, ProductGroup, packTag, countKey } from '../logic';
+import { DAY, groupOf, inr, pointOf, MAIN_POINT, parseShelfSheet, shelfTemplate, ProductGroup, packTag, countKey, lineOf, dayStart } from '../logic';
 import { pickSheet, shareXlsx } from '../files';
 import DateBar from './DateBar';
 import FinalCountGap from './FinalCountGap';
@@ -73,8 +73,11 @@ export default function ShelfStock({ route }: any) {
       const r = parts?.get(id);
       return r ? Math.round((r.opening + r.recv) * 1000) / 1000 : at.get(id) ?? fallback;
     };
-    const j = joinRows({ ps: db.products().map((p) => ({ ...p, stock: shelf(p.id, p.stock) })), parts, mc,
-      counted: new Map(db.shelfCountsOn(day, morning).map((c) => [c.product_id, c])), saved: db.countsSaved(day, morning),
+    const counted = new Map(db.shelfCountsOn(day, morning).map((c) => [c.product_id, c]));
+    // Keep any residual stock or recorded count available for reconciliation.
+    const ps = db.products().map((p) => ({ ...p, stock: shelf(p.id, p.stock) }))
+      .filter((p) => day < dayStart(Date.now()) || lineOf(p.category) !== 'badam' || p.stock !== 0 || counted.has(p.id));
+    const j = joinRows({ ps, parts, mc, counted, saved: db.countsSaved(day, morning),
       held: db.leakHeld(morning ? db.stamp() + 1 : db.dayEnd() + 1), dir: new Map(direct?.total ?? []) });
     return { day, today: db.isWorkToday(), billIn, vanOpen: morning ? 0 : vanOpen, godown: direct?.riders ?? [], ...j };
   }, [morning]);

@@ -30,7 +30,7 @@ const LINES: { k: keyof db.CashRow; t: string }[] = [
  * the bank, or handed over to another person, until nobody holds any.
  */
 export default function CashHand() {
-  const [d] = useData(() => ({ day: db.workDay(), lines: db.collectedByLine(db.workDay()), L: db.cashLedger(db.workDay()), ops: db.isOps(), pays: db.paymentsOn(db.workDay()) }));
+  const [d] = useData(() => ({ day: db.workDay(), lines: db.collectedByLine(db.workDay()).filter((line) => line.cash || line.upi), L: db.cashLedger(db.workDay()), ops: db.isOps(), pays: db.paymentsOn(db.workDay()) }));
   const [showPays, setShowPays] = useState(false);
   const [from, setFrom] = useState('');
   const [how, setHow] = useState<How>('deposit');

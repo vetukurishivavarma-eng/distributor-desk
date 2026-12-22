@@ -169,6 +169,11 @@ export function reopenDay(day: number) {
 
 // ---- products ----
 export const products = () => db.getAllSync<Product>('SELECT * FROM products ORDER BY category, name');
+/** Catalogue for new sales, loads and requests. The full catalogue still resolves historical records. */
+export const activeProducts = () => products().filter((p) => lineOf(p.category) !== 'badam');
+const discontinuedOrderProducts = (day: number) => new Set(dayStart(day) >= today0()
+  ? db.getAllSync<{ id: number }>("SELECT id FROM products WHERE LOWER(LTRIM(category)) LIKE 'badam%'").map((p) => p.id)
+  : []);
 export const productCount = () => db.getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM products')!.n;
 export const existingForDiff = () => db.getAllSync<Existing>('SELECT id, code, name, unit, price, mrp, cost, per_crate, category FROM products');
 
@@ -322,8 +327,9 @@ function carriedOrder(rid: number, day: number, last?: Map<number, { from: strin
  * day and no order 1 was saved) + its new orders. `after`: only new orders saved after that moment (the shop was billed already).
  */
 export function dayOrderOf(rid: number, day: number, after = 0): Saved[] {
+  const discontinued = discontinuedOrderProducts(day);
   const sum = new Map<number, number>();
-  const add = (xs: Saved[]) => { for (const l of xs) if (l.product_id != null) sum.set(l.product_id, round2((sum.get(l.product_id) ?? 0) + l.qty)); };
+  const add = (xs: Saved[]) => { for (const l of xs) if (l.product_id != null && !discontinued.has(l.product_id)) sum.set(l.product_id, round2((sum.get(l.product_id) ?? 0) + l.qty)); };
   if (!after) {
     const first = requestOf(rid, day);
     if (first.length) add(first);
@@ -374,6 +380,8 @@ function syncBillIn(rid: number, day: number, onlyDown = false): BillSync {
   return { kind: rank.find((k) => rs.some((r) => r.kind === k)) ?? 'same', short: rs.flatMap((r) => r.short), id: rs[0].id };
 }
 function syncBillLine(rid: number, day: number, onlyDown: boolean, line: BizLine): BillSync {
+  // Existing Badam bills still belong to the ledger. Do not recreate or reconcile them as active orders.
+  if (line === 'badam' && dayStart(day) >= today0()) return { kind: 'none', short: [] };
   const P = new Map(products().map((p) => [p.id, p]));
   const want = new Map<number, number>();
   for (const l of dayOrderOf(rid, day)) if (l.product_id != null && l.qty > 0 && billLineOf(P.get(l.product_id)?.category) === line) want.set(l.product_id, round2((want.get(l.product_id) ?? 0) + l.qty));
@@ -423,6 +431,7 @@ function syncBillLine(rid: number, day: number, onlyDown: boolean, line: BizLine
 }
 /** Shops of the day whose van bill is not the same as their order (product by product). */
 export function billMismatches(day: number) {
+  const discontinued = discontinuedOrderProducts(day);
   const P = new Map(products().map((p) => [p.id, p]));
   const bills = db.getAllSync<{ id: number; rid: number; name: string; route: string; seq: number }>(`SELECT o.id, o.retailer_id rid, r.name, r.route, r.route_seq seq FROM orders o JOIN retailers r ON r.id = o.retailer_id
     WHERE o.created_at >= ? AND o.created_at < ? AND o.counter = 0 AND o.note <> ? ORDER BY r.route, r.route_seq, r.name`, day, day + DAY, VAN_NOTE);
@@ -432,7 +441,7 @@ export function billMismatches(day: number) {
   for (const b of bills) { const x = shops.get(b.rid) ?? { rid: b.rid, name: b.name, route: b.route, ids: [] }; x.ids.push(b.id); shops.set(b.rid, x); }
   for (const b of shops.values()) {
     const got = new Map<number, number>();
-    for (const oid of b.ids) for (const it of db.getAllSync<Item>('SELECT * FROM order_items WHERE order_id = ?', oid)) if (it.product_id != null) got.set(it.product_id, round2((got.get(it.product_id) ?? 0) + it.qty));
+    for (const oid of b.ids) for (const it of db.getAllSync<Item>('SELECT * FROM order_items WHERE order_id = ?', oid)) if (it.product_id != null && !discontinued.has(it.product_id)) got.set(it.product_id, round2((got.get(it.product_id) ?? 0) + it.qty));
     const want = new Map<number, number>(); for (const l of dayOrderOf(b.rid, day)) if (l.product_id != null && l.qty > 0) want.set(l.product_id, round2((want.get(l.product_id) ?? 0) + l.qty));
     const diffs = [...new Set([...want.keys(), ...got.keys()])].map((pid) => ({ name: P.get(pid) ? pname(P.get(pid)!) : '?', ordered: want.get(pid) ?? 0, billed: got.get(pid) ?? 0 }))
       .filter((x) => Math.abs(x.ordered - x.billed) > 1e-9);
@@ -479,6 +488,8 @@ export function requestsFromStanding(day: number) {
  */
 export function dayRequests(day: number) {
   const k = dayKey(day), noon = dayStart(day) + 12 * 3600e3;
+  const discontinued = discontinuedOrderProducts(day);
+  const active = (lines: Saved[]) => lines.filter((l) => l.product_id == null || !discontinued.has(l.product_id));
   const req = new Map<number, Saved[]>();
   for (const r of db.getAllSync<{ rid: number; product_id: number; qty: number }>('SELECT retailer_id rid, product_id, qty FROM requests WHERE k = ?', k))
     req.set(r.rid, [...(req.get(r.rid) ?? []), { product_id: r.product_id, qty: r.qty }]);
@@ -495,11 +506,12 @@ export function dayRequests(day: number) {
   const last = lastOrders(day);
   const first = shops.flatMap((r) => {
     const asked = req.has(r.id), carried = !asked && onDay(r.route_days, noon) ? carriedOrder(r.id, day, last, st.get(r.id) ?? []) : null;
-    const lines = asked ? req.get(r.id)!.filter((l) => l.qty > 0) : carried?.lines ?? [];
+    const lines = active(asked ? req.get(r.id)!.filter((l) => l.qty > 0) : carried?.lines ?? []);
     return lines.length || asked ? [{ ...r, n: 1, at: 0, by: '', asked, none: asked && !lines.length, from: carried?.from ?? '', lines, items: lines.length, packets: pk(lines) }] : []; // none: "no order today"
   });
   const byId = new Map(shops.map((r) => [r.id, r]));
   const extras = [...extra.values()].filter((e) => byId.has(e.rid)).sort((a, b) => a.at - b.at)
+    .map((e) => ({ ...e, lines: active(e.lines) })).filter((e) => e.lines.length > 0)
     .map((e) => ({ ...byId.get(e.rid)!, n: e.n, at: e.at, by: e.by, asked: true, none: false, from: '', lines: e.lines, items: e.lines.length, packets: pk(e.lines) }));
   return [...first, ...extras];
 }
@@ -1123,11 +1135,12 @@ export function loadPlan(day: number) {
 const keyLine = (l: { key: string; qty: number }[]) => new Map(l.map((x) => [x.key, x.qty]));
 /** A shop's order minus its van bills of the day, per product (only the products that differ). */
 function orderMinusBill(rid: number, day: number) {
+  const discontinued = discontinuedOrderProducts(day);
   const m = new Map<number, number>();
   for (const l of dayOrderOf(rid, day)) if (l.product_id != null && l.qty > 0) m.set(l.product_id, (m.get(l.product_id) ?? 0) + l.qty);
   for (const it of db.getAllSync<{ product_id: number | null; qty: number }>(`SELECT i.product_id, i.qty FROM order_items i JOIN orders o ON o.id = i.order_id
       WHERE o.retailer_id = ? AND o.created_at >= ? AND o.created_at < ? AND o.counter = 0 AND o.note <> ?`, rid, day, day + DAY, VAN_NOTE))
-    if (it.product_id != null) m.set(it.product_id, (m.get(it.product_id) ?? 0) - it.qty);
+    if (it.product_id != null && !discontinued.has(it.product_id)) m.set(it.product_id, (m.get(it.product_id) ?? 0) - it.qty);
   return [...m].map(([pid, q]) => [pid, Math.round(q * 1000) / 1000] as const).filter(([, q]) => Math.abs(q) > 1e-9);
 }
 export function riderBoard(day: number) {

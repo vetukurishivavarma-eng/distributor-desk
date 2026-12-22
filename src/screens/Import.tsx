@@ -65,7 +65,7 @@ export default function Import({ navigation, route }: any) {
   // the app's milk & curd products in the client's own price list layout: change prices in Excel and upload it back here
   const download = async () => {
     try {
-      const ps = db.products().filter((p) => groupOf(p.category) === 'fresh');
+      const ps = db.activeProducts().filter((p) => groupOf(p.category) === 'fresh');
       if (!ps.length) return Alert.alert('No milk & curd products yet', 'Import your price list first.');
       const date = new Date().toLocaleDateString('en-GB').replace(/\//g, '-');
       const biz = db.getBiz().name;

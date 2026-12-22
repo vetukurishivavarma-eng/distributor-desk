@@ -22,7 +22,7 @@ type Plan = ReturnType<typeof db.loadPlan>[number];
  * The rider still checks the load on My load.
  */
 export default function GiveLoad({ route }: any) {
-  const [d] = useData(() => ({ day: db.workDay(), plan: db.loadPlan(db.workDay()), board: db.riderBoard(db.workDay()), products: db.products(), ops: db.isOps() }));
+  const [d] = useData(() => ({ day: db.workDay(), plan: db.loadPlan(db.workDay()), board: db.riderBoard(db.workDay()), products: db.activeProducts(), ops: db.isOps() }));
   const [open, setOpen] = useState<number | null>(route?.params?.ret ? null : route?.params?.uid ?? null);
   // 1.46.2: packets handed back from a van (rider id being entered) and the packets typed per product
   const [ret, setRet] = useState<number | null>(route?.params?.ret ? route.params.uid : null);

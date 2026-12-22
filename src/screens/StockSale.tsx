@@ -15,7 +15,7 @@ type Mode = 'Cash' | 'UPI' | 'Credit';
  * van) plus the money received. Stock goes down at once.
  */
 export default function StockSale({ navigation }: any) {
-  const [d] = useData(() => ({ products: db.products(), shops: db.retailers(), counter: db.counterShops(), point: db.pointPerson() }));
+  const [d] = useData(() => ({ products: db.activeProducts(), shops: db.retailers(), counter: db.counterShops(), point: db.pointPerson() }));
   const [rid, setRid] = useState<number | undefined>(undefined);
   const shopId = rid ?? d.counter[0]?.id;
   const shop = d.shops.find((r) => r.id === shopId);

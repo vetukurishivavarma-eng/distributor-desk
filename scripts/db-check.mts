@@ -1626,6 +1626,8 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   const bid = D.saveProduct({ name: 'Badam milk 200ml', code: 'BM2', unit: 'btl', category: 'Badam milk', price: 20, mrp: 25, stock: 0, low_at: 5, cost: 15 }, 100);
   assert.equal(D.products().find((x) => x.id === bid)!.stock, 100, 'stock received from Uttamam');
   assert.ok(D.hasBadam());
+  assert.ok(!D.activeProducts().some((x) => x.id === bid), 'discontinued Badam milk is hidden from new sales');
+  assert.ok(D.activeProducts().some((x) => x.id === p1), 'ordinary milk remains available');
   assert.ok(!D.indentProducts(wd).some((x) => x.id === bid), 'Badam milk is not on the GCMMF indent');
   D.saveRetailer({ name: 'Badam Shop', phone: '9000000077', area: 'Z', code: 'BS', opening_due: 100, credit_limit: 0, route: 'North', route_days: 127, route_seq: 9 });
   const sh = D.retailers().find((x) => x.name === 'Badam Shop')!;
@@ -1653,11 +1655,12 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   const after = new Map(D.bankBalancesAsOf(wd).map((x) => [x.bank, x.amount]));
   if (D.bankBalancesAsOf(wd).find((x) => x.bank === 'Central Bank')!.k) assert.equal(Math.round((after.get('Central Bank')! - before.get('Central Bank')!) * 100) / 100, Math.round(upiToday * 100) / 100, 'the deposit moves Central Bank');
   assert.equal(after.get('BOI'), before.get('BOI'), 'not BOI');
-  // the order changes: each line's bill follows its own products
-  const r = D.setRequest(sh.id, wd, [{ product: T, qty: 2 }, { product: B, qty: 8 }]);
-  assert.equal(r.kind, 'updated');
-  assert.equal(D.ordersOf(sh.id).find((o) => o.line === 'badam')!.total, 160);
-  assert.ok(!D.billMismatches(wd).some((x) => x.rid === sh.id), 'two bills match the order');
+  // Older Badam orders may still be in the database, but do not carry into billing.
+  D.setRequest(sh.id, wd, [{ product: T, qty: 2 }, { product: B, qty: 8 }]);
+  assert.ok(!D.dayOrderOf(sh.id, wd).some((l) => l.product_id === bid));
+  assert.ok(!D.dayRequests(wd + 864e5).find((x) => x.id === sh.id)?.lines.some((l) => l.product_id === bid));
+  assert.equal(D.ordersOf(sh.id).find((o) => o.line === 'badam')!.total, 100, 'existing Badam bill is unchanged');
+  assert.ok(!D.billMismatches(wd).some((x) => x.rid === sh.id), 'retired products do not show false bill mismatches');
   // stock point sale of both: two counter bills, the money split by bill
   const pt = D.counterShops()[0] ?? sh;
   const sp = D.stockPointSale(pt.id, [{ product: T, qty: 1 }, { product: B, qty: 1 }], { mode: 'Cash', amount: 1000 });
@@ -1665,12 +1668,12 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   // 1.43.8: the Badam milk dashboard (bottles, sales, profit, collected, dues, stock, owed to Uttamam)
   const bd0 = D.badamDash(wd);
   assert.equal(bd0.products, 1); assert.equal(bd0.today.received, 100); assert.equal(bd0.today.receivedValue, 1500, '100 bottles at ₹15');
-  assert.equal(bd0.today.bottles, 9, '8 to the shop + 1 at the counter');
-  assert.equal(bd0.today.cost, 135); assert.equal(bd0.today.profit, Math.round((bd0.today.sales - 135) * 100) / 100);
-  assert.ok(bd0.today.sales >= 160 + 20 - 0.01, 'the shop bill 160 + the counter bottle');
+  assert.equal(bd0.today.bottles, 6, '5 to the shop + 1 at the counter');
+  assert.equal(bd0.today.cost, 90); assert.equal(bd0.today.profit, Math.round((bd0.today.sales - 90) * 100) / 100);
+  assert.ok(bd0.today.sales  >= 100 + 20 - 0.01, 'the shop bill 100 + the counter bottle');
   assert.ok(bd0.today.upi >= 70, 'Badam UPI'); assert.equal(bd0.owedUttamam, 1500, 'nothing paid to Uttamam yet');
-  assert.equal(bd0.shops.find((x) => x.id === sh.id)?.due, 90, 'the shop: 160 − 70 paid');
-  assert.equal(bd0.bottlesOnHand, 91, '100 − 9');
+  assert.equal(bd0.shops.find((x) => x.id === sh.id)?.due, 30, 'the shop: 100 − 70 paid');
+  assert.equal(bd0.bottlesOnHand, 94, '100 − 6');
   const g0 = D.sentToGcmmf(wd);
   D.addTransfer(1000, 'Uttamam', 'Badam milk', D.stamp(), 'Central Bank');
   const bd1 = D.badamDash(wd);

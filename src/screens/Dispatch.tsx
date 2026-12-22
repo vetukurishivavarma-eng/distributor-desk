@@ -187,7 +187,7 @@ export default function Dispatch({ navigation }: any) {
 export function MyDeliveries({ navigation }: any) {
   const me = cloud.session()?.user;
   const [d] = useData(() => { const orders = me ? db.dispatchOrders(db.workDay(), me.id) : [], rl = me ? db.riderLoad(db.workDay(), me.id) : { given: null, direct: false, rows: [] };
-    const ex = db.myVanExtra(), P = db.products();
+    const ex = db.myVanExtra(), P = db.activeProducts();
     const extras = [...ex.entries()].map(([key, qty]) => { const p = P.find((x) => `p${x.id}` === key); return p ? { p, qty } : null; }).filter(Boolean) as { p: db.Product; qty: number }[];
     return { orders, rl, extras, ask: me ? db.riderOrders(db.workDay(), me.id) : [], ordConf: db.ordersConfirmed(db.workDay()), shops: db.retailers(), conf: me && rl.rows.length ? db.loadConfirm(db.workDay(), me.id, rl.rows.map((r) => ({ key: r.key, loaded: r.loaded }))) : null }; }, [me?.id]);
   const [edit, setEdit] = useState<Record<string, string> | null>(null);

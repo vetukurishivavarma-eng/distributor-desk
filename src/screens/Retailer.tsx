@@ -16,7 +16,7 @@ export default function Retailer({ navigation, route }: any) {
   const id: number = route.params.id;
   const [d] = useData(() => {
     const r = db.retailer(id);
-    return r ? { r, orders: db.ordersOf(id), pays: db.paymentsOf(id), rets: db.returnsOf(id), crs: db.cratesOf(id), standing: linesFrom(db.standingOf(id), db.products()), age: db.ageOf(r), biz: db.getBiz(), admin: db.isAdmin(), lines: db.duesByLine(id, r.due), badam: db.hasBadam(), split: db.dueSplitMap(db.workDay()).get(id) ?? { prev: 0, today: 0 } } : null;
+    return r ? { r, orders: db.ordersOf(id), pays: db.paymentsOf(id), rets: db.returnsOf(id), crs: db.cratesOf(id), standing: linesFrom(db.standingOf(id), db.products()), age: db.ageOf(r), biz: db.getBiz(), admin: db.isAdmin(), lines: db.duesByLine(id, r.due), split: db.dueSplitMap(db.workDay()).get(id) ?? { prev: 0, today: 0 } } : null;
   }, [id]);
   const [pay, setPay] = useState(false);
   const [autoPay, setAutoPay] = useState<boolean>(!!route.params.pay); // came from Pay on the Retailers list
@@ -30,7 +30,8 @@ export default function Retailer({ navigation, route }: any) {
   const [crt, setCrt] = useState(false);
 
   if (!d) return <View style={s.screen} />;
-  const { r, orders, pays, rets, crs, standing, age, biz, admin, lines, badam, split } = d;
+  const { r, orders, pays, rets, crs, standing, age, biz, admin, lines, split } = d;
+  const badamDue = lines.some((entry) => entry.line === 'badam' && entry.due > 0);
   if (autoPay) { setAutoPay(false); setAmt(r.due > 0 ? String(r.due) : ''); setPay(true); }
   const ledger = [
     ...orders.map((o) => ({ k: 'o' + o.id, kind: 'order' as const, id: o.id, amount: o.total, at: o.created_at, sub: `Order #${o.id}` + (o.line === 'badam' ? ' · Badam milk' : '') })),
@@ -51,8 +52,8 @@ export default function Retailer({ navigation, route }: any) {
     const a = Number(amt);
     if (!(a > 0)) return Alert.alert('Enter the amount received');
     if (!mode) return Alert.alert('Cash or UPI?', 'Tap how the shop paid: Cash, UPI, Cheque or Bank.');
-    if (badam && !line) return Alert.alert('Which business?', 'Tap what this money is for: Amul milk & curd, or Badam milk.');
-    db.addPayment(r.id, a, mode, note.trim(), line || 'amul');
+    if (badamDue && !line) return Alert.alert('Which business?', 'Tap what this money is for: Amul milk & curd, or Badam milk.');
+    db.addPayment(r.id, a, mode, note.trim(), badamDue ? line || 'amul' : 'amul');
     setPay(false); setAmt(''); setNote(''); setMode(''); setLine('');
     const left = r.due - a;
     Alert.alert('Payment recorded', `${inr(a)} received. Balance now ${inr(left)}.`, [
@@ -146,7 +147,7 @@ export default function Retailer({ navigation, route }: any) {
         <Field label="Amount received ₹" value={amt} onChangeText={setAmt} keyboardType="decimal-pad" autoFocus selectTextOnFocus />
         <Text style={[s.label, { color: mode ? C.sub : C.red }]}>How paid? (tap one)</Text>
         <View style={[s.row, { flexWrap: 'wrap' }]}>{MODES.map((m) => <Chip key={m} on={mode === m} text={m} onPress={() => setMode(m)} />)}</View>
-        {badam && <>
+        {badamDue && <>
           <Text style={[s.label, { color: line ? C.sub : C.red }]}>For which business? (tap one)</Text>
           <View style={[s.row, { flexWrap: 'wrap' }]}>{(['amul', 'badam'] as BizLine[]).map((l) => <Chip key={l} on={line === l} text={`${LINES[l].name}${((x) => (x ? (x.due < 0 ? ' · advance ' + inr(-x.due) : ' · due ' + inr(x.due)) : ''))(lines.find((x) => x.line === l))}`} onPress={() => setLine(l)} />)}</View>
         </>}

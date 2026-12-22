@@ -16,7 +16,7 @@ export default function NewOrder({ navigation, route }: any) {
   const [busy, setBusy] = useState(false);
   const [cr, setCr] = useState({ given: '', taken: '' });
   const [grp, setGrp] = useState<ProductGroup>('fresh'); // fresh milk & curd first: that is most orders
-  const [data] = useData(() => ({ rs: db.retailers(), ps: db.products(), own: rid ? db.ratesOf(rid) : new Map<number, number>() }), [rid]);
+  const [data] = useData(() => ({ rs: db.retailers(), ps: db.activeProducts(), own: rid ? db.ratesOf(rid) : new Map<number, number>() }), [rid]);
   const [billRate, setBillRate] = useState<Record<number, number>>({}); // rate changed for this bill only
   const [rateFor, setRateFor] = useState<db.Product | null>(null);
   const rateOf = (p: db.Product) => billRate[p.id] ?? data.own.get(p.id) ?? p.price;
