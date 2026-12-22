@@ -100,8 +100,8 @@ export default function Bills({ navigation }: any) {
             <Chip on={other} text="Other supplier's bill" onPress={() => setOther(true)} />
           </View>
           {other && <Text style={[s.sub, { color: C.blue }]}>Stock bought from anyone other than GCMMF (another distributor, a dairy…). It adds stock and expected profit; the GCMMF balance, crates and indent are not touched. What is owed to the supplier shows in Suppliers (More) until paid (Bank → out, sent to the supplier).</Text>}
-          {!db.isOps() && <Text style={[s.sub, { color: C.ink }]}>Scan or upload the GCMMF bill. The office checks it and adds it to stock.</Text>}
-          {db.isOps() && <Text style={s.sub}>Scan the paper bill with the camera (all its pages in one go; the edges are found and straightened for you), or pick a PDF (scanned or sideways is fine; one PDF can hold several bills). It is read in about 30 seconds (up to a minute if the server was asleep); you can leave this screen meanwhile. Then "Add to stock" puts the packets into stock, ready to sell from New order.</Text>}
+          {!db.canReceiveBills() && <Text style={[s.sub, { color: C.ink }]}>Scan or upload the GCMMF bill. The office checks it and adds it to stock.</Text>}
+          {db.canReceiveBills() && <Text style={s.sub}>Scan the paper bill with the camera (all its pages in one go; the edges are found and straightened for you), or pick a PDF (scanned or sideways is fine; one PDF can hold several bills). It is read in about 30 seconds (up to a minute if the server was asleep); you can leave this screen meanwhile. Then "Add to stock" puts the packets into stock, ready to sell from New order.</Text>}
           <Btn icon="scan-outline" kind="butter" title="Scan bill with camera" busy={busy === 'scan' || busy === 'up'} onPress={scan} />
           <Btn icon="document-attach-outline" kind="ghost" title="Choose PDF bill" disabled={busy === 'scan' || busy === 'up'} onPress={upload} />
           {thisMonth.length > 0 && <Text style={s.sub}>This month: {thisMonth.length} upload{thisMonth.length === 1 ? '' : 's'}, {inr(thisMonth.reduce((a, b) => a + (b.summary!.total || 0), 0))}</Text>}
@@ -170,8 +170,8 @@ export default function Bills({ navigation }: any) {
                         {off && <Text style={{ color: C.red, fontSize: 13 }}>Bill lines add up to {crt} crates (CRT): check "Crate in Current Invoice" on the paper.</Text>}
                       </>;
                     })() : null}
-                    {!received.has(inv.bill_no) && db.isOps() && <Btn small icon="cube-outline" title="Add to stock" onPress={() => setReceiving(inv)} />}
-                    {!received.has(inv.bill_no) && !db.isOps() && <Text style={s.sub}>Waiting for the office to add it to stock.</Text>}
+                    {!received.has(inv.bill_no) && db.canReceiveBills() && <Btn small icon="cube-outline" title="Add to stock" onPress={() => setReceiving(inv)} />}
+                    {!received.has(inv.bill_no) && !db.canReceiveBills() && <Text style={s.sub}>Waiting for the office to add it to stock.</Text>}
                   </View>
                 ))}
               </>}

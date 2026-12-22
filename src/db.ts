@@ -86,14 +86,16 @@ export function setBiz(b: Biz) {
 // This replaces the old local admin PIN.
 export type Role = 'admin' | 'ops' | 'delivery' | 'stock' | 'partner' | 'checker';
 let role: Role | null = null;
+let receiveBills = false;
 let me = 0; // the logged-in user's id (a delivery login sees only the orders given to it)
 /** Set on login / logout. A new login starts on today (the working date of the previous login on this phone does not carry over). */
-export const setRole = (r: Role | null, userId = 0) => { if (userId !== me) work = 0; role = r; me = userId; setMoneyHidden(r === 'delivery' ? () => !hasCollectRound(me) : false); changed(); };
+export const setRole = (r: Role | null, userId = 0, receive = false) => { if (userId !== me) work = 0; role = r; receiveBills = r === 'stock' && receive; me = userId; setMoneyHidden(r === 'delivery' ? () => !hasCollectRound(me) : false); changed(); };
 export const isDelivery = () => role === 'delivery';
 export const myId = () => me;
 export const isAdmin = () => role === 'admin';
 export const isOps = () => role === 'admin' || role === 'ops';
 /** The stock point login (counts only). */
+export const canReceiveBills = () => isOps() || receiveBills;
 export const isStockUser = () => role === 'stock';
 /** Investor login: sees Business as on date (totals) only, enters nothing (1.27.0). */
 export const isPartner = () => role === 'partner';
@@ -2087,7 +2089,7 @@ export type NewProduct = { name: string; code: string; unit: string; category: s
 /** Lines with productId = null and a newProduct create that product first (stock starts at the bill's packets). */
 export function receiveBill(bill: { bill_no: string; supplier: string; bill_date: string; total: number; crates_sent?: number | null; crate_closing?: number | null },
   lines: { productId: number | null; newProduct?: NewProduct; units: number; cost?: number; billName?: string; billCode?: string; hsn?: string; gst?: number }[]) {
-  need('ops');
+  if (!canReceiveBills()) throw new Error('Your login cannot add bills to stock.');
   if (!bill.bill_no) throw new Error('This bill has no bill number.');
   // the stock is on the day the bill is scanned and added (the working date), never the date printed on the bill: GCMMF prints the
   // night before or early morning, so that date confuses (client 5-Dec-2026: "we scan on which date is important")

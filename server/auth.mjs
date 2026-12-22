@@ -38,6 +38,7 @@ export async function initAuth(pool) {
   await pool.query('ALTER TABLE desk_users ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ');
   // 1.25.3: a login that is not ops/admin may still upload GCMMF bills (switched on per login by admin; e.g. a van driver)
   await pool.query('ALTER TABLE desk_users ADD COLUMN IF NOT EXISTS can_bills BOOLEAN NOT NULL DEFAULT false');
+  await pool.query('ALTER TABLE desk_users ADD COLUMN IF NOT EXISTS can_receive_bills BOOLEAN NOT NULL DEFAULT false');
   // the stock point login (1.23.0): widen the role check on an existing table
   await pool.query(`ALTER TABLE desk_users DROP CONSTRAINT IF EXISTS desk_users_role_check;
     ALTER TABLE desk_users ADD CONSTRAINT desk_users_role_check CHECK (role IN ('admin','ops','delivery','stock','partner','checker'))`);
@@ -56,7 +57,7 @@ function throttle(key, bad) {
 async function newSession(pool, user) {
   const token = randomBytes(32).toString('hex');
   await pool.query("INSERT INTO desk_sessions(token, user_id, expires) VALUES ($1, $2, now() + $3 * interval '1 day')", [sha(token), user.id, SESSION_DAYS]);
-  return { token, user: { id: user.id, username: user.username, name: user.name, role: user.role, can_bills: !!user.can_bills } };
+  return { token, user: { id: user.id, username: user.username, name: user.name, role: user.role, can_bills: !!user.can_bills, can_receive_bills: !!user.can_receive_bills } };
 }
 
 export async function status(pool) {
@@ -81,7 +82,7 @@ export async function setup(pool, b) {
 export async function login(pool, b, ip) {
   const u = cleanUser(b?.username), key = `${u}|${ip}`;
   throttle(key, false);
-  const { rows } = await pool.query('SELECT id, username, name, role, pass, active, can_bills FROM desk_users WHERE username = $1', [u]);
+  const { rows } = await pool.query('SELECT id, username, name, role, pass, active, can_bills, can_receive_bills FROM desk_users WHERE username = $1', [u]);
   const r = rows[0];
   // Same work whether or not the user exists, so timing does not reveal usernames.
   const ok = checkPassword(String(b?.password ?? ''), r?.pass ?? 'scrypt$00$00');
@@ -95,7 +96,7 @@ export async function userFor(pool, header) {
   const m = /^Bearer ([0-9a-f]{64})$/.exec(header ?? '');
   if (!m) return null;
   const { rows } = await pool.query(
-    'SELECT u.id, u.username, u.name, u.role, u.can_bills FROM desk_sessions s JOIN desk_users u ON u.id = s.user_id WHERE s.token = $1 AND s.expires > now() AND u.active',
+    'SELECT u.id, u.username, u.name, u.role, u.can_bills, u.can_receive_bills FROM desk_sessions s JOIN desk_users u ON u.id = s.user_id WHERE s.token = $1 AND s.expires > now() AND u.active',
     [sha(m[1])]);
   return rows[0] ?? null;
 }
@@ -106,15 +107,22 @@ export const logout = (pool, header) => {
 };
 
 // ---- user management (admin) ----
-export const listUsers = async (pool) => (await pool.query('SELECT id, username, name, role, active, at, can_bills FROM desk_users WHERE deleted_at IS NULL ORDER BY id')).rows;
+export const listUsers = async (pool) => (await pool.query('SELECT id, username, name, role, active, at, can_bills, can_receive_bills FROM desk_users WHERE deleted_at IS NULL ORDER BY id')).rows;
 
 export async function addUser(pool, b) {
   const v = validate(b);
   if (!ROLES.includes(b.role)) throw httpErr(400, 'Pick a role.');
+  checkBillPermissions(b);
   try {
-    return (await pool.query('INSERT INTO desk_users(username, name, role, pass) VALUES ($1, $2, $3, $4) RETURNING id, username, name, role, active, at, can_bills',
-      [v.username, v.name, b.role, hashPassword(b.password)])).rows[0];
+    return (await pool.query('INSERT INTO desk_users(username, name, role, pass, can_bills, can_receive_bills) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, username, name, role, active, at, can_bills, can_receive_bills',
+      [v.username, v.name, b.role, hashPassword(b.password), b.can_bills ?? false, b.role === 'stock' && !!b.can_receive_bills])).rows[0];
   } catch (e) { throw e.code === '23505' ? httpErr(409, 'That username is taken.') : e; }
+}
+
+function checkBillPermissions(b) {
+  for (const key of ['can_bills', 'can_receive_bills']) {
+    if (b[key] !== undefined && typeof b[key] !== 'boolean') throw httpErr(400, key + ' must be true or false.');
+  }
 }
 
 /** Change role / name / active / password. Never leaves the business without an active admin. */
@@ -128,12 +136,12 @@ export async function updateUser(pool, id, b, me) {
     const n = (await pool.query("SELECT count(*)::int n FROM desk_users WHERE role = 'admin' AND active AND id <> $1", [id])).rows[0].n;
     if (!n) throw httpErr(400, 'There must be at least one active admin.');
   }
-  if (b.can_bills !== undefined && typeof b.can_bills !== 'boolean') throw httpErr(400, 'can_bills must be true or false.');
-  await pool.query('UPDATE desk_users SET role = $2, active = $3, name = COALESCE($4, name), pass = COALESCE($5, pass), can_bills = COALESCE($6, can_bills) WHERE id = $1',
-    [id, role, active, b.name ? String(b.name).trim().slice(0, 60) : null, b.password ? hashPassword(b.password) : null, b.can_bills ?? null]);
+  checkBillPermissions(b);
+  await pool.query('UPDATE desk_users SET role = $2, active = $3, name = COALESCE($4, name), pass = COALESCE($5, pass), can_bills = COALESCE($6, can_bills), can_receive_bills = CASE WHEN $2 = \'stock\' THEN COALESCE($7, can_receive_bills) ELSE false END WHERE id = $1',
+    [id, role, active, b.name ? String(b.name).trim().slice(0, 60) : null, b.password ? hashPassword(b.password) : null, b.can_bills ?? null, b.can_receive_bills ?? null]);
   // A password reset or a deactivation ends that person's sessions (except the admin's own current one).
   if (b.password || !active) await pool.query('DELETE FROM desk_sessions WHERE user_id = $1 AND ($2::int IS NULL OR user_id <> $2)', [id, me?.id ?? null]);
-  return (await pool.query('SELECT id, username, name, role, active, at, can_bills FROM desk_users WHERE id = $1', [id])).rows[0];
+  return (await pool.query('SELECT id, username, name, role, active, at, can_bills, can_receive_bills FROM desk_users WHERE id = $1', [id])).rows[0];
 }
 
 /** Delete a login for good (admin). Nothing they entered is touched: bills, payments, deliveries, returns, corrections and GPS points

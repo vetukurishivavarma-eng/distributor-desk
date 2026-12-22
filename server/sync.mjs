@@ -73,10 +73,12 @@ const rowOut = (r) => ({ t: r.t, k: r.k, d: r.deleted ? null : r.d, ts: Number(r
 export async function push(pool, me, body) {
   let changes = body?.changes;
   if (!Array.isArray(changes) || changes.length > MAX_CHANGES) throw httpErr(400, `Send at most ${MAX_CHANGES} changes at a time.`);
-  const canWrite = WRITE[me.role] ?? [], canDelete = DELETE[me.role] ?? [];
+  const receiveBills = me.role === 'stock' && me.can_receive_bills;
+  const canWrite = receiveBills ? [...WRITE.stock, 'purchases'] : WRITE[me.role] ?? [];
+  const canDelete = DELETE[me.role] ?? [];
   const rejected = [], stale = [];
   // a stock point login's sale: the bill before its lines (rows saved in the same millisecond can come in any order)
-  if ((me.role === 'stock' || me.role === 'delivery') && Array.isArray(changes)) { const rank = { orders: 0, order_items: 1 }; changes = [...changes].sort((a, b) => (rank[a?.t] ?? 2) - (rank[b?.t] ?? 2)); }
+  if ((me.role === 'stock' || me.role === 'delivery') && Array.isArray(changes)) { const rank = { products: 0, orders: 0, order_items: 1, stock_moves: 1 }; changes = [...changes].sort((a, b) => (rank[a?.t] ?? 2) - (rank[b?.t] ?? 2)); }
   const c = await pool.connect();
   try {
     await c.query('BEGIN');
@@ -138,11 +140,23 @@ const live = async (c, t, k) => (await c.query('SELECT d FROM desk_rows WHERE t 
  */
 async function checkLinked(c, me, t, k, d) {
   if (me.role === 'stock') {
+    if (t === 'purchases') {
+      const existing = await live(c, t, k);
+      if (existing) return same(existing) === same(d) ? existing : 'A stock login cannot change a received bill.';
+      return typeof d.bill_no === 'string' && d.bill_no.trim() && Number.isFinite(d.units) && d.units > 0 && Number.isFinite(d.total) && d.total >= 0
+        ? d : 'A receipt needs a bill number, a total and positive quantities.';
+    }
     // load given to a rider (1.38.1) and what came back on the van (1.40.0): only "given|back <date> <rider id>" rows, never a day close
     if (t === 'days') return /^(given|back) \d{4}-\d{2}-\d{2} \d+$/.test(String(k)) && d.k === k ? d : 'The stock point login can only save the load given to a rider and what came back.';
     // the stock point login counts the shelf: count rows only; a product row it sends (its phone's stock cache) changes nothing
     // leaked packets: sent to GCMMF / destroyed / found change no stock (qty 0); good packets GCMMF gives back for them (1.37.2) are stock in
     if (t === 'stock_moves') {
+      const existing = await live(c, t, k);
+      if (existing?.kind === 'recv') return same(existing) === same(d) ? existing : 'A stock login cannot change a receipt movement.';
+      if (d.kind === 'recv' && me.can_receive_bills) {
+        return !existing && Number.isFinite(d.qty) && d.qty > 0 && await live(c, 'products', d.product_id)
+          ? { ...d, counted: null, reason: '' } : 'A receipt movement needs a product and a positive quantity.';
+      }
       if (d.kind === 'count' || d.kind === 'mcount') return d;
       if (d.kind !== 'leak') return 'The stock point login can only save shelf counts and leaked packets.';
       if (d.reason === 'Received from GCMMF') {
@@ -165,8 +179,16 @@ async function checkLinked(c, me, t, k, d) {
       return Number(d.amount) > 0 ? { ...d, mode: String(d.mode || 'Cash'), note: String(d.note ?? '') } : 'Amount must be more than 0.';
     }
     const p = await live(c, 'products', k);
-    if (!p) return 'The stock point login cannot add products.';
-    return { ...p, updated_at: d.updated_at ?? p.updated_at };
+    if (!me.can_receive_bills) {
+      if (!p) return 'The stock point login cannot add products.';
+      return { ...p, updated_at: d.updated_at ?? p.updated_at };
+    }
+    const cost = Number(d.cost);
+    if (!Number.isFinite(cost) || cost < 0) return 'Product cost must be non-negative.';
+    const received = { name: d.name, code: d.code, cost, hsn: d.hsn, gst: d.gst, updated_at: d.updated_at };
+    return p ? { ...p, ...Object.fromEntries(Object.entries(received).filter(([, value]) => value !== undefined)) }
+      : { ...d, stock: 0, price: cost, mrp: cost };
+
   }
   // extra sold from the van (1.38.2): a delivery login makes only NEW bills on itself, "Extra from van", at the shop's rate
   if (me.role === 'delivery' && (t === 'orders' || t === 'order_items')) {

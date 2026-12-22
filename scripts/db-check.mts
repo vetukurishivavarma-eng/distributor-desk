@@ -2036,6 +2036,18 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.deepEqual(result(day, end), [[40, 21]]);
   assert.deepEqual(result(day - 864e5, end), [[90, 21]]);
 }
+{
+  const product = D.products().find(p => p.id === p1)!;
+  const bill = { bill_no: 'STOCK-PERMISSION-CHECK', supplier: 'GCMMF', bill_date: '', total: 25 };
+  const lines = [{ productId: product.id, units: 1, cost: 25 }];
+  D.setRole('stock', 105);
+  assert.throws(() => D.receiveBill(bill, lines), /cannot add bills/);
+  D.setRole('stock', 105, true);
+  D.receiveBill(bill, lines);
+  assert.ok(D.receivedBillNos().has(bill.bill_no));
+  assert.throws(() => D.receiveBill(bill, lines), /already in stock/);
+  D.setRole('admin');
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);

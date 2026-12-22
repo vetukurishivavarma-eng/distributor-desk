@@ -407,7 +407,7 @@ const server = http.createServer(async (req, res) => {
       if (publisher) return json(res, 200, await admin.uploadApk(pool, req));
       if (!me && !legacy) throw httpErr(401, 'Please log in.');
       // a login with "can upload GCMMF bills" (admin switch): upload a bill and see the list, nothing else in /bills
-      const billUploader = me?.can_bills && ((req.method === 'POST' && path === '/bills') || (req.method === 'GET' && path === '/bills') || billFile);
+      const billUploader = (me?.can_bills || (me?.role === 'stock' && me.can_receive_bills)) && ((req.method === 'POST' && path === '/bills') || (req.method === 'GET' && path === '/bills') || billFile);
       if (me && !ACCESS[area(path)].includes(me.role) && !billUploader) throw httpErr(403, 'Your role cannot do this.');
     }
     if (path === '/auth/me') return json(res, 200, me);
