@@ -2114,6 +2114,12 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.notifyChanged();
   assert.equal(stock(), 29, 'an older receipt is recovered using the original purchase timestamp');
   assert.deepEqual([board().morning, board().receivedLater, board().sellable], [5, 24, 29]);
+  const dairy = () => D.dairyStock(day, D.stockPointBoard(day).rows);
+  const metroCream = dairy().rows.filter((row) => row.id === id);
+  assert.deepEqual(metroCream.map((row) => row.sellable), [29], 'Metro cream in a legacy category appears under Dairy stock');
+  const packaged = dairy();
+  D.db.runSync("UPDATE products SET category = 'Dairy · Milk & cream' WHERE id = ?", id);
+  assert.deepEqual([dairy().packets, dairy().value], [packaged.packets, packaged.value], 'Metro stock already categorized as dairy is only counted once');
 }
 {
   D.setRole('admin');

@@ -850,6 +850,25 @@ export function stockPointBoard(day: number) {
     totals: { opening: add('opening'), morning: add('morning'), receivedLater: add('receivedLater'), routes: add('routes'), counter: add('counter'), returned: add('returned'), fromGcmmf: add('fromGcmmf'), leaked: add('leaked'),
       sellable: add('sellable'), total: add('total'), closing: add('closing'), held: add('held'), physical: add('physical') }, checked: active.some((x) => x.checked) };
 }
+
+/** Metro receipts share their purchase timestamp with the stock movements, including older bills. */
+export function dairyStock(day: number, rows: ReturnType<typeof stockPointBoard>['rows']) {
+  const metro = new Set(db.getAllSync<{ id: number }>(`
+    WITH metro_receipts AS (
+      SELECT created_at FROM purchases WHERE created_at < ? GROUP BY created_at
+      HAVING COUNT(*) = 1 AND MAX(CASE
+        WHEN LOWER(supplier) LIKE '%metro%' OR LOWER(bill_no) LIKE 'metro/%' THEN 1 ELSE 0 END) = 1
+    )
+    SELECT DISTINCT m.product_id id FROM stock_moves m JOIN metro_receipts r ON r.created_at = m.created_at
+    WHERE m.kind = 'recv' AND m.qty > 0`, day + DAY).map((row) => row.id));
+  const products = rows.filter((row) => row.sellable !== 0 &&
+    (groupOf(row.category) === 'dairy' || metro.has(row.id)));
+  return {
+    rows: products,
+    packets: round3(products.reduce((sum, row) => sum + row.sellable, 0)),
+    value: round2(products.reduce((sum, row) => sum + row.sellable * row.cost, 0)),
+  };
+}
 // ---- orders confirmed for a delivery day (client 6-Dec-2026) ----
 // After taking the shops' orders in Home step 7b, ops / admin press "Confirm orders": only then the stock point sees the packing lists.
 // Kept as a 'days' row with the key "orders <date>" (closed_at = when confirmed); a day close uses the bare date key, so they never meet.
