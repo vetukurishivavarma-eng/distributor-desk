@@ -2134,6 +2134,37 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal(D.countsSaved(day).get(id)?.counted, 7);
   assert.equal(D.stockPointBoard(day + 864e5).rows.find((row) => row.id === id)?.opening, 7);
 }
+{
+  D.setRole('admin');
+  const day = D.workDay(), rider = 9491;
+  const id = D.saveProduct({ name: 'Van load stock test', code: 'VAN-STOCK-TEST', unit: '1', category: 'Dairy', price: 10, mrp: 10, stock: 100, low_at: 0 });
+  D.saveRetailer({ name: 'Van load stock shop', code: 'VAN-STOCK-SHOP', phone: '', area: '', route: 'Van Stock Test', route_days: 127, route_seq: 1, opening_due: 0, credit_limit: 0 });
+  const shop = D.retailers().find((r) => r.code === 'VAN-STOCK-SHOP')!;
+  const product = () => D.products().find((p) => p.id === id)!;
+  const board = () => D.stockPointBoard(day).rows.find((row) => row.id === id)!;
+  const key = `p${id}`;
+  const line = { key, product_id: id, name: product().name, unit: product().unit, per_crate: 0, qty: 30 };
+  const bill = D.placeOrder(shop.id, [{ product: product(), qty: 20 }], '');
+  D.assignOrders([bill], rider, 'Van stock rider');
+  D.db.runSync('UPDATE orders SET created_at = ? WHERE id = ?', day + 1, bill);
+  D.saveShelfCount([{ id, qty: 80, receivedCount: 100 }], true);
+  assert.equal(board().sellable, 80, 'before loading, use the bill already in the morning stock');
+
+  D.giveLoad(day, rider, 'Van stock rider', [line], [], true);
+  assert.deepEqual([board().sellable, board().loadAdjustment, product().stock], [70, -10, 80], 'take off the physical 30 once while leaving book stock alone');
+  const later = D.placeOrder(shop.id, [{ product: product(), qty: 5 }], '');
+  D.assignOrders([later], rider, 'Van stock rider');
+  assert.equal(board().sellable, 70, 'bills from the same van do not deduct the packets again');
+  const billLine = D.orderLines(bill)[0];
+  D.addOrderReturn(bill, { [billLine.id]: 2 }, 'Good return', true);
+  assert.equal(board().sellable, 70, 'linked shop returns stay on the van until counted back');
+  D.returnFromVan(day, rider, 'Van stock rider', [{ key, qty: 2 }]);
+  assert.equal(board().sellable, 72);
+  D.saveVanBack(day, rider, 'Van stock rider', [{ key, good: 7, leaked: 1 }]);
+  assert.equal(board().sellable, 79, 'add only the good packets physically counted back');
+  D.saveShelfCount([{ id, qty: 78 }]);
+  assert.equal(board().closing, 78, 'the final shelf count remains the closing stock');
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);

@@ -60,6 +60,8 @@ export default function ShelfStock({ route }: any) {
     // "In app" = the app's stock on the working date (a past date shows that day's stock, not today's)
     // morning: "should be on shelf" = yesterday's closing + today's GCMMF bill, nothing else; once counted, the count is the stock
     const at = db.appStockAt(morning ? db.stamp() : db.dayEnd());
+    const loadAdjustments = morning ? null : new Map(db.stockPointBoard(day).rows
+      .filter((r) => !r.finalCounted && r.loadAdjustment !== 0).map((r) => [r.id, r.loadAdjustment]));
     // morning: how "expected" is made up, per product: yesterday's closing, + GCMMF bill, - sold so far, ± earlier checks
     const parts = morning ? new Map(db.stockReport(day).map((r) => [r.p.id, r])) : null;
     // products whose closing yesterday was the final shelf count (that count IS yesterday's closing stock)
@@ -68,7 +70,7 @@ export default function ShelfStock({ route }: any) {
     const direct = morning ? db.directLoads(day) : null;
     const mc = morning ? new Set(db.shelfCountsOn(day, true).map((c) => c.product_id)) : new Set<number>();
     const shelf = (id: number, fallback: number) => {
-      if (!morning) return at.get(id) ?? fallback;
+      if (!morning) return r3((at.get(id) ?? fallback) + (loadAdjustments?.get(id) ?? 0));
       if (mc.has(id)) return at.get(id) ?? fallback; // counted this morning: the stock now (= the count, less bills made after it)
       const r = parts?.get(id);
       return r ? Math.round((r.opening + r.recv) * 1000) / 1000 : at.get(id) ?? fallback;

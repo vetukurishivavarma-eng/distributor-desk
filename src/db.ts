@@ -803,7 +803,7 @@ export function placeOrder(retailerId: number, lines: BillLine[], note: string, 
  */
 /**
  * Stock point stock per product for a day (client 5-Dec-2026):
- *   stock point = morning physical count + later supplier receipts - loaded on all routes - counter sales + returned + leaked packets brought back.
+ *   stock point = morning stock + later supplier receipts - van loads - counter sales + good returns.
  * The morning count already holds yesterday's closing (opening) and the GCMMF bill, so the opening is shown, not added again.
  * Bills and returns made BEFORE that product's morning check are already in the count, so only those after it are taken.
  * No morning check yet: opening + all receipts stands in for it (checked = false). Leaked packets are kept apart (not sellable).
@@ -815,10 +815,21 @@ export function stockPointBoard(day: number) {
   const lastBy = (kind: string) => new Map(db.getAllSync<{ id: number; p: number; counted: number; received_count: number | null; at: number }>(
     'SELECT id, product_id p, counted, received_count, created_at at FROM stock_moves WHERE kind = ? AND counted IS NOT NULL AND created_at >= ? AND created_at < ? ORDER BY created_at, id', kind, day, to).map((x) => [x.p, x]));
   const mc = lastBy('mcount'), fc = lastBy('count');
-  const items = db.getAllSync<{ p: number; counter: number; qty: number; at: number }>(`SELECT i.product_id p, o.counter, i.qty, o.created_at at FROM order_items i
+  const items = db.getAllSync<{ p: number; counter: number; rider: number; qty: number; at: number }>(`SELECT i.product_id p, o.counter, o.assigned_to rider, i.qty, o.created_at at FROM order_items i
     JOIN orders o ON o.id = i.order_id WHERE i.product_id IS NOT NULL AND o.created_at >= ? AND o.created_at < ?`, day, to);
-  const rets = db.getAllSync<{ p: number; qty: number; restock: number; reason: string; at: number; shop: number | null }>(`SELECT product_id p, qty, restock, reason, created_at at,
-    retailer_id shop FROM returns WHERE product_id IS NOT NULL AND created_at >= ? AND created_at < ?`, day, to);
+  const rets = db.getAllSync<{ p: number; qty: number; restock: number; reason: string; at: number; shop: number | null; rider: number | null }>(`SELECT r.product_id p, r.qty, r.restock, r.reason, r.created_at at,
+    r.retailer_id shop, o.assigned_to rider FROM returns r
+    LEFT JOIN orders o ON o.id = r.order_id AND o.counter = 0 AND o.created_at >= ? AND o.created_at < ?
+    WHERE r.product_id IS NOT NULL AND r.created_at >= ? AND r.created_at < ?`, day, to, day, to);
+  const direct = directRiders();
+  const loads = new Map(db.getAllSync<{ k: string }>("SELECT k FROM days WHERE k LIKE ?", `given ${dayKey(day)} %`).flatMap(({ k }) => {
+    const uid = Number(k.slice(k.lastIndexOf(' ') + 1));
+    if (!(uid > 0) || direct.has(uid)) return [];
+    const given = loadGiven(day, uid);
+    if (!given?.physicallyTyped) return [];
+    const saved = vanBackSaved(day, uid);
+    return [[uid, { given, loaded: keyLine(given.lines), back: new Map(saved?.lines.map((line) => [line.key, line.good])) }]] as const;
+  }));
   const heldNow = leakHeld(to);
   const gb = db.getAllSync<{ p: number; qty: number; at: number }>("SELECT product_id p, qty, created_at at FROM stock_moves WHERE kind = 'leak' AND reason = ? AND created_at >= ? AND created_at < ?", GCMMF_BACK, day, to);
   const supplierTimes = otherSupplierReceiptTimes((sql, ...params) => db.getAllSync(sql, ...params), day, to);
@@ -832,8 +843,25 @@ export function stockPointBoard(day: number) {
     const mine = items.filter((x) => x.p === p.id && live(x.at)), back = rets.filter((x) => x.p === p.id && live(x.at));
     const opening = r?.opening ?? 0, recv = r?.recv ?? 0;
     const morning = m ? m.counted : r3(opening + recv);
-    const routes = sum(mine.filter((x) => !x.counter)), counter = sum(mine.filter((x) => x.counter));
-    const returned = r3(sum(back.filter((x) => x.shop != null && x.restock)) - sum(back.filter((x) => x.shop == null))); // less damaged at the stock point
+    // A morning receipt entry already deducts bills made before the check. Put those back for each
+    // rider whose physical load replaces their bills. A legacy shelf count stays the starting balance.
+    const key = `p${p.id}`;
+    const billedRoutes = sum(mine.filter((x) => !x.counter));
+    const billedReturns = sum(back.filter((x) => x.shop != null && x.restock));
+    let routes = billedRoutes, returned = billedReturns;
+    for (const [uid, load] of loads) {
+      if (m && m.received_count == null && load.given.first < m.at) continue;
+      routes += (load.loaded.get(key) ?? 0) - sum(mine.filter((x) => !x.counter && x.rider === uid));
+      returned += (load.back.get(key) ?? 0) - sum(back.filter((x) => x.restock && x.rider === uid));
+      if (m?.received_count != null) {
+        routes -= sum(items.filter((x) => !x.counter && x.rider === uid && x.p === p.id && x.at < m.at));
+        returned += sum(rets.filter((x) => x.restock && x.rider === uid && x.p === p.id && x.at < m.at));
+      }
+    }
+    const loadAdjustment = r3(billedRoutes - routes + returned - billedReturns);
+    routes = r3(routes);
+    returned = r3(returned - sum(back.filter((x) => x.shop == null)));
+    const counter = sum(mine.filter((x) => x.counter));
     const leaked = sum(back.filter((x) => x.shop != null && !x.restock && /leak/i.test(x.reason)));
     const fromGcmmf = sum(gb.filter((x) => x.p === p.id && live(x.at))); // good packets given back for leaked ones (before the morning check they are in it)
     const receivedLater = m ? sum(supplierReceipts.filter((x) => x.p === p.id &&
@@ -842,9 +870,9 @@ export function stockPointBoard(day: number) {
     const sellable = r3(morning + receivedLater - routes - counter + returned + fromGcmmf);
     const held = heldNow.get(p.id) ?? 0; // leaked packets held: physical stock, not for sale
     return { id: p.id, held, physical: r3(sellable + held), name: p.name, unit: p.unit, per_crate: p.per_crate, cost: p.cost ?? 0, category: p.category, opening, recv, checked: !!m, morning, morningReceived: m?.received_count ?? null, receivedLater,
-      routes, counter, returned, fromGcmmf, leaked, sellable, total: r3(sellable + leaked), closing: f ? f.counted : sellable, finalCounted: !!f };
+      routes, counter, returned, fromGcmmf, leaked, sellable, loadAdjustment, total: r3(sellable + leaked), closing: f ? f.counted : sellable, finalCounted: !!f };
   });
-  const active = rows.filter((x) => x.checked || x.finalCounted || [x.opening, x.morning, x.receivedLater, x.routes, x.counter, x.returned, x.fromGcmmf, x.leaked, x.sellable, x.closing, x.held].some((v) => v !== 0));
+  const active = rows.filter((x) => x.checked || x.finalCounted || [x.opening, x.morning, x.receivedLater, x.routes, x.counter, x.returned, x.fromGcmmf, x.leaked, x.sellable, x.closing, x.held, x.loadAdjustment].some((v) => v !== 0));
   const add = (k: 'opening' | 'morning' | 'receivedLater' | 'routes' | 'counter' | 'returned' | 'fromGcmmf' | 'leaked' | 'sellable' | 'total' | 'closing' | 'held' | 'physical') => r3(active.reduce((a, x) => a + x[k], 0));
   return { rows: active, value: round2(active.reduce((a, x) => a + x.sellable * x.cost, 0)),
     totals: { opening: add('opening'), morning: add('morning'), receivedLater: add('receivedLater'), routes: add('routes'), counter: add('counter'), returned: add('returned'), fromGcmmf: add('fromGcmmf'), leaked: add('leaked'),
@@ -1026,15 +1054,15 @@ export function confirmLoad(day: number, lines: LoadLine[]) {
 }
 // ---- load given by the stock point (client 7-Dec-2026): Deepika enters what she hands each rider, the rider confirms it ----
 // A 'days' row keyed "given <date> <rider id>" (summary = {rider, lines}). Prefilled from the rider's bills that day, else from the
-// orders for the rider's routes; extra packets (to sell on the way) are typed on top. Changes no stock (see the load check above).
+// orders for the rider's routes; extra packets (to sell on the way) are typed on top. The typed load feeds the stock-point view.
 export type GivenLine = { key: string; product_id: number | null; name: string; unit: string; per_crate: number; qty: number };
 const givenKey = (day: number, uid: number) => `given ${dayKey(day)} ${uid}`;
 export function loadGiven(day: number, uid: number) {
   const r = db.getFirstSync<{ closed_at: number; by_name: string; summary: string }>('SELECT closed_at, by_name, summary FROM days WHERE k = ?', givenKey(day, uid));
   if (!r) return null;
-  let lines: GivenLine[] = [], extra: GivenLine[] | null = null, first = r.closed_at, typed = true, returned: VanReturn[] = [];
-  try { const j = JSON.parse(r.summary); lines = j.lines ?? []; extra = Array.isArray(j.extra) ? j.extra : null; first = Number(j.first) || r.closed_at; typed = j.typed !== false; returned = Array.isArray(j.returned) ? j.returned : []; } catch { /* bad row */ }
-  return { at: r.closed_at, first, by: r.by_name, lines, extra, typed, returned };
+  let lines: GivenLine[] = [], extra: GivenLine[] | null = null, first = r.closed_at, typed = true, physicallyTyped = false, returned: VanReturn[] = [];
+  try { const j = JSON.parse(r.summary); lines = j.lines ?? []; extra = Array.isArray(j.extra) ? j.extra : null; first = Number(j.first) || r.closed_at; typed = j.typed !== false; physicallyTyped = j.typed === true; returned = Array.isArray(j.returned) ? j.returned : []; } catch { /* bad row */ }
+  return { at: r.closed_at, first, by: r.by_name, lines, extra, typed, physicallyTyped, returned };
 }
 /** `extra` (1.43.9): the packets on top of the bills (to sell on the way), kept apart so a later change of the bills is shown alone.
  *  `typed` (1.46.0, client 18-Dec-2026: "make loading of packets manual by typing in Deepika, ops and admin"): true = the packets were
@@ -1045,7 +1073,7 @@ export function giveLoad(day: number, uid: number, rider: string, lines: GivenLi
   if (typed && !isOps() && isDirectRider(uid)) throw new Error(`${rider} loads at the GCMMF godown: ops types that load.`);
   const tidy = (xs: GivenLine[]) => xs.filter((l) => l.qty > 0).map((l) => ({ key: l.key, product_id: l.product_id, name: l.name, unit: l.unit, per_crate: l.per_crate ?? 0, qty: Math.round(l.qty * 1000) / 1000 }));
   const clean = tidy(lines);
-  if (!clean.length) throw new Error('Type the packets given.');
+  if (!clean.length && (!typed || !lines.length)) throw new Error('Type the packets given.');
   if (lines.some((l) => !(l.qty >= 0) || !Number.isFinite(l.qty))) throw new Error('Packets must be 0 or more.');
   const was = loadGiven(day, uid);
   db.runSync('INSERT OR REPLACE INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', givenKey(day, uid), Date.now(), editor,
@@ -1074,8 +1102,8 @@ export type VanReturn = { key: string; name: string; unit: string; qty: number; 
 /**
  * 1.46.2 (client 18-Dec-2026: "flag the differences in the loading to riders and also add return of the packets"): packets handed back
  * from a van to the stock point (an order cut after loading, a shop that took nothing). The load given comes down by them (extra first,
- * then the rest), the rider checks the new load, vans back expects that many less. Stock does not move: a load never takes stock out
- * (the bills do). Stock point, ops, admin.
+ * then the rest), the rider checks the new load, and vans back expects that many less. The stock-point view uses the reduced load.
+ * Stock point, ops, admin.
  */
 export function returnFromVan(day: number, uid: number, rider: string, back: { key: string; qty: number }[]) {
   need('stock');
@@ -1250,8 +1278,7 @@ export function riderLeaving(day: number, uid: number, rider: string, extra: Giv
 // When a van comes back, the stock point counts what is physically on it, per product: good packets and leaked packets.
 // Should come back = what the rider took (received on My load, else given, else the bills) - what the bills sold + what shops gave back.
 // Missing = should come back - good - leaked: packets lost or not accounted for on that van. Kept as a 'days' row
-// "back <date> <rider id>" (summary = {rider, lines}); like the load it changes no stock (bills and returns already did; the final shelf
-// count still sets the stock), it only shows WHERE a difference came from: on a van, or at the stock point (the final count).
+// "back <date> <rider id>" (summary = {rider, lines}). For typed loads, the stock-point view uses the count of good packets back.
 export type BackLine = { key: string; product_id: number | null; name: string; unit: string; per_crate: number; took: number; sold: number; returned: number; leakedRet: number; expected: number; good: number | null; leaked: number | null; missing: number | null };
 const backKey = (day: number, uid: number) => `back ${dayKey(day)} ${uid}`;
 export function vanBackSaved(day: number, uid: number) {

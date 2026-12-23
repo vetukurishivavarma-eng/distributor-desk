@@ -220,7 +220,7 @@ export function Tile({ label, value, sub, tone = C.ink, onPress }: { label: stri
 }
 
 const COLS = [
-  ['opening', 'Opening'], ['morning', 'Morning stock'], ['receivedLater', '+ Later supplier receipts'], ['routes', '− Routes'], ['counter', '− Uttamam stock point sale'], ['returned', '+ Returned'], ['fromGcmmf', '+ From GCMMF (leaked replaced)'],
+  ['opening', 'Opening'], ['morning', 'Morning stock'], ['receivedLater', '+ Later supplier receipts'], ['routes', '− Van loads'], ['counter', '− Uttamam stock point sale'], ['returned', '+ Returned'], ['fromGcmmf', '+ From GCMMF (leaked replaced)'],
   ['sellable', '= Good stock (for sale)'], ['held', '+ Leaked held'], ['physical', '= Physical stock'], ['closing', 'Closing → next day opening'],
 ] as const;
 
@@ -253,7 +253,7 @@ export default function StockPointStock() {
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <ScrollView contentContainerStyle={s.pad}>
         <DateBar />
-        <Text style={s.sub}>Good stock = morning physical count + later supplier receipts − all routes − Uttamam stock point sales + returned + good packets GCMMF gave back for leaked ones. Leaked packets held stay in the physical stock (kept apart, not for sale) until sent to GCMMF or destroyed: physical stock = good + leaked held. Closing (good packets) is the final shelf count when saved, else the good stock; it is the next day's opening.</Text>
+        <Text style={s.sub}>Good stock uses typed van loads and good packets counted back. Until a load is typed, route bills estimate what went out. The van loads column accounts for bills already deducted in the morning stock. Closing uses the saved final shelf count when available and becomes the next day's opening.</Text>
         <ScrollView horizontal>
           <View>
             <View style={[s.row, { gap: 0, borderBottomWidth: 1, borderColor: C.line, paddingBottom: 6, alignItems: 'flex-end' }]}>
