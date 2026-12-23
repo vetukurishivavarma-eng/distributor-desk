@@ -1292,18 +1292,30 @@ export function vanBackPlan(day: number, onlyRider?: number) {
   const P = new Map(products().map((p) => [p.id, p]));
   const keyOf = (pid: number | null, name: string, unit: string) => (pid != null ? `p${pid}` : `n${name}|${unit}`);
   return loadPlan(day).filter((x) => onlyRider == null || x.uid === onlyRider).map((x) => {
-    const m = new Map<string, BackLine & { pending: number; unsellableRet: number }>();
+    const planned = keyLine(x.expected);
+    const m = new Map<string, BackLine & { pending: number; unsellableRet: number; unlinkedGood: number }>();
     const get = (key: string, pid: number | null, name: string, unit: string) => {
       let o = m.get(key);
-      if (!o) { const p = pid != null ? P.get(pid) : undefined; o = { key, product_id: pid, name: p?.name ?? name, unit: p?.unit ?? unit, per_crate: p?.per_crate ?? 0, took: 0, sold: 0, pending: 0, returned: 0, unsellableRet: 0, leakedRet: 0, expected: 0, good: null, leaked: null, missing: null }; m.set(key, o); }
+      if (!o) { const p = pid != null ? P.get(pid) : undefined; o = { key, product_id: pid, name: p?.name ?? name, unit: p?.unit ?? unit, per_crate: p?.per_crate ?? 0, took: 0, sold: 0, pending: 0, returned: 0, unsellableRet: 0, unlinkedGood: 0, leakedRet: 0, expected: 0, good: null, leaked: null, missing: null }; m.set(key, o); }
       return o;
     };
     const pidOf = (key: string) => (key.startsWith('p') ? Number(key.slice(1)) || null : null);
     // what the rider took: received on My load, else what the stock point entered as given, else the bills
     const os = dispatchOrders(day, x.uid).filter((o) => !o.counter);
-    if (x.c && x.c.lines.length) {
-      for (const l of x.c.lines) get(l.key, pidOf(l.key), l.name, l.unit).took += l.got;
-      for (const b of x.given?.returned ?? []) if (b.at > x.c.at) get(b.key, pidOf(b.key), b.name, b.unit).took -= b.qty; // handed back after the rider's check
+    const check = x.c;
+    const handedBack = check ? (x.given?.returned ?? []).filter((r) => r.at > check.at) : [];
+    // An updated physical load supersedes an earlier confirmation. A hand-back alone just reduces it.
+    let newLoad = false;
+    if (check?.changed && x.given?.physicallyTyped && x.given.at >= check.at) {
+      const previous = new Map(check.lines.map((l) => [l.key, l.loaded]));
+      for (const r of handedBack) previous.set(r.key, r3((previous.get(r.key) ?? 0) - r.qty));
+      const current = keyLine(x.given.lines);
+      newLoad = x.given.lines.some((l) => r3(previous.get(l.key) ?? 0) !== l.qty)
+        || [...previous].some(([key, qty]) => qty > 0 && !current.has(key));
+    }
+    if (check?.lines.length && !newLoad) {
+      for (const l of check.lines) get(l.key, pidOf(l.key), l.name, l.unit).took += l.got;
+      for (const r of handedBack) get(r.key, pidOf(r.key), r.name, r.unit).took -= r.qty;
     }
     else if (x.given) for (const l of x.given.lines) get(l.key, l.product_id, l.name, l.unit).took += l.qty;
     else for (const o of os) for (const l of o.lines) get(keyOf(l.product_id, l.name, l.unit), l.product_id, l.name, l.unit).took += l.qty;
@@ -1322,6 +1334,7 @@ export function vanBackPlan(day: number, onlyRider?: number) {
       const o = get(keyOf(t.product_id, t.name, t.unit), t.product_id, t.name, t.unit);
       o.returned += t.qty;
       if (!t.restock) o.unsellableRet += t.qty;
+      if (t.restock && t.order_id == null) o.unlinkedGood += t.qty;
       if (!t.restock && /leak/i.test(t.reason)) o.leakedRet += t.qty;
     }
     const saved = vanBackSaved(day, x.uid), sv = new Map((saved?.lines ?? []).map((l) => [l.key, l]));
@@ -1334,7 +1347,8 @@ export function vanBackPlan(day: number, onlyRider?: number) {
     const lines = [...m.values()].map((o) => {
       const expected = r3(Math.max(0, o.took - o.sold) + o.returned), b = sv.get(o.key);
       const good = saved ? b?.good ?? 0 : null, leaked = saved ? b?.leaked ?? 0 : null;
-      return { ...o, took: r3(o.took), sold: r3(o.sold), returned: r3(o.returned), leakedRet: r3(o.leakedRet), expected, good, leaked, missing: saved ? r3(expected - good! - leaked!) : null };
+      const stillToBill = r3(Math.max(0, (planned.get(o.key) ?? 0) - o.sold));
+      return { ...o, took: r3(o.took), sold: r3(o.sold), returned: r3(o.returned), leakedRet: r3(o.leakedRet), expected, good, leaked, missing: saved ? r3(expected - good! - leaked!) : null, stillToBill };
     }).filter((o) => o.took || o.sold || o.returned || (o.good ?? 0) || (o.leaked ?? 0)).sort((a, b) => a.name.localeCompare(b.name));
     const sum = (f: (l: BackLine) => number) => r3(lines.reduce((a, l) => a + f(l), 0));
     return { uid: x.uid, name: x.name, routes: x.routes, saved, lines, bills: os.length, open: os.filter((o) => !o.delivered_at).length,
@@ -1347,7 +1361,8 @@ export function riderVanStock(day: number, uid: number) {
   const handedBack = vanBackSaved(day, uid);
   const lines = handedBack ? [] : (vanBackPlan(day, uid)[0]?.lines ?? []).map((line) => {
     const good = round3(Math.max(0, line.took - line.sold + line.pending + line.returned - line.unsellableRet));
-    return { key: line.key, name: line.name, unit: line.unit, good, pending: round3(line.pending), unsellable: round3(line.unsellableRet) };
+    const available = round3(Math.max(0, good - line.pending - line.stillToBill - line.unlinkedGood));
+    return { key: line.key, name: line.name, unit: line.unit, good, available, pending: round3(line.pending), unsellable: round3(line.unsellableRet) };
   }).filter((line) => line.good || line.unsellable);
   const total = round3(lines.reduce((sum, line) => sum + line.good + line.unsellable, 0));
   return { lines, total, handedBack: !!handedBack };
@@ -1982,15 +1997,13 @@ export const UNSOLD = 'Unsold';
 /** The shop cancelled its order after the rider left (client 7-Dec-2026): everything comes back, the shop is not charged. */
 export const CANCELLED = 'Cancelled';
 export const VAN_NOTE = 'Extra from van';
-/** Extra packets on my van (given by the stock point beyond my bills), per product key. */
+/** Good packets physically left on my van after reserving the rest of my deliveries. */
 export function myVanExtra(day = workDay()) {
-  if (vanBackSaved(day, me)) return new Map<string, number>();
-  const x = loadPlan(day).find((r) => r.uid === me);
-  return new Map((x?.extra ?? []).map((e) => [e.key, e.qty]));
+  return new Map(riderVanStock(day, me).lines.filter((line) => line.available > 0).map((line) => [line.key, line.available]));
 }
 /**
  * A shop takes more than its bill (client 7-Dec-2026): the rider bills it from the extra on the van. A new bill for that shop at its
- * rate (note "Extra from van"), on the rider and already delivered; it can never be more than the extra the stock point gave.
+ * rate (note "Extra from van"), on the rider and already delivered; it can never exceed available good stock on the van.
  */
 export function vanSale(retailerId: number, lines: BillLine[]) {
   const at = stamp();
@@ -2007,7 +2020,7 @@ function insertVanSale(retailerId: number, lines: BillLine[], at: number) {
   for (const l of lines) {
     const key = `p${l.product.id}`;
     const have = extra.get(key) ?? 0;
-    if (l.qty > have + 1e-9) throw new Error(have > 0 ? `Only ${have} extra ${pname(l.product)} on your van.` : `No extra ${pname(l.product)} on your van (the stock point gives extra on Load to riders).`);
+    if (l.qty > have + 1e-9) throw new Error(have > 0 ? `Only ${have} extra ${pname(l.product)} on your van.` : `No extra ${pname(l.product)} is available on your van. Check your saved load and pending deliveries.`);
     extra.set(key, have - l.qty);
   }
   const id = insertOrder(retailerId, lines.map((l) => ({ product: l.product, qty: l.qty })), VAN_NOTE, noCrates, at);

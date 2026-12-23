@@ -2169,32 +2169,42 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.setRole('admin');
   const day = D.workDay(), rider = 9492;
   const pid = D.saveProduct({ name: 'Delivery add-on test', code: 'DELIVERY-ADD-ON', unit: '1', category: 'Dairy', price: 10, mrp: 15, stock: 40, low_at: 0 });
+  const curdId = D.saveProduct({ name: 'Delivery add-on curd', code: 'DELIVERY-ADD-ON-CURD', unit: '1', category: 'Dairy', price: 15, mrp: 20, stock: 10, low_at: 0 });
   D.saveRetailer({ name: 'Delivery add-on shop', code: 'DELIVERY-ADD-ON-SHOP', phone: '', area: '', route: 'Delivery Add-on Van', route_days: 127, route_seq: 1, opening_due: 0, credit_limit: 0 });
   const shop = D.retailers().find((row) => row.code === 'DELIVERY-ADD-ON-SHOP')!;
   const product = D.products().find((row) => row.id === pid)!;
-  D.setRequest(shop.id, day, [{ product, qty: 8 }]);
-  const original = D.placeOrder(shop.id, [{ product, qty: 8 }], '');
+  const curd = D.products().find((row) => row.id === curdId)!;
+  const requested = [{ product, qty: 8 }, { product: curd, qty: 2 }];
+  D.setRequest(shop.id, day, requested);
+  const original = D.placeOrder(shop.id, requested, '');
   D.assignOrders([original], rider, 'Add-on rider');
-  D.giveLoad(day, rider, 'Add-on rider', [{ key: `p${pid}`, product_id: pid, name: product.name, unit: product.unit, per_crate: 0, qty: 10 }], [], true);
+  D.giveLoad(day, rider, 'Add-on rider', [
+    { key: `p${pid}`, product_id: pid, name: product.name, unit: product.unit, per_crate: 0, qty: 10 },
+    { key: `p${curdId}`, product_id: curdId, name: curd.name, unit: curd.unit, per_crate: 0, qty: 2 },
+  ], [], true);
   D.setRole('delivery', rider);
   assert.equal(D.myVanExtra(day).get(`p${pid}`), 2);
   const onVan = () => D.riderVanStock(day, rider);
-  assert.deepEqual([onVan().total, onVan().lines[0].pending], [10, 8], 'the van still carries orders awaiting delivery');
+  const vanLine = () => onVan().lines.find((line) => line.key === `p${pid}`)!;
+  assert.deepEqual([onVan().total, vanLine().pending], [12, 8], 'the van still carries orders awaiting delivery');
   assert.throws(() => D.markDelivered(original, {}, rider, null, D.UNSOLD, [{ product, qty: 3 }]), /Only 2 extra/);
   assert.equal(D.deliveryOf(original), null, 'an excessive add-on leaves the original delivery open');
   assert.deepEqual(D.dispatchOrders(day, rider).map((row) => row.id), [original]);
-  const line = D.orderLines(original)[0];
+  const line = D.orderLines(original).find((item) => item.product_id === pid)!;
+  const curdLine = D.orderLines(original).find((item) => item.product_id === curdId)!;
   assert.throws(() => D.markDelivered(original, { [line.id]: 9 }, rider, null, D.UNSOLD, [{ product, qty: 2 }]), /kept must be/);
   assert.deepEqual(D.dispatchOrders(day, rider).map((row) => row.id), [original], 'an invalid delivery rolls back the extra bill');
-  D.markDelivered(original, { [line.id]: 7 }, rider, null, D.UNSOLD, [{ product, qty: 2 }]);
+  D.markDelivered(original, { [line.id]: 7, [curdLine.id]: 0 }, rider, null, D.UNSOLD, [{ product, qty: 2 }]);
   const addOn = D.dispatchOrders(day, rider).find((row) => row.note === D.VAN_NOTE)!;
   assert.equal(addOn.lines[0].qty, 2);
   assert.ok(D.deliveryOf(original) && D.deliveryOf(addOn.id));
-  assert.equal(D.orderLines(original)[0].left, 7);
-  assert.deepEqual([onVan().total, onVan().lines[0].good, onVan().lines[0].pending], [1, 1, 0], 'a packet the shop did not take stays on the van');
+  assert.equal(D.orderLines(original).find((item) => item.id === line.id)?.left, 7);
+  assert.equal(D.orderLines(original).find((item) => item.id === curdLine.id)?.left, 0, 'the full curd line can come back while adding another product');
+  assert.deepEqual([onVan().total, vanLine().good, vanLine().pending], [3, 1, 0], 'unsold packets stay on the van');
+  assert.equal(D.myVanExtra(day).get(`p${pid}`), 1, 'the refused good packet is available for another shop');
   D.setRole('admin');
   D.returnFromVan(day, rider, 'Add-on rider', [{ key: `p${pid}`, qty: 1 }]);
-  assert.equal(onVan().total, 0, 'a packet handed back early is removed from the van balance');
+  assert.equal(onVan().total, 2, 'a packet handed back early is removed from the van balance');
   D.saveVanBack(day, rider, 'Add-on rider', [{ key: `p${pid}`, good: 0, leaked: 0 }]);
   assert.deepEqual(onVan(), { lines: [], total: 0, handedBack: true });
 }

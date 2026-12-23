@@ -184,8 +184,8 @@ export default function Dispatch({ navigation }: any) {
 }
 
 type VanExtra = { p: db.Product; qty: number };
-function vanExtras(): VanExtra[] {
-  const available = db.myVanExtra();
+function vanExtras(stock?: ReturnType<typeof db.riderVanStock>): VanExtra[] {
+  const available = stock ? new Map(stock.lines.map((line) => [line.key, line.available])) : db.myVanExtra();
   return db.activeProducts().flatMap((p) => {
     const qty = available.get(`p${p.id}`);
     return qty ? [{ p, qty }] : [];
@@ -199,8 +199,8 @@ export function MyDeliveries({ navigation }: any) {
     const day = db.workDay();
     const orders = me ? db.dispatchOrders(day, me.id) : [];
     const rl = me ? db.riderLoad(day, me.id) : { given: null, direct: false, rows: [] };
-    const extras = vanExtras();
     const stock = me ? db.riderVanStock(day, me.id) : null;
+    const extras = stock ? vanExtras(stock) : [];
     return { orders, rl, extras, stock, ask: me ? db.riderOrders(day, me.id) : [], ordConf: db.ordersConfirmed(day), shops: db.retailers(),
       conf: me && rl.rows.length ? db.loadConfirm(day, me.id, rl.rows.map((r) => ({ key: r.key, loaded: r.loaded }))) : null };
   }, [me?.id]);
@@ -481,6 +481,7 @@ export function MarkSheet({ o, userId, onClose }: { o: db.DispatchOrder; userId:
   const [kept, setKept] = useState<Record<number, number>>(() => Object.fromEntries(o.lines.map((l) => [l.id, l.left])));
   const back = o.lines.reduce((a, l) => a + l.left - kept[l.id], 0);
   const [more, setMore] = useState<ExtraInputs>({});
+  const originalLineByProduct = new Map(o.lines.filter((l) => l.left > 0 && l.product_id != null).reverse().map((l) => [l.product_id, l.id]));
   const add = extraLines(extras, more);
   const moreN = add?.reduce((a, line) => a + line.qty, 0) ?? 0;
   const [busy, setBusy] = useState(false);
@@ -489,6 +490,12 @@ export function MarkSheet({ o, userId, onClose }: { o: db.DispatchOrder; userId:
     setBusy(true);
     try {
       const pos = await track.stampPosition();
+      const latest = db.orderLines(o.id);
+      if (latest.length !== o.lines.length || latest.some((line, i) => line.id !== o.lines[i].id || line.left !== o.lines[i].left)) {
+        onClose();
+        Alert.alert('Bill changed', 'Open the bill again and check the quantities before marking it delivered.');
+        return;
+      }
       db.markDelivered(o.id, cancel ? Object.fromEntries(o.lines.map((l) => [l.id, 0])) : kept,
         userId, pos, cancel ? db.CANCELLED : db.UNSOLD, cancel ? [] : add ?? []);
       onClose();
@@ -498,18 +505,41 @@ export function MarkSheet({ o, userId, onClose }: { o: db.DispatchOrder; userId:
     [{ text: 'No', style: 'cancel' }, { text: 'Yes, cancelled', style: 'destructive', onPress: () => save(true) }]);
   return (
     <Sheet visible onClose={onClose} title={o.shop}>
-      <Text style={s.sub}>Set how many the shop kept. The rest is unsold: bring it back, it goes into stock and the shop is not charged for it.</Text>
+      <Text style={s.sub}>Set how many the shop kept. Use + to add extra packets available on the van. Bring back any packets the shop did not take.</Text>
       <ScrollView style={{ maxHeight: 340 }} keyboardShouldPersistTaps="handled">
-        {o.lines.filter((l) => l.left > 0).map((l) => (
-          <View key={l.id} style={[s.row, { paddingVertical: 6, borderBottomWidth: 1, borderColor: C.line }]}>
-            <View style={{ flex: 1 }}>
-              <Text style={s.t}>{l.name} <Text style={s.sub}>{packTag(l)}</Text></Text>
-              <Text style={s.sub}>Loaded {l.left}{l.left - kept[l.id] ? ` · ${l.left - kept[l.id]} back` : ''}</Text>
+        {o.lines.filter((l) => l.left > 0).map((l) => {
+          const pid = l.product_id;
+          const canAddHere = pid != null && originalLineByProduct.get(pid) === l.id;
+          const available = canAddHere ? extras.find((item) => item.p.id === pid)?.qty ?? 0 : 0;
+          const extra = canAddHere ? Number(more[pid] ?? 0) || 0 : 0;
+          const keptQty = kept[l.id];
+          const step = (delta: -1 | 1) => {
+            if (delta > 0 && keptQty >= l.left) {
+              if (pid != null && extra < available) {
+                setMore((values) => ({ ...values, [pid]: String(Math.min(available, Math.round((extra + 1) * 1000) / 1000)) }));
+              } else {
+                Alert.alert('Extra stock', available > 0
+                  ? `All ${available} extra ${pname(l)} available on your van have been added.`
+                  : `No extra ${pname(l)} is available after reserving pending deliveries. Check your saved van load.`);
+              }
+              return;
+            }
+            if (delta < 0 && pid != null && extra > 0) {
+              setMore((values) => ({ ...values, [pid]: String(Math.max(0, Math.round((extra - 1) * 1000) / 1000)) }));
+              return;
+            }
+            setKept((values) => ({ ...values, [l.id]: Math.min(l.left, Math.max(0, values[l.id] + delta)) }));
+          };
+          return (
+            <View key={l.id} style={[s.row, { paddingVertical: 6, borderBottomWidth: 1, borderColor: C.line }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={s.t}>{l.name} <Text style={s.sub}>{packTag(l)}</Text></Text>
+                <Text style={s.sub}>Billed {l.left}{l.left - keptQty ? ` · ${l.left - keptQty} back` : ''}{extra ? ` · ${extra} extra added` : ''}</Text>
+              </View>
+              <Stepper label={l.name} value={Math.round((keptQty + extra) * 1000) / 1000} onMinus={() => step(-1)} onPlus={() => step(1)} />
             </View>
-            <Stepper label={l.name} value={kept[l.id]} onMinus={() => setKept({ ...kept, [l.id]: Math.max(0, kept[l.id] - 1) })}
-              onPlus={() => setKept({ ...kept, [l.id]: Math.min(l.left, kept[l.id] + 1) })} />
-          </View>
-        ))}
+          );
+        })}
         <Text style={[s.label, { marginTop: 10 }]}>Extra packets delivered</Text>
         {extras.length ? <ExtraPacketInputs extras={extras} values={more} onChange={setMore} />
           : <Text style={s.sub}>No extra stock is available on this van. Ask the stock point to check the saved load.</Text>}
