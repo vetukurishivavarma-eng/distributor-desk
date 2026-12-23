@@ -1287,15 +1287,15 @@ export function vanBackSaved(day: number, uid: number) {
   let lines: { key: string; good: number; leaked: number }[] = []; try { lines = JSON.parse(r.summary).lines ?? []; } catch { /* bad row */ }
   return { at: r.closed_at, by: r.by_name, lines };
 }
-export function vanBackPlan(day: number) {
+export function vanBackPlan(day: number, onlyRider?: number) {
   const r3 = (n: number) => Math.round(n * 1000) / 1000;
   const P = new Map(products().map((p) => [p.id, p]));
   const keyOf = (pid: number | null, name: string, unit: string) => (pid != null ? `p${pid}` : `n${name}|${unit}`);
-  return loadPlan(day).map((x) => {
-    const m = new Map<string, BackLine>();
+  return loadPlan(day).filter((x) => onlyRider == null || x.uid === onlyRider).map((x) => {
+    const m = new Map<string, BackLine & { pending: number; unsellableRet: number }>();
     const get = (key: string, pid: number | null, name: string, unit: string) => {
       let o = m.get(key);
-      if (!o) { const p = pid != null ? P.get(pid) : undefined; o = { key, product_id: pid, name: p?.name ?? name, unit: p?.unit ?? unit, per_crate: p?.per_crate ?? 0, took: 0, sold: 0, returned: 0, leakedRet: 0, expected: 0, good: null, leaked: null, missing: null }; m.set(key, o); }
+      if (!o) { const p = pid != null ? P.get(pid) : undefined; o = { key, product_id: pid, name: p?.name ?? name, unit: p?.unit ?? unit, per_crate: p?.per_crate ?? 0, took: 0, sold: 0, pending: 0, returned: 0, unsellableRet: 0, leakedRet: 0, expected: 0, good: null, leaked: null, missing: null }; m.set(key, o); }
       return o;
     };
     const pidOf = (key: string) => (key.startsWith('p') ? Number(key.slice(1)) || null : null);
@@ -1307,7 +1307,11 @@ export function vanBackPlan(day: number) {
     }
     else if (x.given) for (const l of x.given.lines) get(l.key, l.product_id, l.name, l.unit).took += l.qty;
     else for (const o of os) for (const l of o.lines) get(keyOf(l.product_id, l.name, l.unit), l.product_id, l.name, l.unit).took += l.qty;
-    for (const o of os) for (const l of o.lines) get(keyOf(l.product_id, l.name, l.unit), l.product_id, l.name, l.unit).sold += l.qty;
+    for (const o of os) for (const l of o.lines) {
+      const row = get(keyOf(l.product_id, l.name, l.unit), l.product_id, l.name, l.unit);
+      row.sold += l.qty;
+      if (!o.delivered_at) row.pending += l.left;
+    }
     // packets the shops gave back on this van: returns on the rider's bills, and returns that day from its routes' shops not tied to a bill
     const ids = os.map((o) => o.id), routes = x.routes;
     const rets = db.getAllSync<{ product_id: number | null; name: string; unit: string; qty: number; restock: number; reason: string; order_id: number | null; route: string | null }>(
@@ -1316,7 +1320,9 @@ export function vanBackPlan(day: number) {
     for (const t of rets) {
       if (!(t.order_id != null ? ids.includes(t.order_id) : t.route != null && routes.includes(t.route))) continue;
       const o = get(keyOf(t.product_id, t.name, t.unit), t.product_id, t.name, t.unit);
-      o.returned += t.qty; if (!t.restock && /leak/i.test(t.reason)) o.leakedRet += t.qty;
+      o.returned += t.qty;
+      if (!t.restock) o.unsellableRet += t.qty;
+      if (!t.restock && /leak/i.test(t.reason)) o.leakedRet += t.qty;
     }
     const saved = vanBackSaved(day, x.uid), sv = new Map((saved?.lines ?? []).map((l) => [l.key, l]));
     for (const l of sv.values()) {
@@ -1335,6 +1341,16 @@ export function vanBackPlan(day: number) {
       expected: sum((l) => l.expected), good: sum((l) => l.good ?? 0), leaked: sum((l) => l.leaked ?? 0),
       missing: sum((l) => Math.max(0, l.missing ?? 0)), extra: sum((l) => Math.max(0, -(l.missing ?? 0))) };
   }).filter((x) => x.lines.length);
+}
+/** The rider still carries open deliveries. Only deliveries that happened reduce the load. */
+export function riderVanStock(day: number, uid: number) {
+  const handedBack = vanBackSaved(day, uid);
+  const lines = handedBack ? [] : (vanBackPlan(day, uid)[0]?.lines ?? []).map((line) => {
+    const good = round3(Math.max(0, line.took - line.sold + line.pending + line.returned - line.unsellableRet));
+    return { key: line.key, name: line.name, unit: line.unit, good, pending: round3(line.pending), unsellable: round3(line.unsellableRet) };
+  }).filter((line) => line.good || line.unsellable);
+  const total = round3(lines.reduce((sum, line) => sum + line.good + line.unsellable, 0));
+  return { lines, total, handedBack: !!handedBack };
 }
 export function saveVanBack(day: number, uid: number, rider: string, lines: { key: string; good: number; leaked: number }[]) {
   need('stock');
@@ -1968,6 +1984,7 @@ export const CANCELLED = 'Cancelled';
 export const VAN_NOTE = 'Extra from van';
 /** Extra packets on my van (given by the stock point beyond my bills), per product key. */
 export function myVanExtra(day = workDay()) {
+  if (vanBackSaved(day, me)) return new Map<string, number>();
   const x = loadPlan(day).find((r) => r.uid === me);
   return new Map((x?.extra ?? []).map((e) => [e.key, e.qty]));
 }
@@ -1976,22 +1993,26 @@ export function myVanExtra(day = workDay()) {
  * rate (note "Extra from van"), on the rider and already delivered; it can never be more than the extra the stock point gave.
  */
 export function vanSale(retailerId: number, lines: BillLine[]) {
-  if (!isDelivery() && !isOps()) throw new Error('Only a delivery login sells from its van.');
-  const day = workDay(), now = stamp();
-  assertOpen(now);
-  if (!lines.length || lines.some((l) => !(l.qty > 0))) throw new Error('Type how many packets.');
-  const extra = myVanExtra(day);
-  for (const l of lines) {
-    const have = extra.get(`p${l.product.id}`) ?? 0;
-    if (l.qty > have + 1e-9) throw new Error(have > 0 ? `Only ${have} extra ${pname(l.product)} on your van.` : `No extra ${pname(l.product)} on your van (the stock point gives extra on Load to riders).`);
-  }
+  const at = stamp();
   let id = 0;
-  db.withTransactionSync(() => {
-    id = insertOrder(retailerId, lines.map((l) => ({ product: l.product, qty: l.qty })), VAN_NOTE, noCrates, now);
-    db.runSync('UPDATE orders SET assigned_to = ?, assigned_name = ? WHERE id = ?', me, editor, id);
-    db.runSync('INSERT INTO deliveries(id, order_id, user_id, at, lat, lng) VALUES (?,?,?,?,?,?)', newId(), id, me, now, null, null);
-  });
+  db.withTransactionSync(() => { id = insertVanSale(retailerId, lines, at); });
   changed();
+  return id;
+}
+function insertVanSale(retailerId: number, lines: BillLine[], at: number) {
+  if (!isDelivery() && !isOps()) throw new Error('Only a delivery login sells from its van.');
+  assertOpen(at);
+  if (!lines.length || lines.some((l) => !(l.qty > 0) || !Number.isFinite(l.qty))) throw new Error('Type how many packets.');
+  const extra = myVanExtra(dayStart(at));
+  for (const l of lines) {
+    const key = `p${l.product.id}`;
+    const have = extra.get(key) ?? 0;
+    if (l.qty > have + 1e-9) throw new Error(have > 0 ? `Only ${have} extra ${pname(l.product)} on your van.` : `No extra ${pname(l.product)} on your van (the stock point gives extra on Load to riders).`);
+    extra.set(key, have - l.qty);
+  }
+  const id = insertOrder(retailerId, lines.map((l) => ({ product: l.product, qty: l.qty })), VAN_NOTE, noCrates, at);
+  db.runSync('UPDATE orders SET assigned_to = ?, assigned_name = ? WHERE id = ?', me, editor, id);
+  db.runSync('INSERT INTO deliveries(id, order_id, user_id, at, lat, lng) VALUES (?,?,?,?,?,?)', newId(), id, me, at, null, null);
   return id;
 }
 /** Ops: give orders to a delivery login (id 0 = take them back). Delivered orders stay where they are. */
@@ -2020,13 +2041,17 @@ export function dispatchOrders(from: number, onlyUser?: number): DispatchOrder[]
  * The shop kept `kept[lineId]` of each line; the rest comes back as an 'Unsold' return linked to the order (credited at the order's
  * rate, back into stock). Then the order is marked delivered. Once only.
  */
-export function markDelivered(orderId: number, kept: Record<number, number>, userId: number, pos: { lat: number; lng: number } | null = null, reason = UNSOLD) {
+export function markDelivered(orderId: number, kept: Record<number, number>, userId: number, pos: { lat: number; lng: number } | null = null, reason = UNSOLD, extra: BillLine[] = []) {
   const o = order(orderId);
   if (!o) throw new Error('Order not found.');
   if (db.getFirstSync('SELECT 1 FROM deliveries WHERE order_id = ?', orderId)) throw new Error('Already marked delivered.');
   const lines = orderLines(orderId), now = stamp();
   assertOpen(now);
   db.withTransactionSync(() => {
+    if (extra.length) {
+      if (o.counter || o.assigned_to !== me || userId !== me || reason === CANCELLED) throw new Error('Extra packets can only be billed on your own active van delivery.');
+      insertVanSale(o.retailer_id, extra, now);
+    }
     for (const l of lines) {
       const k = kept[l.id] ?? l.left;
       if (!(k >= 0) || k > l.left + 1e-9) throw new Error(`${l.name}: kept must be 0 to ${l.left}.`);

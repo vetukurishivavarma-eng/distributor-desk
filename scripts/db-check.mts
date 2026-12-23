@@ -2165,6 +2165,39 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.saveShelfCount([{ id, qty: 78 }]);
   assert.equal(board().closing, 78, 'the final shelf count remains the closing stock');
 }
+{
+  D.setRole('admin');
+  const day = D.workDay(), rider = 9492;
+  const pid = D.saveProduct({ name: 'Delivery add-on test', code: 'DELIVERY-ADD-ON', unit: '1', category: 'Dairy', price: 10, mrp: 15, stock: 40, low_at: 0 });
+  D.saveRetailer({ name: 'Delivery add-on shop', code: 'DELIVERY-ADD-ON-SHOP', phone: '', area: '', route: 'Delivery Add-on Van', route_days: 127, route_seq: 1, opening_due: 0, credit_limit: 0 });
+  const shop = D.retailers().find((row) => row.code === 'DELIVERY-ADD-ON-SHOP')!;
+  const product = D.products().find((row) => row.id === pid)!;
+  D.setRequest(shop.id, day, [{ product, qty: 8 }]);
+  const original = D.placeOrder(shop.id, [{ product, qty: 8 }], '');
+  D.assignOrders([original], rider, 'Add-on rider');
+  D.giveLoad(day, rider, 'Add-on rider', [{ key: `p${pid}`, product_id: pid, name: product.name, unit: product.unit, per_crate: 0, qty: 10 }], [], true);
+  D.setRole('delivery', rider);
+  assert.equal(D.myVanExtra(day).get(`p${pid}`), 2);
+  const onVan = () => D.riderVanStock(day, rider);
+  assert.deepEqual([onVan().total, onVan().lines[0].pending], [10, 8], 'the van still carries orders awaiting delivery');
+  assert.throws(() => D.markDelivered(original, {}, rider, null, D.UNSOLD, [{ product, qty: 3 }]), /Only 2 extra/);
+  assert.equal(D.deliveryOf(original), null, 'an excessive add-on leaves the original delivery open');
+  assert.deepEqual(D.dispatchOrders(day, rider).map((row) => row.id), [original]);
+  const line = D.orderLines(original)[0];
+  assert.throws(() => D.markDelivered(original, { [line.id]: 9 }, rider, null, D.UNSOLD, [{ product, qty: 2 }]), /kept must be/);
+  assert.deepEqual(D.dispatchOrders(day, rider).map((row) => row.id), [original], 'an invalid delivery rolls back the extra bill');
+  D.markDelivered(original, { [line.id]: 7 }, rider, null, D.UNSOLD, [{ product, qty: 2 }]);
+  const addOn = D.dispatchOrders(day, rider).find((row) => row.note === D.VAN_NOTE)!;
+  assert.equal(addOn.lines[0].qty, 2);
+  assert.ok(D.deliveryOf(original) && D.deliveryOf(addOn.id));
+  assert.equal(D.orderLines(original)[0].left, 7);
+  assert.deepEqual([onVan().total, onVan().lines[0].good, onVan().lines[0].pending], [1, 1, 0], 'a packet the shop did not take stays on the van');
+  D.setRole('admin');
+  D.returnFromVan(day, rider, 'Add-on rider', [{ key: `p${pid}`, qty: 1 }]);
+  assert.equal(onVan().total, 0, 'a packet handed back early is removed from the van balance');
+  D.saveVanBack(day, rider, 'Add-on rider', [{ key: `p${pid}`, good: 0, leaked: 0 }]);
+  assert.deepEqual(onVan(), { lines: [], total: 0, handedBack: true });
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);

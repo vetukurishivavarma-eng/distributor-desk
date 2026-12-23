@@ -159,12 +159,12 @@ function ReturnSheet({ orderId, lines, onClose }: { orderId: number; lines: db.O
   );
 }
 
-export function Stepper({ value, onMinus, onPlus, label }: { value: number; onMinus: () => void; onPlus: () => void; label: string }) {
+export function Stepper({ value, onMinus, onPlus, label, input }: { value: number; onMinus: () => void; onPlus: () => void; label: string; input?: React.ReactNode }) {
   const b = (bg: string) => ({ width: 40, height: 40, borderRadius: 20, backgroundColor: bg, alignItems: 'center' as const, justifyContent: 'center' as const });
   return (
     <View style={s.row}>
       <Pressable accessibilityLabel={`One less ${label}`} onPress={onMinus} hitSlop={6} style={b(C.redSoft)}><Ionicons name="remove" size={22} color={C.red} /></Pressable>
-      <Text style={[s.h2, s.num, { width: 40, textAlign: 'center' }]}>{value}</Text>
+      {input ?? <Text style={[s.h2, s.num, { width: 40, textAlign: 'center' }]}>{value}</Text>}
       <Pressable accessibilityLabel={`One more ${label}`} onPress={onPlus} hitSlop={6} style={b(C.blueSoft)}><Ionicons name="add" size={22} color={C.blue} /></Pressable>
     </View>
   );
