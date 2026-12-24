@@ -1,5 +1,5 @@
 import React from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
@@ -25,7 +25,7 @@ export default function StockHome({ navigation }: any) {
     const day = db.workDay();
     return { biz: db.getBiz(), day, off: db.stockMismatch(day),
       counts: db.shelfCountsOn(day), mcounts: db.shelfCountsOn(day, true), below: db.belowZero(db.dayEnd()),
-      st: db.stockPointStatement(day), board: db.stockPointBoard(day), pack: db.autoPackLists(day), confToday: db.ordersConfirmed(day), packNext: db.autoPackLists(day + DAY), conf: db.ordersConfirmed(day + DAY), checks: db.loadChecks(day), back: db.vanBackPlan(day), billIn: db.stockPointsDay(day).godown.received };
+      st: db.stockPointStatement(day), board: db.stockPointBoard(day), pack: db.autoPackLists(day), confToday: db.ordersConfirmed(day), packNext: db.autoPackLists(day + DAY), conf: db.ordersConfirmed(day + DAY), checks: db.loadChecks(day), toType: db.isWorkToday() ? db.loadsToType(day) : [], back: db.vanBackPlan(day), billIn: db.stockPointsDay(day).godown.received };
   });
   const go = (screen: string, params?: object) => navigation.navigate(screen, params);
   const give = d.checks.filter((x) => !x.direct); // riders loading at the GCMMF godown get nothing from the stock point
@@ -50,7 +50,21 @@ export default function StockHome({ navigation }: any) {
           onPress={() => go('ShelfStock', { morning: true })} />
         <AutoPack lists={d.pack} day={d.day} conf={d.confToday} />
         <AutoPack lists={d.packNext} day={d.day + DAY} conf={d.conf} />
-        <Step n={1.5} label="1b" icon="bicycle-outline" title="Load to riders" done={give.length > 0 && give.every((x) => !!x.given?.typed)}
+        {d.toType.length > 0 && (
+          <View style={[s.card, { backgroundColor: C.redSoft, borderColor: '#F0C9B8', gap: 4 }]} accessibilityRole="alert">
+            <Text style={[s.h2, { color: C.red }]}>Load to type: new orders</Text>
+            {d.toType.map((x) => (
+              <Pressable key={x.uid} onPress={() => go('GiveLoad', { uid: x.uid })} accessibilityRole="button" style={[s.row, { paddingVertical: 8 }]}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[s.t, { fontWeight: '800' }]}>{x.name}{x.typed ? ': add to the load' : ': load not typed'}</Text>
+                  <Text style={[s.sub, { color: C.ink }]}>{x.lines.map((l) => `${l.name} ${packTag(l)} ${x.typed ? '+' : '× '}${l.qty}`).join(', ')}</Text>
+                </View>
+                <Text style={{ color: C.blue, fontWeight: '700' }}>Type ›</Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
+        <Step n={1.5} label="1b" icon="bicycle-outline" title="Load to riders" done={give.length > 0 && give.every((x) => !!x.given?.typed) && !d.toType.length}
           sub={give.length ? `${give.filter((x) => x.given?.typed).length} of ${give.length} typed · ${d.checks.filter((x) => x.c && !x.c.changed).length} confirmed by the rider` : 'Count and type the packets on each van; the rider checks it'}
           onPress={() => go('GiveLoad')} />
         <LoadChecks list={d.checks} />

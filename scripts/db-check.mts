@@ -2321,6 +2321,8 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal(D.riderGone(a)?.id, 9010, 'left: ask who delivers'); assert.equal(D.riderGone(walk), null);
   const load = (uid: number, name: string, qty: number) => D.typeLoad(day, uid, name, [{ key, product_id: pid, name: 'x', unit: '', per_crate: 0, qty }]);
   load(9010, 'Route rider', 35);
+  const todo = () => D.loadsToType(day).filter((x) => x.uid >= 9010 && x.uid <= 9012).map((x) => [x.uid, x.typed, x.lines[0].qty]);
+  assert.deepEqual(todo(), [], 'load typed as ordered: nothing to type');
   const need = (uid: number) => D.loadPlan(day).find((x) => x.uid === uid)?.expected.find((l) => l.key === key)?.qty ?? 0;
   const card = (uid: number) => D.riderBoard(day).find((x) => x.uid === uid)!, mine = (uid: number) => D.dispatchOrders(day, uid);
   const openB = mine(9010).find((o) => o.retailer_id === b)!; D.markDelivered(mine(9010).find((o) => o.retailer_id === a)!.id, {}, 9010);
@@ -2328,12 +2330,15 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.deepEqual([D.order(n1)!.assigned_to, D.order(n1)!.note, D.order(n2)!.note], [9011, 'New order: before 4', 'New order']);
   assert.deepEqual([need(9010), need(9011)], [35, 15], 'each has only its own packets');
   assert.deepEqual(card(9010).changes, [], 'the route rider is not short'); assert.equal(card(9010).billDiffs.length, 0, 'orders and bills agree');
+  assert.deepEqual(todo(), [[9011, false, 15]], 'a new order: the stock point types its load');
   D.riderLeaving(day, 9010, 'Route rider', []); D.assignByRoute(day);
   assert.equal(D.order(n1)!.assigned_to, 9011, 'not given back to the route rider');
   assert.equal(load(9011, 'Spare rider', 15).short.length, 0);
   assert.deepEqual(card(9011).changes, []);
   D.setRole('stock', 9013); // the stock point login too, but only with somebody chosen
   assert.throws(() => D.placeOrder(c, [{ product: p(), qty: 1 }], ''), /cannot do this/); assert.throws(() => D.assignOrders([n1], 0, ''), /Choose who/);
+  assert.deepEqual(todo(), []); D.assignOrders([n1], 9010, 'Route rider'); assert.deepEqual(todo(), [[9010, true, 10]], 'a bill added to a load already typed');
+  D.assignOrders([openB.id], 9012, 'Ops person'); assert.deepEqual(todo().filter((x) => x[0] === 9012), [[9012, false, 15]], 'a bill moved to somebody with no load'); D.assignOrders([openB.id], 9010, 'Route rider');
   D.assignOrders([n1], 9012, 'Ops person'); assert.equal(D.order(n1)!.assigned_to, 9012); D.assignOrders([n1], 9011, 'Spare rider');
   D.deleteOrder && assert.throws(() => D.deleteOrder(n1), /cannot do this/); D.setRole('ops', 9012);
   const w = D.placeOrder(walk, [{ product: p(), qty: 3 }], '', undefined, false, ops);

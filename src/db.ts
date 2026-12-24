@@ -1222,6 +1222,22 @@ export function loadPlan(day: number) {
     return { ...x, direct: direct.has(x.uid), from: mine.length ? 'bills' as const : 'orders' as const, expected, given, c, extra, packets: r3((given ? given.lines : expected).reduce((a, l) => a + l.qty, 0)) };
   }).filter((x) => x.expected.length || x.given).sort((a, b) => a.name.localeCompare(b.name));
 }
+/**
+ * Packets the stock point still has to type on Load to riders because of an order given out late (1.46.30, "whatever it is, Deepika needs
+ * to load the riders"): a rider with no load typed who has a new order or a bill moved from the route's rider, or a rider whose typed load is short for a bill made after it was typed
+ * or not delivered yet. Riders loading at the GCMMF godown are typed by ops.
+ */
+export function loadsToType(day: number) {
+  const os = dispatchOrders(day).filter((o) => !o.counter && o.assigned_to > 0 && o.note !== VAN_NOTE);
+  return loadPlan(day).filter((x) => !x.direct).flatMap((x) => {
+    const mine = os.filter((o) => o.assigned_to === x.uid), typed = !!x.given?.typed;
+    const late = mine.filter((o) => (typed ? !o.delivered_at || o.created_at > x.given!.at : o.note.startsWith(NEW_NOTE) || (routeRider(o.route)?.id ?? x.uid) !== x.uid));
+    const pids = new Set(late.flatMap((o) => o.lines.map((l) => l.product_id)));
+    const have = keyLine(typed ? x.given!.lines : []);
+    const lines = !late.length ? [] : x.expected.filter((l) => !typed || pids.has(l.product_id)).map((l) => ({ ...l, qty: Math.round((l.qty - (have.get(l.key) ?? 0)) * 1000) / 1000 })).filter((l) => l.qty > 0);
+    return lines.length ? [{ uid: x.uid, name: x.name, typed, lines }] : [];
+  });
+}
 // ---- load riders in one step (1.43.9, client 11-Dec-2026: "after receiving stock ops is getting confused giving orders to riders; the order
 // keeps changing till the riders leave; make it simple") ----
 // Before a rider leaves nothing is fixed: the rider's list is the live orders of its routes (and bills already made). One button when the

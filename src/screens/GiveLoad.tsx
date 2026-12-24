@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -51,6 +51,8 @@ export default function GiveLoad({ route }: any) {
     setAdded(typed.filter((l) => !x.expected.some((e) => e.key === l.key)));
     setOpen(x.uid); setFind('');
   };
+  // opened for one rider: a load typed before shows what was typed, so only the new packets are added
+  useEffect(() => { const x = !route?.params?.ret && d.plan.find((y) => y.uid === route?.params?.uid); if (x) start(x); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const linesOf = (x: Plan) => [...x.expected, ...added.filter((a) => !x.expected.some((e) => e.key === a.key))];
   const qtyOf = (l: db.GivenLine) => {
     const c = l.per_crate > 1 ? (cr[l.key] ?? '').trim() : '', p = (pk[l.key] ?? '').trim();
