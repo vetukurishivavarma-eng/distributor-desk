@@ -229,9 +229,17 @@ console.log('day-book + sales report checks passed');
   console.log('bill matching checks passed');
 }
 {
-  const { productFromLine } = await import('../src/logic.ts');
+  const { productFromLine, matchLine } = await import('../src/logic.ts');
   const p = productFromLine({ hsn: '040120', code: 'STDCP01', name: 'Amul Shakti 24x500 ml Pouch', units_per_case: 24, qty: 4, rate: 727.2, amount: 2908.8, mrp: 33 });
   assert.deepEqual(p, { name: 'Amul Shakti 24x500 ml Pouch', code: 'STDCP01', unit: '500 ml', category: 'Milk', price: 30.3, mrp: 33 });
+  // Metro's bill: Fresh Cream is the GCMMF carton already in the list, and never a "milk" product
+  const other = (name: string, hsn = '') => ({ hsn, code: '', name, units_per_case: 1, qty: 24, rate: 226.2, amount: 5428.69 });
+  const creams = [{ id: 1, code: 'AFCCP01', name: 'Amul Fresh Cream 12x1 Ltr TP', unit: '1 L' }, { id: 2, code: 'AFCCP03', name: 'Amul Fresh Cream 32X250 mL TP', unit: '250 ml' }, { id: 3, code: 'AWCCP01', name: 'Amul Whipping Cream 12 x 1 Ltr', unit: '1 L' }];
+  assert.equal(matchLine(other('AMUL FRESH CREAM 1L'), creams)?.id, 1); assert.equal(matchLine(other('AMUL FRESH CREAM 250ML'), creams)?.id, 2);
+  const cat = (name: string, hsn = '') => productFromLine(other(name, hsn)).category;
+  assert.deepEqual([cat('AMUL FRESH CREAM 1L'), cat('AMUL FRESH CREAM 1L', '040150'), cat('AMUL BUTTER 500G', '0405'), cat('AMUL CHEESE SLICES 200G'), cat('AMUL GHEE 1L')],
+    ['Dairy · Milk & cream', 'Dairy · Milk & cream', 'Dairy · Butter', 'Dairy · Cheese', 'Dairy · Ghee']);
+  assert.deepEqual([cat('Amul Taaza Milk 500 ml', '0401'), cat('Amul Masti Buttermilk 200 ml'), cat('Amul Fresh Paneer 45 x 200 g', '0406')], ['Milk', 'Curd & buttermilk', 'Paneer & cheese']);
   assert.equal(productFromLine({ code: 'CUDBP45', name: 'Amul Masti Dahi 5 Kg Bucket', units_per_case: 1, qty: 1, rate: 352.15, amount: 352.15 }).unit, '5 kg');
   assert.equal(productFromLine({ hsn: '040390', code: 'X', name: 'Amul Gold 12x1 L Pouch', units_per_case: 12, qty: 1, rate: 794.04, amount: 794.04 }).unit, '1 L');
   console.log('new-product-from-bill checks passed');
