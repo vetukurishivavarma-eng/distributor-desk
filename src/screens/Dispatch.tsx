@@ -218,6 +218,9 @@ export function MyDeliveries({ navigation }: any) {
   };
   const rows = loads(d.orders).get(me?.id ?? -1) ?? [];
   const lrows = d.rl.rows as LoadRow[];
+  const physicalLoad = d.rl.given?.typed === true;
+  const loadTitle = physicalLoad ? 'Physical load given' : 'Load as per order';
+  const billRows = new Map(rows.map((row) => [row.key, row]));
   const done = d.orders.filter((o) => o.delivered_at).length;
   return (
     <SafeAreaView style={s.screen} edges={['bottom']}>
@@ -233,9 +236,9 @@ export function MyDeliveries({ navigation }: any) {
         <NotMarked shops={[...new Set(d.orders.filter((o) => !o.delivered_at).map((o) => o.shop))]} />
         {!d.orders.length && lrows.length > 0 && (
           <View style={[s.card, { gap: 6 }]}>
-            <Text style={s.h2}>My load</Text>
-            {d.rl.given && <Text style={[s.sub, { fontWeight: '700' }]}>{d.rl.direct ? 'Bills made' : 'Load given'} by {d.rl.given.by || 'the stock point'} at {new Date(d.rl.given.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</Text>}
-            {lrows.map((r) => <View key={r.key} style={s.row}><Text style={[s.t, { flex: 1, fontSize: 14 }]}>{r.name} <Text style={s.sub}>{packTag(r)}</Text></Text><Text style={[s.sub, s.num]}>{r.loaded} given</Text></View>)}
+            <Text style={s.h2}>{loadTitle}</Text>
+            {physicalLoad && d.rl.given && <Text style={[s.sub, { fontWeight: '700' }]}>Recorded by {d.rl.given.by || 'the stock point'} at {new Date(d.rl.given.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</Text>}
+            {lrows.map((r) => <View key={r.key} style={s.row}><Text style={[s.t, { flex: 1, fontSize: 14 }]}>{r.name} <Text style={s.sub}>{packTag(r)}</Text></Text><Text style={[s.sub, s.num]}>{r.loaded} {physicalLoad ? 'given' : 'planned'}</Text></View>)}
             <LoadCheck rows={lrows} conf={d.conf} edit={edit} setEdit={setEdit} direct={d.rl.direct} />
           </View>
         )}
@@ -245,6 +248,7 @@ export function MyDeliveries({ navigation }: any) {
               <Text style={s.h2}>Stock on your van</Text>
               <Pill tone={d.stock.handedBack ? 'green' : 'blue'} text={d.stock.handedBack ? 'Handed back' : `${d.stock.total} packets`} />
             </View>
+            {!d.stock.handedBack && <Text style={s.sub}>Estimated balance after deliveries and returns.</Text>}
             {d.stock.lines.map((line) => (
               <View key={line.key} style={[s.row, { paddingVertical: 4 }]}>
                 <View style={{ flex: 1 }}>
@@ -284,17 +288,17 @@ export function MyDeliveries({ navigation }: any) {
         {!d.orders.length ? (d.ask.length ? null : <Empty icon="bicycle-outline" title="Nothing to deliver yet" hint="When the office gives you orders they show here (they sync by themselves; pull in More → Sync now if you are in a hurry)." />) : <>
           <View style={[s.card, { gap: 6 }]}>
             <View style={[s.row, { justifyContent: 'space-between' }]}>
-              <Text style={s.h2}>My load</Text>
+              <Text style={s.h2}>{loadTitle}</Text>
               <Pill tone={done === d.orders.length ? 'green' : 'blue'} text={`${done}/${d.orders.length} shops done`} />
             </View>
-            {rows.map((r) => (
+            {(physicalLoad ? lrows : rows).map((r) => (
               <View key={r.key} style={[s.row, { justifyContent: 'space-between' }]}>
                 <Text style={[s.t, { flex: 1, fontSize: 14 }]}>{r.name} <Text style={s.sub}>{packTag(r)}</Text></Text>
-                <Text style={[s.sub, s.num]}>{r.loaded} loaded</Text>
-                {r.back > 0 && <Text style={[s.num, { color: C.red, fontWeight: '700', fontSize: 13 }]}>  {r.back} shops returned</Text>}
+                <Text style={[s.sub, s.num]}>{r.loaded} {physicalLoad ? 'given' : 'planned'}</Text>
+                {!!billRows.get(r.key)?.back && <Text style={[s.num, { color: C.red, fontWeight: '700', fontSize: 13 }]}>  {billRows.get(r.key)?.back} shops returned</Text>}
               </View>
             ))}
-            {d.rl.given && <Text style={[s.sub, { fontWeight: '700' }]}>{d.rl.direct ? 'Bills made' : 'Load given'} by {d.rl.given.by || 'the stock point'} at {new Date(d.rl.given.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}: {Math.round(lrows.reduce((a, r) => a + r.loaded, 0) * 1000) / 1000} packets</Text>}
+            {physicalLoad && d.rl.given && <Text style={[s.sub, { fontWeight: '700' }]}>Recorded by {d.rl.given.by || 'the stock point'} at {new Date(d.rl.given.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</Text>}
             <LoadCheck rows={lrows} conf={d.conf} edit={edit} setEdit={setEdit} direct={d.rl.direct} />
             {done === d.orders.length && <Text style={[s.t, { color: C.green, fontWeight: '700' }]}>
               {d.stock?.total ? `All delivered. Hand over ${d.stock.total} packets at the Uttamam stock point.` : 'All deliveries recorded.'}

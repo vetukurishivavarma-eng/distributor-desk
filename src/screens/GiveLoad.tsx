@@ -19,7 +19,7 @@ type Plan = ReturnType<typeof db.loadPlan>[number];
  * counted at its order even if its bill was made before) shows beside each product only as a guide. Every ordered product is typed (0 if
  * none), in crates + loose packets, and saved as the load given. Packets over the orders are the extra on the van; packets short of the
  * orders are shown to ops (bills are not changed by the load). A rider loading at the GCMMF godown is typed by ops / admin from what the rider reads out.
- * The rider still checks the load on My load.
+ * The rider still checks the load on My deliveries.
  */
 export default function GiveLoad({ route }: any) {
   const [d] = useData(() => ({ day: db.workDay(), plan: db.loadPlan(db.workDay()), board: db.riderBoard(db.workDay()), products: db.activeProducts(), ops: db.isOps() }));
@@ -74,7 +74,7 @@ export default function GiveLoad({ route }: any) {
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <ScrollView contentContainerStyle={s.pad} keyboardShouldPersistTaps="handled">
         <DateBar />
-        <Text style={s.sub}>Count the packets going on each van and type them: full crates and loose packets. The order quantity (latest orders) is shown only as a guide. Type every product (0 if none). The rider then checks it on My load.</Text>
+        <Text style={s.sub}>Count the packets going on each van and type them: full crates and loose packets. The order quantity (latest orders) is shown only as a guide. Type every product (0 if none). The rider then checks it under Physical load given on My deliveries.</Text>
         {!d.plan.length && <Text style={s.sub}>No rider has bills or orders today.</Text>}
         {d.plan.map((x) => {
           const c = x.c, ok = c && !c.changed, mine = !x.direct || d.ops;
