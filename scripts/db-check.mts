@@ -2304,6 +2304,28 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.deleteOrder(big);
   assert.equal(count().counted, counted); assert.equal(stock(), 20);
 }
+{
+  // Stock history explains a morning check (24-Dec-2026, curd 450 g): on shelf 289, already billed 127, free 162. Ajay (5) loads at the godown.
+  const day = Math.floor((Date.now() + 5.5 * 3600e3) / 86400e3) * 86400e3 - 5.5 * 3600e3 - 86400e3, h = (x: number) => day + x * 3600e3, PID = 990001;
+  let sq = 0;
+  const put = (t: string, k: any, d: any) => pool.query("INSERT INTO desk_rows(t, k, d, ts, deleted, seq) VALUES ($1, $2, $3, 1, false, nextval('desk_row_seq')) ON CONFLICT (t, k) DO UPDATE SET d = EXCLUDED.d, deleted = false", [t, String(k), JSON.stringify(d)]);
+  const mv = (kind: string, qty: number, at: number, counted: number | null = null, received_count: number | null = null) => { const id = 990100 + sq++; return put('stock_moves', id, { id, product_id: PID, kind, qty, created_at: at, counted, reason: '', received_count }).then(() => id); };
+  const bill = async (rider: number, qty: number, at: number) => { const id = 990200 + sq++; await put('orders', id, { id, retailer_id: 1, created_at: at, assigned_to: rider }); await put('order_items', id, { id, order_id: id, product_id: PID, qty }); return id; };
+  const check = async () => (await api('GET', `/history/stock?product=${PID}&days=5`, undefined, tok)).entries.filter((e: any) => e.type === 'mcount').at(-1);
+  await put('products', PID, { id: PID, name: 'History curd', unit: '450 g' }); await put('settings', 'gcmmf_direct', { k: 'gcmmf_direct', v: '5' });
+  await mv('count', 154, h(-0.001), 154); await mv('recv', 288, h(5.5));
+  await bill(5, 152, h(5.8)); await bill(6, 77, h(5.8)); await bill(7, 50, h(5.8));
+  const mc = await mv('mcount', 0, h(6.3), 162, 135);
+  await bill(6, 28, h(8)); // after the check: not in it
+  let e = await check();
+  assert.deepEqual(e.morning, { opening: 154, received: 135, adj: 0, shelf: 289, billed: 127, returned: 0, other: 0, free: 162 });
+  assert.equal(e.qty, -1, '1 less than the bill'); assert.equal(e.rider, undefined);
+  await mv('adj', -4, h(5.9)); await put('returns', 990900, { id: 990900, product_id: PID, qty: 3, retailer_id: 1, restock: 1, created_at: h(6), order_id: null });
+  e = await check();
+  assert.deepEqual(e.morning, { opening: 154, received: 135, adj: -4, shelf: 285, billed: 127, returned: 3, other: 1, free: 162 }, 'what the entries do not explain is shown as other');
+  await put('stock_moves', mc, { id: mc, product_id: PID, kind: 'mcount', qty: 0, created_at: h(6.3), counted: 162, reason: '' });
+  assert.equal((await check()).morning, undefined, 'a plain shelf count has no parts');
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);
