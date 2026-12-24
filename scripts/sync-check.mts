@@ -233,6 +233,17 @@ assert.equal(new Set([A.id(), B.id(), D.id(), N.id()]).size, 4);
   assert.deepEqual((await push([orderEdit], tokens.ops)).rejected, []);
   assert.equal((await all('&v=10')).find((r: any) => r.t === 'edits' && r.k === orderEdit.k).d.by_name, 'opsy');
   assert.equal((await push([{ ...orderEdit, ts: orderEdit.ts + 1, d: null }], tokens.ops)).rejected.length, 1);
+  // ops delete a delivered bill with its delivery mark and return; a return with no bill stays admin only, and riders delete nothing
+  const gone = B.id(), gd = B.id(), gr = B.id(), loose = B.id();
+  await push([{ t: 'orders', k: String(gone), ts: editTime, d: { id: gone, retailer_id: R, created_at: editTime, total: 50 } },
+    { t: 'deliveries', k: String(gd), ts: editTime, d: { id: gd, order_id: gone, user_id: 1, at: editTime } },
+    { t: 'returns', k: String(gr), ts: editTime, d: { id: gr, retailer_id: R, order_id: gone, item_id: null, qty: 1, price: 5, created_at: editTime } },
+    { t: 'returns', k: String(loose), ts: editTime, d: { id: loose, retailer_id: R, order_id: null, item_id: null, qty: 1, price: 5, created_at: editTime } }], admin);
+  const drop = [['deliveries', gd], ['orders', gone], ['returns', gr]].map(([t, k]) => ({ t, k: String(k), ts: editTime + 1, d: null }));
+  assert.equal((await push(drop, tokens.delivery)).rejected.length, 3);
+  assert.deepEqual((await push(drop, tokens.ops)).rejected, []);
+  assert.equal((await push([{ t: 'returns', k: String(loose), ts: editTime + 1, d: null }], tokens.ops)).rejected.length, 1);
+  await push([{ t: 'returns', k: String(loose), ts: editTime + 1, d: null }], admin);
   const paymentEdit = B.id();
   assert.equal((await push([{ ...orderEdit, k: String(paymentEdit), d: { ...orderEdit.d, id: paymentEdit, what: 'payment' } }], tokens.ops)).rejected.length, 1);
   await push([{ t: 'orders', k: String(billToEdit), ts: orderEdit.ts + 1, d: null }, { ...orderEdit, ts: orderEdit.ts + 1, d: null }], admin);

@@ -93,7 +93,9 @@ export async function push(pool, me, body) {
           && same({ ...ch.d, by_name: me.name }) === same(cur.d)) continue;
       const newRiderCashMove = me.role === 'delivery' && ch.t === 'transfers' && !del && !cur;
       const newOpsOrderEdit = me.role === 'ops' && ch.t === 'edits' && !del && !cur;
-      if (!(del ? canDelete : canWrite).includes(ch.t) && !(me.role === 'ops' && ch.t === 'settings' && opsSetting(ch.k))
+      // ops deleting a delivered bill: its delivery mark and its own returns go with it (a return with no bill stays admin only)
+      const opsBillPart = me.role === 'ops' && del && (ch.t === 'deliveries' || ch.t === 'returns') && (!cur || cur.deleted || cur.d?.order_id != null);
+      if (!(del ? canDelete : canWrite).includes(ch.t) && !opsBillPart && !(me.role === 'ops' && ch.t === 'settings' && opsSetting(ch.k))
           && !newRiderCashMove && !newOpsOrderEdit) { rejected.push({ ...ch, cur: cur ? rowOut(cur) : null }); continue; }
       const ts = Math.min(ch.ts, now + 60_000); // a phone with a wrong clock cannot win forever
       // older than what the server has: ignored, and the phone gets the server's version back (its pull may already be past it)

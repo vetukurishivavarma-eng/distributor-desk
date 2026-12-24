@@ -1738,12 +1738,11 @@ export function stockPointSale(retailerId: number, lines: BillLine[], pay: { mod
 /** Cancel an order: stock goes back, due drops. */
 export function deleteOrder(id: number) {
   need('ops');
-  const od = db.getFirstSync<{ created_at: number }>('SELECT created_at FROM orders WHERE id = ?', id);
-  if (od) assertOpen(od.created_at); // cancelling a previous day's bill: frozen
+  const od = order(id);
+  const block = od && orderBlock(od);
+  if (block) throw new Error(block);
   const done = !!db.getFirstSync('SELECT 1 FROM deliveries WHERE order_id = ? UNION ALL SELECT 1 FROM returns WHERE order_id = ?', id, id);
-  // a delivered bill: admin only (client 5-Dec-2026: "add, modify and delete wherever possible for admin"); its delivery mark and
-  // returns go with it, so stock and dues are as if it was never made
-  if (done && !isAdmin()) throw new Error('This order was delivered or has returns: it cannot be cancelled. Record a return instead, or ask an admin.');
+  // a delivered bill (admin; ops too since 24-Dec-2026): its delivery mark and returns go with it, so stock and dues are as if it was never made
   db.withTransactionSync(() => {
     if (done) { db.runSync('DELETE FROM returns WHERE order_id = ?', id); db.runSync('DELETE FROM deliveries WHERE order_id = ?', id); }
     for (const it of db.getAllSync<Item>('SELECT * FROM order_items WHERE order_id = ?', id))
@@ -3078,8 +3077,13 @@ export function editPayment(id: number, x: { amount: number; mode: string; note:
   changed();
 }
 
-export const canEditOrder = (o: Order, locked: boolean) =>
-  isAdmin() || (isOps() && !locked && !o.gst_no && !dayClosed(o.created_at) && !isFrozen(o.created_at));
+/** Why ops cannot edit or delete this bill ('' = they can). Admin always can. Delivered bills are allowed (client 24-Dec-2026). */
+export function orderBlock(o: Order) {
+  if (isAdmin()) return '';
+  if (o.gst_no) return `This bill has GST invoice ${o.gst_no}. Ask an admin to change or delete it.`;
+  try { assertOpen(o.created_at); } catch (e: any) { return String(e.message); }
+  return '';
+}
 
 /** Order: quantity and rate of each line (0 = remove the line), and the date for admin. Total, dues and stock follow.
  *  A line cannot go below what already came back from it. */
@@ -3089,9 +3093,8 @@ export function editOrder(id: number, x: { at: number; lines: { itemId: number; 
   if (!o) throw new Error('Order not found.');
   const cur = orderLines(id);
   if (!isAdmin()) {
-    assertOpen(o.created_at);
-    if (!canEditOrder(o, !!deliveryOf(id) || cur.some((line) => line.returned > 0)))
-      throw new Error('Ask an admin to correct a delivered order, an order with returns, or an issued GST invoice.');
+    const block = orderBlock(o);
+    if (block) throw new Error(block);
     if (x.at !== o.created_at) throw new Error('Only an admin can change the order date.');
   }
   const before = { at: o.created_at, lines: cur.map((l) => ({ itemId: l.id, name: l.name, qty: l.qty, price: l.price })) };

@@ -26,7 +26,8 @@ export default function Order({ navigation, route }: any) {
   const returned = round2(lines.reduce((a, l) => a + l.returned * l.price, 0));
   const net = round2(o.total - returned);
   const canReturn = lines.some((l) => l.left > 0);
-  const locked = !!dl || lines.some((l) => l.returned > 0); // delivered or returns recorded: cannot be cancelled
+  const done = !!dl || lines.some((l) => l.returned > 0); // delivered or returns recorded: deleting takes those away too
+  const block = db.isOps() ? db.orderBlock(o) : ''; // why ops cannot change this bill
 
   const sendText = async () => {
     if (!r.phone) return Alert.alert('No WhatsApp number', 'Add a mobile number for this retailer first.');
@@ -57,9 +58,9 @@ export default function Order({ navigation, route }: any) {
       [`Total ${inr(g.total)} · GST ${inr(g.tax)}`, ...notes, o.gst_no ? '' : 'The number is given to this bill for good.'].filter(Boolean).join('\n\n'),
       [{ text: 'Cancel', style: 'cancel' }, { text: o.gst_no ? 'Share' : 'Make & share', onPress: makeGst }]);
   };
-  const cancel = () => Alert.alert(locked ? 'Delete this delivered order?' : 'Cancel this order?', (locked ? 'Its delivery mark and returns are deleted too. ' : '') + 'Stock is returned and the retailer\'s due goes down by ' + inr(o.total) + '.', [
+  const cancel = () => Alert.alert(done ? 'Delete this order?' : 'Cancel this order?', (done ? 'Its delivery mark and returns are deleted too. Payments stay. ' : '') + 'Stock is returned and the retailer\'s due goes down by ' + inr(net) + '.', [
     { text: 'Keep', style: 'cancel' },
-    { text: 'Cancel order', style: 'destructive', onPress: () => { try { db.deleteOrder(o.id); navigation.goBack(); } catch (e: any) { Alert.alert('Cannot cancel', e.message); } } },
+    { text: done ? 'Delete order' : 'Cancel order', style: 'destructive', onPress: () => { try { db.deleteOrder(o.id); navigation.goBack(); } catch (e: any) { Alert.alert('Not deleted', e.message); } } },
   ]);
 
   return (
@@ -119,10 +120,11 @@ export default function Order({ navigation, route }: any) {
         <Text style={[s.sub, { textAlign: 'center' }]}>PDF opens the share sheet: pick WhatsApp, then the retailer.</Text>
         <CorrectedNote refId={o.id} />
         {canReturn && <Btn kind="ghost" icon="return-down-back-outline" title="Return from this order" onPress={() => setReturning(true)} />}
-        {db.canEditOrder(o, locked) && <Btn kind="ghost" icon="create-outline" title="Edit order" onPress={() => setCorrecting(true)} />}
+        {db.isOps() && !block && <Btn kind="ghost" icon="create-outline" title="Edit order" onPress={() => setCorrecting(true)} />}
         {route.params.fresh
           ? <Btn kind="ghost" icon="add" title="Another order" onPress={() => navigation.replace('NewOrder', {})} />
-          : db.isOps() && (!locked || db.isAdmin()) ? <Btn kind="danger" icon="trash-outline" title={locked ? 'Delete order (admin)' : 'Cancel order'} onPress={cancel} /> : null}
+          : db.isOps() && !block ? <Btn kind="danger" icon="trash-outline" title={done ? 'Delete order' : 'Cancel order'} onPress={cancel} /> : null}
+        {!!block && <Text style={[s.sub, { textAlign: 'center' }]}>{block}</Text>}
       </ScrollView>
       {returning && <ReturnSheet orderId={o.id} lines={lines} onClose={() => setReturning(false)} />}
       {correcting && <CorrectOrderSheet order={o} lines={lines} onClose={() => setCorrecting(false)} />}

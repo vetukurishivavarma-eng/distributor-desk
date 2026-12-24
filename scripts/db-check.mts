@@ -73,8 +73,7 @@ assert.ok(D.syncSql.all('SELECT * FROM outbox').length > 20, 'triggers recorded 
   assert.equal(Math.round((due0 - dueOf(r2.id)) * 100) / 100, 2 * 27, 'credited 2 at the order rate');
   assert.deepEqual(D.orderLines(o2).map((l) => [l.returned, l.left]), [[2, 8]]);
   assert.throws(() => D.markDelivered(o2, {}, 77), /Already marked delivered/);
-  D.setRole('ops'); assert.throws(() => D.deleteOrder(o2), /cannot be cancelled/); D.setRole('admin'); // 1.29.0: an admin may delete it
-  D.assignOrders([o2], 0, ''); // a delivered order stays with its rider
+    D.assignOrders([o2], 0, ''); // a delivered order stays with its rider
   assert.equal(D.order(o2)!.assigned_to, 77);
   const d = D.dispatchOrders(D.workDay()).find((o) => o.id === o2)!;
   assert.ok(d.delivered_at && d.lines[0].returned === 2);
@@ -1019,9 +1018,8 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   const shop = D.retailers()[0];
   const o = D.placeOrder(shop.id, [{ product: P(), qty: 5 }], 'to deliver');
   D.syncSql.run('INSERT INTO deliveries(order_id, user_id, at) VALUES (?, 9, ?)', o, Date.now());
-  D.setRole('ops', 9); assert.throws(() => D.deleteOrder(o), /delivered/);
-  D.setRole('admin', 9); D.deleteOrder(o);
-  assert.equal(D.order(o), null); assert.equal(P().stock, 20, 'delivered order deleted by admin: stock back');
+  D.setRole('ops', 9); D.deleteOrder(o); // ops too since 1.46.24
+  assert.equal(D.order(o), null); assert.equal(P().stock, 20, 'delivered order deleted by ops: stock back');
   D.setRole('delivery', 9); assert.equal(L1.inr(120), '₹ —', 'a route login sees no amounts');
   D.setRole('ops', 9); assert.equal(L1.inr(120), '₹120');
 }
@@ -2218,18 +2216,36 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   const at = D.order(id)!.created_at, [line] = D.orderLines(id);
   D.setRole('ops', 9);
   D.setEditor('Ops tester');
-  assert.ok(D.canEditOrder(D.order(id)!, false));
+  assert.equal(D.orderBlock(D.order(id)!), '');
   const change = { at, lines: [{ itemId: line.id, qty: 3, price: 21 }] };
   assert.throws(() => D.editOrder(id, { ...change, at: at - 60_000 }), /change the order date/);
   D.editOrder(id, change);
   assert.equal(D.order(id)!.total, 63);
   assert.equal(D.products().find((p) => p.id === pid)!.stock, 7);
   assert.equal(D.editsOf(id)[0].by_name, 'Ops tester');
-  assert.ok(!D.canEditOrder({ ...D.order(id)!, gst_no: 'TEST/001' }, false));
-  D.markDelivered(id, {}, 9);
-  assert.throws(() => D.editOrder(id, change), /delivered order/);
+  assert.match(D.orderBlock({ ...D.order(id)!, gst_no: 'TEST/001' }), /GST invoice/);
+  // 1.46.24: ops may also change and delete a delivered bill with returns
+  const stock = () => D.products().find((p) => p.id === pid)!.stock, due = () => D.retailer(shop.id)!.due, due0 = due();
+  D.markDelivered(id, { [line.id]: 2 }, 9); // kept 2 of 3
+  assert.equal(stock(), 8);
+  assert.throws(() => D.editOrder(id, { at, lines: [{ itemId: line.id, qty: 0.5, price: 21 }] }), /already came back/);
+  D.editOrder(id, { at, lines: [{ itemId: line.id, qty: 5, price: 20 }] });
+  assert.equal(stock(), 6); // 5 billed, 1 back
+  D.syncSql.run('UPDATE orders SET created_at = ? WHERE id = ?', at - 864e5, id); // a previous day: frozen for ops
+  assert.throws(() => D.deleteOrder(id), /frozen|closed/);
+  assert.throws(() => D.editOrder(id, { at: at - 864e5, lines: change.lines }), /frozen|closed/);
+  D.syncSql.run("UPDATE orders SET created_at = ?, gst_no = 'TEST/001' WHERE id = ?", at, id);
+  assert.throws(() => D.deleteOrder(id), /GST invoice/);
+  D.syncSql.run("UPDATE orders SET gst_no = '' WHERE id = ?", id);
   D.setRole('delivery', 6);
   assert.throws(() => D.editOrder(id, change), /cannot do this/);
+  assert.throws(() => D.deleteOrder(id), /cannot do this/);
+  D.setRole('ops', 9);
+  D.deleteOrder(id);
+  assert.equal(D.order(id), null);
+  assert.equal(D.deliveryOf(id), null);
+  assert.equal(stock(), 10, 'stock as if the bill was never made');
+  assert.equal(due(), Math.round((due0 - 63) * 100) / 100, 'its return credit goes with it');
 }
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
