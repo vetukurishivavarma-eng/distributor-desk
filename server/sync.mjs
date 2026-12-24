@@ -10,7 +10,7 @@ const MIN_V = { deliveries: 2, edits: 3, days: 4, rates: 5, gcmmf: 6, topups: 6,
 // Who may write which table, and which tables they may delete from (a delete is a tombstone row).
 const WRITE = { admin: TABLES, ops: TABLES.filter((t) => t !== 'settings' && t !== 'edits' && t !== 'topups'),
    delivery: ['payments', 'returns', 'crates', 'deliveries', 'days', 'orders', 'order_items'], // orders: only NEW "Extra from van" bills (checked below) // days: only its own "load <date> <id>" row (checked below)
-   stock: ['stock_moves', 'products', 'orders', 'order_items', 'payments', 'days', 'retailers'], partner: [], checker: [] }; // partner (investor), checker: read only // stock point: shelf counts + NEW counter sales (checked below)
+   stock: ['stock_moves', 'products', 'orders', 'order_items', 'payments', 'days', 'retailers', 'requests'], partner: [], checker: [] }; // partner (investor), checker: read only // stock point: shelf counts + NEW counter sales (checked below)
 // 1.46.4: the few settings ops may change (the app asks for ops on them): collection rounds, GCMMF-godown riders, the Balances start date.
 // Before, every settings write from an ops phone was rejected, so ops could not switch a godown rider or start the expected again.
 export const opsSetting = (k) => /^(collect:\d{1,9}|gcmmf_direct|book_from [A-Za-z ]{1,30})$/.test(String(k));
@@ -139,6 +139,7 @@ export async function push(pool, me, body) {
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
 }
 
+const istDay = (ms) => new Date(Number(ms) + 5.5 * 3600e3).toISOString().slice(0, 10);
 const live = async (c, t, k) => (await c.query('SELECT d FROM desk_rows WHERE t = $1 AND k = $2 AND NOT deleted', [t, String(k)])).rows[0]?.d ?? null;
 /**
  * Rules the phone also follows, enforced here so no phone can get round them. Returns the row to store, or a reason to refuse.
@@ -213,6 +214,36 @@ async function checkLinked(c, me, t, k, d) {
     if (t === 'retailers') {
       if (await live(c, t, k)) return 'The stock point login cannot change an existing shop or customer.';
       return { ...d, route: '', credit_limit: 0, lat: null, lng: null, loc_acc: null, loc_at: null, loc_by: '', opening_due: 0 };
+    }
+    // 1.46.29 ("give for Deepika also for assigning Satish"): a new order somebody takes to the shop, and today's open van bills moved to
+    // somebody else. Only who delivers can change on an existing bill; a new order's lines are at the shop's rate.
+    if (t === 'requests') {
+      if (await live(c, t, k)) return 'The stock point login cannot change an existing order.';
+      return String(d.k).startsWith(`${istDay(Date.now())}#`) && /^\d{4}-\d{2}-\d{2}#\d+$/.test(d.k) && k === `${d.k}:${d.retailer_id}:${d.product_id}` && Number(d.qty) > 0
+        && await live(c, 'retailers', d.retailer_id) && await live(c, 'products', d.product_id) ? { ...d, by_name: me.name } : 'The stock point login can only add a new order for today.';
+    }
+    if (t === 'orders' && Number(d.counter) !== 1) {
+      const cur = await live(c, t, k);
+      if (cur && same(cur) === same(d)) return cur;
+      if (istDay(cur ? cur.created_at : d.created_at) !== istDay(Date.now())) return 'The stock point login can only give out today\'s orders.';
+      const to = (await c.query("SELECT id, name FROM desk_users WHERE id = $1 AND active AND deleted_at IS NULL AND role IN ('delivery', 'ops', 'admin')", [Number(d.assigned_to) || 0])).rows[0];
+      if (cur) {
+        if (Number(cur.counter) === 1 || ['retailer_id', 'total', 'note', 'created_at'].some((f) => cur[f] !== d[f])) return 'The stock point login can only change who delivers a bill.';
+        if ((await c.query("SELECT 1 FROM desk_rows WHERE t = 'deliveries' AND NOT deleted AND d->>'order_id' = $1", [k])).rowCount) return 'This order is already delivered.';
+        return to ? { ...cur, assigned_to: to.id, assigned_name: to.name } : 'Choose who delivers.';
+      }
+      if (!/^New order(: |$)/.test(String(d.note))) return 'The stock point login can only make stock point (counter) sales and new orders to deliver.';
+      if (!(await live(c, 'retailers', d.retailer_id))) return 'Shop not found.';
+      return to ? { ...d, assigned_to: to.id, assigned_name: to.name, by_name: me.name } : 'Choose who delivers.';
+    }
+    if (t === 'order_items' && !(await live(c, t, k))) {
+      const o = (await c.query("SELECT d, by_user FROM desk_rows WHERE t = 'orders' AND k = $1 AND NOT deleted", [String(d.order_id)])).rows[0];
+      if (o && Number(o.d.counter) !== 1) {
+        if (o.by_user !== me.id || !/^New order(: |$)/.test(String(o.d.note))) return 'Bill not found.';
+        const rate = await live(c, 'rates', `${o.d.retailer_id}:${d.product_id}`), p = await live(c, 'products', d.product_id);
+        if (!p || !(Math.abs(Number(d.price) - Number(rate ? rate.price : p.price)) < 0.005)) return 'The rate must be the shop\'s rate.';
+        return Number(d.qty) > 0 ? d : 'Quantity must be more than 0.';
+      }
     }
     // sale at the stock point (1.26.2): new counter bills, their lines and the money received; never changing an existing one
     if (t === 'orders' || t === 'order_items' || t === 'payments') {

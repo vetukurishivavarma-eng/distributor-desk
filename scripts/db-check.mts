@@ -2332,6 +2332,10 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal(D.order(n1)!.assigned_to, 9011, 'not given back to the route rider');
   assert.equal(load(9011, 'Spare rider', 15).short.length, 0);
   assert.deepEqual(card(9011).changes, []);
+  D.setRole('stock', 9013); // the stock point login too, but only with somebody chosen
+  assert.throws(() => D.placeOrder(c, [{ product: p(), qty: 1 }], ''), /cannot do this/); assert.throws(() => D.assignOrders([n1], 0, ''), /Choose who/);
+  D.assignOrders([n1], 9012, 'Ops person'); assert.equal(D.order(n1)!.assigned_to, 9012); D.assignOrders([n1], 9011, 'Spare rider');
+  D.deleteOrder && assert.throws(() => D.deleteOrder(n1), /cannot do this/); D.setRole('ops', 9012);
   const w = D.placeOrder(walk, [{ product: p(), qty: 3 }], '', undefined, false, ops);
   assert.deepEqual([D.order(w)!.counter, D.order(w)!.assigned_to], [0, 9012], 'a shop with no route can be sent to as well');
   D.riderLeaving(day, 9011, 'Spare rider', []); assert.equal(D.order(w)!.assigned_to, 9012);

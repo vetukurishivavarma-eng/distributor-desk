@@ -101,6 +101,7 @@ export default function NewOrder({ navigation, route }: any) {
     const over = creditOver(shop!.due, total, shop!.credit_limit);
     if (over) {
       const msg = `Credit limit ${inr(shop!.credit_limit)}. This order takes the due to ${inr(shop!.due + total)}, ${inr(over)} over the limit.`;
+      if (db.isStockUser()) return Alert.alert('Over credit limit', `${shop!.name} is over its credit limit. Ask an admin to place this order.`);
       if (!db.isAdmin()) return Alert.alert('Over credit limit', msg + '\n\nCollect a payment first, or ask an admin to place the order.');
       if (!(await ask('Over credit limit', msg + '\n\nOverride as admin?', 'Override'))) return;
     }
@@ -112,6 +113,7 @@ export default function NewOrder({ navigation, route }: any) {
     try {
       const id = db.placeOrder(shop!.id, lines, note.trim(), { given: Math.max(0, Math.round(Number(cr.given) || 0)), taken: Math.max(0, Math.round(Number(cr.taken) || 0)) },
         !who && atPoint && van !== MAIN_POINT, who);
+      if (db.isStockUser()) { navigation.goBack(); Alert.alert('Order saved', `${shop!.name}: ${who?.name} delivers it. Now type the packets in Load to riders.`); return; }
       navigation.replace('Order', { id, fresh: true });
     } catch (e: any) { Alert.alert('Could not save order', e.message); setBusy(false); }
   };
@@ -129,7 +131,7 @@ export default function NewOrder({ navigation, route }: any) {
           renderItem={({ item: r }) => (
             <Pressable onPress={() => { setRid(r.id); setQ(''); }} style={[s.card, s.row]}>
               <View style={{ flex: 1 }}><Text style={s.t}>{r.name}</Text>{r.area ? <Text style={s.sub}>{r.area}</Text> : null}</View>
-              {r.due > 0 && <Pill tone="red" text={'Due ' + inr(r.due)} />}
+              {r.due > 0 && !db.isStockUser() && <Pill tone="red" text={'Due ' + inr(r.due)} />}
             </Pressable>
           )} />
       </SafeAreaView>
@@ -141,7 +143,7 @@ export default function NewOrder({ navigation, route }: any) {
       <View style={[s.pad, { paddingBottom: 8 }]}>
         <Pressable onPress={() => route.params?.retailerId ? null : setRid(undefined)} style={[s.card, s.row, { paddingVertical: kb ? 6 : 10 }]}>
           <Ionicons name="storefront-outline" size={20} color={C.blue} />
-          <View style={{ flex: 1 }}><Text style={s.h2} numberOfLines={1}>{shop.name}</Text>{!kb && <Text style={s.sub}>Balance due {inr(shop.due)}{shop.credit_limit ? ` · limit ${inr(shop.credit_limit)}` : ''}{shop.crates ? ` · ${shop.crates} crates out` : ''}</Text>}</View>
+          <View style={{ flex: 1 }}><Text style={s.h2} numberOfLines={1}>{shop.name}</Text>{!kb && <Text style={s.sub}>{db.isStockUser() ? shop.area : `Balance due ${inr(shop.due)}`}{shop.credit_limit && !db.isStockUser() ? ` · limit ${inr(shop.credit_limit)}` : ''}{shop.crates ? ` · ${shop.crates} crates out` : ''}</Text>}</View>
           {!route.params?.retailerId && <Text style={{ color: C.blue, fontWeight: '700' }}>Change</Text>}
         </Pressable>
         {!standingMode && !db.isWorkToday() && <PastDayNote />}

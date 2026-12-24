@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import * as cloud from '../cloud';
-import { C, s, useData } from '../ui';
+import { C, s, useData, Btn } from '../ui';
 import { DAY, packTag } from '../logic';
 import DateBar from './DateBar';
 import { Dashboard } from './Dashboard';
@@ -13,7 +13,7 @@ import WrongDayCount from './WrongDayCount';
 import { Step } from './Home';
 import { RetailSales } from './StockPointDay';
 import AutoPack from './AutoPack';
-import { LoadChecks } from './Dispatch';
+import { LoadChecks, OpenBills } from './Dispatch';
 
 
 /**
@@ -54,6 +54,8 @@ export default function StockHome({ navigation }: any) {
           sub={give.length ? `${give.filter((x) => x.given?.typed).length} of ${give.length} typed · ${d.checks.filter((x) => x.c && !x.c.changed).length} confirmed by the rider` : 'Count and type the packets on each van; the rider checks it'}
           onPress={() => go('GiveLoad')} />
         <LoadChecks list={d.checks} />
+        {db.isWorkToday() && <Btn icon="person-add-outline" kind="ghost" title="New order: choose who delivers" onPress={() => go('NewOrder', { deliver: true })} />}
+        <OpenBills />
         <Step n={2} icon="storefront-outline" title="Uttamam stock point sale" done={d.st.retail.length > 0}
           sub={d.st.retail.length ? `${d.st.retail.length} sale${d.st.retail.length === 1 ? '' : 's'} today · ₹${Math.round(d.st.sales).toLocaleString('en-IN')} · tap to sell` : 'Sell to a shop or customer from the Uttamam stock point, any time'}
           onPress={() => go('StockSale')} />

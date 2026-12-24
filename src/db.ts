@@ -804,7 +804,7 @@ export function placeOrders(batch: { retailerId: number; lines: BillLine[] }[], 
  * what the shop had not ordered yet is saved as its new order too, so its orders and bills still agree.
  */
 export function placeOrder(retailerId: number, lines: BillLine[], note: string, cr: Crates = noCrates, counter = false, who: Who | null = null) {
-  need('ops');
+  need(who ? 'stock' : 'ops'); // the stock point login only makes orders somebody is chosen to deliver
   let id = 0;
   const now = stamp();
   assertOpen(now);
@@ -2077,7 +2077,8 @@ function insertVanSale(retailerId: number, lines: BillLine[], at: number) {
 }
 /** Ops: give orders to a delivery login (id 0 = take them back). Delivered orders stay where they are. */
 export function assignOrders(orderIds: number[], userId: number, userName: string) {
-  need('ops');
+  need('stock');
+  if (!isOps() && !(userId > 0)) throw new Error('Choose who delivers.');
   for (const id of orderIds) { const o = db.getFirstSync<{ created_at: number }>('SELECT created_at FROM orders WHERE id = ?', id); if (o) assertOpen(o.created_at); }
   db.withTransactionSync(() => {
     for (const id of orderIds) db.runSync(`UPDATE orders SET assigned_to = ?, assigned_name = ? WHERE id = ?

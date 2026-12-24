@@ -200,6 +200,38 @@ export function WhoList({ list, onPick }: { list: cloud.Deliverer[]; onPick: (w:
   return <>{list.map((r) => <Btn key={r.id} kind="ghost" icon={r.role === 'delivery' ? 'bicycle-outline' : 'person-outline'} title={r.role === 'delivery' ? r.name : `${r.name} (${r.role})`} onPress={() => onPick(r)} />)}</>;
 }
 
+/** Stock point (Deepika): today's van bills not delivered yet, and who has them; tap one to give it to somebody else. */
+export function OpenBills() {
+  const [os] = useData(() => (db.isWorkToday() ? db.dispatchOrders(db.workDay()).filter((o) => !o.counter && !o.delivered_at) : []));
+  const [all, setAll] = useState<cloud.Deliverer[]>(cloud.cachedDeliverers);
+  const [show, setShow] = useState(false);
+  const [pick, setPick] = useState<db.DispatchOrder | null>(null);
+  useEffect(() => { cloud.deliverers().then(setAll).catch(() => {}); }, []);
+  if (!os.length) return null;
+  return (
+    <View style={[s.card, { gap: 4 }]}>
+      <Pressable onPress={() => setShow(!show)} accessibilityRole="button" style={s.row}>
+        <View style={{ flex: 1 }}><Text style={s.h2}>Orders not delivered yet: {os.length}</Text><Text style={s.sub}>See who has each one, or give it to somebody else</Text></View>
+        <Ionicons name={show ? 'chevron-up' : 'chevron-down'} size={20} color={C.blue} />
+      </Pressable>
+      {show && os.map((o) => (
+        <Pressable key={o.id} onPress={() => setPick(o)} accessibilityRole="button" style={{ paddingVertical: 8, borderTopWidth: 1, borderColor: C.line, gap: 2 }}>
+          <View style={[s.row, { justifyContent: 'space-between' }]}>
+            <Text style={[s.t, { flex: 1, fontWeight: '600' }]} numberOfLines={1}>{o.shop}</Text>
+            <Pill tone={o.assigned_to ? 'blue' : 'red'} text={o.assigned_to ? o.assigned_name || 'Delivery' : 'Not assigned'} />
+          </View>
+          <Text style={s.sub} numberOfLines={2}>{o.lines.map((l) => `${pname(l)} × ${l.qty}`).join(', ')}</Text>
+        </Pressable>
+      ))}
+      {pick && <Sheet visible onClose={() => setPick(null)} title={`Who delivers to ${pick.shop}?`}>
+        <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ gap: 8 }}>
+          <WhoList list={all} onPick={(w) => { try { db.assignOrders([pick.id], w.id, w.name); } catch (e: any) { Alert.alert('Could not change', e.message); } setPick(null); }} />
+        </ScrollView>
+      </Sheet>}
+    </View>
+  );
+}
+
 export function MyDeliveries({ navigation }: any) {
   const me = cloud.session()?.user;
   const [d] = useData(() => {
