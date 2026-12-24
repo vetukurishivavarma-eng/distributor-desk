@@ -2,7 +2,7 @@
   "expo": {
     "name": "Distributor Desk",
     "slug": "distributor-desk",
-    "version": "1.46.24",
+    "version": "1.46.25",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "icon": "./assets/icon.png",
@@ -14,7 +14,7 @@
     },
     "android": {
       "package": "com.distributordesk.app",
-      "versionCode": 150,
+      "versionCode": 151,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive.png",
         "backgroundColor": "#1F4E79"

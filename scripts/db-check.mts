@@ -2247,6 +2247,63 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal(stock(), 10, 'stock as if the bill was never made');
   assert.equal(due(), Math.round((due0 - 63) * 100) / 100, 'its return credit goes with it');
 }
+{
+  // 24-Dec-2026, Gold 500 ml: bills made at 05:48, morning check, then four bills deleted and three made again. The stock must not take them twice.
+  D.setRole('admin'); D.setWorkDay(Date.now());
+  const pid = D.saveProduct({ name: 'Rebill test', code: 'REBILL-TEST', unit: '500 ml', category: 'Milk', price: 34, mrp: 36, stock: 548, low_at: 0 });
+  const p = () => D.products().find((x) => x.id === pid)!, stock = () => p().stock, shop = D.retailers().find((r) => r.name === 'Ram Stores')!;
+  const board = () => D.stockPointBoard(D.workDay()).rows.find((r) => r.id === pid)!.sellable;
+  const count = () => D.syncSql.first("SELECT id, counted FROM stock_moves WHERE kind = 'mcount' AND product_id = ?", pid);
+  const bill = (qty: number, early = true) => {
+    const id = D.placeOrder(shop.id, [{ product: p(), qty }], '');
+    if (early) D.syncSql.run('UPDATE orders SET created_at = created_at - 5000 WHERE id = ?', id);
+    return id;
+  };
+  D.syncSql.run('UPDATE stock_moves SET created_at = created_at - 10000 WHERE product_id = ?', pid); // the opening stock came first
+  const [big, ...gone] = [479, 30, 4, 20, 4].map((q) => bill(q));
+  D.saveShelfCount([{ id: pid, qty: 11, receivedCount: 190 }], true);
+  assert.equal(stock(), 11);
+  D.syncSql.run('UPDATE stock_moves SET created_at = created_at - 1000 WHERE id = ?', count().id); // the check was minutes before the new bills
+  D.setRole('ops', 9);
+  for (const id of gone) D.deleteOrder(id);
+  assert.equal(stock(), 69, 'deleted bills from before the check are back in stock');
+  for (const q of [24, 4, 20]) bill(q, false);
+  const last = bill(10, false);
+  assert.equal(stock(), 11, 'made again: taken once');
+  assert.equal(board(), 11, 'the stock point table agrees');
+  D.markDelivered(last, { [D.orderLines(last)[0].id]: 5 }, 9);
+  assert.equal(stock(), 16, 'the live case: 16, not -42');
+  D.deleteOrder(last); // a bill made after the check: its packets come back once, the check is not touched
+  assert.equal(stock(), 21);
+  const [l] = D.orderLines(big), at = D.order(big)!.created_at;
+  D.editOrder(big, { at, lines: [{ itemId: l.id, qty: 470, price: l.price }] });
+  assert.equal(stock(), 30, 'an earlier bill cut by 9');
+  D.editOrder(big, { at, lines: [{ itemId: l.id, qty: 480, price: l.price }] });
+  assert.equal(stock(), 20, 'and raised by 10');
+  D.editOrder(big, { at, lines: [{ itemId: l.id, qty: 480, price: l.price + 1 }] });
+  assert.equal(stock(), 20, 'a rate change moves no stock');
+  assert.throws(() => D.editOrder(big, { at, lines: [{ itemId: l.id, qty: 501, price: l.price }] }), /Not enough stock/);
+  assert.equal(stock(), 20); assert.equal(D.orderLines(big)[0].qty, 480, 'nothing half saved');
+  // the same when a shop's order changes and its bill follows it: less, more, and nothing at all
+  {
+    const day = D.workDay();
+    D.saveRetailer({ name: 'Rebill shop', phone: '', area: '', code: '', opening_due: 0, credit_limit: 0, route: 'Rebill Van', route_days: 127, route_seq: 0 });
+    const sid = D.retailers().find((r) => r.name === 'Rebill shop')!.id;
+    const b = D.placeOrder(sid, [{ product: p(), qty: 6 }], '');
+    D.syncSql.run('UPDATE orders SET created_at = created_at - 5000 WHERE id = ?', b); // before the check, which was saved without it
+    D.syncSql.run('UPDATE stock_moves SET counted = counted - 6 WHERE id = ?', count().id);
+    const go = (qty: number) => D.setRequest(sid, day, qty ? [{ product: p(), qty }] : [], 1, !qty).kind;
+    assert.equal(go(6), 'same'); assert.equal(stock(), 14);
+    assert.equal(go(2), 'updated'); assert.equal(stock(), 18);
+    assert.equal(go(9), 'updated'); assert.equal(stock(), 11);
+    assert.equal(go(0), 'removed'); assert.equal(stock(), 20);
+  }
+  // a check typed as a plain shelf count (no received quantity) stays exactly what was counted
+  D.syncSql.run('UPDATE stock_moves SET received_count = NULL WHERE id = ?', count().id);
+  const counted = count().counted;
+  D.deleteOrder(big);
+  assert.equal(count().counted, counted); assert.equal(stock(), 20);
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);

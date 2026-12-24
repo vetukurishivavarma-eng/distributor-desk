@@ -212,6 +212,17 @@ const move = (id: number, kind: 'recv' | 'adj' | 'count' | 'mcount' | 'leak', qt
   db.runSync('INSERT INTO stock_moves(id, product_id, kind, qty, created_at, counted, reason, saved_at, received_count) VALUES (?,?,?,?,?,?,?,?,?)', newId(), id, kind, qty, at, counted, reason,
     kind === 'count' || kind === 'mcount' || kind === 'leak' ? Date.now() : null, receivedCount); // a shelf count remembers when it was really saved
 
+/**
+ * The morning check is saved as opening + received LESS the bills made before it, so it has to follow those bills. `back` packets of a
+ * bill dated `at` are no longer out (negative = more went out): that day's later morning checks change by as much. Without this a bill
+ * deleted after the check and made again came off the stock twice (24-Dec-2026, Gold 500 ml). A check with no received quantity and the
+ * final shelf count are left alone: what was counted stays.
+ */
+const rebill = (productId: number | null, at: number, back: number) => {
+  if (productId == null || Math.abs(back) < 1e-9) return;
+  db.runSync(`UPDATE stock_moves SET counted = ROUND(counted + ?, 3) WHERE kind = 'mcount' AND counted IS NOT NULL AND received_count IS NOT NULL
+    AND product_id = ? AND created_at > ? AND created_at < ?`, back, productId, at, dayStart(at) + DAY);
+};
 /** `stock` = the "stock now" field (changing it on an existing product is a correction: admin only); `received` is added on top. */
 export function saveProduct(p: Pick<Product, 'name' | 'code' | 'unit' | 'category' | 'price' | 'mrp' | 'stock' | 'low_at'> & { id?: number; cost?: number }, received = 0) {
   need('ops');
@@ -416,18 +427,18 @@ function syncBillLine(rid: number, day: number, onlyDown: boolean, line: BizLine
     if (onlyDown) w = Math.min(w, it.qty);
     if (w < it.qty - 1e-9) {
       if (w <= 1e-9) db.runSync('DELETE FROM order_items WHERE id = ?', it.id); else db.runSync('UPDATE order_items SET qty = ? WHERE id = ?', round2(w), it.id);
-      take(it.product_id, -(it.qty - w)); changedAny = true;
+      take(it.product_id, -(it.qty - w)); rebill(it.product_id, created_at, it.qty - w); changedAny = true;
     } else if (w > it.qty + 1e-9) {
       const add = w - it.qty; // 1.38.9: the bill is the order in full
       if (live && add > stockOf(it.product_id) + 1e-9) short.push(`${pname(it)}: more than the app's stock (${round2(Math.max(0, stockOf(it.product_id)))})`);
-      if (add > 1e-9) { db.runSync('UPDATE order_items SET qty = ? WHERE id = ?', round2(it.qty + add), it.id); take(it.product_id, add); changedAny = true; }
+      if (add > 1e-9) { db.runSync('UPDATE order_items SET qty = ? WHERE id = ?', round2(it.qty + add), it.id); take(it.product_id, add); rebill(it.product_id, created_at, -add); changedAny = true; }
     }
   }
   if (!onlyDown) for (const [pid, w] of want) {
     const p = P.get(pid); if (!p || !(w > 0)) continue;
     const add = w;
     if (live && add > stockOf(pid) + 1e-9) short.push(`${pname(p)}: more than the app's stock (${round2(Math.max(0, stockOf(pid)))})`);
-    if (add > 1e-9) { db.runSync('INSERT INTO order_items(id, order_id, product_id, name, unit, qty, price, cost) VALUES (?,?,?,?,?,?,?,?)', newId(), id, p.id, p.name, p.unit, round2(add), own.get(p.id) ?? p.price, p.cost ?? 0); take(p.id, add); changedAny = true; }
+    if (add > 1e-9) { db.runSync('INSERT INTO order_items(id, order_id, product_id, name, unit, qty, price, cost) VALUES (?,?,?,?,?,?,?,?)', newId(), id, p.id, p.name, p.unit, round2(add), own.get(p.id) ?? p.price, p.cost ?? 0); take(p.id, add); rebill(p.id, created_at, -add); changedAny = true; }
   }
   if (!changedAny) return { kind: 'same', short, id };
   const left = db.getAllSync<Item>('SELECT * FROM order_items WHERE order_id = ?', id);
@@ -773,6 +784,7 @@ function insertOne(retailerId: number, lines0: BillLine[], note: string, cr: Cra
     if (!fromOrder && dayStart(at) === today0() && qty > have + 1e-9) throw new Error(`Not enough stock: ${pname(p)} has ${Math.max(0, Math.round(have * 1000) / 1000)}, this needs ${qty}. Add the GCMMF bill to stock first, or bill less.`);
     db.runSync('INSERT INTO order_items(id, order_id, product_id, name, unit, qty, price, cost) VALUES (?,?,?,?,?,?,?,?)', newId(), id, p.id, p.name, p.unit, qty, rate, p.cost ?? 0);
     db.runSync('UPDATE products SET stock = stock - ? WHERE id = ?', qty, p.id);
+    rebill(p.id, at, -qty); // a bill dated before that day's morning check
   }
   if (cr.given || cr.taken) db.runSync('INSERT INTO crates(id, retailer_id, order_id, given, taken, created_at) VALUES (?,?,?,?,?,?)', newId(), retailerId, id, cr.given, cr.taken, at);
   return id;
@@ -1744,9 +1756,10 @@ export function deleteOrder(id: number) {
   const done = !!db.getFirstSync('SELECT 1 FROM deliveries WHERE order_id = ? UNION ALL SELECT 1 FROM returns WHERE order_id = ?', id, id);
   // a delivered bill (admin; ops too since 24-Dec-2026): its delivery mark and returns go with it, so stock and dues are as if it was never made
   db.withTransactionSync(() => {
+    for (const r of db.getAllSync<Return>('SELECT * FROM returns WHERE order_id = ? AND restock = 1', id)) rebill(r.product_id, r.created_at, -r.qty);
     if (done) { db.runSync('DELETE FROM returns WHERE order_id = ?', id); db.runSync('DELETE FROM deliveries WHERE order_id = ?', id); }
     for (const it of db.getAllSync<Item>('SELECT * FROM order_items WHERE order_id = ?', id))
-      if (it.product_id) db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', it.qty, it.product_id);
+      if (it.product_id) { db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', it.qty, it.product_id); if (od) rebill(it.product_id, od.created_at, it.qty); }
     db.runSync('DELETE FROM crates WHERE order_id = ?', id); db.runSync('DELETE FROM order_items WHERE order_id = ?', id);
     db.runSync('DELETE FROM orders WHERE id = ?', id);
   });
@@ -3111,6 +3124,8 @@ export function editOrder(id: number, x: { at: number; lines: { itemId: number; 
   db.withTransactionSync(() => {
     for (const l of lines) {
       const old = cur.find((c) => c.id === l.itemId)!;
+      if (x.at === o.created_at) rebill(old.product_id, x.at, old.qty - l.qty);
+      else { rebill(old.product_id, o.created_at, old.qty); rebill(old.product_id, x.at, -l.qty); }
       if (l.qty === 0) db.runSync('DELETE FROM order_items WHERE id = ?', l.itemId);
       else if (l.qty !== old.qty || l.price !== old.price) db.runSync('UPDATE order_items SET qty = ?, price = ? WHERE id = ?', l.qty, l.price, l.itemId);
     }
