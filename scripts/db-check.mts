@@ -2316,7 +2316,9 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.setRole('ops', 9012); D.saveShelfCount([{ id: pid, qty: 100, receivedCount: 100 }], true);
   D.syncSql.run('UPDATE stock_moves SET created_at = created_at - 1000 WHERE product_id = ?', pid);
   D.setRequest(a, day, [{ product: p(), qty: 20 }]); D.setRequest(b, day, [{ product: p(), qty: 15 }]);
+  assert.equal(D.riderGone(a), null, 'still here: nothing to ask');
   D.riderLeaving(day, 9010, 'Route rider', []);
+  assert.equal(D.riderGone(a)?.id, 9010, 'left: ask who delivers'); assert.equal(D.riderGone(walk), null);
   const load = (uid: number, name: string, qty: number) => D.typeLoad(day, uid, name, [{ key, product_id: pid, name: 'x', unit: '', per_crate: 0, qty }]);
   load(9010, 'Route rider', 35);
   const need = (uid: number) => D.loadPlan(day).find((x) => x.uid === uid)?.expected.find((l) => l.key === key)?.qty ?? 0;

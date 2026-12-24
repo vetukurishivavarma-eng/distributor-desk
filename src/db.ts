@@ -2035,6 +2035,12 @@ export const UNSOLD = 'Unsold';
 /** The shop cancelled its order after the rider left (client 7-Dec-2026): everything comes back, the shop is not charged. */
 export const CANCELLED = 'Cancelled';
 export const VAN_NOTE = 'Extra from van';
+/** The rider of the shop's route, when that rider has already left today: a new order needs somebody chosen to deliver it (else null). */
+export function riderGone(rid: number, day = workDay()): Who | null {
+  if (dayStart(day) !== today0()) return null;
+  const w = routeRider(db.getFirstSync<{ route: string }>('SELECT route FROM retailers WHERE id = ?', rid)?.route ?? '');
+  return w && loadGiven(day, w.id) ? w : null;
+}
 /** A bill given to one person on purpose (placeOrder `who`): it stays with them. */
 export const NEW_NOTE = 'New order';
 const NEW_LIKE = NEW_NOTE + '%';
