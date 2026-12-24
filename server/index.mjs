@@ -393,7 +393,7 @@ const server = http.createServer(async (req, res) => {
       return res.writeHead(200, { 'content-type': PAGE[path][0], 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer',
         'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'" }).end(PAGE[path][1]);
     }
-    const known = fn || del || retry || crates || billFile || (req.method === 'GET' && path === '/app/apk') || path.startsWith('/auth/') || path.startsWith('/users') || path.startsWith('/sync/') || path.startsWith('/admin/') || path.startsWith('/track') || path === '/route/trip' || path.startsWith('/bank/') || path === '/history/stock' || path === '/ai/ask';
+    const known = fn || del || retry || crates || billFile || (req.method === 'GET' && (path === '/app/apk' || path === '/cash/recipients')) || path.startsWith('/auth/') || path.startsWith('/users') || path.startsWith('/sync/') || path.startsWith('/admin/') || path.startsWith('/track') || path === '/route/trip' || path.startsWith('/bank/') || path === '/history/stock' || path === '/ai/ask';
     if (!known) throw httpErr(404, 'Not found');
     const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress).split(',')[0].trim();
     const authBody = async () => await body(req, 20e3);
@@ -411,6 +411,14 @@ const server = http.createServer(async (req, res) => {
       if (me && !ACCESS[area(path)].includes(me.role) && !billUploader) throw httpErr(403, 'Your role cannot do this.');
     }
     if (path === '/auth/me') return json(res, 200, me);
+    if (path === '/cash/recipients' && req.method === 'GET') {
+      if (me.role !== 'admin' && me.role !== 'ops') {
+        const { rowCount } = await pool.query("SELECT 1 FROM desk_rows WHERE t='settings' AND k=$1 AND NOT deleted AND d->>'v'='1'", [`cash_handover:${me.id}`]);
+        if (me.role !== 'delivery' || !rowCount) throw httpErr(403, 'Cash handovers are not enabled for your login.');
+      }
+      const { rows } = await pool.query('SELECT DISTINCT name FROM desk_users WHERE active AND deleted_at IS NULL AND name <> $1 ORDER BY name', [me.name]);
+      return json(res, 200, rows.map((u) => u.name));
+    }
     if (path === '/auth/logout' && req.method === 'POST') { await auth.logout(pool, req.headers.authorization); return json(res, 200, { ok: true }); }
     // bank alert emails (Collections vs bank): ops/admin
     if (path === '/bank/mail' && req.method === 'GET') return json(res, 200, await bankmail.pending(pool, { force: new URL(req.url, 'http://x').searchParams.get('check') === '1' }));

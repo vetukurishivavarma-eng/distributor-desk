@@ -2879,6 +2879,14 @@ export function bankDay(day: number) {
 export const CASH_FROM = new Date(2026, 11, 7).getTime();
 export const CASH_OFFICE = 'Office';
 export const CASH_HOW = { deposit: 'Cash deposit', transfer: 'Bank transfer' } as const;
+const cashPermissionKey = (uid: number) => `cash_handover:${uid}`;
+export const cashHandoverEnabled = (uid: number) => db.getFirstSync<{ v: string }>('SELECT v FROM settings WHERE k = ?', cashPermissionKey(uid))?.v === '1';
+export const canRecordOwnCash = () => isDelivery() && cashHandoverEnabled(me);
+export function setCashHandoverEnabled(uid: number, enabled: boolean) {
+  need('admin');
+  db.runSync('INSERT OR REPLACE INTO settings(k, v) VALUES (?, ?)', cashPermissionKey(uid), enabled ? '1' : '0');
+  changed();
+}
 const cashHolder = (route: string, note: string, riders: Map<string, string>, point: string) =>
   note === 'Sale at stock point' || !route || pointOf(route) === MAIN_POINT ? point : riders.get(route) ?? CASH_OFFICE;
 export function cashPeople() {
@@ -2939,9 +2947,11 @@ export function cashLedger(day: number) {
   const busy = people.filter((x) => [x.opening, x.collected, x.got, x.gave, x.banked].some((v) => Math.abs(v) > 0.004));
   return { people: busy.length ? busy : people, everyone: people.map((x) => x.name), moves: moves.filter((t) => t.at >= day && t.from_acct !== 'Collection'), fromCollections: round2(moves.filter((t) => t.at >= day && t.from_acct === 'Collection' && t.kind === 'deposit').reduce((a, t) => a + t.amount, 0)), total: r2(people.reduce((a, x) => a + x.closing, 0)) };
 }
-/** Cash leaves `from`: deposited or transferred into a bank (BOI / Central Bank), or handed over to another person. Ops / admin. */
+/** Record cash deposited, transferred by UPI or handed over. Enabled riders can record only their own cash. */
 export function addCashMove(how: 'deposit' | 'transfer' | 'handover', from: string, to: string, amount: number, note = '', at = stamp()) {
-  need('ops');
+  const own = canRecordOwnCash();
+  if (!own) need('ops');
+  amount = round2(amount);
   if (!(amount > 0) || !Number.isFinite(amount)) throw new Error('Type the amount.');
   if (!from.trim()) throw new Error('Pick who gives the cash.');
   if (!to.trim()) throw new Error(how === 'handover' ? 'Pick who gets the cash.' : 'Pick the bank.');
@@ -2949,9 +2959,14 @@ export function addCashMove(how: 'deposit' | 'transfer' | 'handover', from: stri
   if (how !== 'handover' && !(BANKS as readonly string[]).includes(to.trim())) throw new Error('Pick BOI or Central Bank.');
   if (at < CASH_FROM) throw new Error('Cash in hand starts on 7 Dec 2026.');
   assertOpen(at);
+  if (own) {
+    if (!editor || from.trim() !== editor) throw new Error('Record cash only from your own collections.');
+    const held = cashLedger(dayStart(at)).people.find((p) => p.name === editor)?.closing ?? 0;
+    if (amount > held + 0.004) throw new Error('The amount exceeds your cash in hand.');
+  }
   const n = how === 'handover' ? note.trim() : [CASH_HOW[how], note.trim()].filter(Boolean).join(' · ');
   db.runSync('INSERT INTO transfers(id, at, amount, to_acct, note, by_name, from_acct, kind) VALUES (?,?,?,?,?,?,?,?)',
-    newId(), at, round2(amount), to.trim(), n, editor, from.trim(), how === 'handover' ? 'handover' : 'deposit');
+    newId(), at, amount, to.trim(), n, editor, from.trim(), how === 'handover' ? 'handover' : 'deposit');
   changed();
 }
 export const allTransfers = () => db.getAllSync<Transfer>('SELECT * FROM transfers ORDER BY at');
@@ -3063,18 +3078,27 @@ export function editPayment(id: number, x: { amount: number; mode: string; note:
   changed();
 }
 
-/** Order: quantity and rate of each line (0 = remove the line), and the date. Total, dues and stock follow.
+export const canEditOrder = (o: Order, locked: boolean) =>
+  isAdmin() || (isOps() && !locked && !o.gst_no && !dayClosed(o.created_at) && !isFrozen(o.created_at));
+
+/** Order: quantity and rate of each line (0 = remove the line), and the date for admin. Total, dues and stock follow.
  *  A line cannot go below what already came back from it. */
 export function editOrder(id: number, x: { at: number; lines: { itemId: number; qty: number; price: number }[] }) {
-  need('admin');
+  need('ops');
   const o = order(id);
   if (!o) throw new Error('Order not found.');
   const cur = orderLines(id);
+  if (!isAdmin()) {
+    assertOpen(o.created_at);
+    if (!canEditOrder(o, !!deliveryOf(id) || cur.some((line) => line.returned > 0)))
+      throw new Error('Ask an admin to correct a delivered order, an order with returns, or an issued GST invoice.');
+    if (x.at !== o.created_at) throw new Error('Only an admin can change the order date.');
+  }
   const before = { at: o.created_at, lines: cur.map((l) => ({ itemId: l.id, name: l.name, qty: l.qty, price: l.price })) };
   for (const n of x.lines) {
     const l = cur.find((c) => c.id === n.itemId);
     if (!l) throw new Error('Order line not found.');
-    if (!(n.qty >= 0) || !(n.price >= 0)) throw new Error(`${l.name}: quantity and rate must be 0 or more.`);
+    if (!Number.isFinite(n.qty) || !Number.isFinite(n.price) || n.qty < 0 || n.price < 0) throw new Error(`${l.name}: quantity and rate must be 0 or more.`);
     if (n.qty < l.returned) throw new Error(`${l.name}: ${l.returned} already came back from this order, so it cannot be less than that.`);
   }
   const lines = cur.map((l) => { const n = x.lines.find((y) => y.itemId === l.id); return { itemId: l.id, name: l.name, qty: n ? round2(n.qty) : l.qty, price: n ? round2(n.price) : l.price }; });

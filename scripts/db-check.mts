@@ -2208,6 +2208,29 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.saveVanBack(day, rider, 'Add-on rider', [{ key: `p${pid}`, good: 0, leaked: 0 }]);
   assert.deepEqual(onVan(), { lines: [], total: 0, handedBack: true });
 }
+{
+  D.setRole('admin');
+  D.setWorkDay(Date.now());
+  const pid = D.saveProduct({ name: 'Ops edit test', code: 'OPS-EDIT-TEST', unit: '1', category: 'Dairy', price: 20, mrp: 25, stock: 10, low_at: 0 });
+  const product = D.products().find((p) => p.id === pid)!;
+  const shop = D.retailers().find((r) => r.name === 'Ram Stores')!;
+  const id = D.placeOrder(shop.id, [{ product, qty: 4 }], '');
+  const at = D.order(id)!.created_at, [line] = D.orderLines(id);
+  D.setRole('ops', 9);
+  D.setEditor('Ops tester');
+  assert.ok(D.canEditOrder(D.order(id)!, false));
+  const change = { at, lines: [{ itemId: line.id, qty: 3, price: 21 }] };
+  assert.throws(() => D.editOrder(id, { ...change, at: at - 60_000 }), /change the order date/);
+  D.editOrder(id, change);
+  assert.equal(D.order(id)!.total, 63);
+  assert.equal(D.products().find((p) => p.id === pid)!.stock, 7);
+  assert.equal(D.editsOf(id)[0].by_name, 'Ops tester');
+  assert.ok(!D.canEditOrder({ ...D.order(id)!, gst_no: 'TEST/001' }, false));
+  D.markDelivered(id, {}, 9);
+  assert.throws(() => D.editOrder(id, change), /delivered order/);
+  D.setRole('delivery', 6);
+  assert.throws(() => D.editOrder(id, change), /cannot do this/);
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);

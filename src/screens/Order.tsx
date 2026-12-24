@@ -119,7 +119,7 @@ export default function Order({ navigation, route }: any) {
         <Text style={[s.sub, { textAlign: 'center' }]}>PDF opens the share sheet: pick WhatsApp, then the retailer.</Text>
         <CorrectedNote refId={o.id} />
         {canReturn && <Btn kind="ghost" icon="return-down-back-outline" title="Return from this order" onPress={() => setReturning(true)} />}
-        {db.isAdmin() && <Btn kind="ghost" icon="create-outline" title="Correct this order (admin)" onPress={() => setCorrecting(true)} />}
+        {db.canEditOrder(o, locked) && <Btn kind="ghost" icon="create-outline" title="Edit order" onPress={() => setCorrecting(true)} />}
         {route.params.fresh
           ? <Btn kind="ghost" icon="add" title="Another order" onPress={() => navigation.replace('NewOrder', {})} />
           : db.isOps() && (!locked || db.isAdmin()) ? <Btn kind="danger" icon="trash-outline" title={locked ? 'Delete order (admin)' : 'Cancel order'} onPress={cancel} /> : null}

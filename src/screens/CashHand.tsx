@@ -1,18 +1,20 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
+import { cashRecipients, session } from '../cloud';
 import { C, s, Btn, useData, ask } from '../ui';
 import { inr } from '../logic';
 import DateBar from './DateBar';
 import { Chip } from './Retailers';
 
 const hm = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+const ownAmount = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 type How = 'deposit' | 'transfer' | 'handover';
 const HOW: { k: How; t: string; icon: any }[] = [
-  { k: 'deposit', t: 'Deposited in bank', icon: 'business-outline' },
-  { k: 'transfer', t: 'Transferred to bank', icon: 'phone-portrait-outline' },
+  { k: 'deposit', t: 'Cash deposit', icon: 'business-outline' },
+  { k: 'transfer', t: 'UPI to bank', icon: 'phone-portrait-outline' },
   { k: 'handover', t: 'Handed over', icon: 'people-outline' },
 ];
 const LINES: { k: keyof db.CashRow; t: string }[] = [
@@ -30,21 +32,33 @@ const LINES: { k: keyof db.CashRow; t: string }[] = [
  * the bank, or handed over to another person, until nobody holds any.
  */
 export default function CashHand() {
-  const [d] = useData(() => ({ day: db.workDay(), lines: db.collectedByLine(db.workDay()).filter((line) => line.cash || line.upi), L: db.cashLedger(db.workDay()), ops: db.isOps(), pays: db.paymentsOn(db.workDay()) }));
+  const [d] = useData(() => {
+    const day = db.workDay(), ops = db.isOps(), own = db.canRecordOwnCash() ? session()?.user.name ?? '' : '';
+    const ledger = ops || own ? db.cashLedger(day) : null;
+    return { day, ops, own, lines: ops ? db.collectedByLine(day).filter((line) => line.cash || line.upi) : [],
+      people: ledger?.people.filter((p) => ops || p.name === own) ?? [], everyone: ops ? ledger?.everyone ?? [] : [],
+      moves: ledger?.moves.filter((t) => ops || t.from_acct === own || t.to_acct === own) ?? [],
+      total: ledger?.total ?? 0, fromCollections: ops ? ledger?.fromCollections ?? 0 : 0, pays: ops ? db.paymentsOn(day) : [] };
+  });
   const [showPays, setShowPays] = useState(false);
   const [from, setFrom] = useState('');
   const [how, setHow] = useState<How>('deposit');
   const [to, setTo] = useState('');
   const [amt, setAmt] = useState('');
   const [note, setNote] = useState('');
-  const names = d.L.everyone; // every person who can give / get cash (columns show only those with cash today)
-  const held = (n: string) => d.L.people.find((p) => p.name === n)?.closing ?? 0;
+  const [recipients, setRecipients] = useState<string[]>([]);
+  const names = d.everyone;
+  const giver = d.own || from;
+  const held = (n: string) => d.people.find((p) => p.name === n)?.closing ?? 0;
+  const money = (amount: number) => d.own ? ownAmount.format(amount) : inr(amount);
+  const loadRecipients = () => cashRecipients().then(setRecipients).catch((e: Error) => Alert.alert('Could not load users', e.message));
+  useEffect(() => { if (d.own) loadRecipients(); }, [d.own]);
   const pickFrom = (n: string) => { setFrom(n); const h = held(n); setAmt(h > 0 ? String(h) : ''); if (to === n) setTo(''); };
   const save = async () => {
     const a = Number(amt);
-    if (from && a > held(from) + 0.004 && !(await ask('More than in hand', `${from} has ${inr(held(from))} in hand. Save ${inr(a)} anyway?`, 'Save'))) return;
+    if (d.ops && a > held(giver) + 0.004 && !(await ask('More than in hand', `${giver} has ${inr(held(giver))} in hand. Save ${inr(a)} anyway?`, 'Save'))) return;
     try {
-      db.addCashMove(how, from, to, a, note);
+      db.addCashMove(how, giver, to, a, note);
       setAmt(''); setNote(''); setTo('');
     } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
@@ -53,11 +67,12 @@ export default function CashHand() {
     try { db.deleteTransfer(t.id); } catch (e: any) { Alert.alert('Not deleted', e.message); }
   };
   const cell = { width: 104, paddingVertical: 6, paddingHorizontal: 6 };
+  if (!d.ops && !d.own) return <SafeAreaView style={s.screen}><Text style={s.pad}>Cash handovers are unavailable for this login.</Text></SafeAreaView>;
   return (
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <ScrollView contentContainerStyle={s.pad} keyboardShouldPersistTaps="handled">
         <DateBar />
-        <Text style={s.sub}>Cash is with the person who entered the payment. Enter each hand-over (to Prasad, Shyam…), bank deposit or UPI transfer to the bank, until nobody holds cash.</Text>
+        {!d.own && <Text style={s.sub}>Cash is with the person who entered the payment. Enter each handover, cash deposit or UPI transfer to the bank.</Text>}
         {d.day < db.CASH_FROM ? <Text style={s.sub}>Cash in hand starts on 7 Dec 2026.</Text> : (
           <View style={[s.card, { padding: 0, overflow: 'hidden' }]}>
             <View style={{ flexDirection: 'row' }}>
@@ -66,38 +81,41 @@ export default function CashHand() {
                 {LINES.map((l) => <View key={l.k} style={[cell, { width: 118, borderTopWidth: 1, borderColor: C.line }]}><Text style={[s.sub, { color: C.ink, fontWeight: l.k === 'closing' ? '800' : '500' }]}>{l.t}</Text></View>)}
               </View>
               <ScrollView horizontal showsHorizontalScrollIndicator>
-                {d.L.people.map((p) => (
+                {d.people.map((p) => (
                   <View key={p.name} style={{ borderRightWidth: 1, borderColor: C.line }}>
                     <View style={[cell, { backgroundColor: C.blueSoft }]}><Text style={[s.t, { fontWeight: '800', color: C.blue }]} numberOfLines={1}>{p.name}</Text></View>
                     {LINES.map((l) => { const v = p[l.k] as number; const last = l.k === 'closing'; return (
                       <View key={l.k} style={[cell, { borderTopWidth: 1, borderColor: C.line, backgroundColor: last ? (v > 0.004 ? C.butterSoft : C.greenSoft) : undefined }]}>
-                        <Text style={[s.num, { textAlign: 'right', fontWeight: last ? '800' : '600', color: last && v < -0.004 ? C.red : C.ink }]}>{Math.abs(v) < 0.005 ? '—' : `${l.k === 'gave' || l.k === 'banked' ? '− ' : ''}${inr(v)}`}</Text>
+                        <Text style={[s.num, { textAlign: 'right', fontWeight: last ? '800' : '600', color: last && v < -0.004 ? C.red : C.ink }]}>{Math.abs(v) < 0.005 ? '—' : `${l.k === 'gave' || l.k === 'banked' ? '− ' : ''}${money(v)}`}</Text>
                       </View>); })}
                   </View>
                 ))}
               </ScrollView>
             </View>
             <View style={[s.row, { padding: 10, borderTopWidth: 1, borderColor: C.line }]}>
-              <Text style={[s.t, { flex: 1, fontWeight: '700' }]}>Cash with everyone</Text>
-              <Text style={[s.h2, s.num, { color: d.L.total > 0.004 ? '#8A5A0B' : C.green }]}>{inr(d.L.total)}</Text>
+              <Text style={[s.t, { flex: 1, fontWeight: '700' }]}>{d.own ? 'Your cash in hand' : 'Cash with everyone'}</Text>
+              <Text style={[s.h2, s.num, { color: C.ink }]}>{money(d.own ? held(d.own) : d.total)}</Text>
             </View>
             {d.lines.length > 0 && <Text style={[s.sub, { paddingHorizontal: 10, paddingBottom: 8 }]}>Collected today by business: {d.lines.map((l) => `${l.name}: cash ${inr(l.cash)}, UPI ${inr(l.upi)} (bank: ${l.bank})`).join(' · ')}. Deposit each business's cash in its own bank.</Text>}
-            {d.L.fromCollections > 0 && <Text style={[s.sub, { paddingHorizontal: 10, paddingBottom: 8 }]}>Includes {inr(d.L.fromCollections)} deposited today on Collections vs bank (no person named): taken off whoever held that day's cash, the biggest holder first. To name the person, enter the deposit here under "Cash given".</Text>}
+            {d.fromCollections > 0 && <Text style={[s.sub, { paddingHorizontal: 10, paddingBottom: 8 }]}>Includes {inr(d.fromCollections)} deposited today on Collections vs bank (no person named): taken off whoever held that day's cash, the biggest holder first. To name the person, enter the deposit here under "Cash given".</Text>}
           </View>
         )}
 
-        {d.ops && d.day >= db.CASH_FROM && (
+        {d.day >= db.CASH_FROM && (
           <View style={[s.card, { gap: 8 }]}>
             <Text style={s.h2}>Cash given</Text>
-            <Text style={s.label}>Who gives</Text>
-            <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>{names.map((n) => <Chip key={n} on={from === n} text={`${n}${held(n) > 0.004 ? ` · ${inr(held(n))}` : ''}`} onPress={() => pickFrom(n)} />)}</View>
+            {d.ops && <>
+              <Text style={s.label}>Who gives</Text>
+              <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>{names.map((n) => <Chip key={n} on={from === n} text={`${n}${held(n) > 0.004 ? ` · ${inr(held(n))}` : ''}`} onPress={() => pickFrom(n)} />)}</View>
+            </>}
             <Text style={s.label}>What happened</Text>
             <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>{HOW.map((h) => <Chip key={h.k} on={how === h.k} text={h.t} onPress={() => { setHow(h.k); setTo(''); }} />)}</View>
             <Text style={s.label}>{how === 'handover' ? 'Given to' : 'Into bank'}</Text>
             <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>
-              {(how === 'handover' ? [...names.filter((n) => n !== from && n !== db.CASH_OFFICE), ...(names.includes(db.CASH_OFFICE) || from === db.CASH_OFFICE ? [] : [db.CASH_OFFICE])] : [...db.BANKS]).map((n) => <Chip key={n} on={to === n} text={n} onPress={() => setTo(n)} />)}
+              {(how === 'handover' ? (d.own ? recipients : [...names.filter((n) => n !== from && n !== db.CASH_OFFICE), ...(names.includes(db.CASH_OFFICE) || from === db.CASH_OFFICE ? [] : [db.CASH_OFFICE])]) : [...db.BANKS]).map((n) => <Chip key={n} on={to === n} text={n} onPress={() => setTo(n)} />)}
             </View>
-            {how === 'handover' && <TextInput value={names.includes(to) || to === db.CASH_OFFICE ? '' : to} onChangeText={setTo} placeholder="Someone else: type the name (e.g. Mallina prasad)"
+            {how === 'handover' && !!d.own && !recipients.length && <Btn kind="ghost" title="Reload users" onPress={loadRecipients} />}
+            {how === 'handover' && d.ops && <TextInput value={names.includes(to) || to === db.CASH_OFFICE ? '' : to} onChangeText={setTo} placeholder="Someone else: type the name (e.g. Mallina prasad)"
               style={{ fontSize: 15, color: C.ink, borderWidth: 1, borderColor: C.line, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8 }} />}
             <View style={{ gap: 8 }}>
               <TextInput value={amt} onChangeText={(v) => setAmt(v.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" placeholder="Amount ₹" selectTextOnFocus
@@ -105,7 +123,7 @@ export default function CashHand() {
               <TextInput value={note} onChangeText={setNote} placeholder="Note (optional)"
                 style={{ fontSize: 15, color: C.ink, borderWidth: 1, borderColor: C.line, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8 }} />
             </View>
-            <Btn icon="checkmark" title="Save" disabled={!from || !to || !(Number(amt) > 0)} onPress={save} />
+            <Btn icon="checkmark" title="Save" disabled={!giver || !to || !(Number(amt) > 0)} onPress={save} />
           </View>
         )}
 
@@ -135,15 +153,15 @@ export default function CashHand() {
         )}
 
         <Text style={s.h2}>Today's entries</Text>
-        {!d.L.moves.length && <Text style={s.sub}>No cash given yet today.</Text>}
-        {d.L.moves.map((t) => (
+        {!d.moves.length && <Text style={s.sub}>No cash given yet today.</Text>}
+        {d.moves.map((t) => (
           <View key={t.id} style={[s.card, s.row, { paddingVertical: 8 }]}>
             <Ionicons name={t.kind === 'handover' ? 'people-outline' : 'business-outline'} size={20} color={C.blue} />
             <View style={{ flex: 1 }}>
               <Text style={s.t}><Text style={{ fontWeight: '700' }}>{t.from_acct}</Text> → <Text style={{ fontWeight: '700' }}>{t.to_acct}</Text></Text>
               <Text style={s.sub}>{hm(t.at)} · {t.kind === 'handover' ? 'Handed over' : t.note || 'To bank'}{t.kind === 'handover' && t.note ? ` · ${t.note}` : ''}{t.by_name ? ` · by ${t.by_name}` : ''}</Text>
             </View>
-            <Text style={[s.t, s.num, { fontWeight: '800' }]}>{inr(t.amount)}</Text>
+            <Text style={[s.t, s.num, { fontWeight: '800' }]}>{money(t.amount)}</Text>
             {d.ops && <Pressable onPress={() => del(t)} hitSlop={8} accessibilityLabel="Delete entry"><Ionicons name="trash-outline" size={18} color={C.red} /></Pressable>}
           </View>
         ))}

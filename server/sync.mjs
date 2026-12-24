@@ -8,7 +8,7 @@ const NEW_FIELDS = { products: ['hsn', 'gst'], retailers: ['gstin'], orders: ['g
 /** Schema version a phone needs before it can take a table (older phones would stop syncing on an unknown table). */
 const MIN_V = { deliveries: 2, edits: 3, days: 4, rates: 5, gcmmf: 6, topups: 6, transfers: 7, requests: 8, indent: 8, expenses: 9 };
 // Who may write which table, and which tables they may delete from (a delete is a tombstone row).
-const WRITE = { admin: TABLES, ops: TABLES.filter((t) => t !== 'settings' && t !== 'edits' && t !== 'topups'), // corrections log, partners' money: admin only
+const WRITE = { admin: TABLES, ops: TABLES.filter((t) => t !== 'settings' && t !== 'edits' && t !== 'topups'),
    delivery: ['payments', 'returns', 'crates', 'deliveries', 'days', 'orders', 'order_items'], // orders: only NEW "Extra from van" bills (checked below) // days: only its own "load <date> <id>" row (checked below)
    stock: ['stock_moves', 'products', 'orders', 'order_items', 'payments', 'days', 'retailers'], partner: [], checker: [] }; // partner (investor), checker: read only // stock point: shelf counts + NEW counter sales (checked below)
 // 1.46.4: the few settings ops may change (the app asks for ops on them): collection rounds, GCMMF-godown riders, the Balances start date.
@@ -78,7 +78,7 @@ export async function push(pool, me, body) {
   const canDelete = DELETE[me.role] ?? [];
   const rejected = [], stale = [];
   // a stock point login's sale: the bill before its lines (rows saved in the same millisecond can come in any order)
-  if ((me.role === 'stock' || me.role === 'delivery') && Array.isArray(changes)) { const rank = { products: 0, orders: 0, order_items: 1, stock_moves: 1 }; changes = [...changes].sort((a, b) => (rank[a?.t] ?? 2) - (rank[b?.t] ?? 2)); }
+  if ((me.role === 'stock' || me.role === 'delivery') && Array.isArray(changes)) { const rank = { products: 0, orders: 0, order_items: 1, stock_moves: 1, transfers: 3 }; changes = [...changes].sort((a, b) => (rank[a?.t] ?? 2) - (rank[b?.t] ?? 2)); }
   const c = await pool.connect();
   try {
     await c.query('BEGIN');
@@ -89,7 +89,12 @@ export async function push(pool, me, body) {
       const del = ch.d === null;
       if (!del && (typeof ch.d !== 'object' || Array.isArray(ch.d))) throw httpErr(400, 'Bad change.');
       const cur = (await c.query('SELECT t, k, d, ts, deleted, seq, by_user FROM desk_rows WHERE t = $1 AND k = $2', [ch.t, ch.k])).rows[0];
-      if (!(del ? canDelete : canWrite).includes(ch.t) && !(me.role === 'ops' && ch.t === 'settings' && opsSetting(ch.k))) { rejected.push({ ...ch, cur: cur ? rowOut(cur) : null }); continue; }
+      if (me.role === 'delivery' && ch.t === 'transfers' && !del && cur && !cur.deleted && cur.by_user === me.id
+          && same({ ...ch.d, by_name: me.name }) === same(cur.d)) continue;
+      const newRiderCashMove = me.role === 'delivery' && ch.t === 'transfers' && !del && !cur;
+      const newOpsOrderEdit = me.role === 'ops' && ch.t === 'edits' && !del && !cur;
+      if (!(del ? canDelete : canWrite).includes(ch.t) && !(me.role === 'ops' && ch.t === 'settings' && opsSetting(ch.k))
+          && !newRiderCashMove && !newOpsOrderEdit) { rejected.push({ ...ch, cur: cur ? rowOut(cur) : null }); continue; }
       const ts = Math.min(ch.ts, now + 60_000); // a phone with a wrong clock cannot win forever
       // older than what the server has: ignored, and the phone gets the server's version back (its pull may already be past it)
       if (cur && Number(cur.ts) > ts) { stale.push(rowOut(cur)); continue; }
@@ -139,6 +144,42 @@ const live = async (c, t, k) => (await c.query('SELECT d FROM desk_rows WHERE t 
  * - a return linked to an order line: the line must belong to that order, total returned <= delivered qty, credit at the order's rate.
  */
 async function checkLinked(c, me, t, k, d) {
+  if (me.role === 'ops' && t === 'edits') {
+    if (d.what !== 'order' || String(d.id) !== k || !Number.isSafeInteger(d.id) || !Number.isSafeInteger(d.ref))
+      return 'Ops can only record an order edit.';
+    const o = await live(c, 'orders', d.ref);
+    if (!o) return 'Order not found.';
+    let before, after;
+    try { before = JSON.parse(d.before); after = JSON.parse(d.after); } catch { return 'Invalid order edit.'; }
+    if (before?.at !== o.created_at || after?.at !== o.created_at || !Array.isArray(before.lines) || !Array.isArray(after.lines))
+      return 'An Ops edit must keep the order date.';
+    return { id: d.id, at: Date.now(), what: 'order', ref: d.ref, before: d.before, after: d.after, by_name: me.name };
+  }
+  if (me.role === 'delivery' && t === 'transfers') {
+    if ((await live(c, 'settings', `cash_handover:${me.id}`))?.v !== '1') return 'Cash handovers are not enabled for your login.';
+    const to = typeof d.to_acct === 'string' ? d.to_acct.trim() : '';
+    if (d.from_acct !== me.name || !to || to === me.name) return 'Pick who gets the cash from your own collections.';
+    const since = Date.parse('2026-12-07T00:00:00+05:30'), cents = Math.round(d.amount * 100);
+    if (String(d.id) !== k || !Number.isSafeInteger(d.id) || d.id <= 0 || !Number.isSafeInteger(d.at) || d.at < since || d.at > Date.now() + 60_000
+        || typeof d.amount !== 'number' || !Number.isSafeInteger(cents) || cents <= 0) return 'This cash entry has an invalid amount or date.';
+    if (d.kind === 'handover') {
+      const { rowCount } = await c.query('SELECT 1 FROM desk_users WHERE name = $1 AND id <> $2 AND active AND deleted_at IS NULL', [to, me.id]);
+      if (!rowCount) return 'Choose an active user to receive the cash.';
+    } else if (d.kind !== 'deposit' || !['BOI', 'Central Bank'].includes(to) || !/^(Cash deposit|Bank transfer)( · |$)/.test(d.note ?? '')) {
+      return 'Choose a cash deposit or UPI transfer to BOI or Central Bank.';
+    }
+    const { rows: [balance] } = await c.query(`
+      SELECT
+        COALESCE(SUM((d->>'amount')::numeric) FILTER (WHERE t='payments' AND d->>'by_name'=$1), 0)
+        + COALESCE(SUM((d->>'amount')::numeric) FILTER (WHERE t='transfers' AND d->>'kind'='handover' AND d->>'to_acct'=$1), 0)
+        - COALESCE(SUM((d->>'amount')::numeric) FILTER (WHERE t='transfers' AND d->>'from_acct'=$1), 0) AS amount
+      FROM desk_rows WHERE NOT deleted AND (
+        t='payments' AND lower(d->>'mode') LIKE '%cash%' AND (d->>'created_at')::bigint BETWEEN $2 AND $3
+        OR t='transfers' AND d->>'kind' IN ('handover','deposit') AND (d->>'at')::bigint BETWEEN $2 AND $3
+      )`, [me.name, since, d.at]);
+    if (cents > Math.round(Number(balance.amount) * 100)) return 'The amount exceeds your recorded cash in hand.';
+    return { id: d.id, at: d.at, amount: cents / 100, to_acct: to, note: String(d.note ?? '').slice(0, 250), by_name: me.name, from_acct: me.name, kind: d.kind };
+  }
   if (me.role === 'stock') {
     if (t === 'purchases') {
       const existing = await live(c, t, k);

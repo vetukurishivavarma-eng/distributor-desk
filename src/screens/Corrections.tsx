@@ -27,7 +27,7 @@ function describe(e: db.Edit) {
 }
 const safe = (j: string) => { try { return JSON.parse(j) ?? {}; } catch { return {}; } };
 
-/** Small note under an entry that an admin corrected. */
+/** Small note under a corrected entry. */
 export function CorrectedNote({ refId }: { refId: number }) {
   const [es] = useData(() => db.editsOf(refId), [refId]);
   if (!es.length) return null;
@@ -38,13 +38,14 @@ export function CorrectedNote({ refId }: { refId: number }) {
   );
 }
 
-/** Admin: change quantities / rates / date of an order. */
+/** Edit billed quantities and rates. Admin can also change the date. */
 export function CorrectOrderSheet({ order, lines, onClose }: { order: db.Order; lines: db.OrderLine[]; onClose: () => void }) {
+  const admin = db.isAdmin();
   const [date, setDate] = useState(dayText(order.created_at));
   const [f, setF] = useState<Record<number, { qty: string; price: string }>>(Object.fromEntries(lines.map((l) => [l.id, { qty: String(l.qty), price: String(l.price) }])));
   const total = round2(lines.reduce((a, l) => a + Number(f[l.id]?.qty || 0) * Number(f[l.id]?.price || 0), 0));
   const save = () => {
-    const at = parseDay(date, order.created_at);
+    const at = admin ? parseDay(date, order.created_at) : order.created_at;
     if (at == null) return Alert.alert('Check the date', 'Write it as DD-MM-YYYY, e.g. 16-11-2026.');
     try {
       db.editOrder(order.id, { at, lines: lines.map((l) => ({ itemId: l.id, qty: Number(f[l.id].qty), price: Number(f[l.id].price) })) });
@@ -52,9 +53,9 @@ export function CorrectOrderSheet({ order, lines, onClose }: { order: db.Order; 
     } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
   return (
-    <Sheet visible onClose={onClose} title={`Correct order #${order.id}`}>
-      <Text style={s.sub}>Admin only. Stock, the shop's due and reports follow the change. The correction is logged with your name.</Text>
-      <Field label="Date (DD-MM-YYYY)" value={date} onChangeText={setDate} keyboardType="numbers-and-punctuation" />
+    <Sheet visible onClose={onClose} title={`Edit order #${order.id}`}>
+      <Text style={s.sub}>Changes update stock and the shop's due. The app records the edit under your name.</Text>
+      {admin && <Field label="Date (DD-MM-YYYY)" value={date} onChangeText={setDate} keyboardType="numbers-and-punctuation" />}
       <ScrollView style={{ maxHeight: 300 }}>
         {lines.map((l) => (
           <View key={l.id} style={{ paddingVertical: 6, borderBottomWidth: 1, borderColor: C.line, gap: 4 }}>
