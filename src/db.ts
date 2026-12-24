@@ -727,7 +727,7 @@ export function assignByRoute(day: number) {
   let n = 0;
   db.withTransactionSync(() => {
     for (const o of db.getAllSync<{ id: number; route: string; assigned_to: number }>(`SELECT o.id, r.route, o.assigned_to FROM orders o JOIN retailers r ON r.id = o.retailer_id
-        WHERE o.counter = 0 AND o.created_at >= ? AND o.created_at < ? AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.order_id = o.id)`, day, day + DAY)) {
+        WHERE o.counter = 0 AND NOT (o.assigned_to > 0 AND o.note LIKE ?) AND o.created_at >= ? AND o.created_at < ? AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.order_id = o.id)`, NEW_LIKE, day, day + DAY)) {
       const w = routeRider(o.route);
       if (w && w.id !== o.assigned_to) { db.runSync('UPDATE orders SET assigned_to = ?, assigned_name = ? WHERE id = ?', w.id, w.name, o.id); n++; }
     }
@@ -751,18 +751,18 @@ export type Crates = { given: number; taken: number };
 const noCrates: Crates = { given: 0, taken: 0 };
 export type BillLine = { product: Product; qty: number; price?: number };
 /** One bill per business line (1.43.0: Badam milk on its own bill, its own dues and collection). Returns the first bill's id. */
-function insertOrder(retailerId: number, lines0: BillLine[], note: string, cr: Crates, at: number, counter = false, fromOrder = false) {
+function insertOrder(retailerId: number, lines0: BillLine[], note: string, cr: Crates, at: number, counter = false, fromOrder = false, sent = false) {
   const by = new Map<BizLine, BillLine[]>();
   for (const l of lines0) { const k: BizLine = lineOf(l.product.category ?? '') === 'badam' ? 'badam' : 'amul'; /* packaged dairy stays on the Amul bill for now */ by.set(k, [...(by.get(k) ?? []), l]); }
-  if (by.size <= 1) return insertOne(retailerId, lines0, note, cr, at, counter, fromOrder, [...by.keys()][0] ?? 'amul');
+  if (by.size <= 1) return insertOne(retailerId, lines0, note, cr, at, counter, fromOrder, [...by.keys()][0] ?? 'amul', sent);
   let first = 0;
   for (const k of (['amul', 'dairy', 'badam'] as BizLine[]).filter((x) => by.has(x))) {
-    const id = insertOne(retailerId, by.get(k)!, note, first ? noCrates : cr, at, counter, fromOrder, k); // crates go with the first bill
+    const id = insertOne(retailerId, by.get(k)!, note, first ? noCrates : cr, at, counter, fromOrder, k, sent); // crates go with the first bill
     first ||= id;
   }
   return first;
 }
-function insertOne(retailerId: number, lines0: BillLine[], note: string, cr: Crates, at: number, counter: boolean, fromOrder: boolean, line: BizLine) {
+function insertOne(retailerId: number, lines0: BillLine[], note: string, cr: Crates, at: number, counter: boolean, fromOrder: boolean, line: BizLine, sent = false) {
   // the rate: typed on the bill, else this shop's own rate, else the product's rate
   const own = ratesOf(retailerId);
   const lines = lines0.map((l) => ({ ...l, rate: l.price ?? own.get(l.product.id) ?? l.product.price }));
@@ -770,7 +770,7 @@ function insertOne(retailerId: number, lines0: BillLine[], note: string, cr: Cra
   const total = round2(lines.reduce((s, l) => s + l.qty * l.rate, 0));
   // a shop with no route (or the route "Stock point") is served at the stock point: its bills are counter sales, never on a van
   const sr = db.getFirstSync<{ route: string }>('SELECT route FROM retailers WHERE id = ?', retailerId)?.route ?? '';
-  if (pointOf(sr) === MAIN_POINT) counter = true;
+  if (pointOf(sr) === MAIN_POINT && !sent) counter = true; // `sent`: somebody takes it to the shop
   // who takes it (client 6-Dec-2026): a van bill goes to the rider of the shop's route, a stock point sale to the stock point person
   const who = counter ? pointPerson() : routeRider(sr);
   const id = newId();
@@ -798,12 +798,28 @@ export function placeOrders(batch: { retailerId: number; lines: BillLine[] }[], 
   changed();
 }
 /** `counter` = sold at the stock point: the shop collected it there, so it never goes on a van (no loading, no delivery step). */
-export function placeOrder(retailerId: number, lines: BillLine[], note: string, cr: Crates = noCrates, counter = false) {
+/**
+ * `who` (24-Dec-2026: "after distribution completed there might be new orders which need to be assigned to Satish or ops or any one"):
+ * this person delivers it, whoever has the shop's route. Such a bill (note "New order") is never given back to the route's rider, and
+ * what the shop had not ordered yet is saved as its new order too, so its orders and bills still agree.
+ */
+export function placeOrder(retailerId: number, lines: BillLine[], note: string, cr: Crates = noCrates, counter = false, who: Who | null = null) {
   need('ops');
   let id = 0;
   const now = stamp();
   assertOpen(now);
-  db.withTransactionSync(() => { id = insertOrder(retailerId, lines, note, cr, now, counter); });
+  db.withTransactionSync(() => {
+    if (!who) { id = insertOrder(retailerId, lines, note, cr, now, counter); return; }
+    const day = dayStart(now), open = new Map(orderMinusBill(retailerId, day)), k = reqKey(day, nextOrderNo(retailerId, day));
+    const had = new Set(db.getAllSync<{ id: number }>('SELECT id FROM orders WHERE retailer_id = ?', retailerId).map((o) => o.id));
+    id = insertOrder(retailerId, lines, note ? `${NEW_NOTE}: ${note}` : NEW_NOTE, cr, now, false, false, true);
+    for (const o of db.getAllSync<{ id: number }>('SELECT id FROM orders WHERE retailer_id = ?', retailerId)) if (!had.has(o.id)) // Badam milk has its own bill
+      db.runSync('UPDATE orders SET assigned_to = ?, assigned_name = ? WHERE id = ?', who.id, who.name, o.id);
+    for (const l of lines) {
+      const more = round2(l.qty - Math.max(0, open.get(l.product.id) ?? 0));
+      if (more > 0) db.runSync('INSERT INTO requests(k, retailer_id, product_id, qty, updated_at, by_name) VALUES (?,?,?,?,?,?)', k, retailerId, l.product.id, more, now, editor);
+    }
+  });
   changed();
   return id;
 }
@@ -1172,7 +1188,7 @@ export function loadPlan(day: number) {
   const P = new Map(products().map((p) => [p.id, p]));
   const riders = new Map<number, { uid: number; name: string; routes: string[] }>();
   for (const { route, who } of routeRiders()) if (who && who.id > 0) { const x = riders.get(who.id) ?? { uid: who.id, name: who.name, routes: [] }; x.routes.push(route); riders.set(who.id, x); }
-  for (const o of os) { const x = riders.get(o.assigned_to) ?? { uid: o.assigned_to, name: o.assigned_name || 'Delivery', routes: [] }; if (o.route && o.note !== VAN_NOTE && !x.routes.includes(o.route)) x.routes.push(o.route); riders.set(o.assigned_to, x); } // selling extra to another route's shop does not take on that route
+  for (const o of os) { const x = riders.get(o.assigned_to) ?? { uid: o.assigned_to, name: o.assigned_name || 'Delivery', routes: [] }; const own = routeRider(o.route); /* a bill of a shop on another rider's route does not bring that whole route */ if (o.route && o.note !== VAN_NOTE && !o.note.startsWith(NEW_NOTE) && (!own || own.id === o.assigned_to) && !x.routes.includes(o.route)) x.routes.push(o.route); riders.set(o.assigned_to, x); } // selling extra to another route's shop does not take on that route
   const reqs = dayRequests(day), direct = directRiders();
   const r3 = (n: number) => Math.round(n * 1000) / 1000;
   // 1.46.1 (client 18-Dec-2026: "Load to riders is as per orders, not as per bill"): a billed shop whose order changed after its bill
@@ -1188,7 +1204,14 @@ export function loadPlan(day: number) {
     // the rider's bills, plus the orders of its routes' shops that have no bill yet (bills made later replace their orders)
     const billedShops = new Set(mine.filter((o) => o.note !== VAN_NOTE).map((o) => o.retailer_id)); // an extra-from-van bill is on top of the shop's order
     for (const o of mine) for (const l of o.lines) add(l.product_id, l.name, l.unit, l.qty);
-    for (const r of reqs.filter((r) => x.routes.includes(r.route) && !billedShops.has(r.id))) for (const l of r.lines) { const p = l.product_id != null ? P.get(l.product_id) : undefined; add(l.product_id, p?.name ?? '?', p?.unit ?? '', l.qty); }
+    // an order already billed on somebody else is theirs to deliver, not this rider's
+    const theirs = new Map<string, number>();
+    for (const o of os) if (o.assigned_to !== x.uid && o.note !== VAN_NOTE) for (const l of o.lines) theirs.set(`${o.retailer_id}|${l.product_id}`, (theirs.get(`${o.retailer_id}|${l.product_id}`) ?? 0) + l.qty);
+    for (const r of reqs.filter((r) => x.routes.includes(r.route) && !billedShops.has(r.id))) for (const l of r.lines) {
+      const p = l.product_id != null ? P.get(l.product_id) : undefined, k = `${r.id}|${l.product_id}`, off = Math.min(l.qty, theirs.get(k) ?? 0);
+      if (off) theirs.set(k, (theirs.get(k) ?? 0) - off);
+      if (l.qty - off > 1e-9) add(l.product_id, p?.name ?? '?', p?.unit ?? '', l.qty - off);
+    }
     for (const mm of mism.filter((mm) => x.routes.includes(mm.route) && billedShops.has(mm.rid))) for (const [pid, dq] of orderMinusBill(mm.rid, day)) add(pid, P.get(pid)?.name ?? '?', P.get(pid)?.unit ?? '', dq);
     const expected = [...m.values()].filter((l) => l.qty > 0).sort((a, b) => a.name.localeCompare(b.name));
     const given = loadGiven(day, x.uid), rl = riderLoad(day, x.uid);
@@ -1260,9 +1283,12 @@ export function riderLeaving(day: number, uid: number, rider: string, extra: Giv
     for (const x of fix) syncBillIn(x.rid, day, true);
     for (const x of fix) for (const t of syncBillIn(x.rid, day).short) short.add(t);
     for (const b of mine) insertOrder(b.r.id, b.lines, '', noCrates, at, false, true);
-    // every open bill of these routes goes to this rider
+    // every open bill of these routes goes to this rider, but not one given to somebody else on purpose (a new order, or any bill
+    // moved by hand after this rider left)
+    const left = !!loadGiven(day, uid);
     for (const o of db.getAllSync<{ id: number }>(`SELECT o.id FROM orders o JOIN retailers r ON r.id = o.retailer_id WHERE o.counter = 0 AND o.created_at >= ? AND o.created_at < ?
-        AND r.route IN (${[...routes].map(() => '?').join(',') || "''"}) AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.order_id = o.id)`, day, day + DAY, ...routes))
+        AND r.route IN (${[...routes].map(() => '?').join(',') || "''"}) AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.order_id = o.id)
+        AND NOT (o.assigned_to > 0 AND (? = 1 OR o.note LIKE ?))`, day, day + DAY, ...routes, left ? 1 : 0, NEW_LIKE))
       db.runSync('UPDATE orders SET assigned_to = ?, assigned_name = ? WHERE id = ? AND assigned_to <> ?', uid, rider, o.id, uid);
   });
   for (const x of plan.short) short.add(x.name);
@@ -2009,6 +2035,9 @@ export const UNSOLD = 'Unsold';
 /** The shop cancelled its order after the rider left (client 7-Dec-2026): everything comes back, the shop is not charged. */
 export const CANCELLED = 'Cancelled';
 export const VAN_NOTE = 'Extra from van';
+/** A bill given to one person on purpose (placeOrder `who`): it stays with them. */
+export const NEW_NOTE = 'New order';
+const NEW_LIKE = NEW_NOTE + '%';
 /** Good packets physically left on my van after reserving the rest of my deliveries. */
 export function myVanExtra(day = workDay()) {
   return new Map(riderVanStock(day, me).lines.filter((line) => line.available > 0).map((line) => [line.key, line.available]));

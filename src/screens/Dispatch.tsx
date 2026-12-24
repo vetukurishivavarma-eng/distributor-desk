@@ -25,6 +25,7 @@ const pkts = (rows: LoadRow[], k: 'loaded' | 'kept' | 'back') => `${sumOf(rows, 
 export default function Dispatch({ navigation }: any) {
   const [d] = useData(() => ({ orders: db.dispatchOrders(db.workDay()).filter((o) => !o.counter), products: db.products(), leaked: db.stockPointBoard(db.workDay()).rows.filter((r) => r.leaked > 0), checks: db.loadChecks(db.workDay()) })); // Uttamam stock point sales never go on a van
   const [rs, setRs] = useState<cloud.Rider[]>(cloud.cachedRiders);
+  const [all, setAll] = useState<cloud.Deliverer[]>(cloud.cachedDeliverers); // anyone who can deliver: riders, ops, admin
   const [route, setRoute] = useState('');
   const [pick, setPick] = useState<number[] | null>(null);
   const [spots, setSpots] = useState<cloud.RiderSpot[]>([]);
@@ -34,6 +35,7 @@ export default function Dispatch({ navigation }: any) {
   const admin = db.isAdmin();
   useFocusEffect(useCallback(() => {
     cloud.riders().then(setRs).catch(() => {});
+    cloud.deliverers().then(setAll).catch(() => {});
     if (db.isAdmin()) cloud.staff().then(setTeam).catch(() => {});
     const load = () => cloud.riderSpots().then(setSpots).catch(() => {});
     load();
@@ -42,7 +44,7 @@ export default function Dispatch({ navigation }: any) {
   }, []));
 
   const L = useMemo(() => loads(d.orders), [d.orders]);
-  const nameOf = (id: number) => rs.find((r) => r.id === id)?.name ?? d.orders.find((o) => o.assigned_to === id)?.assigned_name ?? 'Delivery';
+  const nameOf = (id: number) => (rs.find((r) => r.id === id) ?? all.find((r) => r.id === id))?.name ?? d.orders.find((o) => o.assigned_to === id)?.assigned_name ?? 'Delivery';
   const routes = [...new Set(d.orders.map((o) => o.route || 'No route'))];
   const shown = d.orders.filter((o) => !route || (o.route || 'No route') === route);
   const openIds = shown.filter((o) => !o.delivered_at).map((o) => o.id);
@@ -175,7 +177,7 @@ export default function Dispatch({ navigation }: any) {
       )}
       {pick && (
         <Sheet visible onClose={() => setPick(null)} title={pick.length === 1 ? 'Who delivers this order?' : `Give ${pick.length} orders to`}>
-          {rs.map((r) => <Btn key={r.id} kind="ghost" icon="bicycle-outline" title={r.name} onPress={() => assign(pick, r.id)} />)}
+          <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ gap: 8 }}><WhoList list={all} onPick={(w) => assign(pick, w.id)} /></ScrollView>
           <Btn kind="danger" icon="close-circle-outline" title="Not assigned" onPress={() => assign(pick, 0)} />
         </Sheet>
       )}
@@ -193,6 +195,11 @@ function vanExtras(stock?: ReturnType<typeof db.riderVanStock>): VanExtra[] {
 }
 
 /** Delivery login: my orders, in route order. Mark each shop delivered; less than loaded = unsold, back into stock. */
+/** Riders, then ops and admin: who delivers it. */
+export function WhoList({ list, onPick }: { list: cloud.Deliverer[]; onPick: (w: cloud.Deliverer) => void }) {
+  return <>{list.map((r) => <Btn key={r.id} kind="ghost" icon={r.role === 'delivery' ? 'bicycle-outline' : 'person-outline'} title={r.role === 'delivery' ? r.name : `${r.name} (${r.role})`} onPress={() => onPick(r)} />)}</>;
+}
+
 export function MyDeliveries({ navigation }: any) {
   const me = cloud.session()?.user;
   const [d] = useData(() => {

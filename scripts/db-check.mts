@@ -2305,6 +2305,47 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal(count().counted, counted); assert.equal(stock(), 20);
 }
 {
+  // 24-Dec-2026: new orders after the vans are done, given to anyone (Satish 9011 has no route; ops 9012). Murthy = 9010 has the route.
+  D.setRole('admin'); D.setWorkDay(Date.now());
+  const day = D.workDay(), pid = D.saveProduct({ name: 'Second trip test', code: 'TRIP2', unit: '450 g', category: 'Curd', price: 30, mrp: 32, stock: 100, low_at: 0 });
+  const p = () => D.products().find((x) => x.id === pid)!, key = `p${pid}`;
+  const mk = (name: string, route = 'Trip Van') => { D.saveRetailer({ name, phone: '', area: '', code: '', opening_due: 0, credit_limit: 0, route, route_days: 0, route_seq: 1 }); return D.retailers().find((r) => r.name === name)!.id; };
+  const [a, b, c, walk] = [mk('Trip A'), mk('Trip B'), mk('Trip C'), mk('Trip none', '')];
+  D.setRouteRider('Trip Van', { id: 9010, name: 'Route rider' });
+  const satish = { id: 9011, name: 'Spare rider' }, ops = { id: 9012, name: 'Ops person' };
+  D.setRole('ops', 9012); D.saveShelfCount([{ id: pid, qty: 100, receivedCount: 100 }], true);
+  D.syncSql.run('UPDATE stock_moves SET created_at = created_at - 1000 WHERE product_id = ?', pid);
+  D.setRequest(a, day, [{ product: p(), qty: 20 }]); D.setRequest(b, day, [{ product: p(), qty: 15 }]);
+  D.riderLeaving(day, 9010, 'Route rider', []);
+  const load = (uid: number, name: string, qty: number) => D.typeLoad(day, uid, name, [{ key, product_id: pid, name: 'x', unit: '', per_crate: 0, qty }]);
+  load(9010, 'Route rider', 35);
+  const need = (uid: number) => D.loadPlan(day).find((x) => x.uid === uid)?.expected.find((l) => l.key === key)?.qty ?? 0;
+  const card = (uid: number) => D.riderBoard(day).find((x) => x.uid === uid)!, mine = (uid: number) => D.dispatchOrders(day, uid);
+  const openB = mine(9010).find((o) => o.retailer_id === b)!; D.markDelivered(mine(9010).find((o) => o.retailer_id === a)!.id, {}, 9010);
+  const n1 = D.placeOrder(c, [{ product: p(), qty: 10 }], 'before 4', undefined, false, satish), n2 = D.placeOrder(a, [{ product: p(), qty: 5 }], '', undefined, false, satish);
+  assert.deepEqual([D.order(n1)!.assigned_to, D.order(n1)!.note, D.order(n2)!.note], [9011, 'New order: before 4', 'New order']);
+  assert.deepEqual([need(9010), need(9011)], [35, 15], 'each has only its own packets');
+  assert.deepEqual(card(9010).changes, [], 'the route rider is not short'); assert.equal(card(9010).billDiffs.length, 0, 'orders and bills agree');
+  D.riderLeaving(day, 9010, 'Route rider', []); D.assignByRoute(day);
+  assert.equal(D.order(n1)!.assigned_to, 9011, 'not given back to the route rider');
+  assert.equal(load(9011, 'Spare rider', 15).short.length, 0);
+  assert.deepEqual(card(9011).changes, []);
+  const w = D.placeOrder(walk, [{ product: p(), qty: 3 }], '', undefined, false, ops);
+  assert.deepEqual([D.order(w)!.counter, D.order(w)!.assigned_to], [0, 9012], 'a shop with no route can be sent to as well');
+  D.riderLeaving(day, 9011, 'Spare rider', []); assert.equal(D.order(w)!.assigned_to, 9012);
+  // a new order already typed in Today's orders is not counted twice when its bill is made
+  D.setRequest(a, day, [{ product: p(), qty: 4 }], D.nextOrderNo(a, day));
+  const n3 = D.placeOrder(a, [{ product: p(), qty: 6 }], '', undefined, false, ops);
+  assert.equal(D.billMismatches(day).filter((x) => x.name.startsWith('Trip')).length, 0, 'ordered 4, 6 sent: 2 more ordered');
+  D.markDelivered(w, {}, 9012); D.markDelivered(n3, {}, 9012);
+  D.setRole('delivery', 9011); D.markDelivered(n1, {}, 9011); D.markDelivered(n2, { [D.orderLines(n2)[0].id]: 3 }, 9011);
+  D.setRole('ops', 9012); D.markDelivered(openB.id, {}, 9010);
+  D.saveVanBack(day, 9010, 'Route rider', [{ key, good: 0, leaked: 0 }]); D.saveVanBack(day, 9011, 'Spare rider', [{ key, good: 2, leaked: 0 }]);
+  const row = D.stockPointBoard(day).rows.find((r) => r.id === pid)!;
+  assert.deepEqual([p().stock, row.sellable], [100 - 35 - 10 - 3 - 3 - 6, 43], 'stock and the stock point table agree');
+  D.setRole('admin');
+}
+{
   // Stock history explains a morning check (24-Dec-2026, curd 450 g): on shelf 289, already billed 127, free 162. Ajay (5) loads at the godown.
   const day = Math.floor((Date.now() + 5.5 * 3600e3) / 86400e3) * 86400e3 - 5.5 * 3600e3 - 86400e3, h = (x: number) => day + x * 3600e3, PID = 990001;
   let sq = 0;

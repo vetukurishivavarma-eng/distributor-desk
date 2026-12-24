@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Text, View, Pressable, TextInput, Alert, Platform, Keyboard } from 'react-native';
+import { FlatList, Text, View, Pressable, TextInput, Alert, Platform, Keyboard, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
+import * as cloud from '../cloud';
+import { WhoList } from './Dispatch';
 import { C, s, useData, Btn, Search, Empty, Pill, ask, Sheet, Field } from '../ui';
 import { inr, round2, creditOver, linesFrom, groupOf, ProductGroup, pointOf, MAIN_POINT, pname, packTag } from '../logic';
 
@@ -29,6 +31,12 @@ export default function NewOrder({ navigation, route }: any) {
   const [prefillFrom, setPrefillFrom] = useState<'request' | 'standing'>('standing');
   // Sold at the Uttamam stock point (the shop collects it there) or sent on the shop's van. Home's "Sale at Uttamam stock point" starts on the Uttamam stock point.
   const [atPoint, setAtPoint] = useState<boolean>(!!route.params?.counter);
+  // 24-Dec-2026: a new order after the vans are done goes to anyone: a rider, ops, admin (null = the rider of the shop's route)
+  const deliver = !!route.params?.deliver && !standingMode;
+  const [who, setWho] = useState<cloud.Deliverer | null>(null);
+  const [people, setPeople] = useState<cloud.Deliverer[]>(cloud.cachedDeliverers);
+  const [pickWho, setPickWho] = useState(false);
+  useEffect(() => { if (!standingMode) cloud.deliverers().then(setPeople).catch(() => {}); if (deliver) navigation.setOptions({ title: 'New order to deliver' }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const van = shop ? pointOf(shop.route) : MAIN_POINT; // MAIN_POINT = shop has no van route: always a Uttamam stock point sale
   const saved = useMemo(() => rid ? { standing: reqDay != null && orderNo === 1 ? db.carriedOrderOf(rid, reqDay).lines : db.standingOf(rid), /* 1.39.1: order 1 starts from the shop's last order */ last: db.lastOrderOf(rid), request: reqDay != null ? (orderNo === 'new' ? [] : db.requestOf(rid, reqDay, orderNo))
     : db.dayOrderOf(rid, db.workDay(), db.lastBillAt(rid, db.workDay())) } : null, [rid]); // a bill: all that day's orders (only new ones once billed) // eslint-disable-line react-hooks/exhaustive-deps
@@ -41,6 +49,7 @@ export default function NewOrder({ navigation, route }: any) {
     // the shop's request for this day comes first (what they asked for), else its standing order; type over any quantity, or Clear
     if (saved && saved.request.length) { fill(saved.request); setPrefillFrom('request'); setPrefilled(reqDay == null); }
     else if (reqDay != null && orderNo !== 1) { /* a new order starts empty: only what is added now */ }
+    else if (deliver) { /* a new order: only what is typed now */ }
     else if (saved && (standingMode || route.params?.fill === 'standing' || saved.standing.length)) { fill(saved.standing); setPrefillFrom('standing'); setPrefilled(saved.standing.length > 0 && !standingMode); }
   }, [saved]); // eslint-disable-line react-hooks/exhaustive-deps
   const usual = useMemo(() => new Set([...(saved?.standing ?? []), ...(saved?.last ?? [])].map((l) => l.product_id)), [saved]);
@@ -81,6 +90,7 @@ export default function NewOrder({ navigation, route }: any) {
     try { await placeOnce(); } finally { placing.current = false; }
   };
   const placeOnce = async () => {
+    if (deliver && !who) { setPickWho(true); return; }
     if (!atPoint && van !== MAIN_POINT && db.morningCheckPending() && !(await ask('Morning check not done', db.MORNING_WARN, 'Bill anyway'))) return;
     // the shop's standing order may already have been billed (Today's route -> standing orders): don't make a second bill by mistake
     const prev = db.billsOn(shop!.id, db.workDay());
@@ -98,7 +108,7 @@ export default function NewOrder({ navigation, route }: any) {
     setBusy(true);
     try {
       const id = db.placeOrder(shop!.id, lines, note.trim(), { given: Math.max(0, Math.round(Number(cr.given) || 0)), taken: Math.max(0, Math.round(Number(cr.taken) || 0)) },
-        atPoint && van !== MAIN_POINT);
+        !who && atPoint && van !== MAIN_POINT, who);
       navigation.replace('Order', { id, fresh: true });
     } catch (e: any) { Alert.alert('Could not save order', e.message); setBusy(false); }
   };
@@ -132,7 +142,7 @@ export default function NewOrder({ navigation, route }: any) {
           {!route.params?.retailerId && <Text style={{ color: C.blue, fontWeight: '700' }}>Change</Text>}
         </Pressable>
         {!standingMode && !db.isWorkToday() && <PastDayNote />}
-        {!kb && !standingMode && van !== MAIN_POINT && (
+        {!kb && !standingMode && !deliver && !who && van !== MAIN_POINT && (
           <View style={[s.row, { gap: 8 }]}>
             {[true, false].map((on) => (
               <Pressable key={String(on)} onPress={() => setAtPoint(on)} accessibilityRole="radio" accessibilityState={{ selected: atPoint === on }}
@@ -143,6 +153,13 @@ export default function NewOrder({ navigation, route }: any) {
               </Pressable>
             ))}
           </View>
+        )}
+        {!kb && !standingMode && (deliver || who || !atPoint) && (
+          <Pressable onPress={() => setPickWho(true)} accessibilityRole="button" style={[s.row, { paddingVertical: 9, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: deliver && !who ? C.red : C.line, backgroundColor: who ? C.butterSoft : C.card }]}>
+            <Ionicons name="person-outline" size={17} color={C.ink} />
+            <Text style={[s.t, { flex: 1, fontSize: 15 }]} numberOfLines={1}>Delivered by: <Text style={{ fontWeight: '800' }}>{who ? who.name : deliver ? 'choose who' : van === MAIN_POINT ? 'nobody (collected here)' : db.routeRider(shop.route)?.name || 'not set'}</Text></Text>
+            <Text style={{ color: C.blue, fontWeight: '700' }}>{who ? 'Change' : 'Choose'}</Text>
+          </Pressable>
         )}
         {kb ? null : reqDay != null ? <Text style={s.sub}>{orderNo === 1 ? 'What the shop orders for that day (taken the night before). It goes into the GCMMF indent, and the shop\'s bill that day starts from it.' : 'A new order, kept apart: order 1 is not changed. It is added to the shop\'s bill that day.'}</Text>
           : standingMode ? <Text style={s.sub}>Quantities this shop takes on a normal day. Used by "Today's route" to make orders in one tap.</Text>
@@ -204,6 +221,14 @@ export default function NewOrder({ navigation, route }: any) {
             </View>
           );
         }} />
+      {pickWho && <Sheet visible onClose={() => setPickWho(false)} title="Who delivers this order?">
+        <Text style={s.sub}>The bill goes to this person's My deliveries, whoever has the shop's route.</Text>
+        <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ gap: 8 }}>
+          <WhoList list={people} onPick={(w) => { setWho(w); setPickWho(false); }} />
+          {!people.length && <Text style={s.sub}>No names yet: needs internet once.</Text>}
+          {who && !deliver && <Btn kind="ghost" icon="close-circle-outline" title="As usual (the route's rider)" onPress={() => { setWho(null); setPickWho(false); }} />}
+        </ScrollView>
+      </Sheet>}
       {rateFor && <RateSheet p={rateFor} shop={shop} current={rateOf(rateFor)} own={data.own.get(rateFor.id)} onClose={() => setRateFor(null)}
         onBill={(price) => setBillRate((m) => { const x = { ...m }; if (price == null) delete x[rateFor.id]; else x[rateFor.id] = price; return x; })} />}
       <View style={{ backgroundColor: C.card, borderTopWidth: 1, borderColor: C.line, padding: 14, gap: 10, display: kb ? 'none' : 'flex' }}>
@@ -228,7 +253,7 @@ export default function NewOrder({ navigation, route }: any) {
           </View>
           {reqDay != null
             ? <Btn icon="checkmark-circle" title={orderNo === 1 ? 'Save order' : 'Save new order'} disabled={orderNo !== 1 && !lines.length} onPress={() => {
-                  try { const b = db.setRequest(shop.id, reqDay, lines, orderNo === 'new' ? db.nextOrderNo(shop.id, reqDay) : orderNo); billSaid(b); navigation.goBack(); } catch (e: any) { Alert.alert('Not saved', e.message); } }} />
+                  try { const b = db.setRequest(shop.id, reqDay, lines, orderNo === 'new' ? db.nextOrderNo(shop.id, reqDay) : orderNo); navigation.goBack(); billSaid(b, orderNo !== 1 && lines.length ? () => navigation.navigate('NewOrder', { retailerId: shop.id, deliver: true }) : undefined); } catch (e: any) { Alert.alert('Not saved', e.message); } }} />
             : standingMode
             ? <Btn icon="checkmark-circle" title="Save standing order" onPress={() => { db.setStanding(shop.id, lines); navigation.goBack(); }} />
             : <Btn icon="checkmark-circle" title="Save bill" disabled={!lines.length} busy={busy} onPress={place} />}
@@ -283,10 +308,11 @@ function PastDayNote() {
 }
 
 /** After an order is saved (1.38.7): what happened to the shop's bill that day. */
-function billSaid(b: db.BillSync) {
+function billSaid(b: db.BillSync, send?: () => void) {
   const short = b.short.length ? `\n\nMore than the app's stock (check the GCMMF bill and the shelf count):\n${b.short.join('\n')}` : '';
   if (b.kind === 'updated') Alert.alert('Bill changed too', `The shop's bill now matches the order.${short}`);
   else if (b.kind === 'removed') Alert.alert('Bill cancelled', 'The order is empty, so the shop\'s bill was cancelled and the packets went back to stock.');
+  else if (b.kind === 'delivered' && send) Alert.alert('New order saved', 'The shop\'s earlier bill is already delivered. Make a bill for the new packets and choose who delivers them?', [{ text: 'Later', style: 'cancel' }, { text: 'Choose who delivers', onPress: send }]);
   else if (b.kind === 'delivered') Alert.alert('Bill not changed', 'The order is saved, but the shop\'s bill is already delivered. Record a return or ask an admin to change the bill.');
   else if (b.kind === 'many') Alert.alert('Bill not changed', 'The order is saved, but the shop has more than one bill today: change the bill by hand.');
 }

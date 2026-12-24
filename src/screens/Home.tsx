@@ -35,6 +35,7 @@ export default function Home({ navigation }: any) {
       gcmmf: ops ? db.gcmmfRow(day) : null,
       indentNext: ops ? db.indentOf(day + DAY).size : 0,
       orders: ops ? db.requestShops(day) : [], ordersNext: ops ? db.ordersSaved(day + DAY) : 0, confNext: ops ? db.ordersConfirmed(day + DAY) : null, sumNext: ops ? db.ordersSummary(day + DAY) : null, billNow: ops ? db.unbilledConfirmed(day) : null, vs: ops && day === db.workDay() ? db.ordersVsStock(day) : null, mm: ops ? db.billMismatches(day).length : 0, riders: ops ? db.riderBoard(day) : [], back: ops ? db.vanBackPlan(day) : [], cash: ops ? db.cashLedger(day) : null, // orders taken the night before / for tomorrow
+      own: ops && db.myId() > 0 ? db.dispatchOrders(day, db.myId()).filter((o) => !o.counter) : [], // ops / admin given an order to deliver
       mine: db.isDelivery() ? db.myDay(day) : null, // a delivery login: only the orders given to it
       coll: db.isDelivery() ? (() => { const c = db.collectRoute(db.myId()); if (!c.am.length && !c.pm.length) return null; const sl = db.collectSlotNow(); return { c, sl, l: db.collectList(db.myId(), sl, day) }; })() : null, // 1.46.4 collection rounds
       left: db.isDelivery() ? track.notMarked() : [], // shops not marked delivered yet (reminder)
@@ -78,6 +79,7 @@ export default function Home({ navigation }: any) {
             <Text style={s.sub}>Morning round {d.coll.c.am.length} shop{d.coll.c.am.length === 1 ? '' : 's'} · evening round {d.coll.c.pm.length} shop{d.coll.c.pm.length === 1 ? '' : 's'}</Text>
           </Pressable>
         )}
+        {d.own.length > 0 && <Btn icon="bicycle-outline" kind="butter" title={`My deliveries (${d.own.filter((o) => !o.delivered_at).length} to deliver)`} onPress={() => go('MyDeliveries')} />}
         {d.ops && <FinalCountGap day={d.day - DAY} />}
         <WrongDayCount />
         {d.ops && d.below.length > 0 && (
@@ -135,6 +137,7 @@ export default function Home({ navigation }: any) {
             <Step n={4.5} label="4b" icon="bus-outline" title="After delivery: vans back" done={d.back.length > 0 && d.back.every((x) => !!x.saved)}
               sub={d.back.length ? `${d.back.filter((x) => x.saved).length} of ${d.back.length} vans counted${d.back.some((x) => x.saved && (x.missing || x.leaked)) ? ` · ${Math.round(d.back.reduce((a, x) => a + x.missing, 0) * 1000) / 1000} missing, ${Math.round(d.back.reduce((a, x) => a + x.leaked, 0) * 1000) / 1000} leaked` : ' · nothing missing'}` : 'Count what comes back on each van: shows leaks and missing packets by rider'}
               onPress={() => go('VanBack')} />
+            <Btn small kind="ghost" icon="person-add-outline" title="New order after the vans left: choose who delivers" onPress={() => go('NewOrder', { deliver: true })} />
             <Step n={5} icon="cart-outline" title="Sales" done={T.orders > 0 && T.delivered === T.orders}
               sub={T.orders ? [`Sale booked ${inr(d.book.sales - d.book.returns)}${d.book.returns ? ` (after ${inr(d.book.returns)} returns)` : ''}`,
                 vanBills ? `vans ${inr(T.sales - (main?.sales ?? 0))}` : '', direct ? `Uttamam stock point ${inr(main!.sales)}` : ''].filter(Boolean).join(' · ')

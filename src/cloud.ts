@@ -108,6 +108,15 @@ export async function riders(): Promise<Rider[]> {
   return r;
 }
 
+/** Everyone who can take a new order to a shop: riders, ops, admin (kept for offline; before the first answer: the riders known). */
+export type Deliverer = Rider & { role: string };
+export const cachedDeliverers = (): Deliverer[] => { try { const l = JSON.parse(get('deliverers') || '[]'); if (l.length) return l; } catch { /* old copy */ } return cachedRiders().map((r) => ({ ...r, role: 'delivery' })); };
+export async function deliverers(): Promise<Deliverer[]> {
+  const r = await call<Deliverer[]>('GET', '/users/deliverers');
+  put('deliverers', JSON.stringify(r));
+  return r;
+}
+
 // ---- live GPS of delivery logins (ops/admin) ----
 /** Delivery and stock point logins (for who has which route / who runs the stock point). */
 // admin chatbot (Ask): answered on the server from the live database (the server looks the data up and calls the free model)
