@@ -6,7 +6,7 @@ import * as db from '../db';
 import * as cloud from '../cloud';
 import { WhoList } from './Dispatch';
 import { C, s, useData, Btn, Search, Empty, Pill, ask, Sheet, Field } from '../ui';
-import { inr, round2, creditOver, linesFrom, groupOf, ProductGroup, pointOf, MAIN_POINT, pname, packTag } from '../logic';
+import { inr, round2, creditOver, linesFrom, groupOf, pointOf, MAIN_POINT, pname, packTag } from '../logic';
 
 export default function NewOrder({ navigation, route }: any) {
   const [rid, setRid] = useState<number | undefined>(route.params?.retailerId);
@@ -17,7 +17,6 @@ export default function NewOrder({ navigation, route }: any) {
   const [prefilled, setPrefilled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [cr, setCr] = useState({ given: '', taken: '' });
-  const [grp, setGrp] = useState<ProductGroup>('fresh'); // fresh milk & curd first: that is most orders
   const [data] = useData(() => ({ rs: db.retailers(), ps: db.activeProducts(), own: rid ? db.ratesOf(rid) : new Map<number, number>() }), [rid]);
   const [billRate, setBillRate] = useState<Record<number, number>>({}); // rate changed for this bill only
   const [rateFor, setRateFor] = useState<db.Product | null>(null);
@@ -63,11 +62,13 @@ export default function NewOrder({ navigation, route }: any) {
 
   const list = useMemo(() => {
     if (!shop) return data.rs.filter((r) => !db.isRetailCustomer(r)).filter((r) => !ql || r.name.toLowerCase().includes(ql) || r.area.toLowerCase().includes(ql) || r.phone.includes(ql));
-    const ps = data.ps.filter((p) => onlyCart ? qty[p.id] > 0 : (groupOf(p.category) === grp || (!ql && usual.has(p.id)))
+    const ps = data.ps.filter((p) => onlyCart ? qty[p.id] > 0 : (!!ql || groupOf(p.category) === 'fresh' || p.stock > 0 || usual.has(p.id))
       && (!ql || p.name.toLowerCase().includes(ql) || p.code.toLowerCase().includes(ql) || p.category.toLowerCase().includes(ql)));
-    // this shop's usual products (standing + last bill) on top, like the item rows of a Tally voucher
-    return ql ? ps : [...ps.filter((p) => usual.has(p.id)), ...ps.filter((p) => !usual.has(p.id))];
-  }, [shop, data, ql, onlyCart, qty, grp, usual]);
+    // one list (25-Dec-2026: "stock is showing in milk and some in dairy"): this shop's usual products on top, like the item rows of a Tally
+    // voucher; then, on a bill, what is in stock; milk & curd before packaged dairy (1,400+ items: only those in stock, search finds the rest)
+    const rank = (p: db.Product) => (!ql && usual.has(p.id) ? 0 : reqDay == null && !standingMode && !(p.stock > 0) ? 3 : groupOf(p.category) === 'fresh' ? 1 : 2);
+    return ps.map((p) => ({ p, r: rank(p) })).sort((a, b) => a.r - b.r).map((x) => x.p);
+  }, [shop, data, ql, onlyCart, qty, usual, reqDay, standingMode]);
 
   const set = (id: number, n: number) => setQty((m) => ({ ...m, [id]: Math.max(0, Math.round(n * 1000) / 1000) }));
   const typeQty = (id: number, v: string) => { const c = v.replace(/[^0-9.]/g, ''); setTyped((m) => ({ ...m, [id]: c })); set(id, Number(c) || 0); };
@@ -180,16 +181,9 @@ export default function NewOrder({ navigation, route }: any) {
             <Btn small kind="ghost" title="Clear" onPress={() => { setQty({}); setTyped({}); setPrefilled(false); }} />
           </View>
         )}
-        {!kb && !onlyCart && <View style={[s.row, { gap: 8 }]}>
-          {(['fresh', 'dairy'] as const).map((g) => (
-            <Pressable key={g} onPress={() => setGrp(g)} accessibilityRole="tab" accessibilityState={{ selected: grp === g }}
-              style={{ flex: 1, paddingVertical: 8, borderRadius: 10, alignItems: 'center', backgroundColor: grp === g ? C.blue : C.card, borderWidth: 1, borderColor: grp === g ? C.blue : C.line }}>
-              <Text style={{ fontWeight: '700', color: grp === g ? '#fff' : C.ink }}>{g === 'fresh' ? 'Milk & curd' : 'Packaged dairy'}</Text>
-            </Pressable>
-          ))}
-        </View>}
+        {!kb && !onlyCart && !ql && <Text style={s.sub}>Milk, curd and the packaged dairy in stock are in one list. Search finds any other product.</Text>}
         <View style={s.row}>
-          <View style={{ flex: 1 }}><Search value={q} onChangeText={setQ} placeholder={grp === 'fresh' ? 'Search milk, curd, paneer' : 'Search ice cream, cheese, ghee...'} /></View>
+          <View style={{ flex: 1 }}><Search value={q} onChangeText={setQ} placeholder="Search any product" /></View>
           <Pressable onPress={() => setOnlyCart(!onlyCart)} style={{ padding: 10, borderRadius: 12, backgroundColor: onlyCart ? C.blue : C.blueSoft }} accessibilityLabel="Show only items in this order">
             <Ionicons name="list" size={20} color={onlyCart ? '#fff' : C.blue} />
           </Pressable>

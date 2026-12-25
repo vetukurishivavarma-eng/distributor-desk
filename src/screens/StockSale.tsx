@@ -43,7 +43,7 @@ export default function StockSale({ navigation }: any) {
   const ql = q.trim().toLowerCase();
   const list = useMemo(() => d.products.filter((p) => ql
     ? `${pname(p)} ${p.code}`.toLowerCase().includes(ql)
-    : groupOf(p.category) === 'fresh' || qty[p.id] != null), [d.products, ql, qty]); // eslint-disable-line react-hooks/exhaustive-deps
+    : groupOf(p.category) === 'fresh' || p.stock > 0 || qty[p.id] != null), [d.products, ql, qty]); // eslint-disable-line react-hooks/exhaustive-deps
   const amount = paid.trim() === '' ? total : Number(paid) || 0;
 
   const save = () => {
