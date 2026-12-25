@@ -2378,6 +2378,23 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   await put('stock_moves', mc, { id: mc, product_id: PID, kind: 'mcount', qty: 0, created_at: h(6.3), counted: 162, reason: '' });
   assert.equal((await check()).morning, undefined, 'a plain shelf count has no parts');
 }
+{
+  // 25-Dec-2026: all of a milk billed, 3 fewer came: the morning check saves (stock −3 = bills to cut) and does not stop the other products
+  D.setRole('admin'); D.setWorkDay(Date.now());
+  const day = D.workDay(), mk = (name: string) => D.saveProduct({ name, code: name.replace(/ /g, ''), unit: '1 L', category: 'Milk', price: 30, mrp: 32, stock: 40, low_at: 0 });
+  const [full, okay] = [mk('Short Milk Test'), mk('Other Milk Test')], P = (id: number) => D.products().find((x) => x.id === id)!;
+  D.saveRetailer({ name: 'Short Milk Shop', phone: '', area: '', code: '', opening_due: 0, credit_limit: 0, route: 'Short Milk Van', route_days: 0, route_seq: 9 });
+  const shop = D.retailers().find((r) => r.name === 'Short Milk Shop')!.id;
+  const bill = D.placeOrder(shop, [{ product: P(full), qty: 40 }], ''); assert.equal(P(full).stock, 0);
+  D.setRole('stock', 9013);
+  D.saveShelfCount([{ id: full, qty: -3, receivedCount: 37, reason: 'Short from GCMMF' }, { id: okay, qty: 40, receivedCount: 40 }], true);
+  assert.deepEqual([P(full).stock, P(okay).stock, D.shelfCountsOn(day, true).filter((c) => c.product_id === full || c.product_id === okay).length], [-3, 40, 2]);
+  const row = D.stockPointBoard(day).rows.find((r) => r.id === full)!; assert.equal(row.sellable, -3, 'the table says the same');
+  assert.throws(() => D.saveShelfCount([{ id: full, qty: -1 }], true), /0 or more/); assert.throws(() => D.saveShelfCount([{ id: full, qty: -1 }]), /0 or more/);
+  D.setRole('ops', 9012); const [ln] = D.orderLines(bill); D.editOrder(bill, { at: D.order(bill)!.created_at, lines: [{ itemId: ln.id, qty: 38, price: ln.price }] }); assert.equal(P(full).stock, -1, 'bill cut by 2');
+  D.setRequest(shop, day, [{ product: P(full), qty: 37 }]); assert.equal(P(full).stock, 0, 'or the shop\'s order: right again');
+  D.setRole('admin');
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);

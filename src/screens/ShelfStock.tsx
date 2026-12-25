@@ -175,14 +175,15 @@ export default function ShelfStock({ route }: any) {
       }
       const no = entered.filter((x) => x.diff < 0 && !reasonOf(x.p.id, x.diff));
       if (no.length) return Alert.alert('Reason needed', `Received less than the bill: choose why for ${no.map((x) => x.p.name).slice(0, 3).join(', ')}${no.length > 3 ? '…' : ''}.`);
+      const over = entered.filter((x) => x.stock < 0), overText = over.map((x) => `${x.p.name} ${r3(-x.stock)}`).join(', ');
       const m = `${entered.length} product${entered.length === 1 ? '' : 's'} received.` +
         (short ? `\nLess than the bill: ${-short} packets${shortValue && !db.isStockUser() ? ` (${inr(-shortValue)})` : ''}.` : '') + (extra ? `\nMore than the bill: ${extra} packets.` : '') +
-        (!short && !extra ? '\nEverything as on the bill.' : '') + '\n\nMorning stock = opening + received.';
+        (!short && !extra ? '\nEverything as on the bill.' : '') + (over.length ? `\n\nBilled more than there is: ${overText}. Reduce a shop's order or bill for these.` : '') + '\n\nMorning stock = opening + received.';
       if (!(await ask('Save morning stock?', m, 'Save'))) return;
       try {
         db.saveShelfCount(entered.map((x) => ({ id: x.p.id, qty: x.stock, receivedCount: x.qty, reason: reasonOf(x.p.id, x.diff) })), true);
         setTyped({}); setCrt({}); setWhy({}); setFrom(null);
-        Alert.alert('Morning stock saved', 'Morning stock = opening + received. Next: sales.');
+        Alert.alert('Morning stock saved', over.length ? `Tell ops: more packets are billed than there are: ${overText}. Reduce a shop's order or bill before the vans leave.` : 'Morning stock = opening + received. Next: sales.');
       } catch (e: any) { Alert.alert('Not saved', e.message); }
       return;
     }

@@ -2347,7 +2347,9 @@ export function saveShelfCount(lines: ShelfLine[], morning = false) {
   lines = joinCounted(lines, app);
   db.withTransactionSync(() => {
     for (const l of lines) {
-      if (!(l.qty >= 0) || !Number.isFinite(l.qty)) throw new Error('Shelf stock must be 0 or more.');
+      // morning: qty = opening + received − today's bills, so it is below 0 when fewer packets came than were billed. That is saved as it
+      // is (25-Dec-2026: one packet short of a fully billed milk stopped the whole check): the stock shows how many bills are to be cut.
+      if (!Number.isFinite(l.qty) || (l.qty < 0 && !(morning && l.receivedCount != null))) throw new Error('Shelf stock must be 0 or more.');
       if (!app.has(l.id)) continue;
       const diff = Math.round((l.qty - app.get(l.id)!) * 1000) / 1000;
       if (diff) db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', diff, l.id);
