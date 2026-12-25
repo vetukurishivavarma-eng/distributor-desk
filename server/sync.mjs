@@ -76,6 +76,7 @@ export async function push(pool, me, body) {
   const receiveBills = me.role === 'stock' && me.can_receive_bills;
   const canWrite = receiveBills ? [...WRITE.stock, 'purchases'] : WRITE[me.role] ?? [];
   const canDelete = DELETE[me.role] ?? [];
+  const ownCash = me.role === 'delivery' || me.role === 'stock'; // may add (never change) its own cash moves, with the admin's tick: checkLinked
   const rejected = [], stale = [];
   // a stock point login's sale: the bill before its lines (rows saved in the same millisecond can come in any order)
   if ((me.role === 'stock' || me.role === 'delivery') && Array.isArray(changes)) { const rank = { products: 0, orders: 0, order_items: 1, stock_moves: 1, transfers: 3 }; changes = [...changes].sort((a, b) => (rank[a?.t] ?? 2) - (rank[b?.t] ?? 2)); }
@@ -89,9 +90,9 @@ export async function push(pool, me, body) {
       const del = ch.d === null;
       if (!del && (typeof ch.d !== 'object' || Array.isArray(ch.d))) throw httpErr(400, 'Bad change.');
       const cur = (await c.query('SELECT t, k, d, ts, deleted, seq, by_user FROM desk_rows WHERE t = $1 AND k = $2', [ch.t, ch.k])).rows[0];
-      if (me.role === 'delivery' && ch.t === 'transfers' && !del && cur && !cur.deleted && cur.by_user === me.id
+      if (ownCash && ch.t === 'transfers' && !del && cur && !cur.deleted && cur.by_user === me.id
           && same({ ...ch.d, by_name: me.name }) === same(cur.d)) continue;
-      const newRiderCashMove = me.role === 'delivery' && ch.t === 'transfers' && !del && !cur;
+      const newRiderCashMove = ownCash && ch.t === 'transfers' && !del && !cur;
       const newOpsOrderEdit = me.role === 'ops' && ch.t === 'edits' && !del && !cur;
       // ops deleting a delivered bill: its delivery mark and its own returns go with it (a return with no bill stays admin only)
       const opsBillPart = me.role === 'ops' && del && (ch.t === 'deliveries' || ch.t === 'returns') && (!cur || cur.deleted || cur.d?.order_id != null);
@@ -158,7 +159,7 @@ async function checkLinked(c, me, t, k, d) {
       return 'An Ops edit must keep the order date.';
     return { id: d.id, at: Date.now(), what: 'order', ref: d.ref, before: d.before, after: d.after, by_name: me.name };
   }
-  if (me.role === 'delivery' && t === 'transfers') {
+  if ((me.role === 'delivery' || me.role === 'stock') && t === 'transfers') {
     if ((await live(c, 'settings', `cash_handover:${me.id}`))?.v !== '1') return 'Cash handovers are not enabled for your login.';
     const to = typeof d.to_acct === 'string' ? d.to_acct.trim() : '';
     if (d.from_acct !== me.name || !to || to === me.name) return 'Pick who gets the cash from your own collections.';

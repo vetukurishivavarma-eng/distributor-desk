@@ -414,7 +414,7 @@ const server = http.createServer(async (req, res) => {
     if (path === '/cash/recipients' && req.method === 'GET') {
       if (me.role !== 'admin' && me.role !== 'ops') {
         const { rowCount } = await pool.query("SELECT 1 FROM desk_rows WHERE t='settings' AND k=$1 AND NOT deleted AND d->>'v'='1'", [`cash_handover:${me.id}`]);
-        if (me.role !== 'delivery' || !rowCount) throw httpErr(403, 'Cash handovers are not enabled for your login.');
+        if ((me.role !== 'delivery' && me.role !== 'stock') || !rowCount) throw httpErr(403, 'Cash handovers are not enabled for your login.');
       }
       const { rows } = await pool.query('SELECT DISTINCT name FROM desk_users WHERE active AND deleted_at IS NULL AND name <> $1 ORDER BY name', [me.name]);
       return json(res, 200, rows.map((u) => u.name));

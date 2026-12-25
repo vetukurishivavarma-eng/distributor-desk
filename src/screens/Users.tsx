@@ -37,7 +37,7 @@ export default function Users() {
   const save = async () => {
     try {
       const user = sheet === 'new' ? await addUser(f) : sheet && await updateUser(sheet.id, { name: f.name, role: f.role, can_bills: f.can_bills, can_receive_bills: f.role === 'stock' && f.can_receive_bills, ...(f.password ? { password: f.password } : {}) });
-      const enabled = f.role === 'delivery' && canRecordCash;
+      const enabled = (f.role === 'delivery' || f.role === 'stock') && canRecordCash;
       if (user && cashHandoverEnabled(user.id) !== enabled) setCashHandoverEnabled(user.id, enabled);
       setSheet(null); load();
     } catch (e: any) { Alert.alert('Not saved', e.message); }
@@ -90,13 +90,13 @@ export default function Users() {
             </View>
           </Pressable>
         )}
-        {f.role === 'delivery' && (
+        {(f.role === 'delivery' || f.role === 'stock') && (
           <Pressable onPress={() => setCanRecordCash(!canRecordCash)} accessibilityRole="checkbox"
             accessibilityState={{ checked: canRecordCash }} style={[s.row, { paddingVertical: 6 }]}>
             <Ionicons name={canRecordCash ? 'checkbox' : 'square-outline'} size={24} color={C.blue} />
             <View style={{ flex: 1 }}>
               <Text style={s.t}>Can record own cash handovers</Text>
-              <Text style={s.sub}>Record cash handed to a user or deposited in the bank by cash or UPI.</Text>
+              <Text style={s.sub}>Sees own cash in hand (nobody else's). Record cash handed to a user or deposited in the bank by cash or UPI.</Text>
             </View>
           </Pressable>
         )}

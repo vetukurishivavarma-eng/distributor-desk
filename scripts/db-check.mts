@@ -2324,6 +2324,15 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.deleteOrder(big);
   assert.equal(count().counted, counted); assert.equal(stock(), 20);
 }
+{ // 25-Dec-2026: the stock point login's own cash, with the admin's tick
+  D.setRole('admin'); D.setWorkDay(Date.now());
+  assert.throws(() => { D.setRole('stock', 9031); D.addCashMove('deposit', 'x', 'BOI', 1); });
+  assert.equal(D.canRecordOwnCash(), false); D.setRole('admin'); D.setCashHandoverEnabled(9031, true);
+  D.setRole('stock', 9031); assert.equal(D.canRecordOwnCash(), true);
+  assert.throws(() => D.addCashMove('deposit', 'Somebody else', 'BOI', 1), /only from your own/);
+  assert.throws(() => D.addCashMove('deposit', D.editorName(), 'BOI', 1e9), /exceeds your cash/);
+  D.setRole('ops', 9032); assert.equal(D.canRecordOwnCash(), false); D.setRole('admin'); D.setCashHandoverEnabled(9031, false);
+}
 { // 25-Dec-2026: a rider left with no load typed and a shop wants more than its bill
   D.setRole('admin'); D.setWorkDay(Date.now());
   const day = D.workDay(), pid = D.saveProduct({ name: 'No load test', code: 'NOLOAD', unit: '500 ml', category: 'Milk', price: 30, mrp: 32, stock: 40, low_at: 0 }), key = `p${pid}`;

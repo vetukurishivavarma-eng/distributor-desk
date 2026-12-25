@@ -1912,8 +1912,8 @@ export function setPaymentMode(id: number, mode: 'Cash' | 'UPI') {
   db.runSync('UPDATE payments SET mode = ? WHERE id = ?', mode, id); changed();
 }
 /** A day's payments (Cash / UPI to check), newest first, with the shop and who entered it. */
-export const paymentsOn = (day: number) => db.getAllSync<{ id: number; amount: number; mode: string; at: number; by: string; shop: string; route: string }>(
-  `SELECT p.id, p.amount, p.mode, p.created_at at, p.by_name by, r.name shop, r.route FROM payments p JOIN retailers r ON r.id = p.retailer_id
+export const paymentsOn = (day: number) => db.getAllSync<{ id: number; amount: number; mode: string; at: number; by: string; note: string; shop: string; route: string }>(
+  `SELECT p.id, p.amount, p.mode, p.created_at at, p.by_name by, p.note, r.name shop, r.route FROM payments p JOIN retailers r ON r.id = p.retailer_id
    WHERE p.created_at >= ? AND p.created_at < ? ORDER BY p.created_at DESC`, day, day + DAY);
 /** A shop's due per business line (1.43.0): bills less returns less payments of that line; Amul (with the opening due) is the rest of
  * the shop's due. Only lines the shop has used. */
@@ -2976,7 +2976,8 @@ export const CASH_OFFICE = 'Office';
 export const CASH_HOW = { deposit: 'Cash deposit', transfer: 'Bank transfer' } as const;
 const cashPermissionKey = (uid: number) => `cash_handover:${uid}`;
 export const cashHandoverEnabled = (uid: number) => db.getFirstSync<{ v: string }>('SELECT v FROM settings WHERE k = ?', cashPermissionKey(uid))?.v === '1';
-export const canRecordOwnCash = () => isDelivery() && cashHandoverEnabled(me);
+/** A rider or the stock point login (25-Dec-2026) with the admin's tick: sees and records its own cash only. */
+export const canRecordOwnCash = () => (isDelivery() || isStockUser()) && cashHandoverEnabled(me);
 export function setCashHandoverEnabled(uid: number, enabled: boolean) {
   need('admin');
   db.runSync('INSERT OR REPLACE INTO settings(k, v) VALUES (?, ?)', cashPermissionKey(uid), enabled ? '1' : '0');
@@ -3042,7 +3043,7 @@ export function cashLedger(day: number) {
   const busy = people.filter((x) => [x.opening, x.collected, x.got, x.gave, x.banked].some((v) => Math.abs(v) > 0.004));
   return { people: busy.length ? busy : people, everyone: people.map((x) => x.name), moves: moves.filter((t) => t.at >= day && t.from_acct !== 'Collection'), fromCollections: round2(moves.filter((t) => t.at >= day && t.from_acct === 'Collection' && t.kind === 'deposit').reduce((a, t) => a + t.amount, 0)), total: r2(people.reduce((a, x) => a + x.closing, 0)) };
 }
-/** Record cash deposited, transferred by UPI or handed over. Enabled riders can record only their own cash. */
+/** Record cash deposited, transferred by UPI or handed over. Enabled riders and stock point logins can record only their own cash. */
 export function addCashMove(how: 'deposit' | 'transfer' | 'handover', from: string, to: string, amount: number, note = '', at = stamp()) {
   const own = canRecordOwnCash();
   if (!own) need('ops');

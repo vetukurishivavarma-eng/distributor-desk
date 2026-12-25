@@ -224,6 +224,24 @@ assert.equal(new Set([A.id(), B.id(), D.id(), N.id()]).size, 4);
   assert.deepEqual(cashRows.map((r: any) => [r.d.by_name, r.d.to_acct, r.d.amount]), [['cashrider', 'opsy', 35], ['cashrider', 'BOI', 25], ['cashrider', 'Central Bank', 20]]);
   await push([handover, bankCash, bankUpi, { t: 'payments', k: String(cashPayment) }, { t: 'settings', k: cashKey }]
     .map(({ t, k }) => ({ t, k, ts: cashAt + 1, d: null })), admin);
+  { // 25-Dec-2026: the stock point login sees and gives its own cash, only with the admin's tick
+    const u = await api('POST', '/users', { username: 'cashstock', password: 'secret1', role: 'stock' }, admin), tok = await login('cashstock');
+    const at = Date.now(), key = `cash_handover:${u.id}`, pay = D.id();
+    const give = (amount: number, to = 'BOI', kind = 'deposit', note = 'Cash deposit', from = u.name) => { const id = D.id(); return { t: 'transfers', k: String(id), ts: at, d: { id, at, amount, kind, to_acct: to, from_acct: from, note, by_name: 'client' } }; };
+    assert.deepEqual((await push([{ t: 'payments', k: String(pay), ts: at, d: { id: pay, retailer_id: R, amount: 80, created_at: at, mode: 'Cash', note: '' } }], tok)).rejected, []);
+    assert.equal((await push([give(10)], tok)).rejected.length, 1, 'no tick: refused');
+    await assert.rejects(api('GET', '/cash/recipients', undefined, tok), /403/);
+    await push([{ t: 'settings', k: key, ts: at, d: { k: key, v: '1' } }], admin);
+    assert.ok((await api('GET', '/cash/recipients', undefined, tok)).includes('opsy'));
+    const a = give(50, 'opsy', 'handover', ''), b = give(30);
+    assert.deepEqual((await push([a, b], tok)).rejected, []);
+    assert.deepEqual((await push([a], tok)).rejected, [], 'a retry is not a second entry');
+    assert.equal((await push([give(1)], tok)).rejected.length, 1, 'no more than the cash in hand');
+    assert.equal((await push([give(1, 'BOI', 'deposit', 'Cash deposit', 'opsy')], tok)).rejected.length, 1, 'not another person\'s cash');
+    assert.equal((await push([give(1, 'GCMMF', 'transfer', '')], tok)).rejected.length, 1);
+    assert.equal((await push([{ ...a, ts: at + 1, d: null }], tok)).rejected.length, 1, 'cannot delete an entry');
+    await push([a, b, { t: 'payments', k: String(pay) }, { t: 'settings', k: key }].map(({ t, k }) => ({ t, k, ts: at + 1, d: null })), admin);
+  }
   const editId = B.id(), editTime = Date.now(), billToEdit = B.id();
   await push([{ t: 'orders', k: String(billToEdit), ts: editTime, d: { id: billToEdit, retailer_id: R, created_at: editTime, total: 100 } }], tokens.ops);
   const orderEdit = { t: 'edits', k: String(editId), ts: Date.now(), d: {

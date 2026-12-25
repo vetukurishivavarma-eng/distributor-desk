@@ -38,7 +38,7 @@ export default function CashHand() {
     return { day, ops, own, lines: ops ? db.collectedByLine(day).filter((line) => line.cash || line.upi) : [],
       people: ledger?.people.filter((p) => ops || p.name === own) ?? [], everyone: ops ? ledger?.everyone ?? [] : [],
       moves: ledger?.moves.filter((t) => ops || t.from_acct === own || t.to_acct === own) ?? [],
-      total: ledger?.total ?? 0, fromCollections: ops ? ledger?.fromCollections ?? 0 : 0, pays: ops ? db.paymentsOn(day) : [] };
+      total: ledger?.total ?? 0, fromCollections: ops ? ledger?.fromCollections ?? 0 : 0, pays: ops ? db.paymentsOn(day) : own ? db.paymentsOn(day).filter((p) => p.by === own && /cash/i.test(p.mode)) : [] };
   });
   const [showPays, setShowPays] = useState(false);
   const [from, setFrom] = useState('');
@@ -127,6 +127,20 @@ export default function CashHand() {
           </View>
         )}
 
+        {!!d.own && d.pays.length > 0 && (
+          <View style={[s.card, { gap: 6 }]}>
+            <Text style={s.h2}>Cash you received today</Text>
+            {([['Stock point sales', d.pays.filter((p) => p.note === 'Sale at stock point')], ['Collected from shops', d.pays.filter((p) => p.note !== 'Sale at stock point')]] as const).filter(([, l]) => l.length > 0).map(([t, l]) => (
+              <View key={t} style={s.row}><Text style={[s.t, { flex: 1, fontWeight: '700' }]}>{t}</Text><Text style={[s.t, s.num, { fontWeight: '800', color: C.green }]}>{money(l.reduce((a, p) => a + p.amount, 0))}</Text></View>
+            ))}
+            {d.pays.map((p) => (
+              <View key={p.id} style={[s.row, { borderTopWidth: 1, borderColor: C.line, paddingTop: 6 }]}>
+                <Text style={[s.t, { flex: 1 }]} numberOfLines={1}>{p.shop} <Text style={s.sub}>{hm(p.at)}{p.note === 'Sale at stock point' ? ' · stock point sale' : ''}</Text></Text>
+                <Text style={[s.t, s.num, { fontWeight: '800' }]}>{money(p.amount)}</Text>
+              </View>
+            ))}
+          </View>
+        )}
         {d.ops && d.pays.length > 0 && (
           <View style={[s.card, { gap: 6 }]}>
             <Pressable onPress={() => setShowPays(!showPays)} style={s.row} accessibilityRole="button">
