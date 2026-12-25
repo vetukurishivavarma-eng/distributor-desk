@@ -1,7 +1,14 @@
 name: Publish in-app Android update
 
 on:
-  workflow_dispatch:
+  workflow_call: # from android.yml, once its tests, build and signing passed
+    inputs:
+      build_run: { required: true, type: string }
+      version: { required: true, type: string }
+      version_code: { required: true, type: string }
+    secrets:
+      PUBLISH_KEY: { required: true }
+  workflow_dispatch: # by hand: publish an earlier successful build
     inputs:
       build_run:
         description: Successful Android workflow run ID
@@ -39,6 +46,8 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$BUILD_RUN" =~ ^[1-9][0-9]*$ && "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$VERSION_CODE" =~ ^[1-9][0-9]*$ ]]
+          # called by the release run itself: it is still running, and its tests, build and signing jobs have already passed (needs:)
+          if [[ "$BUILD_RUN" == "$GITHUB_RUN_ID" ]]; then exit 0; fi
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" |
             jq -e '.path == ".github/workflows/android.yml" and .head_branch == "main" and .conclusion == "success"' >/dev/null
       - name: Check publishing credential

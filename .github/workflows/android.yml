@@ -1,4 +1,5 @@
 name: Distributor Desk Android
+# A new version in app.json on main: tests + build together, then sign, then publish to phones. If tests, build or signing fail, phones get nothing.
 on:
   workflow_dispatch:
   push:
@@ -7,6 +8,8 @@ on:
 permissions:
   contents: read
 jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 55
@@ -43,14 +46,18 @@ jobs:
           retention-days: 1
   sign:
     if: github.ref == 'refs/heads/main'
-    needs: build
+    needs: [tests, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      version: ${{ steps.sign.outputs.version }}
+      version_code: ${{ steps.sign.outputs.version_code }}
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: unsigned
       - name: Verify package and sign
+        id: sign
         env:
           STORE: ${{ secrets.DESK_KEYSTORE_BASE64 }}
           STORE_PASS: ${{ secrets.DESK_STORE_PASSWORD }}
@@ -62,6 +69,10 @@ jobs:
           [[ "$pkg" == "package: name='com.distributordesk.app' "* ]]
           v=$(echo "$pkg" | sed -n "s/.*versionName='\([0-9.]*\)'.*/\1/p")
           [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          code=$(echo "$pkg" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
+          [[ "$code" =~ ^[1-9][0-9]*$ ]]
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "version_code=$code" >> "$GITHUB_OUTPUT"
           out="Distributor-Desk-$v.apk"
           umask 077
           ks=$(mktemp)
@@ -76,4 +87,16 @@ jobs:
           path: Distributor-Desk-*.apk
           if-no-files-found: error
           retention-days: 14
-
+  publish: # only for a release pushed to main; a build started by hand is published by hand (publish-android.yml)
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: sign
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/publish-android.yml
+    with:
+      build_run: ${{ format('{0}', github.run_id) }}
+      version: ${{ needs.sign.outputs.version }}
+      version_code: ${{ needs.sign.outputs.version_code }}
+    secrets:
+      PUBLISH_KEY: ${{ secrets.PUBLISH_KEY }}
