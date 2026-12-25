@@ -561,6 +561,7 @@ function ExtraPacketInputs({ extras, values, onChange }: { extras: VanExtra[]; v
 
 export function MarkSheet({ o, userId, onClose }: { o: db.DispatchOrder; userId: number; onClose: () => void }) {
   const [extras] = useState(vanExtras);
+  const [typed] = useState(() => !!db.loadGiven(db.workDay(), userId)?.typed);
   const [kept, setKept] = useState<Record<number, number>>(() => Object.fromEntries(o.lines.map((l) => [l.id, l.left])));
   const back = o.lines.reduce((a, l) => a + l.left - kept[l.id], 0);
   const [more, setMore] = useState<ExtraInputs>({});
@@ -603,7 +604,7 @@ export function MarkSheet({ o, userId, onClose }: { o: db.DispatchOrder; userId:
               } else {
                 Alert.alert('Extra stock', available > 0
                   ? `All ${available} extra ${pname(l)} available on your van have been added.`
-                  : `No extra ${pname(l)} is available after reserving pending deliveries. Check your saved van load.`);
+                  : `No extra ${pname(l)} ${typed ? 'is available after reserving pending deliveries. Check your saved van load.' : 'can be added: your load is not typed yet today. Ask the stock point or ops to type it, then try again.'}`);
               }
               return;
             }
@@ -624,8 +625,9 @@ export function MarkSheet({ o, userId, onClose }: { o: db.DispatchOrder; userId:
           );
         })}
         <Text style={[s.label, { marginTop: 10 }]}>Extra packets delivered</Text>
+        {!typed && <Text style={[s.sub, { color: C.red }]}>Your load is not typed yet today, so the app knows only the billed packets and what shops gave back. To give more, ask the stock point or ops to type your load.</Text>}
         {extras.length ? <ExtraPacketInputs extras={extras} values={more} onChange={setMore} />
-          : <Text style={s.sub}>No extra stock is available on this van. Ask the stock point to check the saved load.</Text>}
+          : typed ? <Text style={s.sub}>No extra stock is available on this van. Ask the stock point to check the saved load.</Text> : null}
       </ScrollView>
       <Btn icon="checkmark-done" kind={back ? 'butter' : 'primary'} busy={busy} title={`${back ? `Delivered (${back} back as unsold)` : 'Delivered all'}${moreN ? ` + ${moreN} extra` : ''}`} onPress={() => save()} />
       <Btn icon="close-circle-outline" kind="danger" busy={busy} title="Shop cancelled the order" onPress={cancelAll} />

@@ -1226,13 +1226,15 @@ export function loadPlan(day: number) {
 /**
  * Packets the stock point still has to type on Load to riders because of an order given out late (1.46.30, "whatever it is, Deepika needs
  * to load the riders"): a rider with no load typed who has a new order or a bill moved from the route's rider, or a rider whose typed load is short for a bill made after it was typed
- * or not delivered yet. Riders loading at the GCMMF godown are typed by ops.
+ * or not delivered yet; or a rider already delivering with no load typed. Riders loading at the GCMMF godown are typed by ops.
  */
 export function loadsToType(day: number) {
   const os = dispatchOrders(day).filter((o) => !o.counter && o.assigned_to > 0 && o.note !== VAN_NOTE);
   return loadPlan(day).filter((x) => !x.direct).flatMap((x) => {
     const mine = os.filter((o) => o.assigned_to === x.uid), typed = !!x.given?.typed;
-    const late = mine.filter((o) => (typed ? !o.delivered_at || o.created_at > x.given!.at : o.note.startsWith(NEW_NOTE) || (routeRider(o.route)?.id ?? x.uid) !== x.uid));
+    // already delivering with no load typed (25-Dec-2026): until it is typed the rider cannot give a shop the extra packets on the van
+    const gone = !typed && mine.some((o) => o.delivered_at) && !vanBackSaved(day, x.uid);
+    const late = mine.filter((o) => (typed ? !o.delivered_at || o.created_at > x.given!.at : o.note.startsWith(NEW_NOTE) || (routeRider(o.route)?.id ?? x.uid) !== x.uid || gone));
     const pids = new Set(late.flatMap((o) => o.lines.map((l) => l.product_id)));
     const have = keyLine(typed ? x.given!.lines : []);
     const lines = !late.length ? [] : x.expected.filter((l) => !typed || pids.has(l.product_id)).map((l) => ({ ...l, qty: Math.round((l.qty - (have.get(l.key) ?? 0)) * 1000) / 1000 })).filter((l) => l.qty > 0);
@@ -1348,10 +1350,10 @@ export function vanBackPlan(day: number, onlyRider?: number) {
   const keyOf = (pid: number | null, name: string, unit: string) => (pid != null ? `p${pid}` : `n${name}|${unit}`);
   return loadPlan(day).filter((x) => onlyRider == null || x.uid === onlyRider).map((x) => {
     const planned = keyLine(x.expected);
-    const m = new Map<string, BackLine & { pending: number; unsellableRet: number; unlinkedGood: number }>();
+    const m = new Map<string, BackLine & { pending: number; van: number; unsellableRet: number; unlinkedGood: number }>();
     const get = (key: string, pid: number | null, name: string, unit: string) => {
       let o = m.get(key);
-      if (!o) { const p = pid != null ? P.get(pid) : undefined; o = { key, product_id: pid, name: p?.name ?? name, unit: p?.unit ?? unit, per_crate: p?.per_crate ?? 0, took: 0, sold: 0, pending: 0, returned: 0, unsellableRet: 0, unlinkedGood: 0, leakedRet: 0, expected: 0, good: null, leaked: null, missing: null }; m.set(key, o); }
+      if (!o) { const p = pid != null ? P.get(pid) : undefined; o = { key, product_id: pid, name: p?.name ?? name, unit: p?.unit ?? unit, per_crate: p?.per_crate ?? 0, took: 0, sold: 0, pending: 0, van: 0, returned: 0, unsellableRet: 0, unlinkedGood: 0, leakedRet: 0, expected: 0, good: null, leaked: null, missing: null }; m.set(key, o); }
       return o;
     };
     const pidOf = (key: string) => (key.startsWith('p') ? Number(key.slice(1)) || null : null);
@@ -1373,10 +1375,11 @@ export function vanBackPlan(day: number, onlyRider?: number) {
       for (const r of handedBack) get(r.key, pidOf(r.key), r.name, r.unit).took -= r.qty;
     }
     else if (x.given) for (const l of x.given.lines) get(l.key, l.product_id, l.name, l.unit).took += l.qty;
-    else for (const o of os) for (const l of o.lines) get(keyOf(l.product_id, l.name, l.unit), l.product_id, l.name, l.unit).took += l.qty;
+    // no load typed: the van left with its bills. A bill "Extra from van" came out of those packets, it was never loaded on top of them
+    else for (const o of os) if (o.note !== VAN_NOTE) for (const l of o.lines) get(keyOf(l.product_id, l.name, l.unit), l.product_id, l.name, l.unit).took += l.qty;
     for (const o of os) for (const l of o.lines) {
       const row = get(keyOf(l.product_id, l.name, l.unit), l.product_id, l.name, l.unit);
-      row.sold += l.qty;
+      row.sold += l.qty; if (o.note === VAN_NOTE) row.van += l.qty;
       if (!o.delivered_at) row.pending += l.left;
     }
     // packets the shops gave back on this van: returns on the rider's bills, and returns that day from its routes' shops not tied to a bill
@@ -1400,7 +1403,8 @@ export function vanBackPlan(day: number, onlyRider?: number) {
       get(l.key, pid, product?.name ?? 'Product no longer in catalogue', product?.unit ?? '');
     }
     const lines = [...m.values()].map((o) => {
-      const expected = r3(Math.max(0, o.took - o.sold) + o.returned), b = sv.get(o.key);
+      // an extra sold from the van can be a packet another shop gave back: it does not come back a second time
+      const expected = r3(Math.max(0, Math.max(0, o.took - (o.sold - o.van)) + o.returned - o.van)), b = sv.get(o.key);
       const good = saved ? b?.good ?? 0 : null, leaked = saved ? b?.leaked ?? 0 : null;
       const stillToBill = r3(Math.max(0, (planned.get(o.key) ?? 0) - o.sold));
       return { ...o, took: r3(o.took), sold: r3(o.sold), returned: r3(o.returned), leakedRet: r3(o.leakedRet), expected, good, leaked, missing: saved ? r3(expected - good! - leaked!) : null, stillToBill };
@@ -2091,7 +2095,7 @@ function insertVanSale(retailerId: number, lines: BillLine[], at: number) {
     if (l.qty > have + 1e-9) throw new Error(have > 0 ? `Only ${have} extra ${pname(l.product)} on your van.` : `No extra ${pname(l.product)} is available on your van. Check your saved load and pending deliveries.`);
     extra.set(key, have - l.qty);
   }
-  const id = insertOrder(retailerId, lines.map((l) => ({ product: l.product, qty: l.qty })), VAN_NOTE, noCrates, at);
+  const id = insertOrder(retailerId, lines.map((l) => ({ product: l.product, qty: l.qty })), VAN_NOTE, noCrates, at, false, true); // the packets are on the van (checked above): the shelf's free stock does not decide
   db.runSync('UPDATE orders SET assigned_to = ?, assigned_name = ? WHERE id = ?', me, editor, id);
   db.runSync('INSERT INTO deliveries(id, order_id, user_id, at, lat, lng) VALUES (?,?,?,?,?,?)', newId(), id, me, at, null, null);
   return id;

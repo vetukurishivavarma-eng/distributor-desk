@@ -2324,6 +2324,33 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.deleteOrder(big);
   assert.equal(count().counted, counted); assert.equal(stock(), 20);
 }
+{ // 25-Dec-2026: a rider left with no load typed and a shop wants more than its bill
+  D.setRole('admin'); D.setWorkDay(Date.now());
+  const day = D.workDay(), pid = D.saveProduct({ name: 'No load test', code: 'NOLOAD', unit: '500 ml', category: 'Milk', price: 30, mrp: 32, stock: 40, low_at: 0 }), key = `p${pid}`;
+  const p = () => D.products().find((x) => x.id === pid)!;
+  const mk = (name: string) => { D.saveRetailer({ name, phone: '', area: '', code: '', opening_due: 0, credit_limit: 0, route: 'Noload Van', route_days: 0, route_seq: 1 }); return D.retailers().find((r) => r.name === name)!.id; };
+  const [a, b, c] = [mk('Noload A'), mk('Noload B'), mk('Noload C')];
+  D.setRouteRider('Noload Van', { id: 9020, name: 'Early rider' });
+  for (const r of [a, b, c]) D.setRequest(r, day, [{ product: p(), qty: 10 }]);
+  const [oa, ob, oc] = [a, b, c].map((r) => D.placeOrder(r, [{ product: p(), qty: 10 }], ''));
+  const van = () => D.riderVanStock(day, 9020).lines.find((l) => l.key === key), back = () => D.vanBackPlan(day, 9020)[0].lines.find((l) => l.key === key)!.expected;
+  const todo = () => D.loadsToType(day).filter((x) => x.uid === 9020).map((x) => [x.typed, x.lines[0].qty]);
+  assert.deepEqual(todo(), [], 'not left yet: the usual Load to riders step');
+  const line = (o: number) => D.orderLines(o)[0].id;
+  D.setRole('delivery', 9020);
+  D.markDelivered(oa, { [line(oa)]: 6 }, 9020, null, D.UNSOLD, []);
+  assert.deepEqual([van()!.available, back()], [4, 4], 'only what a shop gave back is extra');
+  assert.deepEqual(todo(), [[false, 30]], 'already delivering: the stock point is asked to type the load');
+  assert.throws(() => D.vanSale(b, [{ product: p(), qty: 5 }]), /Only 4 extra/);
+  D.syncSql.run('UPDATE products SET stock = 0 WHERE id = ?', pid); // the shelf shows nothing free; the packets are on the van all the same
+  D.vanSale(b, [{ product: p(), qty: 3 }]);
+  assert.deepEqual([van()!.available, van()!.good, back()], [1, 21, 1], 'a packet given to a shop cannot be given twice');
+  assert.throws(() => D.vanSale(b, [{ product: p(), qty: 2 }]), /Only 1 extra/);
+  D.setRole('stock', 9021); D.typeLoad(day, 9020, 'Early rider', [{ key, product_id: pid, name: 'x', unit: '', per_crate: 0, qty: 38 }]);
+  assert.deepEqual([van()!.available, todo()], [9, []], 'load typed (8 more than billed): the rider can give them');
+  D.setRole('delivery', 9020); D.vanSale(c, [{ product: p(), qty: 9 }]); assert.deepEqual([van()!.available, back()], [0, 0]);
+  D.setRole('admin'); void ob; void oc;
+}
 {
   // 24-Dec-2026: new orders after the vans are done, given to anyone (Satish 9011 has no route; ops 9012). Murthy = 9010 has the route.
   D.setRole('admin'); D.setWorkDay(Date.now());

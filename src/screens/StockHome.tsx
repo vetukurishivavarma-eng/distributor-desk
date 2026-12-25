@@ -53,7 +53,7 @@ export default function StockHome({ navigation }: any) {
         <OrdersToLoad navigation={navigation} />
         {d.toType.length > 0 && (
           <View style={[s.card, { backgroundColor: C.redSoft, borderColor: '#F0C9B8', gap: 4 }]} accessibilityRole="alert">
-            <Text style={[s.h2, { color: C.red }]}>Load to type: new orders</Text>
+            <Text style={[s.h2, { color: C.red }]}>Load to type</Text>
             {d.toType.map((x) => (
               <Pressable key={x.uid} onPress={() => go('GiveLoad', { uid: x.uid })} accessibilityRole="button" style={[s.row, { paddingVertical: 8 }]}>
                 <View style={{ flex: 1 }}>
