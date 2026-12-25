@@ -727,7 +727,7 @@ export function assignByRoute(day: number) {
   let n = 0;
   db.withTransactionSync(() => {
     for (const o of db.getAllSync<{ id: number; route: string; assigned_to: number }>(`SELECT o.id, r.route, o.assigned_to FROM orders o JOIN retailers r ON r.id = o.retailer_id
-        WHERE o.counter = 0 AND NOT (o.assigned_to > 0 AND o.note LIKE ?) AND o.created_at >= ? AND o.created_at < ? AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.order_id = o.id)`, NEW_LIKE, day, day + DAY)) {
+        WHERE o.counter = 0 AND NOT (o.note LIKE ?) AND o.created_at >= ? AND o.created_at < ? AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.order_id = o.id)`, NEW_LIKE, day, day + DAY)) {
       const w = routeRider(o.route);
       if (w && w.id !== o.assigned_to) { db.runSync('UPDATE orders SET assigned_to = ?, assigned_name = ? WHERE id = ?', w.id, w.name, o.id); n++; }
     }
@@ -801,7 +801,8 @@ export function placeOrders(batch: { retailerId: number; lines: BillLine[] }[], 
 /**
  * `who` (24-Dec-2026: "after distribution completed there might be new orders which need to be assigned to Satish or ops or any one"):
  * this person delivers it, whoever has the shop's route. Such a bill (note "New order") is never given back to the route's rider, and
- * what the shop had not ordered yet is saved as its new order too, so its orders and bills still agree.
+ * what the shop had not ordered yet is saved as its new order too, so its orders and bills still agree. `who` = AT_LOADING (25-Dec-2026:
+ * "we shall choose the rider when it got loaded in stock point"): nobody yet; it waits under Orders to load until the rider is chosen.
  */
 export function placeOrder(retailerId: number, lines: BillLine[], note: string, cr: Crates = noCrates, counter = false, who: Who | null = null) {
   need(who ? 'stock' : 'ops'); // the stock point login only makes orders somebody is chosen to deliver
@@ -1184,7 +1185,7 @@ export function riderLoad(day: number, uid: number) {
 }
 /** Riders the stock point loads today: every route's rider and anyone with van bills; what is expected (bills, else orders) and the status. */
 export function loadPlan(day: number) {
-  const os = dispatchOrders(day).filter((o) => !o.counter && o.assigned_to > 0);
+  const all = dispatchOrders(day).filter((o) => !o.counter), os = all.filter((o) => o.assigned_to > 0);
   const P = new Map(products().map((p) => [p.id, p]));
   const riders = new Map<number, { uid: number; name: string; routes: string[] }>();
   for (const { route, who } of routeRiders()) if (who && who.id > 0) { const x = riders.get(who.id) ?? { uid: who.id, name: who.name, routes: [] }; x.routes.push(route); riders.set(who.id, x); }
@@ -1204,9 +1205,9 @@ export function loadPlan(day: number) {
     // the rider's bills, plus the orders of its routes' shops that have no bill yet (bills made later replace their orders)
     const billedShops = new Set(mine.filter((o) => o.note !== VAN_NOTE).map((o) => o.retailer_id)); // an extra-from-van bill is on top of the shop's order
     for (const o of mine) for (const l of o.lines) add(l.product_id, l.name, l.unit, l.qty);
-    // an order already billed on somebody else is theirs to deliver, not this rider's
+    // an order already billed on somebody else (or waiting for its rider to be chosen at loading) is theirs to deliver, not this rider's
     const theirs = new Map<string, number>();
-    for (const o of os) if (o.assigned_to !== x.uid && o.note !== VAN_NOTE) for (const l of o.lines) theirs.set(`${o.retailer_id}|${l.product_id}`, (theirs.get(`${o.retailer_id}|${l.product_id}`) ?? 0) + l.qty);
+    for (const o of all) if (o.assigned_to !== x.uid && o.note !== VAN_NOTE && (o.assigned_to > 0 || o.note.startsWith(NEW_NOTE))) for (const l of o.lines) theirs.set(`${o.retailer_id}|${l.product_id}`, (theirs.get(`${o.retailer_id}|${l.product_id}`) ?? 0) + l.qty);
     for (const r of reqs.filter((r) => x.routes.includes(r.route) && !billedShops.has(r.id))) for (const l of r.lines) {
       const p = l.product_id != null ? P.get(l.product_id) : undefined, k = `${r.id}|${l.product_id}`, off = Math.min(l.qty, theirs.get(k) ?? 0);
       if (off) theirs.set(k, (theirs.get(k) ?? 0) - off);
@@ -1304,7 +1305,7 @@ export function riderLeaving(day: number, uid: number, rider: string, extra: Giv
     const left = !!loadGiven(day, uid);
     for (const o of db.getAllSync<{ id: number }>(`SELECT o.id FROM orders o JOIN retailers r ON r.id = o.retailer_id WHERE o.counter = 0 AND o.created_at >= ? AND o.created_at < ?
         AND r.route IN (${[...routes].map(() => '?').join(',') || "''"}) AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.order_id = o.id)
-        AND NOT (o.assigned_to > 0 AND (? = 1 OR o.note LIKE ?))`, day, day + DAY, ...routes, left ? 1 : 0, NEW_LIKE))
+        AND NOT ((o.assigned_to > 0 AND ? = 1) OR o.note LIKE ?)`, day, day + DAY, ...routes, left ? 1 : 0, NEW_LIKE))
       db.runSync('UPDATE orders SET assigned_to = ?, assigned_name = ? WHERE id = ? AND assigned_to <> ?', uid, rider, o.id, uid);
   });
   for (const x of plan.short) short.add(x.name);
@@ -2059,6 +2060,10 @@ export function riderGone(rid: number, day = workDay()): Who | null {
 }
 /** A bill given to one person on purpose (placeOrder `who`): it stays with them. */
 export const NEW_NOTE = 'New order';
+/** Nobody yet: the rider is chosen when the order is loaded at the stock point. */
+export const AT_LOADING: Who = { id: 0, name: '' };
+/** Bills to be taken to a shop with nobody chosen yet. */
+export const ordersToLoad = (day: number) => dispatchOrders(day).filter((o) => !o.counter && !o.delivered_at && !(o.assigned_to > 0));
 const NEW_LIKE = NEW_NOTE + '%';
 /** Good packets physically left on my van after reserving the rest of my deliveries. */
 export function myVanExtra(day = workDay()) {

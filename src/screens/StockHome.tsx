@@ -13,7 +13,7 @@ import WrongDayCount from './WrongDayCount';
 import { Step } from './Home';
 import { RetailSales } from './StockPointDay';
 import AutoPack from './AutoPack';
-import { LoadChecks, OpenBills } from './Dispatch';
+import { LoadChecks, OpenBills, OrdersToLoad } from './Dispatch';
 
 
 /**
@@ -50,6 +50,7 @@ export default function StockHome({ navigation }: any) {
           onPress={() => go('ShelfStock', { morning: true })} />
         <AutoPack lists={d.pack} day={d.day} conf={d.confToday} />
         <AutoPack lists={d.packNext} day={d.day + DAY} conf={d.conf} />
+        <OrdersToLoad navigation={navigation} />
         {d.toType.length > 0 && (
           <View style={[s.card, { backgroundColor: C.redSoft, borderColor: '#F0C9B8', gap: 4 }]} accessibilityRole="alert">
             <Text style={[s.h2, { color: C.red }]}>Load to type: new orders</Text>
@@ -68,7 +69,7 @@ export default function StockHome({ navigation }: any) {
           sub={give.length ? `${give.filter((x) => x.given?.typed).length} of ${give.length} typed · ${d.checks.filter((x) => x.c && !x.c.changed).length} confirmed by the rider` : 'Count and type the packets on each van; the rider checks it'}
           onPress={() => go('GiveLoad')} />
         <LoadChecks list={d.checks} />
-        {db.isWorkToday() && <Btn icon="person-add-outline" kind="ghost" title="New order: choose who delivers" onPress={() => go('NewOrder', { deliver: true })} />}
+        {db.isWorkToday() && <Btn icon="person-add-outline" kind="ghost" title="New order (rider chosen at loading)" onPress={() => go('NewOrder', { deliver: true })} />}
         <OpenBills />
         <Step n={2} icon="storefront-outline" title="Uttamam stock point sale" done={d.st.retail.length > 0}
           sub={d.st.retail.length ? `${d.st.retail.length} sale${d.st.retail.length === 1 ? '' : 's'} today · ₹${Math.round(d.st.sales).toLocaleString('en-IN')} · tap to sell` : 'Sell to a shop or customer from the Uttamam stock point, any time'}

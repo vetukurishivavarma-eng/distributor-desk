@@ -2337,6 +2337,13 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.deepEqual(card(9011).changes, []);
   D.setRole('stock', 9013); // the stock point login too, but only with somebody chosen
   assert.throws(() => D.placeOrder(c, [{ product: p(), qty: 1 }], ''), /cannot do this/); assert.throws(() => D.assignOrders([n1], 0, ''), /Choose who/);
+  { // 25-Dec-2026: the order first, its rider when it is loaded: meanwhile it is nobody's, and never the route rider's
+    const n0 = D.placeOrder(c, [{ product: p(), qty: 2 }], '', undefined, false, D.AT_LOADING), wait = () => D.ordersToLoad(day).filter((o) => o.id === n0).length;
+    assert.deepEqual([D.order(n0)!.assigned_to, wait(), need(9010), need(9011)], [0, 1, 35, 15], 'in nobody\'s load yet');
+    D.setRole('ops', 9012); D.riderLeaving(day, 9010, 'Route rider', []); D.assignByRoute(day); assert.equal(D.order(n0)!.assigned_to, 0); assert.deepEqual(card(9010).changes, []);
+    D.setRole('stock', 9013); D.assignOrders([n0], 9011, 'Spare rider'); assert.deepEqual([wait(), need(9011)], [0, 17]); assert.deepEqual(todo(), [[9011, true, 2]], 'now its load is typed');
+    D.setRole('ops', 9012); D.deleteOrder(n0); D.setRequest(c, day, [], D.nextOrderNo(c, day) - 1, true); D.setRole('stock', 9013);
+  }
   assert.deepEqual(todo(), []); D.assignOrders([n1], 9010, 'Route rider'); assert.deepEqual(todo(), [[9010, true, 10]], 'a bill added to a load already typed');
   D.assignOrders([openB.id], 9012, 'Ops person'); assert.deepEqual(todo().filter((x) => x[0] === 9012), [[9012, false, 15]], 'a bill moved to somebody with no load'); D.assignOrders([openB.id], 9010, 'Route rider');
   D.assignOrders([n1], 9012, 'Ops person'); assert.equal(D.order(n1)!.assigned_to, 9012); D.assignOrders([n1], 9011, 'Spare rider');

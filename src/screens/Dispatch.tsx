@@ -200,9 +200,49 @@ export function WhoList({ list, onPick }: { list: cloud.Deliverer[]; onPick: (w:
   return <>{list.map((r) => <Btn key={r.id} kind="ghost" icon={r.role === 'delivery' ? 'bicycle-outline' : 'person-outline'} title={r.role === 'delivery' ? r.name : `${r.name} (${r.role})`} onPress={() => onPick(r)} />)}</>;
 }
 
+/**
+ * Orders to load (25-Dec-2026: "we shall choose the rider when it got loaded in stock point, after the order has been given by ops, admin or
+ * Deepika"): bills with nobody chosen yet. Tick what goes together, choose the rider, then type the packets loaded.
+ */
+export function OrdersToLoad({ navigation }: any) {
+  const [os] = useData(() => (db.isWorkToday() && db.canStock() ? db.ordersToLoad(db.workDay()) : []));
+  const [all, setAll] = useState<cloud.Deliverer[]>(cloud.cachedDeliverers);
+  const [on, setOn] = useState<number[]>([]);
+  const [pick, setPick] = useState(false);
+  const has = os.length > 0;
+  useEffect(() => { if (has) cloud.deliverers().then(setAll).catch(() => {}); }, [has]);
+  if (!has) return null;
+  const chosen = os.filter((o) => on.includes(o.id)), ids = (chosen.length ? chosen : os.length === 1 ? os : []).map((o) => o.id);
+  const give = (w: cloud.Deliverer) => {
+    setPick(false);
+    try { db.assignOrders(ids, w.id, w.name); setOn([]); navigation.navigate('GiveLoad', { uid: w.id }); } catch (e: any) { Alert.alert('Could not save', e.message); }
+  };
+  return (
+    <View style={[s.card, { gap: 4, backgroundColor: C.redSoft, borderColor: '#F0C9B8' }]}>
+      <Text style={[s.h2, { color: C.red }]}>Orders to load: {os.length}</Text>
+      <Text style={[s.sub, { color: C.ink }]}>Tick what goes together, choose the rider, then type the packets loaded.</Text>
+      {os.map((o) => { const t = ids.includes(o.id); return (
+        <Pressable key={o.id} onPress={() => setOn(on.includes(o.id) ? on.filter((x) => x !== o.id) : [...on, o.id])} accessibilityRole="checkbox" accessibilityState={{ checked: t }} style={[s.row, { paddingVertical: 8, borderTopWidth: 1, borderColor: C.line }]}>
+          <Ionicons name={t ? 'checkbox' : 'square-outline'} size={24} color={C.blue} />
+          <View style={{ flex: 1 }}>
+            <Text style={[s.t, { fontWeight: '700' }]}>{o.shop}</Text>
+            <Text style={[s.sub, { color: C.ink }]}>{o.lines.map((l) => `${pname(l)} × ${l.qty}`).join(', ')}</Text>
+          </View>
+        </Pressable>); })}
+      <Btn icon="bicycle-outline" title={ids.length ? `Choose the rider (${ids.length})` : 'Tick the orders to load'} disabled={!ids.length} onPress={() => setPick(true)} />
+      {pick && <Sheet visible onClose={() => setPick(false)} title="Who takes it?">
+        <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ gap: 8 }}>
+          <WhoList list={all} onPick={give} />
+          {!all.length && <Text style={s.sub}>No names yet: needs internet once.</Text>}
+        </ScrollView>
+      </Sheet>}
+    </View>
+  );
+}
+
 /** Stock point (Deepika): today's van bills not delivered yet, and who has them; tap one to give it to somebody else. */
 export function OpenBills() {
-  const [os] = useData(() => (db.isWorkToday() ? db.dispatchOrders(db.workDay()).filter((o) => !o.counter && !o.delivered_at) : []));
+  const [os] = useData(() => (db.isWorkToday() ? db.dispatchOrders(db.workDay()).filter((o) => !o.counter && !o.delivered_at && o.assigned_to > 0) : []));
   const [all, setAll] = useState<cloud.Deliverer[]>(cloud.cachedDeliverers);
   const [show, setShow] = useState(false);
   const [pick, setPick] = useState<db.DispatchOrder | null>(null);

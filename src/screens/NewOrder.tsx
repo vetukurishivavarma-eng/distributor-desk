@@ -35,8 +35,7 @@ export default function NewOrder({ navigation, route }: any) {
   const [who, setWho] = useState<cloud.Deliverer | null>(null);
   const [people, setPeople] = useState<cloud.Deliverer[]>(cloud.cachedDeliverers);
   const [pickWho, setPickWho] = useState(false);
-  const [saving, setSaving] = useState(false); // the picker was opened by Save: choosing somebody saves the bill
-  // the route's rider has left: a new order (typed here or in Today's orders) asks who takes it before it is saved
+  // the route's rider has left: a new order (typed here or in Today's orders) waits under Orders to load; its rider is chosen at loading
   const gone = useMemo(() => (rid && db.isOps() && !route.params?.standing && (reqDay == null || (orderNo === 'new' && reqDay === db.workDay())) ? db.riderGone(rid) : null), [rid, data]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!route.params?.standing) cloud.deliverers().then(setPeople).catch(() => {}); if (deliver) navigation.setOptions({ title: 'New order to deliver' }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const van = shop ? pointOf(shop.route) : MAIN_POINT; // MAIN_POINT = shop has no van route: always a Uttamam stock point sale
@@ -93,8 +92,9 @@ export default function NewOrder({ navigation, route }: any) {
     placing.current = true;
     try { await placeOnce(w); } finally { placing.current = false; }
   };
-  const placeOnce = async (who: db.Who | null) => {
-    if (!who && (deliver || (gone && !atPoint))) { Keyboard.dismiss(); setSaving(true); setPickWho(true); return; }
+  const late = deliver || (!!gone && !atPoint);
+  const placeOnce = async (chosen: db.Who | null) => {
+    const who = chosen ?? (late ? db.AT_LOADING : null);
     if (!atPoint && van !== MAIN_POINT && db.morningCheckPending() && !(await ask('Morning check not done', db.MORNING_WARN, 'Bill anyway'))) return;
     // the shop's standing order may already have been billed (Today's route -> standing orders): don't make a second bill by mistake
     const prev = db.billsOn(shop!.id, db.workDay());
@@ -114,7 +114,7 @@ export default function NewOrder({ navigation, route }: any) {
     try {
       const id = db.placeOrder(shop!.id, lines, note.trim(), { given: Math.max(0, Math.round(Number(cr.given) || 0)), taken: Math.max(0, Math.round(Number(cr.taken) || 0)) },
         !who && atPoint && van !== MAIN_POINT, who);
-      if (db.isStockUser()) { navigation.goBack(); Alert.alert('Order saved', `${shop!.name}: ${who?.name} delivers it. Now type the packets in Load to riders.`); return; }
+      if (db.isStockUser()) { navigation.goBack(); Alert.alert('Order saved', who?.id ? `${shop!.name}: ${who.name} delivers it. Now type the packets in Load to riders.` : `${shop!.name}: choose the rider under Orders to load when you load it.`); return; }
       navigation.replace('Order', { id, fresh: true });
     } catch (e: any) { Alert.alert('Could not save order', e.message); setBusy(false); }
   };
@@ -161,10 +161,10 @@ export default function NewOrder({ navigation, route }: any) {
           </View>
         )}
         {!kb && !standingMode && (deliver || who || !atPoint) && (
-          <Pressable onPress={() => setPickWho(true)} accessibilityRole="button" style={[s.row, { paddingVertical: 9, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: (deliver || gone) && !who ? C.red : C.line, backgroundColor: who ? C.butterSoft : C.card }]}>
+          <Pressable onPress={() => setPickWho(true)} accessibilityRole="button" style={[s.row, { paddingVertical: 9, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: who ? C.butterSoft : C.card }]}>
             <Ionicons name="person-outline" size={17} color={C.ink} />
-            <Text style={[s.t, { flex: 1, fontSize: 15 }]} numberOfLines={1}>Delivered by: <Text style={{ fontWeight: '800' }}>{who ? who.name : deliver || gone ? 'choose who' : van === MAIN_POINT ? 'nobody (collected here)' : db.routeRider(shop.route)?.name || 'not set'}</Text></Text>
-            <Text style={{ color: C.blue, fontWeight: '700' }}>{who ? 'Change' : 'Choose'}</Text>
+            <Text style={[s.t, { flex: 1, fontSize: 15 }]} numberOfLines={1}>Delivered by: <Text style={{ fontWeight: '800' }}>{who ? who.name : late ? 'chosen at loading' : van === MAIN_POINT ? 'nobody (collected here)' : db.routeRider(shop.route)?.name || 'not set'}</Text></Text>
+            <Text style={{ color: C.blue, fontWeight: '700' }}>{who ? 'Change' : late ? 'Choose now' : 'Choose'}</Text>
           </Pressable>
         )}
         {kb ? null : reqDay != null ? <Text style={s.sub}>{orderNo === 1 ? 'What the shop orders for that day (taken the night before). It goes into the GCMMF indent, and the shop\'s bill that day starts from it.' : 'A new order, kept apart: order 1 is not changed. It is added to the shop\'s bill that day.'}</Text>
@@ -220,12 +220,12 @@ export default function NewOrder({ navigation, route }: any) {
             </View>
           );
         }} />
-      {pickWho && <Sheet visible onClose={() => { setPickWho(false); setSaving(false); }} title="Who delivers this order?">
-        <Text style={s.sub}>{gone ? `${gone.name} has already left. ` : ''}{saving ? 'Tap a name to save the bill. ' : ''}The bill goes to this person's My deliveries, whoever has the shop's route.</Text>
+      {pickWho && <Sheet visible onClose={() => setPickWho(false)} title="Who delivers this order?">
+        <Text style={s.sub}>{gone ? `${gone.name} has already left. ` : ''}The bill goes to this person's My deliveries, whoever has the shop's route.</Text>
         <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ gap: 8 }}>
-          <WhoList list={people} onPick={(w) => { setWho(w); setPickWho(false); setSaving(false); if (saving) place(w); }} />
+          <WhoList list={people} onPick={(w) => { setWho(w); setPickWho(false); }} />
           {!people.length && <Text style={s.sub}>No names yet: needs internet once.</Text>}
-          {who && !deliver && !gone && <Btn kind="ghost" icon="close-circle-outline" title="As usual (the route's rider)" onPress={() => { setWho(null); setPickWho(false); }} />}
+          {who && <Btn kind="ghost" icon="close-circle-outline" title={late ? 'Choose at loading' : "As usual (the route's rider)"} onPress={() => { setWho(null); setPickWho(false); }} />}
         </ScrollView>
       </Sheet>}
       {rateFor && <RateSheet p={rateFor} shop={shop} current={rateOf(rateFor)} own={data.own.get(rateFor.id)} onClose={() => setRateFor(null)}
@@ -252,7 +252,7 @@ export default function NewOrder({ navigation, route }: any) {
           </View>
           {reqDay != null
             ? <Btn icon="checkmark-circle" title={orderNo === 1 ? 'Save order' : 'Save new order'} disabled={orderNo !== 1 && !lines.length} onPress={() => {
-                  if (gone) { place(null); return; } // the bill is made now, on whoever is chosen; the order is saved with it
+                  if (gone) { place(null); return; } // the bill is made now and waits for its rider at loading; the order is saved with it
                   try { const b = db.setRequest(shop.id, reqDay, lines, orderNo === 'new' ? db.nextOrderNo(shop.id, reqDay) : orderNo); navigation.goBack(); billSaid(b, orderNo !== 1 && lines.length ? () => navigation.navigate('NewOrder', { retailerId: shop.id, deliver: true }) : undefined); } catch (e: any) { Alert.alert('Not saved', e.message); } }} />
             : standingMode
             ? <Btn icon="checkmark-circle" title="Save standing order" onPress={() => { db.setStanding(shop.id, lines); navigation.goBack(); }} />
@@ -312,7 +312,7 @@ function billSaid(b: db.BillSync, send?: () => void) {
   const short = b.short.length ? `\n\nMore than the app's stock (check the GCMMF bill and the shelf count):\n${b.short.join('\n')}` : '';
   if (b.kind === 'updated') Alert.alert('Bill changed too', `The shop's bill now matches the order.${short}`);
   else if (b.kind === 'removed') Alert.alert('Bill cancelled', 'The order is empty, so the shop\'s bill was cancelled and the packets went back to stock.');
-  else if ((b.kind === 'delivered' || b.kind === 'many') && send) Alert.alert('New order saved', 'The shop\'s earlier bill is not changed. Make a bill for the new packets and choose who delivers them?', [{ text: 'Later', style: 'cancel' }, { text: 'Choose who delivers', onPress: send }]);
+  else if ((b.kind === 'delivered' || b.kind === 'many') && send) Alert.alert('New order saved', 'The shop\'s earlier bill is not changed. Make a bill for the new packets? Its rider is chosen when it is loaded.', [{ text: 'Later', style: 'cancel' }, { text: 'Make the bill', onPress: send }]);
   else if (b.kind === 'delivered') Alert.alert('Bill not changed', 'The order is saved, but the shop\'s bill is already delivered. Record a return or ask an admin to change the bill.');
   else if (b.kind === 'many') Alert.alert('Bill not changed', 'The order is saved, but the shop has more than one bill today: change the bill by hand.');
 }

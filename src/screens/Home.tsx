@@ -11,7 +11,7 @@ import { Dashboard } from './Dashboard';
 import FinalCountGap from './FinalCountGap';
 import WrongDayCount from './WrongDayCount';
 import * as track from '../track';
-import { NotMarked } from './Dispatch';
+import { NotMarked, OrdersToLoad } from './Dispatch';
 import { DAY } from '../logic';
 
 /**
@@ -137,7 +137,8 @@ export default function Home({ navigation }: any) {
             <Step n={4.5} label="4b" icon="bus-outline" title="After delivery: vans back" done={d.back.length > 0 && d.back.every((x) => !!x.saved)}
               sub={d.back.length ? `${d.back.filter((x) => x.saved).length} of ${d.back.length} vans counted${d.back.some((x) => x.saved && (x.missing || x.leaked)) ? ` · ${Math.round(d.back.reduce((a, x) => a + x.missing, 0) * 1000) / 1000} missing, ${Math.round(d.back.reduce((a, x) => a + x.leaked, 0) * 1000) / 1000} leaked` : ' · nothing missing'}` : 'Count what comes back on each van: shows leaks and missing packets by rider'}
               onPress={() => go('VanBack')} />
-            <Btn small kind="ghost" icon="person-add-outline" title="New order after the vans left: choose who delivers" onPress={() => go('NewOrder', { deliver: true })} />
+            <OrdersToLoad navigation={navigation} />
+            <Btn small kind="ghost" icon="person-add-outline" title="New order after the vans left" onPress={() => go('NewOrder', { deliver: true })} />
             <Step n={5} icon="cart-outline" title="Sales" done={T.orders > 0 && T.delivered === T.orders}
               sub={T.orders ? [`Sale booked ${inr(d.book.sales - d.book.returns)}${d.book.returns ? ` (after ${inr(d.book.returns)} returns)` : ''}`,
                 vanBills ? `vans ${inr(T.sales - (main?.sales ?? 0))}` : '', direct ? `Uttamam stock point ${inr(main!.sales)}` : ''].filter(Boolean).join(' · ')

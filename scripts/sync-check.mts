@@ -295,6 +295,7 @@ assert.equal(new Set([A.id(), B.id(), D.id(), N.id()]).size, 4);
     const rq = (day: string, n: number) => ({ t: 'requests', k: `${day}#${n}:${R}:${P1}`, ts: t0, d: { k: `${day}#${n}`, retailer_id: R, product_id: P1, qty: 1, updated_at: t0, by_name: 'x' } });
     assert.deepEqual(await rej([ord(o(9931)), it(9932, 9931), rq(dk, 7), ord(o(9933, { note: '' })), ord(o(9934, { assigned_to: me2.id })), ord(o(9935, { created_at: t0 - 2 * 86400e3 })), it(9936, 9931, rate + 1), rq('2020-01-01', 2)]),
       ['2020-01-01#2:' + R + ':' + P1, '9933', '9934', '9935', '9936'].sort(), 'only a new order for today, to somebody who delivers, at the shop rate');
+    assert.deepEqual(await rej([ord(o(9951, { assigned_to: 0 })), it(9952, 9951)]), [], 'a new order with its rider chosen at loading'); assert.deepEqual([(await srv('orders', '9951')).assigned_to, (await srv('orders', '9951')).assigned_name], [0, '']);
     assert.deepEqual([(await srv('orders', '9931')).assigned_name, (await srv('orders', '9931')).by_name], ['Spare', me2.name]);
     // an ops van bill: who delivers may change, nothing else, and not once delivered; no lines can be added to it
     await api('POST', '/sync/push', { changes: [ord(o(9941, { note: '', assigned_to: 0, assigned_name: '' })), it(9942, 9941)] }, admin);

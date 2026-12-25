@@ -234,6 +234,7 @@ async function checkLinked(c, me, t, k, d) {
       }
       if (!/^New order(: |$)/.test(String(d.note))) return 'The stock point login can only make stock point (counter) sales and new orders to deliver.';
       if (!(await live(c, 'retailers', d.retailer_id))) return 'Shop not found.';
+      if (!Number(d.assigned_to)) return { ...d, assigned_to: 0, assigned_name: '', by_name: me.name }; // the rider is chosen when it is loaded (1.46.31)
       return to ? { ...d, assigned_to: to.id, assigned_name: to.name, by_name: me.name } : 'Choose who delivers.';
     }
     if (t === 'order_items' && !(await live(c, t, k))) {
