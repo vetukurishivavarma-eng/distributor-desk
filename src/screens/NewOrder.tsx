@@ -38,6 +38,10 @@ export default function NewOrder({ navigation, route }: any) {
   // the route's rider has left: a new order (typed here or in Today's orders) waits under Orders to load; its rider is chosen at loading
   const gone = useMemo(() => (rid && db.isOps() && !route.params?.standing && (reqDay == null || (orderNo === 'new' && reqDay === db.workDay())) ? db.riderGone(rid) : null), [rid, data]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!route.params?.standing) cloud.deliverers().then(setPeople).catch(() => {}); if (deliver) navigation.setOptions({ title: 'New order to deliver' }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // 25-Dec-2026 ("option to choose already products in stock without much effort"): goods leaving today are picked from what is in stock;
+  // an order for another day (or order 1) shows every product
+  const leavesToday = !route.params?.standing && (reqDay == null ? db.isWorkToday() : orderNo === 'new' && reqDay === db.workDay());
+  const [inStock, setInStock] = useState(leavesToday);
   const van = shop ? pointOf(shop.route) : MAIN_POINT; // MAIN_POINT = shop has no van route: always a Uttamam stock point sale
   const saved = useMemo(() => rid ? { standing: reqDay != null && orderNo === 1 ? db.carriedOrderOf(rid, reqDay).lines : db.standingOf(rid), /* 1.39.1: order 1 starts from the shop's last order */ last: db.lastOrderOf(rid), request: reqDay != null ? (orderNo === 'new' ? [] : db.requestOf(rid, reqDay, orderNo))
     : db.dayOrderOf(rid, db.workDay(), db.lastBillAt(rid, db.workDay())) } : null, [rid]); // a bill: all that day's orders (only new ones once billed) // eslint-disable-line react-hooks/exhaustive-deps
@@ -61,13 +65,13 @@ export default function NewOrder({ navigation, route }: any) {
 
   const list = useMemo(() => {
     if (!shop) return data.rs.filter((r) => !db.isRetailCustomer(r)).filter((r) => !ql || r.name.toLowerCase().includes(ql) || r.area.toLowerCase().includes(ql) || r.phone.includes(ql));
-    const ps = data.ps.filter((p) => onlyCart ? qty[p.id] > 0 : (!!ql || groupOf(p.category) === 'fresh' || p.stock > 0 || usual.has(p.id))
+    const ps = data.ps.filter((p) => onlyCart ? qty[p.id] > 0 : inStock && !ql ? p.stock > 0 || typed[p.id] != null || qty[p.id] > 0 : (!!ql || groupOf(p.category) === 'fresh' || p.stock > 0 || usual.has(p.id))
       && (!ql || p.name.toLowerCase().includes(ql) || p.code.toLowerCase().includes(ql) || p.category.toLowerCase().includes(ql)));
     // one list (25-Dec-2026: "stock is showing in milk and some in dairy"): this shop's usual products on top, like the item rows of a Tally
     // voucher; then, on a bill, what is in stock; milk & curd before packaged dairy (1,400+ items: only those in stock, search finds the rest)
     const rank = (p: db.Product) => (!ql && usual.has(p.id) ? 0 : reqDay == null && !standingMode && !(p.stock > 0) ? 3 : groupOf(p.category) === 'fresh' ? 1 : 2);
     return ps.map((p) => ({ p, r: rank(p) })).sort((a, b) => a.r - b.r).map((x) => x.p);
-  }, [shop, data, ql, onlyCart, qty, usual, reqDay, standingMode]);
+  }, [shop, data, ql, onlyCart, qty, typed, inStock, usual, reqDay, standingMode]);
 
   const set = (id: number, n: number) => setQty((m) => ({ ...m, [id]: Math.max(0, Math.round(n * 1000) / 1000) }));
   const typeQty = (id: number, v: string) => { const c = v.replace(/[^0-9.]/g, ''); setTyped((m) => ({ ...m, [id]: c })); set(id, Number(c) || 0); };
@@ -181,7 +185,14 @@ export default function NewOrder({ navigation, route }: any) {
             <Btn small kind="ghost" title="Clear" onPress={() => { setQty({}); setTyped({}); setPrefilled(false); }} />
           </View>
         )}
-        {!kb && !onlyCart && !ql && <Text style={s.sub}>Milk, curd and the packaged dairy in stock are in one list. Search finds any other product.</Text>}
+        {!kb && !onlyCart && !ql && <View style={[s.row, { gap: 8 }]}>
+          {[true, false].map((on) => (
+            <Pressable key={String(on)} onPress={() => setInStock(on)} accessibilityRole="tab" accessibilityState={{ selected: inStock === on }}
+              style={{ flex: 1, paddingVertical: 8, borderRadius: 10, alignItems: 'center', backgroundColor: inStock === on ? C.blue : C.card, borderWidth: 1, borderColor: inStock === on ? C.blue : C.line }}>
+              <Text style={{ fontWeight: '700', color: inStock === on ? '#fff' : C.ink }}>{on ? `In stock (${data.ps.filter((p) => p.stock > 0).length})` : 'All products'}</Text>
+            </Pressable>
+          ))}
+        </View>}
         <View style={s.row}>
           <View style={{ flex: 1 }}><Search value={q} onChangeText={setQ} placeholder="Search any product" /></View>
           <Pressable onPress={() => setOnlyCart(!onlyCart)} style={{ padding: 10, borderRadius: 12, backgroundColor: onlyCart ? C.blue : C.blueSoft }} accessibilityLabel="Show only items in this order">
@@ -192,12 +203,13 @@ export default function NewOrder({ navigation, route }: any) {
       <FlatList ref={listRef} data={list as db.Product[]} keyExtractor={(p) => String(p.id)} keyboardShouldPersistTaps="handled" initialNumToRender={20} windowSize={7}
         onScrollToIndexFailed={(e) => setTimeout(() => listRef.current?.scrollToIndex({ index: e.index, viewPosition: 0.35, animated: false }), 80)}
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16, gap: 8 }}
-        ListEmptyComponent={<Empty icon="pricetags-outline" title={onlyCart ? 'Nothing added yet' : 'No products'} hint={onlyCart ? 'Type a quantity on a product to add it.' : 'Import the price list from the Products tab.'} />}
+        ListEmptyComponent={<Empty icon="pricetags-outline" title={onlyCart ? 'Nothing added yet' : 'No products'} hint={onlyCart ? 'Type a quantity on a product to add it.' : inStock ? 'Nothing is in stock now. Tap All products to see the rest.' : 'Import the price list from the Products tab.'} />}
         renderItem={({ item: p, index }) => {
           const n = qty[p.id] || 0;
           return (
             <View style={[s.card, s.row, { paddingVertical: 10, borderColor: n ? C.blue : C.line }]}>
-              <View style={{ flex: 1 }}>
+              {/* a tap anywhere on the product goes to its box */}
+              <Pressable style={{ flex: 1 }} onPress={() => boxes.current.get(p.id)?.focus()}>
                 <Text style={s.t} numberOfLines={2}>{usual.has(p.id) ? '★ ' : ''}{p.name}</Text>
                 <Text style={s.sub}>{packTag(p) ? `${packTag(p)} · ` : ''}
                   {(() => {
@@ -209,7 +221,7 @@ export default function NewOrder({ navigation, route }: any) {
                       : <Text>{txt}</Text>;
                   })()}
                   {'  '}<Text style={{ color: p.stock <= 0 ? C.red : p.stock <= p.low_at ? '#8A5A0B' : C.sub }}>Stock {p.stock}</Text></Text>
-              </View>
+              </Pressable>
               {/* type the quantity with the number pad, like the standing orders (no + / - buttons) */}
               <TextInput value={typed[p.id] ?? (n ? String(n) : '')} placeholder="—" placeholderTextColor="#B8BEC1"
                 keyboardType="decimal-pad" selectTextOnFocus accessibilityLabel={'Quantity of ' + p.name} onChangeText={(v) => typeQty(p.id, v)}

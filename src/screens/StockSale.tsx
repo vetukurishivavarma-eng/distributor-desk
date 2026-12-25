@@ -43,7 +43,7 @@ export default function StockSale({ navigation }: any) {
   const ql = q.trim().toLowerCase();
   const list = useMemo(() => d.products.filter((p) => ql
     ? `${pname(p)} ${p.code}`.toLowerCase().includes(ql)
-    : groupOf(p.category) === 'fresh' || p.stock > 0 || qty[p.id] != null), [d.products, ql, qty]); // eslint-disable-line react-hooks/exhaustive-deps
+    : p.stock > 0 || qty[p.id] != null || (!db.isWorkToday() && groupOf(p.category) === 'fresh')), [d.products, ql, qty]); // eslint-disable-line react-hooks/exhaustive-deps
   const amount = paid.trim() === '' ? total : Number(paid) || 0;
 
   const save = () => {
@@ -78,13 +78,13 @@ export default function StockSale({ navigation }: any) {
             </View>
             <Text style={{ color: C.blue, fontWeight: '700' }}>Change</Text>
           </Pressable>
-          <Search value={q} onChangeText={setQ} placeholder="Search any product" />
+          <Search value={q} onChangeText={setQ} placeholder="In stock below · search any product" />
           <View style={[s.row, { paddingHorizontal: 12 }]}>
             <Text style={[s.label, { flex: 1 }]}>Product · rate · in stock</Text>
             <Text style={[s.label, { width: 76, textAlign: 'center' }]}>Packets</Text>
           </View>
         </View>}
-        ListEmptyComponent={<Text style={s.sub}>{ql ? 'No product matches.' : 'No products yet.'}</Text>}
+        ListEmptyComponent={<Text style={s.sub}>{ql ? 'No product matches.' : 'Nothing is in stock now. Search finds any product.'}</Text>}
         renderItem={({ item: p }) => {
           const k = n(p.id), short = k > p.stock + 1e-9;
           return (
