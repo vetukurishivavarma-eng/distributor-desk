@@ -208,9 +208,9 @@ export function applyPriceImport(changes: PriceChange[], added: ProductIn[], upd
 }
 
 /** Every stock change that isn't an order or a return is logged here, so the day-wise stock report adds up. */
-const move = (id: number, kind: 'recv' | 'adj' | 'count' | 'mcount' | 'leak', qty: number, at = stamp(), counted: number | null = null, reason = '', receivedCount: number | null = null) =>
-  db.runSync('INSERT INTO stock_moves(id, product_id, kind, qty, created_at, counted, reason, saved_at, received_count) VALUES (?,?,?,?,?,?,?,?,?)', newId(), id, kind, qty, at, counted, reason,
-    kind === 'count' || kind === 'mcount' || kind === 'leak' ? Date.now() : null, receivedCount); // a shelf count remembers when it was really saved
+const move = (id: number, kind: 'recv' | 'adj' | 'count' | 'mcount' | 'leak', qty: number, at = stamp(), counted: number | null = null, reason = '', receivedCount: number | null = null, extra: number | null = null) =>
+  db.runSync('INSERT INTO stock_moves(id, product_id, kind, qty, created_at, counted, reason, saved_at, received_count, extra) VALUES (?,?,?,?,?,?,?,?,?,?)', newId(), id, kind, qty, at, counted, reason,
+    kind === 'count' || kind === 'mcount' || kind === 'leak' ? Date.now() : null, receivedCount, extra); // a shelf count remembers when it was really saved
 
 /**
  * The morning check is saved as opening + received LESS the bills made before it, so it has to follow those bills. `back` packets of a
@@ -2269,6 +2269,23 @@ export function sales(from: number, to: number) {
 
 // ---- supplier bills -> stock received ----
 export const receivedBillNos = () => new Set(db.getAllSync<{ bill_no: string }>('SELECT bill_no FROM purchases').map((r) => r.bill_no));
+/**
+ * The product's own landing price (GCMMF's bill or price sheet), null when it has none: no price yet, or its price came from another
+ * supplier's bill because GCMMF never sent it (then that supplier's newest bill is its price).
+ */
+export function ownCost(id: number): number | null {
+  const cost = db.getFirstSync<{ cost: number }>('SELECT cost FROM products WHERE id = ?', id)?.cost ?? 0;
+  if (!(cost > 0)) return null;
+  const last = db.getFirstSync<{ reason: string }>("SELECT reason FROM stock_moves WHERE product_id = ? AND kind = 'recv' AND extra IS NULL ORDER BY created_at DESC, id DESC", id);
+  return last?.reason === OTHER_SUPPLIER_RECEIPT ? null : cost;
+}
+/** What urgent stock received in [from, to) cost above GCMMF's price (−: it was cheaper), and which products. */
+export function urgentExtra(from: number, to: number) {
+  const items = db.getAllSync<{ name: string; unit: string; qty: number; value: number }>(`SELECT p.name, p.unit, SUM(m.qty) qty, ROUND(SUM(m.qty * m.extra), 2) value
+    FROM stock_moves m JOIN products p ON p.id = m.product_id WHERE m.kind = 'recv' AND m.extra IS NOT NULL AND ABS(m.extra) > 0.001 AND m.created_at >= ? AND m.created_at < ?
+    GROUP BY p.id ORDER BY value DESC`, from, to);
+  return { total: round2(items.reduce((a, x) => a + x.value, 0)), items };
+}
 /** Add a supplier bill's packets to stock (one 'recv' move per product). A bill number can only be received once. */
 export type NewProduct = { name: string; code: string; unit: string; category: string; price: number; mrp: number };
 /** Lines with productId = null and a newProduct create that product first (stock starts at the bill's packets). */
@@ -2302,12 +2319,15 @@ export function receiveBill(bill: { bill_no: string; supplier: string; bill_date
       // product names follow the GCMMF bill exactly (a line received as billed): "Taaza" becomes "Amul Taaza 24x500 ml Pouch"
       if (l.productId != null && l.billName?.trim())
         setBillName(id, l.billName, l.billCode ?? '', now);
-      // the bill tells us today's landing price: keep the product's cost up to date with it
-      if (l.cost && l.cost > 0) db.runSync('UPDATE products SET stock = stock + ?, updated_at = ?, cost = ? WHERE id = ?', l.units, now, l.cost, id);
+      // the bill tells us today's landing price: keep the product's cost up to date with it. Urgent stock from another distributor
+      // (25-Dec-2026: "which they give at a higher price other than GCMMF") leaves it alone: what it cost above it is kept on the receipt
+      const urgent = l.productId != null && !isGcmmfBill(bill.supplier) ? ownCost(id) : null;
+      const extra = urgent == null ? null : l.cost && l.cost > 0 ? round2(l.cost - urgent) : 0;
+      if (l.cost && l.cost > 0 && urgent == null) db.runSync('UPDATE products SET stock = stock + ?, updated_at = ?, cost = ? WHERE id = ?', l.units, now, l.cost, id);
       else db.runSync('UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?', l.units, now, id);
       // the bill's HSN and GST % (GST tax invoices to shops, 1.44.0)
       if (l.hsn && l.gst != null && l.gst >= 0) db.runSync('UPDATE products SET hsn = ?, gst = ? WHERE id = ? AND (hsn IS NOT ? OR gst IS NOT ?)', l.hsn, l.gst, id, l.hsn, l.gst);
-      move(id, 'recv', l.units, now, null, isGcmmfBill(bill.supplier) ? '' : OTHER_SUPPLIER_RECEIPT);
+      move(id, 'recv', l.units, now, null, isGcmmfBill(bill.supplier) ? '' : OTHER_SUPPLIER_RECEIPT, null, extra);
       units += l.units;
     }
     db.runSync('INSERT INTO purchases(id, bill_no, supplier, bill_date, total, units, created_at, crates_sent, crate_closing) VALUES (?,?,?,?,?,?,?,?,?)',
@@ -2858,11 +2878,11 @@ export function dayPosition(day: number) {
       crateBal: crates?.closing ?? null, crateDay: crates && crates.k === k ? crates : null, shopCrates, rate, stockQty: g.closing };
   };
   const today = at(day), prev = at(day - DAY);
-  const pr = round2(profit(day, day + DAY).profit), row = gcmmfRow(day), expenses = round2(row?.expenses ?? 0), net = round2(pr - expenses);
+  const pr = round2(profit(day, day + DAY).profit), row = gcmmfRow(day), expenses = round2(row?.expenses ?? 0), urgent = urgentExtra(day, day + DAY).total, net = round2(pr - expenses - urgent);
   const top = db.getFirstSync<{ t: number }>('SELECT COALESCE(SUM(amount), 0) t FROM topups WHERE at >= ? AND at < ?', day, day + DAY)!.t;
   const change = round2(today.total - prev.total);
   // what the money did today, explained: + net profit (sales profit - expenses paid) + partners' top-ups; the rest is "not explained"
-  return { today, prev, profit: pr, expenses, net, topups: round2(top), change, unexplained: round2(change - net - top), checked: today.typed && prev.typed,
+  return { today, prev, profit: pr, expenses, urgent, net, topups: round2(top), change, unexplained: round2(change - net - top), checked: today.typed && prev.typed,
     row, shopMoves: cratesBetween(day, day + DAY) };
 }
 
@@ -3098,6 +3118,7 @@ export function businessAsOf(day: number) {
     const n = db.getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM orders WHERE created_at >= ? AND created_at < ?', d0, d0 + DAY)!.n;
     if (n) { appProfit += profit(d0, d0 + DAY).profit; appDays++; } else missingDays++;
   }
+  const urgent = urgentExtra(conf, end).total; appProfit -= urgent; // paid above GCMMF's price for urgent stock
   const crates = crateAccount().days.filter((x) => x.closing != null && x.k <= dayKey(day)).pop() ?? null;
   const rate = crateRate();
   const top = db.getFirstSync<{ t: number }>('SELECT COALESCE(SUM(amount), 0) t FROM topups WHERE at < ?', end)!.t;
@@ -3111,7 +3132,7 @@ export function businessAsOf(day: number) {
   const ex = expensesFrom(b.start, dayKey(day));
   const estDays = ex.first ? Math.max(0, Math.round((keyDay(ex.first) - start) / DAY)) : days;
   const expEst = round2(b.expensePerMonth * estDays / 30), expenses = round2(expEst + ex.t);
-  return { setup: b, days, confirmedDays, appProfit: round2(appProfit), appDays, missingDays, topups: round2(top), crates, rate, ...calc,
+  return { setup: b, days, confirmedDays, appProfit: round2(appProfit), urgent, appDays, missingDays, topups: round2(top), crates, rate, ...calc,
     expenses, expEst, estDays, expTyped: round2(ex.t), expFirst: ex.first, afterCosts: round2(calc.should - expenses - calc.interest),
     cash, bank, gcmmf: gb, pending, stock, owedSuppliers, actual, gap: round2(actual - calc.balance) };
 }
@@ -3512,7 +3533,8 @@ export function dayTally(day: number, lite = false) {
   const moneyDiff = round2((money.diff.cash ?? 0) + (money.diff.bank ?? 0) + (money.diff.gcmmf ?? 0)); // a GCMMF credit / debit (adjustment) counts on its day
   // 1.46.9: realised = profit on the money actually collected (collectedProfit) + stock and money differences − expenses
   const cp = collectedProfit(day, to), uncollected = round2(cp.profit - pr.profit);
-  const realised = round2(cp.profit + stockLoss + moneyDiff - expenses);
+  const urg = urgentExtra(day, to); // 1.46.32: paid above GCMMF's price for urgent stock, on the day it was bought
+  const realised = round2(cp.profit + stockLoss + moneyDiff - expenses - urg.total);
   // 1.46.7: book profit = margin on the stock landed this day; realised takes off the margin on what was not sold (unsold) and the
   // difference between list price and what the bills really got (shop rates, returns, damage) = rates; realised itself is unchanged
   const lb = landedBook(day, to), rates = round2(pr.profit - lb.book + lb.unsold);
@@ -3520,7 +3542,7 @@ export function dayTally(day: number, lite = false) {
     landed: { sales: lb.sales, cost: lb.cost, uncosted: lb.uncosted }, unsold: -lb.unsold, unsoldQty: lb.unsoldQty, unsoldItems: lb.items, rates,
     collected: cp.profit, collectedPaid: cp.paid, collectedShops: cp.shops, uncollected,
     uncosted: pr.uncosted, stock: [...byReason].map(([reason, v]) => ({ reason, ...v })), stockItems: items.map(({ name, unit, kind, diff, value, reason }) => ({ name, unit, kind, diff, value, reason })), stockLoss, gcmmfSettle, cashDiff: money.diff.cash, bankDiff: money.diff.bank, gcmmfDiff: money.diff.gcmmf,
-    moneyDiff, expenses, realised };
+    moneyDiff, expenses, urgent: urg.total, urgentItems: urg.items, realised };
   // 9: the business: invested, profit, where the money is
   const biz = lite ? null : businessAsOf(day);
   const invested = biz ? round2(biz.setup.opening + biz.topups) : null;
@@ -3610,10 +3632,11 @@ export function periodTally(from: number, to: number) {
     unsold: sum((t) => t.pl.unsold), unsoldQty: sum((t) => t.pl.unsoldQty), rates: sum((t) => t.pl.rates),
     collected: sum((t) => t.pl.collected), collectedPaid: sum((t) => t.pl.collectedPaid), uncollected: sum((t) => t.pl.uncollected),
     stock: merge((t) => t.pl.stock, (x) => x.reason, (x) => [x.qty, x.value]).map(([reason, [qty, value]]) => ({ reason, qty, value })),
-    stockLoss: sum((t) => t.pl.stockLoss), moneyDiff: sum((t) => t.pl.moneyDiff), expenses: sum((t) => t.pl.expenses), realised: sum((t) => t.pl.realised) };
+    stockLoss: sum((t) => t.pl.stockLoss), moneyDiff: sum((t) => t.pl.moneyDiff), expenses: sum((t) => t.pl.expenses), urgent: sum((t) => t.pl.urgent),
+    urgentItems: merge((t) => t.pl.urgentItems, (x) => x.name, (x) => [x.qty, x.value]).map(([name, [qty, value]]) => ({ name, qty, value })), realised: sum((t) => t.pl.realised) };
   const start = days.length ? dayPosition(days[0].day).prev : null, endPos = days.length ? dayPosition(last) : null;
   const top = db.getFirstSync<{ t: number }>('SELECT COALESCE(SUM(amount), 0) t FROM topups WHERE at >= ? AND at < ?', dayStart(from), last + DAY)!.t;
-  const net = round2(sold - pl.expenses), change = start && endPos ? round2(endPos.today.total - start.total) : 0;
+  const net = round2(sold - pl.expenses - pl.urgent), change = start && endPos ? round2(endPos.today.total - start.total) : 0;
   const pos = start && endPos ? { start, end: endPos.today, change, net, topups: round2(top), unexplained: round2(change - net - top), checked: start.typed && endPos.today.typed } : null;
   const biz = days.length ? businessAsOf(last) : null;
   const invested = biz ? round2(biz.setup.opening + biz.topups) : null;

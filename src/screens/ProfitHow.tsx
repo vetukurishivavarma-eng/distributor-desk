@@ -27,7 +27,7 @@ export default function ProfitHow({ navigation }: any) {
       <View style={[s.card, { gap: 4, alignItems: 'center' }]}>
         <Text style={s.label}>Realised profit</Text>
         <Text style={[s.h1, s.num, { fontSize: 30, color: pl.realised < 0 ? C.red : C.green }]}>{inr(pl.realised)}</Text>
-        <Text style={[s.sub, { textAlign: 'center' }]}>Profit on paid bills, including advances applied this day, adjusted for stock differences, money differences and expenses.</Text>
+        <Text style={[s.sub, { textAlign: 'center' }]}>Profit on paid bills, including advances applied this day, adjusted for stock differences, money differences{pl.urgent ? ', extra paid for urgent stock' : ''} and expenses.</Text>
       </View>
 
       <View style={[s.card, { gap: 2 }]}>
@@ -47,6 +47,8 @@ export default function ProfitHow({ navigation }: any) {
         {pl.cashDiff != null && Math.abs(pl.cashDiff) >= 0.01 && <Small text="Cash" v={sign(pl.cashDiff)} />}
         {pl.bankDiff != null && Math.abs(pl.bankDiff) >= 0.01 && <Small text="Bank" v={sign(pl.bankDiff)} />}
         {pl.gcmmfDiff != null && Math.abs(pl.gcmmfDiff) >= 0.01 && <Small text="GCMMF" v={sign(pl.gcmmfDiff)} />}
+        {!!pl.urgent && <Step n={nx()} text={pl.urgent > 0 ? 'Extra paid for urgent stock' : 'Saved on urgent stock'} sub="bought from another distributor, compared with the GCMMF price" v={sign(-pl.urgent)} tone={pl.urgent > 0 ? C.red : undefined} />}
+        {pl.urgentItems.map((x) => <Small key={x.name} text={`${x.name}: ${x.qty} pkts`} v={sign(-x.value)} />)}
         <Step n={nx()} text="Expenses" sub={d.exp.length ? 'diesel, salary, rent, loading…' : 'none entered for this day'} v={`−${inr(pl.expenses)}`} />
         {d.exp.map((x) => <Small key={x.type} text={x.type} v={`−${inr(x.amount)}`} />)}
         <Total text="Realised profit" v={pl.realised} big />

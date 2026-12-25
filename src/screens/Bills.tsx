@@ -217,6 +217,7 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
   const unitsAt = (i: number) => (same[i] ? billUnits(inv.items[i]) : Math.max(0, Number(got[i]) || 0));
   const created = pick.filter((p, i) => p === 'new' && unitsAt(i) > 0).length;
   const changed = same.filter((x) => !x).length + extra.filter((e) => Number(e.qty) > 0).length;
+  const own = useMemo(() => new Map(other ? matched.filter((p): p is number => typeof p === 'number').map((id) => [id, db.ownCost(id)]) : []), [matched]); // eslint-disable-line react-hooks/exhaustive-deps
   const nameOf = (id: number) => { const p = products.find((x) => x.id === id); return p ? `${pname(p)}` : '?'; };
 
   const save = () => {
@@ -241,8 +242,8 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
       onClose();
       const diffs = changed ? `\n${changed} line${changed === 1 ? '' : 's'} received differently from the bill: stock follows what really came. Take it up with ${other ? inv.supplier || 'the supplier' : 'GCMMF'}.` : '';
       Alert.alert('Added to stock', (created
-        ? `Bill ${inv.bill_no} is in stock and landing prices are updated from it. ${created} new product${created === 1 ? '' : 's'} added at landing price: set the rate to shops in Products before billing.`
-        : `Bill ${inv.bill_no} is in stock and landing prices are updated from it. Sell it from New bill.`) + diffs
+        ? `Bill ${inv.bill_no} is in stock${other ? '' : ' and landing prices are updated from it'}. ${created} new product${created === 1 ? '' : 's'} added at landing price: set the rate to shops in Products before billing.`
+        : `Bill ${inv.bill_no} is in stock${other ? '' : ' and landing prices are updated from it'}. Sell it from New bill.`) + diffs
         + `\n\nAdded on ${new Date(db.workDay()).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}: the stock${other ? '' : ' and crates'} count on this day.`
         + (other ? `\n\n${inr(inv.total || 0)} is owed to ${inv.supplier || 'the supplier'} until paid (Bank → out, sent to ${inv.supplier || 'the supplier'}).` : ''),
         created ? [{ text: 'Later' }, { text: 'Open Products', onPress: onDone }] : undefined);
@@ -299,6 +300,13 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
                   <Text style={s.sub}>  ({it.qty} × {it.units_per_case || 1}{landingCost(it) ? ` · landing ${inr(landingCost(it))}/pkt` : ''})</Text>
                 </Text>
               </Pressable>
+              {p && pick[i] === matched[i] && landingCost(it) > 0 && (() => { // urgent stock from another distributor: what it costs above GCMMF, and a warning when it is above the rate to shops
+                const c = landingCost(it), o = own.get(p.id), up = o != null ? Math.round((c - o) * 100) / 100 : 0;
+                return <>
+                  {!!up && <Text style={[s.sub, s.num]}>{inr(Math.abs(up))} a packet {up > 0 ? 'above' : 'below'} your GCMMF cost {inr(o!)}: shown as {up > 0 ? 'extra paid' : 'saved'} on urgent stock.</Text>}
+                  {p.price > 0 && c > p.price && <Text style={[s.sub, s.num, { color: C.red, fontWeight: '700' }]}>Costs more than your rate to shops ({inr(p.price)}): selling at that rate loses {inr(Math.round((c - p.price) * 100) / 100)} a packet.</Text>}
+                </>;
+              })()}
               <Pressable onPress={() => setSame((x) => x.map((v, j) => (j === i ? !v : v)))} style={s.row} accessibilityRole="checkbox" accessibilityState={{ checked: ok }}>
                 <Ionicons name={ok ? 'checkbox' : 'square-outline'} size={24} color={ok ? C.green : '#8A5A0B'} />
                 <Text style={[s.t, { flex: 1, fontSize: 15, fontWeight: ok ? '400' : '700', color: ok ? C.ink : '#8A5A0B' }]}>{ok ? 'Received as billed (same item & qty)' : 'Not as billed: what came?'}</Text>

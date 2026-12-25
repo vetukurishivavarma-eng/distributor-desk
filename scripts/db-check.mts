@@ -2002,6 +2002,26 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.addPayment(lbShop, -40, 'Cash', 'refund');
   assert.equal(round(D.collectedProfit(day, day + 864e5).shops.find((x) => x.id === lbShop)!.profit), 6, 'refund: back to 30 paid, 6');
 }
+{ // 25-Dec-2026 urgent stock from another distributor at a higher price: GCMMF's landing price stays, the extra shows on its own
+  D.setRole('ops', 9); D.setEditor('Ops');
+  const day = D.workDay(), to = day + 864e5, r2 = (n: number) => Math.round(n * 100) / 100, cost = (id: number) => D.products().find((p) => p.id === id)!.cost;
+  const cr = D.saveProduct({ name: 'UR Cream 1 L', code: 'URC', unit: '1 L', category: 'Dairy · Milk & cream', price: 232.5, mrp: 250, stock: 0, low_at: 0, cost: 220 });
+  const recv = (bill_no: string, supplier: string, units: number, c?: number) => D.receiveBill({ bill_no, supplier, bill_date: D.dayKey(day), total: 0 }, [{ productId: cr, units, cost: c }]);
+  recv('UR-G1', 'GCMMF', 12, 223.75); assert.equal(cost(cr), 223.75);
+  const t0 = D.dayTally(day), p0 = D.dayPosition(day), u0 = D.urgentExtra(day, to).total;
+  recv('Metro/UR1000001', 'Metro', 24, 237.51);
+  assert.deepEqual([cost(cr), D.products().find((p) => p.id === cr)!.stock], [223.75, 36], 'cost stays GCMMF\'s, stock is in');
+  const t1 = D.dayTally(day), x = r2(24 * 13.76);
+  assert.deepEqual([r2(D.urgentExtra(day, to).total - u0), r2(t1.pl.urgent - t0.pl.urgent), r2(t1.pl.realised - t0.pl.realised), r2(D.dayPosition(day).net - p0.net)], [x, x, -x, -x]);
+  assert.ok(t1.pl.urgentItems.some((i) => i.name === 'UR Cream 1 L' && i.qty === 24 && i.value === x));
+  recv('Metro/UR1000002', 'Metro', 1); assert.equal(r2(D.urgentExtra(day, to).total - u0), x, 'no price on the bill: no extra'); assert.equal(D.ownCost(cr), 223.75, 'still its own price');
+  recv('UR-G2', 'GCMMF', 12, 225); assert.equal(cost(cr), 225, 'the next GCMMF bill sets the price'); assert.equal(r2(D.urgentExtra(day, to).total - u0), x, 'the past extra does not change');
+  recv('Metro/UR1000003', 'Metro', 10, 220); assert.equal(r2(D.urgentExtra(day, to).total - u0), r2(x - 50), 'cheaper than GCMMF: saved');
+  // never from GCMMF: that supplier's newest bill is its price
+  const lo = D.saveProduct({ name: 'UR Local', code: '', unit: '1', category: 'Other', price: 20, mrp: 20, stock: 0, low_at: 0, cost: 0 });
+  for (const [n, c] of [['UR2000001', 10], ['UR2000002', 12]] as const) { D.receiveBill({ bill_no: `Loc/${n}`, supplier: 'Local', bill_date: '', total: 0 }, [{ productId: lo, units: 5, cost: c }]); assert.equal(cost(lo), c); }
+  D.setRole('admin', 1); D.deletePurchase(D.syncSql.first("SELECT id FROM purchases WHERE bill_no = 'Metro/UR1000001'").id); assert.equal(r2(D.urgentExtra(day, to).total - u0), -50, 'bill deleted: its extra goes too');
+}
 { // 1.46.11 another supplier's bill: stock + expected profit; never the GCMMF bill / balance / crates; owed till paid (Bank → out)
   D.setRole('ops', 9); D.setEditor('Ops');
   const day = D.workDay(), g0 = D.gcmmfBilledOn(day - 864e5), gp0 = D.purchasesOn(day).length, lb0 = D.landedBook(day, day + 864e5).book, pos0 = D.dayPosition(day).today.total;

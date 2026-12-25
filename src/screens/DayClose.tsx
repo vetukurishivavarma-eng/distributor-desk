@@ -58,6 +58,7 @@ export default function DayClose({ navigation }: any) {
             <Row k="Change today" v={(P.change >= 0 ? '+' : '−') + inr(Math.abs(P.change))} tone={P.change < 0 ? C.red : C.green} />
             <Row k="Profit on sales (costed)" v={inr(P.profit)} tone={P.profit < 0 ? C.red : C.green} />
             <Row k={`− Expenses paid today${P.row?.exp_note ? ` (${P.row.exp_note})` : P.row?.expenses == null ? ' (not entered)' : ''}`} v={inr(P.expenses)} tone={P.row?.expenses == null ? '#8A5A0B' : C.red} />
+            {!!P.urgent && <Row k={P.urgent > 0 ? '− Extra paid for urgent stock' : '+ Saved on urgent stock'} v={inr(Math.abs(P.urgent))} tone={P.urgent > 0 ? C.red : C.green} />}
             <Row k={P.net < 0 ? '= Net loss today' : '= Net profit today'} v={inr(P.net)} big tone={P.net < 0 ? C.red : C.green} />
             {P.topups ? <Row k="Partners' top-ups today" v={inr(P.topups)} /> : null}
             {P.checked ? <Row k="Not explained by net profit" v={inr(P.unexplained)} big tone={Math.abs(P.unexplained) < 1 ? C.green : C.red} /> : null}
