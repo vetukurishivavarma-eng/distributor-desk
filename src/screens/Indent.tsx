@@ -24,7 +24,7 @@ export default function Indent({ route, navigation }: any) {
 }
 export function IndentBody({ day, navigation, top }: { day: number; navigation: any; top?: React.ReactElement }) {
   const money = !db.isStockUser(); // the stock point login sees no money
-  const [d] = useData(() => ({ rows: db.indentPlan(day), sent: db.indentSent(day), cash: db.isOps() && day > dayStart(Date.now()) ? db.indentMoney(day) : null, last: db.lastIndent(day), biz: db.getBiz().name, cost: new Map(db.products().map((p) => [p.id, p.cost ?? 0])) }), [day]);
+  const [d] = useData(() => ({ rows: db.indentPlan(day), sent: db.indentSent(day), cash: db.isOps() && day > dayStart(Date.now()) ? db.indentMoney(day) : null, last: db.lastIndent(day), biz: db.getBiz(), cost: new Map(db.products().map((p) => [p.id, p.cost ?? 0])) }), [day]);
   const [qty, setQty] = useState<Record<number, string>>({});
   const [q, setQ] = useState('');
   useEffect(() => { // start from the saved indent for that day
@@ -56,7 +56,7 @@ export function IndentBody({ day, navigation, top }: { day: number; navigation: 
   };
   const send = async () => {
     if (db.isOps() && !save(true)) return;
-    const text = indentText(d.biz, dayLabel(day), chosen.map((r) => ({ ...r, qty: n(r.id) })));
+    const text = indentText({ name: d.biz.amd_name || d.biz.name, no: d.biz.amd_no }, day, chosen.map((r) => ({ ...r, qty: n(r.id) })));
     const url = `${Platform.OS === 'web' ? 'https://wa.me/' : 'whatsapp://send'}?text=${encodeURIComponent(text)}`;
     try { await Linking.openURL(url); } catch { Share.share({ message: text }).catch(() => {}); }
     if (db.isOps()) try { db.markIndentSent(day); } catch { /* only a note of when it was sent */ }

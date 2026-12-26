@@ -1191,14 +1191,13 @@ export function indentSums(rows: { id: number; per_crate: number; requested: num
   }
   return { orders: r1(orders), indent: r1(indent), typed, short };
 }
-/** The indent as a message to send to GCMMF (WhatsApp): one line per product, crates when known. */
-export function indentText(biz: string, dayText: string, rows: { code: string; name: string; unit: string; per_crate: number; qty: number }[]) {
-  const lines = rows.filter((r) => r.qty > 0).map((r) => {
-    const c = r.per_crate > 0 ? r.qty / r.per_crate : 0;
-    return `• ${codesOf(r.code)[0] ? codesOf(r.code)[0] + ' ' : ''}${pname(r)}: ${c && Number.isInteger(c) ? `${c} CRT` : `${r.qty} pkts`}`;
-  });
-  const crates = rows.reduce((a, r) => a + (r.per_crate > 0 && Number.isInteger(r.qty / r.per_crate) ? r.qty / r.per_crate : 0), 0);
-  return [`*Indent for ${dayText}*`, biz, '', ...lines, '', crates ? `Total: ${crates} crates` : ''].filter((x, i, a) => !(x === '' && a[i - 1] === '')).join('\n').trim();
+/** The indent as a WhatsApp message, in GCMMF's milk order form (26-Dec-2026: "product name as per app and quantity, that's all, no codes"):
+ *  milk, then curd, then the rest; the number is crates (a product with no crate size says pkts). */
+export function indentText(who: { name: string; no: string }, day: number, rows: { name: string; unit: string; category: string; per_crate: number; qty: number }[]) {
+  const line = '-'.repeat(27), rank = (c: string) => { const i = ['Milk', 'Curd'].findIndex((x) => c.startsWith(x)); return i < 0 ? 2 : i; };
+  const items = rows.filter((r) => r.qty > 0).sort((a, b) => rank(a.category) - rank(b.category) || a.name.localeCompare(b.name))
+    .map((r) => `▪️ ${pname(r)}: ${r.per_crate > 0 ? Math.round((r.qty / r.per_crate) * 100) / 100 : `${r.qty} pkts`}`);
+  return [`*MILK ORDER ${dayText(day)}*`, line, `👤 *AMD Name:* ${who.name}`, ...(who.no ? [`🆔 *Retailer No:* ${who.no}`] : []), line, '*Items Ordered:*', ...items].join('\n');
 }
 
 /**

@@ -61,6 +61,8 @@ export default function More({ navigation }: any) {
             <View style={{ flex: 1 }}><Field label="GST invoice prefix" value={b.gst_prefix} onChangeText={(t) => setB({ ...b, gst_prefix: t.toUpperCase() })} autoCapitalize="characters" placeholder={db.gstPrefix({ ...b, gst_prefix: '' })} /></View>
             <View style={{ flex: 1 }}><Field label="Start GST invoices at no." value={b.gst_from} onChangeText={(t) => setB({ ...b, gst_from: t.replace(/\D/g, '') })} keyboardType="number-pad" placeholder="1" /></View>
           </View>
+          <Field label="AMD name (on the GCMMF WhatsApp order)" value={b.amd_name} onChangeText={(t) => setB({ ...b, amd_name: t })} placeholder={b.name} />
+          <Field label="GCMMF retailer no." value={b.amd_no} onChangeText={(t) => setB({ ...b, amd_no: t.replace(/\D/g, '') })} keyboardType="number-pad" />
           <Field label="UPI ID for payment links" value={b.upi} onChangeText={(t) => setB({ ...b, upi: t.trim() })} autoCapitalize="none" placeholder="yourname@okhdfcbank" />
           <Text style={s.label}>UPI also goes to (person)</Text>
           <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>{[...new Set([...(b.upi_person ? [b.upi_person] : []), ...db.cashPeople()])].map((n) => <Chip key={n} on={b.upi_person === n} text={n} onPress={() => setB({ ...b, upi_person: n })} />)}</View>

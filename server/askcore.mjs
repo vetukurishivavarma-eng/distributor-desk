@@ -546,7 +546,7 @@ if (!state("supplier_receipt_stock")) {
 function getBiz() {
   const rows = db.getAllSync("SELECT k, v FROM settings");
   const m = Object.fromEntries(rows.map((r) => [r.k, r.v]));
-  return { name: m.name || "My Distribution", phone: m.phone || "", gstin: m.gstin || "", address: m.address || "", upi: m.upi || "", upi_person: m.upi_person || "", gst_prefix: m.gst_prefix || "", gst_from: m.gst_from || "" };
+  return { name: m.name || "My Distribution", phone: m.phone || "", gstin: m.gstin || "", address: m.address || "", upi: m.upi || "", upi_person: m.upi_person || "", gst_prefix: m.gst_prefix || "", gst_from: m.gst_from || "", amd_name: m.amd_name || "", amd_no: m.amd_no || "" };
 }
 var role = null;
 var receiveBills = false;

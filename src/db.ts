@@ -72,11 +72,13 @@ export type Payment = { id: number; retailer_id: number; amount: number; mode: s
 
 // ---- settings ----
 /** gst_prefix: GST invoice numbers PREFIX/26-27/001 (default: the business name's initials); gst_from: first number the app may use. */
-export type Biz = { name: string; phone: string; gstin: string; address: string; upi: string; upi_person: string; gst_prefix: string; gst_from: string };
+export type Biz = { name: string; phone: string; gstin: string; address: string; upi: string; upi_person: string; gst_prefix: string; gst_from: string;
+  /** As GCMMF knows us, on top of the WhatsApp indent (1.46.41): the AMD name ('' = the business name) and the retailer number. */
+  amd_name: string; amd_no: string };
 export function getBiz(): Biz {
   const rows = db.getAllSync<{ k: string; v: string }>('SELECT k, v FROM settings');
   const m = Object.fromEntries(rows.map((r) => [r.k, r.v]));
-  return { name: m.name || 'My Distribution', phone: m.phone || '', gstin: m.gstin || '', address: m.address || '', upi: m.upi || '', upi_person: m.upi_person || '', gst_prefix: m.gst_prefix || '', gst_from: m.gst_from || '' };
+  return { name: m.name || 'My Distribution', phone: m.phone || '', gstin: m.gstin || '', address: m.address || '', upi: m.upi || '', upi_person: m.upi_person || '', gst_prefix: m.gst_prefix || '', gst_from: m.gst_from || '', amd_name: m.amd_name || '', amd_no: m.amd_no || '' };
 }
 export function setBiz(b: Biz) {
   need('admin');

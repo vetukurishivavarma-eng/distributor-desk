@@ -2017,3 +2017,5 @@ Client: while typing tomorrow's order, show tomorrow's indent and let it be rais
 Client: "I need to update from 1st to till date", "mark all the entries". `MarkPayments` (More, and Collection → Choose the account):
 one tap marks all of a shop's UPI payments with no account; open the shop to change any single payment (cash too).
 `markPayments` checks every payment first, then saves all in one transaction (`changed()` must stay outside a transaction).
+Also in 167: the WhatsApp indent is in GCMMF's milk order form (`indentText`): AMD name, retailer no. (Business details, `amd_name` /
+`amd_no`), then product name as in the app and the crates. No product codes, no total.

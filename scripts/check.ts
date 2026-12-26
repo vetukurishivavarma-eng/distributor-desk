@@ -653,9 +653,19 @@ console.log('day-book + sales report checks passed');
   assert.deepEqual(indentQty(48, 24), { packets: 48, crates: 2 });
   assert.deepEqual(indentQty(7, 0), { packets: 7, crates: 0 }, 'per crate unknown: packets');
   assert.deepEqual(indentQty(0, 24), { packets: 0, crates: 0 });
-  const t = indentText('Uttamam Infra', 'Fri, 4 Dec', [{ code: 'FCLCP01', name: 'Amul Gold', unit: '500 ml', per_crate: 24, qty: 48 },
-    { code: '', name: 'Paneer', unit: '200 g', per_crate: 0, qty: 15 }, { code: 'X', name: 'None', unit: '', per_crate: 12, qty: 0 }]);
-  assert.ok(t.includes('*Indent for Fri, 4 Dec*') && t.includes('FCLCP01 Amul Gold 500 ml: 2 CRT') && t.includes('Paneer 200 g: 15 pkts') && t.includes('Total: 2 crates') && !t.includes('None'));
+  const rows = [{ name: 'Amul Fresh Paneer 15x200 gm Carton', unit: '200 g', category: 'Paneer', per_crate: 15, qty: 30 }, { name: 'Curd', unit: '450 g', category: 'Curd & buttermilk', per_crate: 24, qty: 48 },
+    { name: 'Amul Gold 24x500 ml Pouch', unit: '500 ml', category: 'Milk', per_crate: 24, qty: 504, code: 'FCLCP01' }, { name: 'Bhakti', unit: '500 ml', category: 'Milk', per_crate: 0, qty: 15 }, { name: 'None', unit: '', category: 'Milk', per_crate: 12, qty: 0 }];
+  assert.equal(indentText({ name: 'TEST AGENCY', no: '123' }, new Date(2026, 11, 27).getTime(), rows), `*MILK ORDER 27-12-2026*
+---------------------------
+👤 *AMD Name:* TEST AGENCY
+🆔 *Retailer No:* 123
+---------------------------
+*Items Ordered:*
+▪️ Amul Gold 24x500 ml Pouch: 21
+▪️ Bhakti 500 ml: 15 pkts
+▪️ Curd 450 g: 2
+▪️ Amul Fresh Paneer 15x200 gm Carton: 2`);
+  assert.ok(!indentText({ name: 'A', no: '' }, 0, rows).includes('Retailer No'));
   console.log('indent checks passed');
 }
 
