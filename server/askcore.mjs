@@ -50,7 +50,7 @@ var SPECS = [
     children: [["order_items", "order_id"], ["crates", "order_id"], ["deliveries", "order_id"]]
   },
   { t: "order_items", keys: ["id"], cols: ["id", "order_id", "product_id", "name", "unit", "qty", "price", "cost"] },
-  { t: "payments", keys: ["id"], cols: ["id", "retailer_id", "amount", "mode", "note", "created_at", "by_name", "line"] },
+  { t: "payments", keys: ["id"], cols: ["id", "retailer_id", "amount", "mode", "note", "created_at", "by_name", "line", "upi_to"] },
   // by_name: who entered it = who holds the cash (1.41.0)
   { t: "returns", keys: ["id"], cols: ["id", "retailer_id", "product_id", "name", "unit", "qty", "price", "reason", "restock", "created_at", "order_id", "item_id", "cost"] },
   { t: "stock_moves", keys: ["id"], cols: ["id", "product_id", "kind", "qty", "created_at", "counted", "reason", "saved_at", "received_count", "extra"] },
@@ -97,7 +97,7 @@ CREATE TABLE IF NOT EXISTS order_items(
   unit TEXT NOT NULL DEFAULT '', qty REAL NOT NULL, price REAL NOT NULL, cost REAL NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS payments(
   id INTEGER PRIMARY KEY, retailer_id INTEGER NOT NULL REFERENCES retailers(id), amount REAL NOT NULL,
-  mode TEXT NOT NULL DEFAULT 'Cash', note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, by_name TEXT NOT NULL DEFAULT '', line TEXT NOT NULL DEFAULT '');
+  mode TEXT NOT NULL DEFAULT 'Cash', note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, by_name TEXT NOT NULL DEFAULT '', line TEXT NOT NULL DEFAULT '', upi_to TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS returns(
   id INTEGER PRIMARY KEY, retailer_id INTEGER REFERENCES retailers(id), product_id INTEGER, name TEXT NOT NULL,
@@ -157,6 +157,8 @@ CREATE TABLE IF NOT EXISTS sync_state(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 var SCHEMA_VERSION = 10;
 var ADDED_COLUMNS = [
   ["payments", "by_name", "TEXT NOT NULL DEFAULT ''"],
+  ["payments", "upi_to", "TEXT NOT NULL DEFAULT ''"],
+  // where a UPI payment went (1.46.39): BOI or the person named in business details; '' = not said
   ["payments", "line", "TEXT NOT NULL DEFAULT ''"],
   // business line (1.43.0): '' = Amul, 'badam' = Badam milk, 'dairy' = packaged dairy
   ["orders", "line", "TEXT NOT NULL DEFAULT ''"],
@@ -544,7 +546,7 @@ if (!state("supplier_receipt_stock")) {
 function getBiz() {
   const rows = db.getAllSync("SELECT k, v FROM settings");
   const m = Object.fromEntries(rows.map((r) => [r.k, r.v]));
-  return { name: m.name || "My Distribution", phone: m.phone || "", gstin: m.gstin || "", address: m.address || "", upi: m.upi || "", gst_prefix: m.gst_prefix || "", gst_from: m.gst_from || "" };
+  return { name: m.name || "My Distribution", phone: m.phone || "", gstin: m.gstin || "", address: m.address || "", upi: m.upi || "", upi_person: m.upi_person || "", gst_prefix: m.gst_prefix || "", gst_from: m.gst_from || "" };
 }
 var role = null;
 var receiveBills = false;
@@ -878,6 +880,7 @@ function leakLog(from, to) {
 }
 var standingOf = (rid) => db.getAllSync("SELECT product_id, qty FROM standing WHERE retailer_id = ?", rid);
 var cratesBetween = (from, to) => db.getFirstSync("SELECT COALESCE(SUM(given),0) given, COALESCE(SUM(taken),0) taken FROM crates WHERE created_at >= ? AND created_at < ?", from, to);
+var payText = (p) => p.mode === "UPI" && p.upi_to ? `UPI to ${p.upi_to}` : p.mode;
 function orderLines(orderId) {
   return db.getAllSync(`SELECT i.*, COALESCE((SELECT SUM(r.qty) FROM returns r WHERE r.item_id = i.id), 0) returned
     FROM order_items i WHERE i.order_id = ? ORDER BY i.id`, orderId).map((l) => ({ ...l, left: round2(l.qty - l.returned) }));
@@ -1133,7 +1136,7 @@ var expensesFrom = (fromKey, toKey) => db.getFirstSync(
 );
 function bankDay(day) {
   const end = day + DAY;
-  const modes = db.getAllSync("SELECT mode, ROUND(SUM(amount), 2) t FROM payments WHERE created_at >= ? AND created_at < ? GROUP BY mode ORDER BY t DESC", day, end);
+  const modes = db.getAllSync("SELECT mode, upi_to, ROUND(SUM(amount), 2) t FROM payments WHERE created_at >= ? AND created_at < ? GROUP BY mode, upi_to ORDER BY t DESC", day, end).map((m) => ({ mode: payText(m), t: m.t }));
   const all = db.getAllSync("SELECT * FROM transfers WHERE at >= ? AND at < ? ORDER BY at", day, end);
   const list = all.filter((t) => t.kind !== "deposit" && t.kind !== "handover"), deposits = all.filter((t) => t.kind === "deposit");
   const collected = round2(modes.reduce((a, m) => a + m.t, 0)), sent = round2(list.reduce((a, t) => a + t.amount, 0));

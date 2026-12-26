@@ -1938,6 +1938,23 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   const l = D.collectList(8611, 'am', day);
   assert.deepEqual(l.shops.map((x) => [x.name, x.due, x.paid]), [['Coll B', 0, 0], ['Coll A', 300, 200]], 'round in order, due after payment');
   assert.equal(l.due, 300); assert.equal(l.open, 1); assert.equal(D.collectedBy('Collector', day), 200);
+  { // 1.46.39: every shop in the collector's list, and how each paid: cash, UPI to a person, UPI to BOI
+    D.setRole('admin', 1); D.setBiz({ ...D.getBiz(), upi_person: 'Owner X' }); D.setRole('delivery', 8611);
+    assert.deepEqual(D.payWays().map((w) => w.label), ['Cash', 'UPI to Owner X', 'UPI to BOI']);
+    D.addPayment(idA, 50, 'UPI', '', 'amul', 'BOI'); D.addPayment(idA, 20, 'UPI', '', 'amul', 'Owner X'); D.addPayment(idA, 5, 'Cash', '', 'amul', 'BOI');
+    const every = D.collectList(8611, 'all', day), A = every.shops.find((x) => x.id === idA)!, how = (x = A) => x.how.map((w) => `${w.label} ${w.amount}`);
+    assert.equal(every.shops.length, D.retailers().filter((r) => !D.isRetailCustomer(r)).length, 'all shops, not only the round');
+    assert.deepEqual(how(), ['Cash 205', 'UPI to BOI 50', 'UPI to Owner X 20']); assert.equal(A.paid, 275);
+    const next = D.collectList(8611, 'all', day + 864e5).shops.find((x) => x.id === idA)!; assert.deepEqual([next.how, next.last?.label], [[], 'Cash'], 'the next day: how it paid last');
+    D.setRole('ops', 9); const pays = D.paymentsOf(idA), boi = pays.find((p) => p.upi_to === 'BOI')!, x = pays.find((p) => p.upi_to === 'Owner X')!;
+    assert.equal(pays.filter((p) => p.mode === 'UPI').length, 2, 'still UPI in every report');
+    assert.ok(D.bankDay(day).modes.some((m) => m.mode === 'UPI to BOI'));
+    D.setPaymentMode(x.id, 'UPI', 'BOI'); assert.equal(D.paymentsOf(idA).filter((p) => p.upi_to === 'BOI').length, 2);
+    D.setPaymentMode(boi.id, 'Cash'); assert.equal(D.paymentsOf(idA).find((p) => p.id === boi.id)!.upi_to, '');
+    D.setRole('admin', 1); D.editPayment(x.id, { amount: 21, mode: 'UPI', upi_to: 'Owner X', note: '', at: x.created_at });
+    assert.deepEqual([D.paymentsOf(idA).find((p) => p.id === x.id)!.upi_to, JSON.parse(D.editsOf(x.id)[0].after).mode], ['Owner X', 'UPI to Owner X']);
+    D.setRole('ops', 9); for (const p of D.paymentsOf(idA).filter((p) => p.amount !== 200)) D.deletePayment(p.id);
+  }
   D.setRole('ops', 9); D.setEditor('Ops');
   D.setCollectRoute(8611, '', 'am', []); D.setCollectRoute(8611, '', 'pm', []);
   assert.ok(!D.collectRoutes().some((c) => c.uid === 8611), 'emptied: gone');

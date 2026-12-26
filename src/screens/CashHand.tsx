@@ -151,16 +151,16 @@ export default function CashHand() {
               <Ionicons name={showPays ? 'chevron-up' : 'chevron-down'} size={20} color={C.blue} />
             </Pressable>
             {showPays && d.pays.map((p) => (
-              <View key={p.id} style={[s.row, { borderTopWidth: 1, borderColor: C.line, paddingTop: 6, gap: 6 }]}>
-                <View style={{ flex: 1 }}>
+              <View key={p.id} style={[s.row, { borderTopWidth: 1, borderColor: C.line, paddingTop: 6, gap: 6, flexWrap: 'wrap' }]}>
+                <View style={{ flexGrow: 1, flexBasis: '100%' }}>
                   <Text style={s.t} numberOfLines={1}>{p.shop} <Text style={[s.num, { fontWeight: '800' }]}>{inr(p.amount)}</Text></Text>
-                  <Text style={s.sub} numberOfLines={1}>{hm(p.at)}{p.route ? ` · ${p.route}` : ''}{p.by ? ` · by ${p.by}` : ''}</Text>
+                  <Text style={s.sub} numberOfLines={1}>{hm(p.at)}{p.route ? ` · ${p.route}` : ''}{p.by ? ` · by ${p.by}` : ''}{p.mode === 'UPI' && !p.upi_to ? ' · UPI: which account?' : ''}</Text>
                 </View>
-                {p.mode === 'Cash' || p.mode === 'UPI' ? (['Cash', 'UPI'] as const).map((m) => (
-                  <Pressable key={m} onPress={() => { try { db.setPaymentMode(p.id, m); } catch (e: any) { Alert.alert('Not changed', e.message); } }} accessibilityRole="radio" accessibilityState={{ selected: p.mode === m }}
-                    style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 99, borderWidth: 1, borderColor: p.mode === m ? C.blue : C.line, backgroundColor: p.mode === m ? C.blue : '#fff' }}>
-                    <Text style={{ fontWeight: '700', color: p.mode === m ? '#fff' : C.ink }}>{m}</Text>
-                  </Pressable>)) : <Text style={s.sub}>{p.mode}</Text>}
+                {p.mode === 'Cash' || p.mode === 'UPI' ? db.payWays().map((w) => { const on = db.payText(p) === w.label; return (
+                  <Pressable key={w.label} onPress={() => { try { db.setPaymentMode(p.id, w.mode as 'Cash' | 'UPI', w.to); } catch (e: any) { Alert.alert('Not changed', e.message); } }} accessibilityRole="radio" accessibilityState={{ selected: on }}
+                    style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 99, borderWidth: 1, borderColor: on ? C.blue : C.line, backgroundColor: on ? C.blue : '#fff' }}>
+                    <Text style={{ fontWeight: '700', color: on ? '#fff' : C.ink }}>{w.label}</Text>
+                  </Pressable>); }) : <Text style={s.sub}>{p.mode}</Text>}
               </View>
             ))}
           </View>

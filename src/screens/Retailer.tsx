@@ -10,7 +10,7 @@ import { inr, reminderText, round2, daysText, linesFrom, packTag, LINES, type Bi
 import { fmtDate, openWhatsApp } from '../files';
 import { Chip, RetailerForm } from './Retailers';
 
-const MODES = ['Cash', 'UPI', 'Cheque', 'Bank'];
+const OTHER: db.PayWay[] = ['Cheque', 'Bank'].map((m) => ({ label: m, mode: m, to: '' }));
 
 export default function Retailer({ navigation, route }: any) {
   const id: number = route.params.id;
@@ -22,7 +22,7 @@ export default function Retailer({ navigation, route }: any) {
   const [autoPay, setAutoPay] = useState<boolean>(!!route.params.pay); // came from Pay on the Retailers list
   const [fix, setFix] = useState<LedgerEntry | null>(null); // admin correction of a ledger entry
   const [amt, setAmt] = useState('');
-  const [mode, setMode] = useState(''); // 1.41.0: no default, Cash or UPI is tapped every time (a UPI payment was saved as Cash)
+  const [mode, setMode] = useState<db.PayWay | null>(null); // 1.41.0: no default, Cash or UPI is tapped every time (a UPI payment was saved as Cash)
   const [note, setNote] = useState('');
   const [line, setLine] = useState<BizLine | ''>(''); // 1.43.0: Amul or Badam milk, tapped when the shop has both
   const [edit, setEdit] = useState<db.Retailer | null>(null);
@@ -35,7 +35,7 @@ export default function Retailer({ navigation, route }: any) {
   if (autoPay) { setAutoPay(false); setAmt(r.due > 0 ? String(r.due) : ''); setPay(true); }
   const ledger = [
     ...orders.map((o) => ({ k: 'o' + o.id, kind: 'order' as const, id: o.id, amount: o.total, at: o.created_at, sub: `Order #${o.id}` + (o.line === 'badam' ? ' · Badam milk' : '') })),
-    ...pays.map((p) => ({ k: 'p' + p.id, kind: 'pay' as const, id: p.id, amount: p.amount, at: p.created_at, sub: p.mode + (p.line === 'badam' ? ' · Badam milk' : '') + (p.note ? ' · ' + p.note : '') })),
+    ...pays.map((p) => ({ k: 'p' + p.id, kind: 'pay' as const, id: p.id, amount: p.amount, at: p.created_at, sub: db.payText(p) + (p.line === 'badam' ? ' · Badam milk' : '') + (p.note ? ' · ' + p.note : '') })),
     ...crs.filter((c) => !c.order_id).map((c) => ({ k: 'c' + c.id, kind: 'crate' as const, id: c.id, amount: 0, at: c.created_at, sub: `Crates: ${c.given} given, ${c.taken} back` })),
     ...rets.map((x) => ({ k: 'x' + x.id, kind: 'ret' as const, id: x.id, amount: round2(x.qty * x.price), at: x.created_at, sub: `${x.reason}: ${x.name} × ${x.qty}` })),
   ].sort((a, b) => b.at - a.at);
@@ -51,14 +51,14 @@ export default function Retailer({ navigation, route }: any) {
   const savePay = () => {
     const a = Number(amt);
     if (!(a > 0)) return Alert.alert('Enter the amount received');
-    if (!mode) return Alert.alert('Cash or UPI?', 'Tap how the shop paid: Cash, UPI, Cheque or Bank.');
+    if (!mode) return Alert.alert('How was it paid?', 'Tap Cash, or the account the UPI went to.');
     if (badamDue && !line) return Alert.alert('Which business?', 'Tap what this money is for: Amul milk & curd, or Badam milk.');
-    db.addPayment(r.id, a, mode, note.trim(), badamDue ? line || 'amul' : 'amul');
-    setPay(false); setAmt(''); setNote(''); setMode(''); setLine('');
+    db.addPayment(r.id, a, mode.mode, note.trim(), badamDue ? line || 'amul' : 'amul', mode.to);
+    setPay(false); setAmt(''); setNote(''); setMode(null); setLine('');
     const left = r.due - a;
     Alert.alert('Payment recorded', `${inr(a)} received. Balance now ${inr(left)}.`, [
       { text: 'Done' },
-      { text: 'Send receipt', onPress: () => wa(`Dear ${r.name},\n\nReceived *${inr(a)}* (${mode}) on ${fmtDate(db.stamp())}. Thank you!\nBalance due: *${inr(left)}*\n\n— ${biz.name}`) },
+      { text: 'Send receipt', onPress: () => wa(`Dear ${r.name},\n\nReceived *${inr(a)}* (${mode.mode}) on ${fmtDate(db.stamp())}. Thank you!\nBalance due: *${inr(left)}*\n\n— ${biz.name}`) },
     ]);
   };
   const removePay = (pid: number, amount: number) => Alert.alert('Delete this payment?', `${inr(amount)} will be added back to the due.`, [
@@ -146,7 +146,7 @@ export default function Retailer({ navigation, route }: any) {
         </View>}
         <Field label="Amount received ₹" value={amt} onChangeText={setAmt} keyboardType="decimal-pad" autoFocus selectTextOnFocus />
         <Text style={[s.label, { color: mode ? C.sub : C.red }]}>How paid? (tap one)</Text>
-        <View style={[s.row, { flexWrap: 'wrap' }]}>{MODES.map((m) => <Chip key={m} on={mode === m} text={m} onPress={() => setMode(m)} />)}</View>
+        <View style={[s.row, { flexWrap: 'wrap' }]}>{[...db.payWays(), ...OTHER].map((m) => <Chip key={m.label} on={mode?.label === m.label} text={m.label} onPress={() => setMode(m)} />)}</View>
         {badamDue && <>
           <Text style={[s.label, { color: line ? C.sub : C.red }]}>For which business? (tap one)</Text>
           <View style={[s.row, { flexWrap: 'wrap' }]}>{(['amul', 'badam'] as BizLine[]).map((l) => <Chip key={l} on={line === l} text={`${LINES[l].name}${((x) => (x ? (x.due < 0 ? ' · advance ' + inr(-x.due) : ' · due ' + inr(x.due)) : ''))(lines.find((x) => x.line === l))}`} onPress={() => setLine(l)} />)}</View>

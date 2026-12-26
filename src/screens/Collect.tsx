@@ -6,7 +6,7 @@ import * as db from '../db';
 import * as cloud from '../cloud';
 import DateBar from './DateBar';
 import { C, s, Btn, Search, Pill, useData } from '../ui';
-import { inr } from '../logic';
+import { dayText, inr } from '../logic';
 import { Chip } from './Retailers';
 
 // 1.46.4 (client 19-Dec-2026): "For collection give the new user satish morning route, evening route for collection. Give chance to
@@ -17,50 +17,66 @@ const SLOTS: { k: db.CollectSlot; label: string }[] = [{ k: 'am', label: 'Mornin
 /** The collector's round: shops with what they owe; tap one to record the payment (Retailer screen, payment box open). */
 export function Collect({ navigation, route }: any) {
   const uid: number = route?.params?.uid ?? db.myId() ?? 0; // ops / admin open a collector's round from Collection routes
-  const [slot, setSlot] = useState<db.CollectSlot>(route?.params?.slot ?? db.collectSlotNow());
+  // 1.46.39 (client 26-Dec-2026: "show all the retailers list … a column to identify how retailer transferred"): opens on every shop
+  const [slot, setSlot] = useState<db.CollectSlot | 'all'>(route?.params?.slot ?? 'all');
+  const [q, setQ] = useState(''), [way, setWay] = useState('');
   const [d] = useData(() => {
     const day = db.workDay(), cr = db.collectRoute(uid);
     return { day, cr, list: db.collectList(uid, slot, day), mine: uid === db.myId() ? db.collectedBy(db.editorName(), day) : null };
   }, [slot, uid]);
   const [all, setAll] = useState(false);
-  const shown = all ? d.list.shops : d.list.shops.filter((x) => x.due >= 1 || x.paid > 0);
+  const ql = q.trim().toLowerCase(), whole = slot === 'all';
+  const shown = d.list.shops.filter((x) => (whole || all || x.due >= 1 || x.paid > 0) && (!way || x.how.some((w) => w.label === way)) && (!ql || `${x.name} ${x.area} ${x.route} ${x.phone}`.toLowerCase().includes(ql)));
+  const pickSlot = (k: db.CollectSlot | 'all') => { setSlot(k); setWay(''); };
   return (
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <ScrollView contentContainerStyle={s.pad}>
         <DateBar />
-        <View style={[s.row, { gap: 8 }]}>
-          {SLOTS.map((x) => <Chip key={x.k} on={slot === x.k} text={`${x.label} (${d.cr[x.k].length})`} onPress={() => setSlot(x.k)} />)}
+        <View style={[s.row, { gap: 8, flexWrap: 'wrap' }]}>
+          <Chip on={whole} text="All shops" onPress={() => pickSlot('all')} />
+          {SLOTS.map((x) => <Chip key={x.k} on={slot === x.k} text={`${x.label} (${d.cr[x.k].length})`} onPress={() => pickSlot(x.k)} />)}
         </View>
         <View style={[s.card, { gap: 4 }]}>
-          <Text style={s.label}>{uid === db.myId() ? 'My collection' : `${d.cr.name || 'Collector'}'s collection`} · {slot === 'am' ? 'morning' : 'evening'}</Text>
+          <Text style={s.label}>{whole ? 'All shops' : `${uid === db.myId() ? 'My collection' : `${d.cr.name || 'Collector'}'s collection`} · ${slot === 'am' ? 'morning' : 'evening'}`}</Text>
           <View style={[s.row, { justifyContent: 'space-between' }]}>
             <View><Text style={s.sub}>To collect</Text><Text style={[s.h1, { fontSize: 24, color: d.list.due ? '#8A5A0B' : C.ink }]}>{inr(d.list.due)}</Text></View>
             <View style={{ alignItems: 'flex-end' }}><Text style={s.sub}>Paid today</Text><Text style={[s.h1, { fontSize: 24, color: C.green }]}>{inr(d.list.paid)}</Text></View>
           </View>
           <Text style={s.sub}>{d.list.shops.length} shop{d.list.shops.length === 1 ? '' : 's'} · {d.list.open} still owe{d.mine != null ? ` · you took ${inr(d.mine)} today (all rounds)` : ''}</Text>
         </View>
+        {d.list.ways.length > 0 && <View style={[s.row, { gap: 8, flexWrap: 'wrap' }]}>
+          <Chip on={!way} text="All" onPress={() => setWay('')} />
+          {d.list.ways.map((w) => <Chip key={w.label} on={way === w.label} text={`${w.label} ${inr(w.amount)}`} onPress={() => setWay(way === w.label ? '' : w.label)} />)}
+        </View>}
+        {whole && <Search value={q} onChangeText={setQ} placeholder="Search shop, area, route or phone" />}
         {!d.list.shops.length ? (
           <View style={[s.card, { gap: 6 }]}>
             <Text style={s.t}>No shops in the {slot === 'am' ? 'morning' : 'evening'} round yet.</Text>
             <Text style={s.sub}>{db.isOps() ? 'Allot shops on Collection routes.' : 'Ops or admin allot the shops.'}</Text>
-            {db.isOps() && <Btn kind="ghost" icon="map-outline" title="Collection routes" onPress={() => navigation.navigate('CollectRoutes', { uid, slot })} />}
+            {db.isOps() && <Btn kind="ghost" icon="map-outline" title="Collection routes" onPress={() => navigation.navigate('CollectRoutes', { uid, slot: whole ? 'am' : slot })} />}
           </View>
         ) : (
           <View style={[s.card, { gap: 0 }]}>
+            <View style={[s.row, { gap: 8, paddingBottom: 6 }]}>
+              <Text style={[s.label, { flex: 1 }]}>Shop</Text><Text style={[s.label, { width: 96 }]}>Paid by</Text><Text style={[s.label, { width: 70, textAlign: 'right' }]}>Due</Text>
+            </View>
+            {!shown.length && <Text style={s.sub}>No shops match.</Text>}
             {shown.map((x, i) => (
               <Pressable key={x.id} onPress={() => navigation.navigate('Retailer', { id: x.id, pay: x.due >= 1 })} accessibilityRole="button"
-                style={[s.row, { paddingVertical: 9, borderTopWidth: i ? 1 : 0, borderColor: C.line, gap: 8 }]}>
-                <Text style={[s.sub, { width: 22, textAlign: 'right' }]}>{d.list.shops.indexOf(x) + 1}</Text>
+                style={[s.row, { paddingVertical: 9, borderTopWidth: 1, borderColor: C.line, gap: 8 }]}>
                 <View style={{ flex: 1 }}>
-                  <Text style={[s.t, { fontSize: 15 }]} numberOfLines={1}>{x.name}</Text>
-                  <Text style={[s.sub, { fontSize: 12 }]} numberOfLines={1}>{[x.area || x.route, x.prev >= 1 ? `old ${inr(x.prev)}` : '', x.today >= 1 ? `today ${inr(x.today)}` : ''].filter(Boolean).join(' · ')}</Text>
-                  {x.paid > 0 && <Text style={[s.sub, { fontSize: 12, color: C.green }]}>Paid {inr(x.paid)} today{x.paidBy ? ` (${x.paidBy})` : ''}</Text>}
+                  <Text style={[s.t, { fontSize: 15 }]} numberOfLines={2}>{whole ? '' : `${d.list.shops.indexOf(x) + 1}. `}{x.name}</Text>
+                  <Text style={[s.sub, { fontSize: 12 }]} numberOfLines={2}>{[x.area || x.route, x.prev >= 1 ? `old ${inr(x.prev)}` : '', x.today >= 1 ? `today ${inr(x.today)}` : ''].filter(Boolean).join(' · ')}</Text>
+                  {x.paid > 0 && !!x.paidBy && <Text style={[s.sub, { fontSize: 12, color: C.green }]}>Taken by {x.paidBy}</Text>}
                 </View>
-                <Text style={[s.num, { fontWeight: '800', color: x.due >= 1 ? '#8A5A0B' : C.green }]}>{x.due >= 1 ? inr(x.due) : '✓'}</Text>
-                <Ionicons name="chevron-forward" size={16} color={C.sub} />
+                <View style={{ width: 96 }}>
+                  {x.how.map((w) => <Text key={w.label} style={{ fontSize: 13, fontWeight: '700', color: C.green }}>{w.label}{'\n'}<Text style={s.num}>{inr(w.amount)}</Text></Text>)}
+                  {!x.how.length && <Text style={[s.sub, { fontSize: 12 }]}>{x.last ? `Last: ${x.last.label}\n${dayText(x.last.at).slice(0, 5)}` : 'Not yet'}</Text>}
+                </View>
+                <Text style={[s.num, { width: 70, textAlign: 'right', fontWeight: '800', color: x.due >= 1 ? '#8A5A0B' : C.green }]}>{x.due >= 1 ? inr(x.due) : '✓'}</Text>
               </Pressable>
             ))}
-            {shown.length < d.list.shops.length && <Pressable onPress={() => setAll(true)} hitSlop={6} style={{ paddingTop: 8 }}>
+            {!whole && !way && shown.length < d.list.shops.length && <Pressable onPress={() => setAll(true)} hitSlop={6} style={{ paddingTop: 8 }}>
               <Text style={{ color: C.blue, fontWeight: '700' }}>Show all {d.list.shops.length} (incl. {d.list.shops.length - shown.length} with nothing due)</Text>
             </Pressable>}
           </View>

@@ -68,15 +68,15 @@ export type Order = { id: number; retailer_id: number; total: number; note: stri
 export type Item = { id: number; order_id: number; product_id: number | null; name: string; unit: string; qty: number; price: number; cost: number };
 export type Return = { id: number; retailer_id: number | null; product_id: number | null; name: string; unit: string; qty: number; price: number; reason: string; restock: number; created_at: number; order_id: number | null; item_id: number | null };
 export type Crate = { id: number; retailer_id: number; order_id: number | null; given: number; taken: number; created_at: number };
-export type Payment = { id: number; retailer_id: number; amount: number; mode: string; note: string; created_at: number; line?: string };
+export type Payment = { id: number; retailer_id: number; amount: number; mode: string; note: string; created_at: number; line?: string; upi_to?: string };
 
 // ---- settings ----
 /** gst_prefix: GST invoice numbers PREFIX/26-27/001 (default: the business name's initials); gst_from: first number the app may use. */
-export type Biz = { name: string; phone: string; gstin: string; address: string; upi: string; gst_prefix: string; gst_from: string };
+export type Biz = { name: string; phone: string; gstin: string; address: string; upi: string; upi_person: string; gst_prefix: string; gst_from: string };
 export function getBiz(): Biz {
   const rows = db.getAllSync<{ k: string; v: string }>('SELECT k, v FROM settings');
   const m = Object.fromEntries(rows.map((r) => [r.k, r.v]));
-  return { name: m.name || 'My Distribution', phone: m.phone || '', gstin: m.gstin || '', address: m.address || '', upi: m.upi || '', gst_prefix: m.gst_prefix || '', gst_from: m.gst_from || '' };
+  return { name: m.name || 'My Distribution', phone: m.phone || '', gstin: m.gstin || '', address: m.address || '', upi: m.upi || '', upi_person: m.upi_person || '', gst_prefix: m.gst_prefix || '', gst_from: m.gst_from || '' };
 }
 export function setBiz(b: Biz) {
   need('admin');
@@ -1503,16 +1503,23 @@ export function setCollectRoute(uid: number, name: string, slot: CollectSlot, sh
 /** Morning round till 2 pm, evening after. */
 export const collectSlotNow = (at = Date.now()): CollectSlot => (new Date(at).getHours() < 14 ? 'am' : 'pm');
 /** One collector's round on `day`: each shop with what it owes (older dues / this day's bills) and what was paid that day, by anyone. */
-export function collectList(uid: number, slot: CollectSlot, day: number) {
-  const ids = collectRoute(uid)[slot];
-  const rs = new Map(retailers().map((r) => [r.id, r])), split = dueSplitMap(day);
+export function collectList(uid: number, slot: CollectSlot | 'all', day: number) { // 'all' (1.46.39): every shop, by name
+  const every = retailers(), ids = slot === 'all' ? every.filter((r) => !isRetailCustomer(r)).map((r) => r.id) : collectRoute(uid)[slot];
+  // how each shop paid: this day's payments per way, and the last one before
+  const ways = new Map<number, { label: string; amount: number }[]>(), totals = new Map<string, number>();
+  for (const w of db.getAllSync<{ id: number; mode: string; upi_to: string; v: number }>(`SELECT retailer_id id, mode, upi_to, SUM(amount) v FROM payments WHERE created_at >= ? AND created_at < ?
+      GROUP BY retailer_id, mode, upi_to ORDER BY mode, upi_to`, day, day + DAY)) ways.set(w.id, [...(ways.get(w.id) ?? []), { label: payText(w), amount: round2(w.v) }]);
+  const last = new Map(db.getAllSync<{ id: number; at: number; mode: string; upi_to: string }>(`SELECT p.retailer_id id, p.created_at at, p.mode, p.upi_to FROM payments p
+      JOIN (SELECT retailer_id r, MAX(created_at) m FROM payments WHERE created_at < ? GROUP BY retailer_id) x ON x.r = p.retailer_id AND x.m = p.created_at`, day).map((x) => [x.id, { at: x.at, label: payText(x) }]));
+  const rs = new Map(every.map((r) => [r.id, r])), split = dueSplitMap(day);
   const paid = new Map(db.getAllSync<{ id: number; v: number; who: string }>(`SELECT retailer_id id, SUM(amount) v, GROUP_CONCAT(DISTINCT by_name) who FROM payments
       WHERE created_at >= ? AND created_at < ? GROUP BY retailer_id`, day, day + DAY).map((x) => [x.id, x]));
   const shops = ids.map((id) => rs.get(id)).filter((r): r is RetailerRow => !!r).map((r) => {
     const sp = split.get(r.id) ?? { prev: 0, today: 0 }, p = paid.get(r.id);
-    return { id: r.id, name: r.name, area: r.area, route: r.route, phone: r.phone, due: round2(r.due), prev: round2(sp.prev), today: round2(sp.today), paid: round2(p?.v ?? 0), paidBy: p?.who ?? '' };
+    return { id: r.id, name: r.name, area: r.area, route: r.route, phone: r.phone, due: round2(r.due), prev: round2(sp.prev), today: round2(sp.today), paid: round2(p?.v ?? 0), paidBy: p?.who ?? '', how: ways.get(r.id) ?? [], last: last.get(r.id) ?? null };
   });
-  return { shops, due: round2(shops.reduce((a, x) => a + Math.max(0, x.due), 0)), paid: round2(shops.reduce((a, x) => a + x.paid, 0)),
+  for (const x of shops) for (const w of x.how) totals.set(w.label, round2((totals.get(w.label) ?? 0) + w.amount));
+  return { shops, ways: [...totals].map(([label, amount]) => ({ label, amount })), due: round2(shops.reduce((a, x) => a + Math.max(0, x.due), 0)), paid: round2(shops.reduce((a, x) => a + x.paid, 0)),
     open: shops.filter((x) => x.due >= 1).length, missing: ids.length - shops.length };
 }
 // ---- PhonePe shops (1.46.5, client 19-Dec-2026: "Others are in Phone pay route" → "Yes, build the PhonePe list"): shops that pay by
@@ -1752,7 +1759,7 @@ export function stockPointBuyers() {
  * Sale at the stock point (admin, ops, stock login; client 5-Dec-2026): a counter bill (never on a van) and, unless on credit, the
  * money received for it, in one go. Stock goes down at once like any bill.
  */
-export function stockPointSale(retailerId: number, lines: BillLine[], pay: { mode: 'Cash' | 'UPI' | 'Credit'; amount: number }) {
+export function stockPointSale(retailerId: number, lines: BillLine[], pay: { mode: 'Cash' | 'UPI' | 'Credit'; amount: number; to?: string }) {
   need('stock');
   if (!lines.length) throw new Error('Add at least one product.');
   if (lines.some((l) => !(l.qty > 0))) throw new Error('Quantities must be more than 0.');
@@ -1771,7 +1778,7 @@ export function stockPointSale(retailerId: number, lines: BillLine[], pay: { mod
       bills.forEach((b, i) => {
         const a = i === bills.length - 1 ? left : Math.min(left, b.total);
         left = round2(left - a);
-        if (a > 0) db.runSync('INSERT INTO payments(id, retailer_id, amount, mode, note, created_at, by_name, line) VALUES (?,?,?,?,?,?,?,?)', newId(), retailerId, round2(a), pay.mode, 'Sale at stock point', now, editor, b.line);
+        if (a > 0) db.runSync('INSERT INTO payments(id, retailer_id, amount, mode, note, created_at, by_name, line, upi_to) VALUES (?,?,?,?,?,?,?,?,?)', newId(), retailerId, round2(a), pay.mode, 'Sale at stock point', now, editor, b.line, pay.mode === 'UPI' ? pay.to ?? '' : '');
       });
     }
   });
@@ -1873,11 +1880,19 @@ export const cratesOfOrder = (oid: number) => db.getFirstSync<Crates>('SELECT CO
 export const cratesBetween = (from: number, to: number) => db.getFirstSync<Crates>('SELECT COALESCE(SUM(given),0) given, COALESCE(SUM(taken),0) taken FROM crates WHERE created_at >= ? AND created_at < ?', from, to)!;
 
 // ---- payments ----
+/** How a shop can pay (1.46.39, client 26-Dec-2026: "a column to identify how retailer transferred, by cash, UPI to a person, UPI to BOI").
+ *  The mode stays 'UPI' for every report; upi_to says which account it went to. The person's name is in Business details. */
+export type PayWay = { label: string; mode: string; to: string };
+export const payText = (p: { mode: string; upi_to?: string | null }) => (p.mode === 'UPI' && p.upi_to ? `UPI to ${p.upi_to}` : p.mode);
+export function payWays(): PayWay[] {
+  const who = (db.getFirstSync<{ v: string }>("SELECT v FROM settings WHERE k = 'upi_person'")?.v ?? '').trim() || 'owner';
+  return [{ mode: 'Cash', to: '' }, { mode: 'UPI', to: who }, { mode: 'UPI', to: 'BOI' }].map((w) => ({ ...w, label: payText({ mode: w.mode, upi_to: w.to }) }));
+}
 /** `line`: which business the money is for (1.43.0: Amul / Badam milk, collected and banked apart). */
-export function addPayment(retailerId: number, amount: number, mode: string, note: string, line: BizLine = 'amul') {
+export function addPayment(retailerId: number, amount: number, mode: string, note: string, line: BizLine = 'amul', upiTo = '') {
   const now = stamp();
   assertOpen(now);
-  db.runSync('INSERT INTO payments(id, retailer_id, amount, mode, note, created_at, by_name, line) VALUES (?,?,?,?,?,?,?,?)', newId(), retailerId, round2(amount), mode, note, now, editor, line === 'amul' ? '' : line);
+  db.runSync('INSERT INTO payments(id, retailer_id, amount, mode, note, created_at, by_name, line, upi_to) VALUES (?,?,?,?,?,?,?,?,?)', newId(), retailerId, round2(amount), mode, note, now, editor, line === 'amul' ? '' : line, mode === 'UPI' ? upiTo : '');
   changed();
 }
 export function deletePayment(id: number) {
@@ -1887,18 +1902,19 @@ export function deletePayment(id: number) {
   db.runSync('DELETE FROM payments WHERE id = ?', id); changed();
 }
 /** 1.41.0 (client 7-Dec-2026: "22 payments received by Prasad might be cash or UPI"): ops switch a payment between Cash and UPI on an open day. */
-export function setPaymentMode(id: number, mode: 'Cash' | 'UPI') {
+export function setPaymentMode(id: number, mode: 'Cash' | 'UPI', upiTo = '') {
   need('ops');
   if (mode !== 'Cash' && mode !== 'UPI') throw new Error('Cash or UPI.');
-  const p = db.getFirstSync<{ created_at: number; mode: string }>('SELECT created_at, mode FROM payments WHERE id = ?', id);
+  const p = db.getFirstSync<{ created_at: number; mode: string; upi_to: string }>('SELECT created_at, mode, upi_to FROM payments WHERE id = ?', id);
   if (!p) throw new Error('Payment not found.');
   assertOpen(p.created_at); // a closed day: admin corrects it (Corrections)
-  if (p.mode === mode) return;
-  db.runSync('UPDATE payments SET mode = ? WHERE id = ?', mode, id); changed();
+  const to = mode === 'UPI' ? upiTo : '';
+  if (p.mode === mode && p.upi_to === to) return;
+  db.runSync('UPDATE payments SET mode = ?, upi_to = ? WHERE id = ?', mode, to, id); changed();
 }
 /** A day's payments (Cash / UPI to check), newest first, with the shop and who entered it. */
-export const paymentsOn = (day: number) => db.getAllSync<{ id: number; amount: number; mode: string; at: number; by: string; note: string; shop: string; route: string }>(
-  `SELECT p.id, p.amount, p.mode, p.created_at at, p.by_name by, p.note, r.name shop, r.route FROM payments p JOIN retailers r ON r.id = p.retailer_id
+export const paymentsOn = (day: number) => db.getAllSync<{ id: number; amount: number; mode: string; upi_to: string; at: number; by: string; note: string; shop: string; route: string }>(
+  `SELECT p.id, p.amount, p.mode, p.upi_to, p.created_at at, p.by_name by, p.note, r.name shop, r.route FROM payments p JOIN retailers r ON r.id = p.retailer_id
    WHERE p.created_at >= ? AND p.created_at < ? ORDER BY p.created_at DESC`, day, day + DAY);
 /** A shop's due per business line (1.43.0): bills less returns less payments of that line; Amul (with the opening due) is the rest of
  * the shop's due. Only lines the shop has used. */
@@ -2927,7 +2943,8 @@ export function deleteTransfer(id: number) {
  */
 export function bankDay(day: number) {
   const end = day + DAY;
-  const modes = db.getAllSync<{ mode: string; t: number }>('SELECT mode, ROUND(SUM(amount), 2) t FROM payments WHERE created_at >= ? AND created_at < ? GROUP BY mode ORDER BY t DESC', day, end);
+  const modes = db.getAllSync<{ mode: string; upi_to: string; t: number }>('SELECT mode, upi_to, ROUND(SUM(amount), 2) t FROM payments WHERE created_at >= ? AND created_at < ? GROUP BY mode, upi_to ORDER BY t DESC', day, end)
+    .map((m) => ({ mode: payText(m), t: m.t }));
   const all = db.getAllSync<Transfer>('SELECT * FROM transfers WHERE at >= ? AND at < ? ORDER BY at', day, end);
   const list = all.filter((t) => t.kind !== 'deposit' && t.kind !== 'handover'), deposits = all.filter((t) => t.kind === 'deposit'); // a cash hand-over between people is not a bank transfer (1.41.0)
   const collected = round2(modes.reduce((a, m) => a + m.t, 0)), sent = round2(list.reduce((a, t) => a + t.amount, 0));
@@ -3152,16 +3169,17 @@ export const editsOf = (ref: number) => db.getAllSync<Edit>('SELECT * FROM edits
 export const allEdits = (limit = 200) => db.getAllSync<Edit>('SELECT * FROM edits ORDER BY at DESC LIMIT ?', limit);
 
 /** Payment: amount, mode, note, date. Dues follow automatically. */
-export function editPayment(id: number, x: { amount: number; mode: string; note: string; at: number }) {
+export function editPayment(id: number, x: { amount: number; mode: string; upi_to?: string; note: string; at: number }) {
   need('admin');
   const p = db.getFirstSync<Payment>('SELECT * FROM payments WHERE id = ?', id);
   if (!p) throw new Error('Payment not found.');
   if (!(x.amount > 0)) throw new Error('Amount must be more than 0.');
-  const before = { amount: p.amount, mode: p.mode, note: p.note, at: p.created_at };
-  const after = { amount: round2(x.amount), mode: x.mode, note: x.note.trim(), at: x.at };
+  const to = x.mode === 'UPI' ? x.upi_to ?? p.upi_to ?? '' : '';
+  const before = { amount: p.amount, mode: payText(p), note: p.note, at: p.created_at };
+  const after = { amount: round2(x.amount), mode: payText({ mode: x.mode, upi_to: to }), note: x.note.trim(), at: x.at };
   if (same(before, after)) return;
   db.withTransactionSync(() => {
-    db.runSync('UPDATE payments SET amount = ?, mode = ?, note = ?, created_at = ? WHERE id = ?', after.amount, after.mode, after.note, after.at, id);
+    db.runSync('UPDATE payments SET amount = ?, mode = ?, upi_to = ?, note = ?, created_at = ? WHERE id = ?', after.amount, x.mode, to, after.note, after.at, id);
     logEdit('payment', id, before, after);
   });
   changed();

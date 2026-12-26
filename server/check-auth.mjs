@@ -72,6 +72,11 @@ assert.equal((await call('GET', '/auth/me', null, D)).s, 401);
   const V = (await call('POST', '/auth/login', { username: 'temp1', password: 'temppass' })).j.token;
   const pushed = await call('POST', '/sync/push', { changes: [{ t: 'payments', k: '777', ts: Date.now(), d: { id: 777, retailer_id: 1, amount: 99, mode: 'Cash', note: '', created_at: Date.now() } }] }, V);
   assert.equal(pushed.s, 200);
+  { // 1.46.39: where a UPI payment went survives a change from an older app that does not know the column
+    const row = (d) => call('POST', '/sync/push', { changes: [{ t: 'payments', k: '778', ts: Date.now() + (d.n ?? 0), d: { id: 778, retailer_id: 1, amount: 5, mode: 'UPI', note: '', created_at: Date.now(), ...d } }] }, V);
+    await row({ upi_to: 'BOI' }); await row({ amount: 6, n: 5 });
+    const r = (await pool.query("SELECT d FROM desk_rows WHERE t = 'payments' AND k = '778'")).rows[0].d; assert.deepEqual([r.amount, r.upi_to], [6, 'BOI']);
+  }
   const before = (await pool.query("SELECT d, by_user FROM desk_rows WHERE t = 'payments' AND k = '777'")).rows[0];
   assert.equal(before.by_user, v.id);
   await call('POST', '/users', { username: 'opsdel', password: 'opspass2', role: 'ops' }, A);

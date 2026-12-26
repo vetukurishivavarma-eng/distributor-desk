@@ -37,6 +37,7 @@ export default function StockSale({ navigation }: any) {
   const list = useMemo(() => d.products.filter((p) => ql
     ? `${pname(p)} ${p.code}`.toLowerCase().includes(ql)
     : p.stock > 0 || qty[p.id] != null || (!db.isWorkToday() && groupOf(p.category) === 'fresh')), [d.products, ql, qty]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [to, setTo] = useState(''); // which account the UPI went to
   const amount = paid.trim() === '' ? total : Number(paid) || 0;
 
   const save = () => {
@@ -46,7 +47,7 @@ export default function StockSale({ navigation }: any) {
     const go = () => {
       setBusy(true);
       try {
-        const r = db.stockPointSale(shopId, chosen.map((p) => ({ product: p, qty: n(p.id) })), { mode, amount: mode === 'Credit' ? 0 : amount });
+        const r = db.stockPointSale(shopId, chosen.map((p) => ({ product: p, qty: n(p.id) })), { mode, to, amount: mode === 'Credit' ? 0 : amount });
         setQty({}); setPaid(''); setQ('');
         Alert.alert('Uttamam stock point sale saved', `${shop?.name ?? 'Shop'}: ${inr(r.total)}${mode === 'Credit' ? ' on credit (added to dues)' : ` · ${mode} ${inr(amount)} received`}`);
       } catch (e: any) { Alert.alert('Not saved', e.message); } finally { setBusy(false); }
@@ -97,11 +98,11 @@ export default function StockSale({ navigation }: any) {
           <Text style={s.sub}>{chosen.length} product{chosen.length === 1 ? '' : 's'}</Text>
           <Text style={[s.h2, s.num]}>Total {inr(total)}</Text>
         </View>
-        <View style={[s.row, { gap: 8 }]}>
-          {(['Cash', 'UPI', 'Credit'] as Mode[]).map((m) => <Chip key={m} on={mode === m} text={m === 'Credit' ? 'Credit (due)' : m} onPress={() => setMode(m)} />)}
+        <View style={[s.row, { gap: 8, flexWrap: 'wrap' }]}>
+          {[...db.payWays(), { label: 'Credit (due)', mode: 'Credit', to: '' }].map((w) => <Chip key={w.label} on={mode === w.mode && (w.mode !== 'UPI' || to === w.to)} text={w.label} onPress={() => { setMode(w.mode as Mode); setTo(w.to); }} />)}
           {mode !== 'Credit' && <TextInput value={paid} onChangeText={(v) => setPaid(v.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" placeholder={total ? String(total) : 'received'}
             placeholderTextColor="#8A9196" accessibilityLabel="Amount received"
-            style={{ flex: 1, borderWidth: 1, borderColor: C.line, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6, fontSize: 16, color: C.ink, backgroundColor: '#fff' }} />}
+            style={{ flex: 1, minWidth: 90, borderWidth: 1, borderColor: C.line, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6, fontSize: 16, color: C.ink, backgroundColor: '#fff' }} />}
         </View>
         {mode !== 'Credit' && total > 0 && amount < total && <Text style={[s.sub, { color: '#8A5A0B' }]}>{inr(round2(total - amount))} stays as due on {shop?.name ?? 'the shop'}.</Text>}
         <Btn icon="checkmark-circle" title="Save sale" busy={busy} disabled={!chosen.length || !shopId} onPress={save} />

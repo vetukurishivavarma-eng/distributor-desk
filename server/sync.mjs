@@ -4,7 +4,7 @@
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
 
 export const TABLES = ['settings', 'products', 'retailers', 'orders', 'order_items', 'payments', 'returns', 'stock_moves', 'crates', 'standing', 'purchases', 'deliveries', 'edits', 'days', 'rates', 'gcmmf', 'topups', 'transfers', 'requests', 'indent', 'expenses'];
-const NEW_FIELDS = { products: ['hsn', 'gst'], retailers: ['gstin'], orders: ['gst_no'], stock_moves: ['received_count', 'extra'] };
+const NEW_FIELDS = { products: ['hsn', 'gst'], retailers: ['gstin'], orders: ['gst_no'], payments: ['upi_to'], stock_moves: ['received_count', 'extra'] };
 /** Schema version a phone needs before it can take a table (older phones would stop syncing on an unknown table). */
 const MIN_V = { deliveries: 2, edits: 3, days: 4, rates: 5, gcmmf: 6, topups: 6, transfers: 7, requests: 8, indent: 8, expenses: 9 };
 // Who may write which table, and which tables they may delete from (a delete is a tombstone row).

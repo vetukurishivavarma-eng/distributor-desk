@@ -61,6 +61,7 @@ export default function More({ navigation }: any) {
             <View style={{ flex: 1 }}><Field label="Start GST invoices at no." value={b.gst_from} onChangeText={(t) => setB({ ...b, gst_from: t.replace(/\D/g, '') })} keyboardType="number-pad" placeholder="1" /></View>
           </View>
           <Field label="UPI ID for payment links" value={b.upi} onChangeText={(t) => setB({ ...b, upi: t.trim() })} autoCapitalize="none" placeholder="yourname@okhdfcbank" />
+          <Field label="UPI also goes to (person's name)" value={b.upi_person} onChangeText={(t) => setB({ ...b, upi_person: t.slice(0, 30) })} placeholder="Shown as “UPI to …” beside BOI" />
           <Btn icon="checkmark" title="Save details" onPress={() => {
             if (b.upi && !isVpa(b.upi)) return Alert.alert('Check the UPI ID', 'It looks like name@bank, e.g. 9876543210@ybl.');
             db.setBiz(b); Alert.alert('Saved');

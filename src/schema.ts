@@ -13,7 +13,7 @@ export const SPECS: Spec[] = [
   { t: 'orders', keys: ['id'], cols: ['id', 'retailer_id', 'total', 'note', 'created_at', 'assigned_to', 'assigned_name', 'counter', 'by_name', 'line', 'gst_no'],
     children: [['order_items', 'order_id'], ['crates', 'order_id'], ['deliveries', 'order_id']] },
   { t: 'order_items', keys: ['id'], cols: ['id', 'order_id', 'product_id', 'name', 'unit', 'qty', 'price', 'cost'] },
-  { t: 'payments', keys: ['id'], cols: ['id', 'retailer_id', 'amount', 'mode', 'note', 'created_at', 'by_name', 'line'] }, // by_name: who entered it = who holds the cash (1.41.0)
+  { t: 'payments', keys: ['id'], cols: ['id', 'retailer_id', 'amount', 'mode', 'note', 'created_at', 'by_name', 'line', 'upi_to'] }, // by_name: who entered it = who holds the cash (1.41.0)
   { t: 'returns', keys: ['id'], cols: ['id', 'retailer_id', 'product_id', 'name', 'unit', 'qty', 'price', 'reason', 'restock', 'created_at', 'order_id', 'item_id', 'cost'] },
   { t: 'stock_moves', keys: ['id'], cols: ['id', 'product_id', 'kind', 'qty', 'created_at', 'counted', 'reason', 'saved_at', 'received_count', 'extra'] },
   { t: 'crates', keys: ['id'], cols: ['id', 'retailer_id', 'order_id', 'given', 'taken', 'created_at'] },
@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS order_items(
   unit TEXT NOT NULL DEFAULT '', qty REAL NOT NULL, price REAL NOT NULL, cost REAL NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS payments(
   id INTEGER PRIMARY KEY, retailer_id INTEGER NOT NULL REFERENCES retailers(id), amount REAL NOT NULL,
-  mode TEXT NOT NULL DEFAULT 'Cash', note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, by_name TEXT NOT NULL DEFAULT '', line TEXT NOT NULL DEFAULT '');
+  mode TEXT NOT NULL DEFAULT 'Cash', note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, by_name TEXT NOT NULL DEFAULT '', line TEXT NOT NULL DEFAULT '', upi_to TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS returns(
   id INTEGER PRIMARY KEY, retailer_id INTEGER REFERENCES retailers(id), product_id INTEGER, name TEXT NOT NULL,
@@ -124,6 +124,7 @@ export const SCHEMA_VERSION = 10; // 10 = original morning receipt count, 9 = ex
 /** Columns added after 1.4.x: phones that already have desk2.db get them with ALTER TABLE (CREATE TABLE IF NOT EXISTS skips them). */
 export const ADDED_COLUMNS: [table: string, col: string, def: string][] = [
   ['payments', 'by_name', "TEXT NOT NULL DEFAULT ''"],
+  ['payments', 'upi_to', "TEXT NOT NULL DEFAULT ''"], // where a UPI payment went (1.46.39): BOI or the person named in business details; '' = not said
   ['payments', 'line', "TEXT NOT NULL DEFAULT ''"], // business line (1.43.0): '' = Amul, 'badam' = Badam milk, 'dairy' = packaged dairy
   ['orders', 'line', "TEXT NOT NULL DEFAULT ''"], // who entered the payment: that person holds the cash (1.41.0; the server stamps it)
   ['transfers', 'from_acct', "TEXT NOT NULL DEFAULT ''"], // BOI / Central Bank ('' = BOI, before 1.20.0); 'Collection' for a deposit

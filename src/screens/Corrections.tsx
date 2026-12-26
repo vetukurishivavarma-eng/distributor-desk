@@ -8,7 +8,6 @@ import { fmtDate } from '../files';
 import { Chip } from './Retailers';
 
 const WHAT: Record<string, string> = { order: 'Order', payment: 'Payment', return: 'Return', crates: 'Crates', prevdue: 'Previous due' };
-const MODES = ['Cash', 'UPI', 'Cheque/Bank'];
 const when = (ms: number) => `${fmtDate(ms)} ${new Date(ms).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`;
 
 /** "before -> after" in words, for the log and the note under a corrected entry. */
@@ -83,14 +82,14 @@ export function CorrectEntrySheet({ entry, onClose }: { entry: LedgerEntry; onCl
   const [date, setDate] = useState(dayText(at0));
   const [a, setA] = useState(String(p?.amount ?? r?.qty ?? c?.given ?? ''));
   const [b, setB] = useState(String(r?.price ?? c?.taken ?? ''));
-  const [mode, setMode] = useState(p?.mode ?? 'Cash');
+  const [mode, setMode] = useState({ mode: p?.mode ?? 'Cash', to: p?.upi_to ?? '' });
   const [note, setNote] = useState(p?.note ?? '');
   if (!p && !r && !c) return null;
   const save = () => {
     const at = parseDay(date, at0);
     if (at == null) return Alert.alert('Check the date', 'Write it as DD-MM-YYYY, e.g. 16-11-2026.');
     try {
-      if (p) db.editPayment(p.id, { amount: Number(a), mode, note, at });
+      if (p) db.editPayment(p.id, { amount: Number(a), mode: mode.mode, upi_to: mode.to, note, at });
       if (r) db.editReturn(r.id, { qty: Number(a), price: Number(b), at });
       if (c) db.editCrates(c.id, { given: Number(a || 0), taken: Number(b || 0), at });
       onClose();
@@ -102,7 +101,7 @@ export function CorrectEntrySheet({ entry, onClose }: { entry: LedgerEntry; onCl
       <Field label="Date (DD-MM-YYYY)" value={date} onChangeText={setDate} keyboardType="numbers-and-punctuation" />
       {p && <>
         <Field label="Amount ₹" value={a} onChangeText={setA} keyboardType="decimal-pad" />
-        <View style={[s.row, { flexWrap: 'wrap' }]}>{MODES.map((m) => <Chip key={m} on={mode === m} text={m} onPress={() => setMode(m)} />)}</View>
+        <View style={[s.row, { flexWrap: 'wrap' }]}>{[...db.payWays(), { label: 'Cheque/Bank', mode: 'Cheque/Bank', to: '' }].map((m) => <Chip key={m.label} on={mode.mode === m.mode && mode.to === m.to} text={m.label} onPress={() => setMode({ mode: m.mode, to: m.to })} />)}</View>
         <Field label="Note" value={note} onChangeText={setNote} />
       </>}
       {r && <>

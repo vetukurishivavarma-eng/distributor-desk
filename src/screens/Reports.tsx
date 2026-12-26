@@ -167,7 +167,7 @@ function DayBookTab() {
       {d.pays.length > 0 && <Text style={s.label}>Collections</Text>}
       {d.pays.map((p) => (
         <View key={p.id} style={[s.card, s.row, { paddingVertical: 9 }]}>
-          <View style={{ flex: 1 }}><Text style={s.t} numberOfLines={1}>{p.shop}</Text><Text style={s.sub}>{time(p.created_at)} · {p.mode}{p.note ? ' · ' + p.note : ''}</Text></View>
+          <View style={{ flex: 1 }}><Text style={s.t} numberOfLines={1}>{p.shop}</Text><Text style={s.sub}>{time(p.created_at)} · {db.payText(p)}{p.note ? ' · ' + p.note : ''}</Text></View>
           <Text style={[s.t, s.num, { fontWeight: '700', color: C.green }]}>{inr(p.amount)}</Text>
         </View>
       ))}
