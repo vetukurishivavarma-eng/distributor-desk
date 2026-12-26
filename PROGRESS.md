@@ -1989,3 +1989,9 @@ Fresh Cream 1 L, ₹5,700.13) was read as 24 × pack of 24 = 576 packets at ₹9
 - RELEASED 22 Dec. Signed by the cloud workflow at https://github.com/vetukurishivavarma-eng/distributor-desk/actions/runs/50928170804 (ee27b21). App ID com.distributordesk.app, same certificate as 1.46.12. Verified the new URL in the compiled bundle. Both authenticated /app/apk and the anonymous GitHub download matched SHA-256 d341c8a5c68437dcccee6e792d5a1d0c3410b72d293ef9b98c6bffb4cc573635 (32246359 bytes). Feed /app/latest reports 139. No physical phone installation tested.
 - Direct link https://github.com/vetukurishivavarma-eng/distributor-desk-releases/releases/download/v1.46.13/Distributor-Desk-1.46.13.apk
 - Later Codex Cloud sessions can trigger a build with a main app.json bump or gh workflow run android.yml --ref main using authorized GitHub access. Workflow dispatch on main produces the signed artifact. Publishing credentials are separate from signing. The local Windows build was superseded by the verified cloud build.
+
+## Server: a misread GCMMF bill quantity is repaired from amount / rate (26 Dec 2026, server only)
+Client: a scanned GCMMF bill's Gold 12x1 L line (faint figure) was read with the wrong crate count, so stock showed far too many crates.
+- parse.parseRows: a line whose qty × rate ≠ amount, where amount / rate is a whole number, takes that number as the quantity (rate and
+  amount agree, so the quantity is the misread figure). The bill must still prove: lines = net, and cases = the printed "No. of Cases".
+- check.mjs: a made-up nine-line bill with one line misread (75 for 35 crates) comes back as 35 and proves.

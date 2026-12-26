@@ -58,6 +58,16 @@ assert.equal(parseLine('no item here'), null);
 // crate figures printed on each invoice (the sample scan shows the milk bill's closing balance and the curd bill's crates sent)
 assert.equal(pb.invoices[0].crate_closing, 275); assert.equal(pb.invoices[1].crates_in_invoice, 40);
 const pr = (await import('./parse.mjs')).parseRows('BILL|1166103563|22.11.2026|91066|122/0\nCRATES|104|243\n040120 - STDCP01 - Amul Shakti|33|24|4|CRT|727.20|2908.80|0\nBILL|1167154079|22.11.2026|3038.10|5/0\nCRATES|32|\n040390 - CUDCP113 - Curd|10|80|5|CRT|607.62|3038.10|151.91');
+// 26-Dec-2026: a crate count misread on a scan (35 as 75): amount / rate gives the quantity back, and the bill proves
+{ const rows = ['040120 - STDCP01 - Amul Shakti 24x500 ml|33|24|3|CRT|727.20|2181.60|0', '040140 - FCLCP22 - Amul Gold Special 24x500 ml|37|24|2|CRT|799.20|1598.40|0',
+    '040140 - FCLCP23 - Amul Gold Special 12x1 L|74|12|1|CRT|798.24|798.24|0', '040140 - FCLCP01 - Amul Gold 24x500 ml|36|24|20|CRT|795.00|15900.00|0',
+    '040140 - FCLCP02 - Amul Gold 12x1 L|72|12|75|CRT|794.04|27791.40|0', '040120 - TONCP02 - Amul Taaza 24x500 ml|30|24|32|CRT|652.20|20870.40|0',
+    '040120 - TONCP03 - Amul Taaza 12x1 L|59|12|4|CRT|640.20|2560.80|0', '040120 - TONIP14 - Amul Taaza 2x6 L|321|2|3|CRT|616.80|1850.40|0',
+    '040120 - TONCP46 - Amul Taaza 60x180 ml|10|60|4|CRT|519.97|2079.89|0'];
+  const g = (await import('./parse.mjs')).parseRows(`BILL|1166000001|25.12.2026|75631|104/0\nCRATES|104|300\n${rows.join('\n')}`);
+  const gold = g.invoices[0].items.find((i) => i.code === 'FCLCP02');
+  assert.equal(gold.qty, 35, 'Gold 1 L back to 35 crates');
+  assert.ok(g.ok, g.problems.join('; ')); }
 // 1.46.2: crates sent come from the CRT lines (this short sample has 4 and 5 CRT)
 assert.deepEqual(pr.invoices.map((i) => [i.crates_in_invoice, i.crate_closing]), [[4, 243], [5, undefined]]);
 { const { crateSense } = await import('./parse.mjs');
