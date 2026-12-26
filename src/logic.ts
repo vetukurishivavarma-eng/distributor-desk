@@ -606,7 +606,7 @@ export function billCheck(b: CheckBill, picks: (CheckProduct | null | 'new')[], 
     if (p === 'new') add(i, 'no product found: choose it below, else a new product is made');
     if (!p || p === 'new') return;
     const a = sizeOf(l.name), z = sizeOf(`${p.name} ${p.unit}`);
-    if (!a && z) add(i, `no pack size read, goes into ${p.name}`);
+    if (!a && z && l.name.trim().toLowerCase() !== p.name.trim().toLowerCase()) add(i, `no pack size read, goes into ${p.name}`);
     if (a && z && a !== z) add(i, `pack on the bill ${a}, product ${z}`);
     const owner = l.code.trim() ? products.find((x) => hasCode(x, l.code)) : undefined;
     if (owner && owner.id !== p.id) add(i, `code ${l.code.trim()} is the code of ${owner.name}`);

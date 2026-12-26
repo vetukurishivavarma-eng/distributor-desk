@@ -252,6 +252,8 @@ console.log('day-book + sales report checks passed');
   assert.equal(matchLine(g, B), null);
   const o = (p: (typeof B)[0] | 'new') => billCheck({ items: [g], total: 0, other: true }, [p], B, null).issues.map((x) => x.text);
   assert.deepEqual(o(B[0]), []); assert.deepEqual(o('new').length, 1); assert.deepEqual(o(B[1]), ['pack on the bill 500g, product 10g', 'price 283.33 a packet, last time 599']);
+  const M = { id: 7, code: 'BMKCP01', name: 'Amul Spiced Buttermilk 60x200 MI Pouch', unit: '200 ml' };
+  assert.deepEqual(billCheck({ items: [{ ...l('BMKCP01', M.name, 1, 60, 600, 0) }], total: 600 }, [M], [M], 1).issues, [], 'the very same name: no alarm every day');
   console.log('scanned bill checks passed');
 }
 {
