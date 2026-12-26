@@ -7,6 +7,7 @@ The retail shop's own counter app (`com.uttamam.retail`): a separate business fr
 - Logins: role `retail` (this app only), or admin / ops.
 - Names, MRP and retailer rates come from Distributor Desk's products and cannot be changed here; a change there is here at the next sync. Products not in that list are added in the shop.
 - Stock is typed in the shop (Receive, Count): nothing comes from or goes to Distributor Desk's stock or bills.
+- Stock → Receive → Scan bill / Choose PDF (`POST /retail-api/bill`): PDFs made by Distributor Desk are read by code (`parseDesk`), any other bill by the AI reader. The person checks every line first; one bill can be added once.
 - Prices in paise. MRP = selling price; the retailer rate at the moment of the sale = cost.
 
 After a change: raise the version here (`app.json`, `package.json`), `npm test`, `npm run typecheck`, `sh scripts/build-retail-web.sh`. GitHub builds the APK (`uttamam-retail-android.yml`).

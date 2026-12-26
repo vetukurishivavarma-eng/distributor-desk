@@ -1,12 +1,13 @@
 // The phone's copy of the shop, and talking to the server. A new entry is saved on the phone first and sent as soon as there is internet.
 import { Platform } from 'react-native';
-import { after, initialRetail, trim, withList, type Item, type Op, type Retail } from './retail';
+import { pname } from '../../src/logic';
+import { after, initialRetail, trim, withList, type Item, type Op, type ReadBill, type Retail } from './retail';
 import { read, write } from './storage';
 
 const SERVER = Platform.OS === 'web' ? window.location.origin : 'https://distributor-desk-2maq.onrender.com';
 type User = { name: string; role: string };
 type Saved = { token: string; user: User | null; seq: number; base: Retail; pending: Op[]; list: Item[]; listV: string; at: number };
-type Answer = { ops: Op[]; seq: number; more: boolean; rejected: { id: string; why: string }[]; listV: string; list?: Item[]; user: User };
+type Answer = { ops: Op[]; seq: number; more: boolean; rejected: { id: string; why: string }[]; listV: string; list?: (Item & { unit: string })[]; user: User };
 export type View = { user: User | null; loggedIn: boolean; state: Retail; pending: Set<string>; at: number; online: boolean | null; problem: string };
 
 const fresh = (): Saved => ({ token: '', user: null, seq: 0, base: initialRetail(), pending: [], list: [], listV: '', at: 0 });
@@ -44,6 +45,19 @@ export function signOut() {
   keep(fresh()); void post('/auth/logout', {}, token).catch(() => {});
 }
 export function add(op: Op) { keep({ ...me, pending: [...me.pending, op] }); void sync(); }
+/** Reads a supplier's bill (PDF, base64) on the server: a moment for a Distributor Desk PDF, up to about two minutes for a photo. */
+export async function readBill(pdf: string): Promise<ReadBill> {
+  try {
+    const { id } = await post<{ id: string }>('/retail-api/bill', { pdf }, me.token);
+    for (let i = 0; i < 90; i++) {
+      await new Promise((r) => setTimeout(r, i < 5 ? 700 : 3000));
+      const j = await post<{ done: boolean; bill: ReadBill | null; error: string }>('/retail-api/bill', { id }, me.token);
+      if (j.error) throw Object.assign(new Error(j.error), { status: 1 });
+      if (j.done && j.bill) return j.bill;
+    }
+  } catch (e: any) { throw new Error(e.status ? e.message : 'No answer from the server. Reading a bill needs internet.'); }
+  throw new Error('Reading took too long. Try again.');
+}
 export const clearProblem = () => { problem = ''; show(); };
 
 let running: Promise<void> | null = null, again = false;
@@ -61,7 +75,8 @@ export function sync(): Promise<void> {
       online = true;
       more = r.more || (pending.length > 0 && pending.length < me.pending.length);
       const base = r.ops.length ? trim(after(me.base, r.ops)) : me.base;
-      keep({ ...me, base, seq: r.seq, pending, list: r.list ?? me.list, listV: r.listV, user: r.user, at: Date.now() });
+      keep({ ...me, base, seq: r.seq, pending, list: r.list?.map(({ unit, ...i }) => ({ ...i, name: pname({ name: i.name, unit }) })) ?? me.list, // the pack is part of the name here
+        listV: r.listV, user: r.user, at: Date.now() });
     }
   })().catch((e: any) => {
     online = !!e.status;

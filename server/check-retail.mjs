@@ -25,7 +25,7 @@ const prod = (id, name, x = {}) => row('products', id, { id, code: `T${id}`, nam
 await push(prod(1, 'Test milk'), prod(2, 'Test ice cream', { category: 'Dairy · Ice cream', price: 40, mrp: 50 }), prod(3, 'Old drink', { category: 'Badam milk' }), row('retailers', 5, { id: 5, name: 'A shop' }),
   row('orders', 50, { id: 50, retailer_id: 5, total: 97, note: '', created_at: now, counter: 1, assigned_to: 0, assigned_name: '', by_name: '', line: '', gst_no: '' }));
 let r = (await sync(0, [])).j;
-assert.deepEqual(r.list, [{ pid: 'd1', name: 'Test milk', code: 'T1', group: 'Milk', mrp: 2850, rate: 2450 }, { pid: 'd2', name: 'Test ice cream', code: 'T2', group: 'Ice cream', mrp: 5000, rate: 4000 }]);
+assert.deepEqual(r.list, [{ pid: 'd1', name: 'Test milk', unit: '', code: 'T1', group: 'Milk', mrp: 2850, rate: 2450 }, { pid: 'd2', name: 'Test ice cream', unit: '', code: 'T2', group: 'Ice cream', mrp: 5000, rate: 4000 }]);
 assert.ok(!/cost|stock|A shop|77/.test(JSON.stringify(r)), 'nothing else of the business');
 assert.deepEqual(r.bills, []);
 const same = async (v) => (await call('POST', '/retail-api/sync', { since: 0, ops: [], listV: v }, R)).j;
@@ -45,6 +45,19 @@ assert.match(await bad(op('q', { type: 'sale', payment: 'Due', reference: '', li
 assert.match(await bad(op('q2', { type: 'receive', lines: [{ ...milk, qty: -5 }] })), /could not be read/); assert.match(await bad(op('q3', { type: 'constructor' })), /could not be read/);
 assert.match(await bad(op('q4', { type: 'product', ...milk })), /could not be read/, 'a product of the list is changed in Distributor Desk only');
 assert.equal(await bad(op('p0', { type: 'product', ...milk, pid: 'own-1', name: 'Local kulfi' })), ''); assert.equal(await bad(op('c1', { type: 'count', lines: [{ ...milk, was: 3, counted: 4 }] })), '');
+const billed = (id, no) => op(id, { type: 'receive', bill: { supplier: 'S', no, total: 500 }, names: { milky: 'd1' }, lines: [{ ...milk, qty: 1 }] });
+assert.equal(await bad(billed('b1', '77')), ''); assert.match(await bad(billed('b2', '77')), /already added to stock on another phone/); assert.equal(await bad(billed('b3', '78')), '');
+// a supplier's bill as a PDF: our own invoice is read by code, only for the login that sent it
+const { parseDesk } = await import('./parse.mjs'), { readFileSync } = await import('node:fs'), read = (x, t = R) => call('POST', '/retail-api/bill', x, t);
+assert.equal((await read({ pdf: 'aGVsbG8=' })).s, 400); assert.equal((await read({ pdf: 'JVBER' }, '')).s, 401); assert.equal((await read({ id: 'none' })).s, 404);
+for (const [file, total, tax] of [['bill-sample.pdf', 30828.63, 0], ['bill-sample-gst.pdf', 30567, 27]]) {
+  const { id } = (await read({ pdf: readFileSync(new URL(`./samples/${file}`, import.meta.url)).toString('base64') })).j; let j;
+  for (let i = 0; i < 40 && !(j = (await read({ id })).j).done; i++) await new Promise((ok) => setTimeout(ok, 250));
+  assert.equal(j.error, ''); const v = j.bill.invoices[0]; assert.ok(j.bill.exact); assert.deepEqual([v.supplier, v.bill_no, v.total, v.items.reduce((a, i) => a + i.tax, 0)], ['Test Dairy', '4321', total, tax]);
+  assert.deepEqual(v.items.slice(0, 2).map((i) => [i.name, i.qty]), [['Test Milk 500 ml', 1200], ['Test Curd 450 g (tub)', 18]]); assert.equal((await read({ id }, A)).s, 404);
+}
+const inv = (rows, total) => parseDesk(`Test Dairy\nNo. 9\n26 Dec 2026\n# Item Qty Rate Amount\n${rows}\nInvoice total ${total}`);
+assert.ok(inv('1 Milk 2 L 3 ₹10 ₹30\n2 Pack 12 x 2 kg 4 ₹5 ₹20', '₹50').ok); assert.equal(inv('1 Milk 2 L 3 ₹10 ₹30', '₹50').ok, false, 'a total that does not agree is not trusted'); assert.equal(inv('1 Milk 3 ₹10 ₹31', '₹31').ok, false);
 assert.match(await bad(op('o1', { type: 'reopen', day: '2026-12-26' })), /Only an admin/);
 assert.deepEqual((await sync(0, [op('o1', { type: 'reopen', day: '2026-12-26' })], A)).j.rejected, []);
 const both = await Promise.all([1, 2, 3, 4].map((i) => sync(0, [{ ...sale, id: `p${i}` }])));

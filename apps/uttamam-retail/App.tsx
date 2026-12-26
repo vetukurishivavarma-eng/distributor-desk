@@ -1,11 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AppState, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { AppState, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import * as DocumentPicker from 'expo-document-picker';
+import { File } from 'expo-file-system';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { closeDay, closedOn, count, dayKey, giveBack, isOwn, ownProduct, paise, receive, reopen, returnedQty, sale as makeSale, saleTotal, summary,
-  type Op, type Payment, type Product, type Retail, type Sale } from './retail';
+import { closeDay, closedOn, count, dayKey, draftIssues, drafts, giveBack, isOwn, ownProduct, paise, receive, receiveBill, reopen, returnedQty, sale as makeSale, saleTotal, summary,
+  type Draft, type DraftRow, type Op, type Payment, type Product, type Retail, type Sale } from './retail';
 import { expo } from './app.json';
-import { add, clearProblem, current, signIn, signOut, subscribe, sync, type View as Shop } from './sync';
+import { add, clearProblem, current, readBill, signIn, signOut, subscribe, sync, type View as Shop } from './sync';
+import { bytesToB64 } from '../../src/logic';
+import { scanBill } from './scan';
 
 const color = { bg: '#f5f4ee', panel: '#ffffff', ink: '#182a23', green: '#153d31', greenTint: '#e5f0e7', muted: '#53645c', line: '#dce4dc', rust: '#a23828', sand: '#fff2cd' };
 const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
@@ -60,6 +64,56 @@ function Groups({ all, on, pick }: { all: string[]; on: string; pick: (g: string
 }
 const More = ({ n }: { n: number }) => (n > LIMIT ? <Text style={s.muted}>Showing {LIMIT} of {n}. Search to find the rest.</Text> : null);
 
+async function pickPdf(): Promise<{ pdf: string; bytes: number } | null> {
+  const r = await DocumentPicker.getDocumentAsync({ type: 'application/pdf', copyToCacheDirectory: true }), a = r.assets?.[0];
+  if (r.canceled || !a) return null;
+  if ((a.size ?? 0) > 12e6) return { pdf: '', bytes: a.size! };
+  const pdf = Platform.OS === 'web' ? bytesToB64(new Uint8Array(await (await fetch(a.uri)).arrayBuffer())) : await new File(a.uri).base64();
+  return { pdf, bytes: pdf.length * 0.75 };
+}
+/** Every word typed must be in the name, code or category. */
+const has = (p: Product, q: string) => q.split(/\s+/).every((w) => `${p.name} ${p.code} ${p.group}`.toLowerCase().includes(w));
+
+/** The bill as it was read: every line with its product and packets, to compare with the paper. */
+function BillReview({ state, d, more, locked, change, onNew, onAdd, onDrop }: { state: Retail; d: Draft; more: number; locked: boolean;
+  change: (rows: DraftRow[]) => void; onNew: (row: number) => void; onAdd: () => void; onDrop: () => void }) {
+  const [choose, setChoose] = useState<number | null>(null), [q, setQ] = useState(''), [checked, setChecked] = useState(false);
+  const issues = draftIssues(state, d), names = new Map(state.products.map((p) => [p.pid, p.name])), left = d.rows.filter((r) => !r.skip && !r.pid).length;
+  const set = (i: number, x: Partial<DraftRow>) => { setChecked(false); change(d.rows.map((r, k) => (k === i ? { ...r, ...x } : r))); };
+  const Note = ({ line }: { line: number }) => <>{issues.filter((x) => x.line === line).map((x, k) => <Text key={k} style={{ color: color.rust, fontSize: 13 }}>{line < 0 ? 'Check: ' : ''}{x.text}</Text>)}</>;
+  const packets = d.rows.reduce((a, r) => a + (r.skip ? 0 : Number(r.qty) || 0), 0);
+  return <View style={s.panel}>
+    <Text style={s.title}>{d.supplier || 'Bill'} · {d.no}</Text>
+    <Text style={s.muted}>{d.date ? `${d.date.split('-').reverse().join('-')} · ` : ''}{money(d.total)}{more ? ` · ${more} more bill${more > 1 ? 's' : ''} after this` : ''}. Compare with the paper, then add. Nothing is in stock yet.</Text>
+    <Note line={-1} />
+    {d.rows.map((r, i) => { const name = r.pid ? names.get(r.pid) : undefined, q2 = q.trim().toLowerCase(); return <View key={i} style={[s.billLine, r.skip && { opacity: 0.45 }]}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <View style={s.mainText}>
+          <Text style={s.productName}>{r.line.name}</Text>
+          {r.skip ? <Text style={s.muted}>Left out</Text> : name ? name.toLowerCase() !== r.line.name.toLowerCase() && <Text style={s.muted}>goes into {name}</Text> : <Text style={{ color: color.rust, fontWeight: '700' }}>Which product is it?</Text>}
+          {!r.skip && r.line.units_per_case > 1 && <Text style={s.muted}>{r.line.qty} {r.line.qty_unit.toLowerCase()} × {r.line.units_per_case}</Text>}
+          {!r.skip && <Note line={i} />}
+        </View>
+        <Qty label={`On the bill: ${r.line.name}`} value={r.qty} disabled={r.skip} onChangeText={(v) => set(i, { qty: v })} />
+      </View>
+      {choose === i || (!r.pid && !r.skip) ? <View style={{ gap: 8 }}>
+        <Field label={`Find the product for line ${i + 1}`} value={choose === i ? q : ''} onChangeText={(v) => { setChoose(i); setQ(v); }} placeholder="Search products" />
+        {choose === i && q2.length > 1 && state.products.filter((p) => has(p, q2)).slice(0, 6).map((p) => <Pressable key={p.pid} accessibilityRole="button" onPress={() => { set(i, { pid: p.pid }); setChoose(null); setQ(''); }} style={s.pick}>
+          <Text style={s.productName}>{p.name}</Text><Text style={s.muted}>MRP {p.mrp ? money(p.mrp) : 'not known'}</Text></Pressable>)}
+        <View style={s.actions}><Button text="New product" icon="add" secondary onPress={() => onNew(i)} /><Button text="Leave out" secondary onPress={() => { set(i, { skip: true }); setChoose(null); }} /></View>
+      </View> : <Pressable accessibilityRole="button" onPress={() => { if (r.skip) set(i, { skip: false }); else { setChoose(i); setQ(''); } }}><Text style={s.link}>{r.skip ? 'Put back' : 'Change'}</Text></Pressable>}
+    </View>; })}
+    <View style={s.spread}><Text style={s.title}>Packets</Text><Text style={s.total}>{packets}</Text></View>
+    {issues.length > 0 && <Pressable accessibilityRole="checkbox" accessibilityState={{ checked }} accessibilityLabel="I checked the red lines on the paper" onPress={() => setChecked(!checked)} style={[s.notice, s.warning]}>
+      <Ionicons name={checked ? 'checkbox' : 'square-outline'} size={22} color={color.green} /><Text style={{ flex: 1, color: color.ink }}>I checked the red lines on the paper</Text></Pressable>}
+    <View style={s.actions}>
+      <Button text="Add to stock" icon="checkmark" disabled={locked || left > 0 || !packets || (issues.length > 0 && !checked)} onPress={onAdd} />
+      <Button text="Do not add" secondary onPress={onDrop} />
+    </View>
+    {left > 0 && <Text style={s.muted}>{left} line{left > 1 ? 's need' : ' needs'} a product first.</Text>}
+  </View>;
+}
+
 function Login() {
   const [user, setUser] = useState(''), [password, setPassword] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const go = async () => {
@@ -95,6 +149,7 @@ function RetailApp({ shop }: { shop: Shop }) {
   const [mode, setMode] = useState<'shelf' | 'receive' | 'count'>('shelf');
   const [came, setCame] = useState<Record<string, string>>({}), [shelf, setShelf] = useState<Record<string, string>>({});
   const [edit, setEdit] = useState<{ pid?: string; name: string; code: string; group: string; mrp: string; rate: string } | null>(null);
+  const [bills, setBills] = useState<Draft[]>([]), [reading, setReading] = useState(''), [newFor, setNewFor] = useState<number | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [back, setBack] = useState<{ sale: Sale; pid: string; qty: string; restock: boolean } | null>(null);
   const [opening, setOpening] = useState('0'), [counted, setCounted] = useState('');
@@ -106,8 +161,8 @@ function RetailApp({ shop }: { shop: Shop }) {
   const inShop = products.filter((p) => p.stock !== 0);
   const onScreen = screen === 'Stock' && mode === 'receive' ? products : inShop; // what the category buttons offer
   const groups = [...new Set(onScreen.map((p) => p.group))];
-  /** Every word typed must be in the name, code or category. No search: `usual` ones only. */
-  const find = (usual: (p: Product) => boolean) => products.filter((p) => (!group || p.group === group) && (q ? q.split(/\s+/).every((w) => `${p.name} ${p.code} ${p.group}`.toLowerCase().includes(w)) : usual(p)));
+  /** No search typed: the `usual` ones only. */
+  const find = (usual: (p: Product) => boolean) => products.filter((p) => (!group || p.group === group) && (q ? has(p, q) : usual(p)));
   const forSale = find((p) => p.stock > 0 || !!cart[p.pid]);
   const forStock = find((p) => (mode === 'receive' ? !!group || p.stock !== 0 || rank(p.group) < 3 || !!came[p.pid] : p.stock !== 0 || !!shelf[p.pid]));
   const cartRows = products.filter((p) => Number(cart[p.pid]) > 0);
@@ -121,6 +176,20 @@ function RetailApp({ shop }: { shop: Shop }) {
     try { add(make(current().state, Date.now())); lastTap.current = Date.now(); setNotice({ text }); return true; }
     catch (e: any) { setNotice({ text: e.message ?? 'Not saved.', error: true }); return false; }
   };
+  /** Scan or PDF -> read on the server -> shown to check. */
+  const bring = async (get: () => Promise<{ pdf: string; bytes: number } | null>, what: string) => {
+    setNotice(null); setReading(what);
+    try {
+      const f = await get();
+      if (!f) return;
+      if (f.bytes > 12e6) throw new Error('This bill is over 12 MB. Scan fewer pages at a time.');
+      setReading('Reading the bill… a photo can take two minutes');
+      const got = drafts(current().state, await readBill(f.pdf)).filter((d) => d.rows.length);
+      if (!got.length) throw new Error('No product lines were found on this bill.');
+      setBills(got);
+    } catch (e: any) { setNotice({ text: e.message ?? 'Could not read this bill.', error: true }); } finally { setReading(''); }
+  };
+  const rowsOf = (rows: DraftRow[]) => setBills((b) => [{ ...b[0], rows }, ...b.slice(1)]);
   const go = (next: Screen) => { setScreen(next); setNotice(null); setQuery(''); setGroup(''); };
   let expected: number | null = null;
   try { expected = paise(opening) + daily.cash; } catch { /* still being typed */ }
@@ -188,10 +257,24 @@ function RetailApp({ shop }: { shop: Shop }) {
           <Text style={s.heading}>Stock</Text>
           <View style={s.actions}>
             {([['shelf', 'In the shop', 'cube-outline'], ['receive', 'Receive', 'download-outline'], ['count', 'Count', 'clipboard-outline']] as const).map(([m, text, icon]) =>
-              <Button key={m} text={text} icon={icon} secondary={mode !== m} onPress={() => { setMode(m); setNotice(null); setQuery(''); setGroup(''); setEdit(null); }} />)}
+              <Button key={m} text={text} icon={icon} secondary={mode !== m} onPress={() => { setMode(m); setNotice(null); setQuery(''); setGroup(''); setEdit(null); setNewFor(null); }} />)}
           </View>
-          <View style={s.panel}>
-            {mode === 'receive' && <Text style={s.muted}>Type the packets that came to the shop, then save once.</Text>}
+          {mode === 'receive' && !bills.length && <View style={s.panel}>
+            <Text style={s.title}>From the bill</Text>
+            <Text style={s.muted}>{reading || 'Scan the paper bill, or choose the PDF the distributor sent. You check it before it goes into stock.'}</Text>
+            <View style={s.actions}>
+              <Button text="Scan bill" icon="scan-outline" disabled={!!reading || locked} onPress={() => bring(scanBill, 'Opening the camera…')} />
+              <Button text="Choose PDF" icon="document-attach-outline" secondary disabled={!!reading || locked} onPress={() => bring(pickPdf, 'Opening…')} />
+            </View>
+            {[...state.bills].reverse().slice(0, 3).map((b) => <Text key={b.at} style={s.muted}>Added {when(b.at)}: {b.supplier} {b.no} · {money(b.total)}</Text>)}
+          </View>}
+          {mode === 'receive' && !!bills.length && newFor == null && <BillReview key={`${bills[0].no}${bills.length}`} state={state} d={bills[0]} more={bills.length - 1} locked={locked} change={rowsOf}
+            onNew={(i) => { const l = bills[0].rows[i].line, units = l.qty * (l.units_per_case || 1); setNotice(null); setNewFor(i);
+              setEdit({ name: l.name, code: '', group: '', mrp: l.mrp ? String(l.mrp) : '', rate: units ? ((l.amount + l.tax) / units).toFixed(2) : '' }); }}
+            onAdd={() => { if (commit((st, at) => receiveBill(st, at, bills[0]), `Bill ${bills[0].no} added to stock.`)) setBills((b) => b.slice(1)); }}
+            onDrop={() => { setBills((b) => b.slice(1)); setNotice({ text: 'Not added.' }); }} />}
+          {!(mode === 'receive' && bills.length) && <View style={s.panel}>
+            {mode === 'receive' && <Text style={s.muted}>No bill? Type the packets that came to the shop, then save once.</Text>}
             {mode === 'count' && <Text style={s.muted}>Type what is on the shelf. Products left empty do not change.</Text>}
             <Field label="Find by name or code" value={query} onChangeText={setQuery} placeholder={`Search all ${products.length} products`} />
             <Groups all={groups} on={group} pick={setGroup} />
@@ -208,8 +291,8 @@ function RetailApp({ shop }: { shop: Shop }) {
             </View>)}
             {!forStock.length && <Empty icon="cube-outline" title={q ? 'No matching products' : 'Nothing in stock'} detail={q ? 'Not in Distributor Desk either? Add it below.' : 'Tap Receive to enter what came to the shop.'} />}
             <More n={forStock.length} />
-          </View>
-          {mode === 'receive' && cameRows.length > 0 && <View style={s.panel}>
+          </View>}
+          {mode === 'receive' && !bills.length && cameRows.length > 0 && <View style={s.panel}>
             <Text style={s.title}>Came to the shop</Text>
             {cameRows.map((p) => <View key={p.pid} style={s.productRow}><Text style={s.mainText}>{p.name}</Text><Text style={s.amount}>{came[p.pid]}</Text></View>)}
             <View style={s.spread}><Text style={s.muted}>At the rates shown</Text><Text style={s.amount}>{money(cameRows.reduce((t, p) => t + p.rate * Number(came[p.pid]), 0))}</Text></View>
@@ -231,10 +314,16 @@ function RetailApp({ shop }: { shop: Shop }) {
             </View>
             <Field label="Code (optional)" value={edit.code} onChangeText={(code) => setEdit({ ...edit, code })} />
             <View style={s.actions}>
-              <Button text="Save product" icon="checkmark" disabled={locked} onPress={() => { if (commit((st, at) => ownProduct(st, at, edit), edit.pid ? 'Product saved.' : 'Product saved. Now type its packets.')) { if (!edit.pid) { setMode('receive'); setGroup(''); setQuery(edit.name.trim()); } setEdit(null); } }} />
-              <Button text="Cancel" secondary onPress={() => setEdit(null)} />
+              <Button text="Save product" icon="checkmark" disabled={locked} onPress={() => {
+                let pid = '';
+                if (!commit((st, at) => { const o = ownProduct(st, at, edit); pid = o.pid; return o; }, edit.pid || newFor != null ? 'Product saved.' : 'Product saved. Now type its packets.')) return;
+                if (newFor != null) { rowsOf(bills[0].rows.map((r, k) => (k === newFor ? { ...r, pid } : r))); setNewFor(null); }
+                else if (!edit.pid) { setMode('receive'); setGroup(''); setQuery(edit.name.trim()); }
+                setEdit(null);
+              }} />
+              <Button text="Cancel" secondary onPress={() => { setEdit(null); setNewFor(null); }} />
             </View>
-          </View> : <Button text="Add a product not in the list" icon="add" secondary disabled={locked} onPress={() => { setNotice(null); setEdit({ name: query.trim(), code: '', group: group || '', mrp: '', rate: '' }); }} />}
+          </View> : !(mode === 'receive' && bills.length) && <Button text="Add a product not in the list" icon="add" secondary disabled={locked} onPress={() => { setNotice(null); setEdit({ name: query.trim(), code: '', group: group || '', mrp: '', rate: '' }); }} />}
           <Text style={s.muted}>Names, MRP and retailer rates come from Distributor Desk by themselves. Change them there, not here.</Text>
         </>}
 
@@ -341,6 +430,9 @@ const s = StyleSheet.create({
   input: { color: color.ink, backgroundColor: '#fbfcf9', borderColor: color.line, borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, minHeight: 42 },
   spread: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   productRow: { flexDirection: 'row', alignItems: 'center', gap: 8, borderTopWidth: 1, borderColor: color.line, paddingTop: 10, paddingBottom: 3 },
+  billLine: { gap: 8, paddingVertical: 12, borderTopWidth: 1, borderTopColor: color.line },
+  pick: { padding: 10, borderRadius: 8, backgroundColor: color.greenTint },
+  link: { color: color.green, fontWeight: '700', textDecorationLine: 'underline', paddingVertical: 4 },
   chip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 18, backgroundColor: color.greenTint },
   stockRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10, borderTopWidth: 1, borderColor: color.line, paddingTop: 10 },
   bill: { borderBottomWidth: 1, borderColor: color.line, paddingBottom: 10, gap: 8 },

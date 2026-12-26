@@ -230,7 +230,8 @@ export function parseOther(text) {
     // a pack size only when the bill counts in cases / boxes / crates (a blank unit is pieces: the 21-Dec re-scan had no unit and no rate)
     if (it.units_per_case > 1 && (!CASES.test(it.qty_unit) || (it.mrp > 0 && it.rate >= it.mrp * 0.5 && it.rate <= it.mrp * 1.2))) it.units_per_case = 1;
     if (!(it.amount > 0)) problems.push(`${it.name}: no amount`);
-    else if (it.rate && !near(it.qty * it.rate, it.amount, 0.05 + it.amount * 0.01)) problems.push(`${it.name}: ${it.qty} x ${it.rate} != ${it.amount}`);
+    // the rate may be printed with GST in it, the amount without (Tally style)
+    else if (it.rate && !near(it.qty * it.rate, it.amount, 0.05 + it.amount * 0.01) && !near(it.qty * it.rate, it.amount + it.tax, 0.05 + it.amount * 0.01)) problems.push(`${it.name}: ${it.qty} x ${it.rate} != ${it.amount}`);
     cur.items.push(it);
   }
   for (const inv of invoices) {
@@ -240,6 +241,41 @@ export function parseOther(text) {
     else if (!near(sum, inv.total, Math.max(2, inv.total * 0.005))) problems.push(`Bill ${inv.bill_no}: items + GST ${r2(sum)} != total ${inv.total}`);
   }
   return { ok: invoices.length > 0 && problems.length === 0, invoices, problems };
+}
+
+/** A bill PDF made by Distributor Desk itself (src/files.ts invoicePdf, src/gstinvoice.ts), read from its text: exact, no AI.
+ *  Same answer as parseOther; ok only when every line and the total prove out, else the AI reads it. */
+export function parseDesk(text) {
+  const t = String(text ?? ''), flat = t.replace(/\s+/g, ' '), num = (x) => Number(String(x).replace(/,/g, '')), M = '([\\d,]+(?:\\.\\d+)?)', R = `(?:₹|Rs\\.?)? ?${M}`;
+  const no = { ok: false, invoices: [], problems: ['not a Distributor Desk bill'] }, date = flat.match(/\b(\d{2}) ([A-Z][a-z]{2})[a-z]* (\d{4})\b/), mon = date ? 'JanFebMarAprMayJunJulAugSepOctNovDec'.indexOf(date[2]) / 3 + 1 : 0;
+  const items = [], gst = /This is a Computer Generated Invoice/.test(flat);
+  let id, total, supplier, count = null;
+  const from = flat.search(gst ? /per Amount 1 / : /# Item Qty Rate Amount/), to = flat.search(gst ? /Total [\d,.]+ pc/ : /Invoice total/);
+  if (from < 0 || to < from) return no;
+  const rows = flat.slice(from + (gst ? 10 : 22), to);
+  if (gst) {
+    id = flat.match(/Reference No\. & Date\. Bill (\d+)/)?.[1]; supplier = t.match(/Tax Invoice\s*\n\s*(.+)/)?.[1];
+    const tot = flat.slice(to).match(new RegExp(`^Total ${M} pc ${R}`)); total = tot && num(tot[2]); count = tot && num(tot[1]);
+    let at = 1;
+    for (const m of rows.matchAll(new RegExp(`(\\d+) (\\S.*?) (?:(\\d{4,8}) )?(\\d+(?:\\.\\d+)?) % ${M} pc ${M} pc ${M}(?= |$)`, 'g'))) {
+      if (num(m[1]) !== at++) return no;
+      items.push({ hsn: m[3] ?? '', name: m[2], qty: num(m[5]), rate: num(m[6]), amount: num(m[7]), tax: r2(num(m[7]) * num(m[4]) / 100) });
+    }
+  } else {
+    id = flat.match(/No\. (\d+)/)?.[1]; supplier = t.match(/^\s*(\S.*)/)?.[1];
+    const tot = flat.slice(to).match(new RegExp(`^Invoice total ${R}`)); total = tot && num(tot[1]);
+    let at = 1;
+    for (const m of rows.replace(/· [\d.]+ sent, [\d.]+ returned /g, '').matchAll(new RegExp(`(?<= |^)(\\d+) (\\S.*?) (\\d+(?:\\.\\d+)?) (?:₹|Rs\\.?) ?${M} (?:₹|Rs\\.?) ?${M}(?= |$)`, 'g'))) {
+      if (num(m[1]) !== at++) return no;
+      items.push({ hsn: '', name: m[2], qty: num(m[3]), rate: num(m[4]), amount: num(m[5]), tax: 0 });
+    }
+  }
+  const sum = items.reduce((a, i) => a + i.amount + i.tax, 0);
+  const proved = id && total > 0 && items.length && items.every((i) => i.qty > 0 && near(i.qty * i.rate, i.amount + i.tax, 0.02 + i.qty * 0.006)) && near(sum, total, gst ? 1 : 0.02 + items.length * 0.005)
+    && (count == null || near(items.reduce((a, i) => a + i.qty, 0), count, 0.001));
+  if (!proved) return no;
+  return { ok: true, problems: [], invoices: [{ supplier: supplier.trim().slice(0, 60), bill_no: id, bill_date: mon >= 1 ? `${date[3]}-${String(mon).padStart(2, '0')}-${date[1]}` : '', total, other: true,
+    items: items.map((i) => ({ code: '', mrp: 0, units_per_case: 1, qty_unit: 'PCS', ...i })) }] };
 }
 
 /** Crates (CRT) and cartons (CAR) on an invoice's lines. */

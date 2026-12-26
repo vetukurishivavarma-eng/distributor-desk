@@ -2,11 +2,13 @@
 // works out stock, bills and cash by going through them. So two phones agree, a phone can sell without internet, and nothing is lost with a phone.
 export type Payment = 'Cash' | 'UPI';
 export type SaleLine = { pid: string; name: string; qty: number; mrp: number; rate: number }; // money in paise
+import { billCheck, billUnits, matchLine } from '../../src/logic.ts';
+
 /** What a product is. Pid "d…" = from Distributor Desk's list (name, MRP and rate always as they are there); "own-…" = added in the shop. */
 export type Item = { pid: string; name: string; code: string; group: string; mrp: number; rate: number };
 type Base = { id: string; at: number };
 export type Op = Base & (
-  | { type: 'receive'; lines: (Item & { qty: number })[] } // packets that came to the shop, whoever they were bought from
+  | { type: 'receive'; lines: (Item & { qty: number })[]; bill?: { supplier: string; no: string; total: number }; names?: Record<string, string> } // `names`: what a supplier's bill calls a product -> pid; packets that came to the shop, whoever they were bought from
   | { type: 'sale'; payment: Payment; reference: string; lines: SaleLine[] }
   | { type: 'return'; saleId: string; pid: string; qty: number; restock: boolean }
   | ({ type: 'product' } & Item) // a product of the shop's own, new or changed
@@ -18,9 +20,9 @@ export type Product = Item & { stock: number };
 export type Sale = { id: string; no: number; day: string; at: number; payment: Payment; reference: string; lines: SaleLine[] };
 export type Return = { saleId: string; day: string; pid: string; qty: number; restock: boolean };
 export type Close = { day: string; opening: number; counted: number; expected: number; at: number };
-export type Retail = { nextNo: number; products: Product[]; sales: Sale[]; returns: Return[]; closes: Close[] };
+export type Retail = { nextNo: number; products: Product[]; sales: Sale[]; bills: { supplier: string; no: string; total: number; day: string; at: number }[]; names: Record<string, string>; returns: Return[]; closes: Close[] };
 
-export const initialRetail = (): Retail => ({ nextNo: 1, products: [], sales: [], returns: [], closes: [] });
+export const initialRetail = (): Retail => ({ nextNo: 1, products: [], sales: [], bills: [], names: {}, returns: [], closes: [] });
 export const newId = () => `${Date.now().toString(36)}-${[0, 1, 2].map(() => Math.random().toString(36).slice(2, 10)).join('')}`;
 // India has one time zone and no summer time: worked out by hand, so it never depends on the phone's setting
 export const dayKey = (at = Date.now()) => new Date(at + 5.5 * 3600e3).toISOString().slice(0, 10);
@@ -49,7 +51,11 @@ function step(s: Retail, op: Op) {
     return s.products[s.products.length - 1];
   };
   if (op.type === 'product') put(op);
-  else if (op.type === 'receive') for (const l of op.lines) put(l).stock += l.qty;
+  else if (op.type === 'receive') {
+    for (const l of op.lines) put(l).stock += l.qty;
+    if (op.bill) s.bills.push({ ...op.bill, day, at: op.at });
+    Object.assign(s.names, op.names);
+  }
   if (op.type === 'sale') {
     s.sales.push({ id: op.id, no: s.nextNo++, day, at: op.at, payment: op.payment, reference: op.reference, lines: op.lines });
     for (const l of op.lines) { const x = p(l.pid); if (x) x.stock -= l.qty; }
@@ -70,7 +76,7 @@ export function after(state: Retail, ops: Op[]): Retail {
 /** What a phone keeps: two months of bills (the server keeps everything). */
 export function trim(s: Retail, at = Date.now()): Retail {
   const from = dayKey(at - 62 * 864e5);
-  return { ...s, sales: s.sales.filter((x) => x.day >= from), returns: s.returns.filter((x) => x.day >= from), closes: s.closes.filter((x) => x.day >= from) };
+  return { ...s, sales: s.sales.filter((x) => x.day >= from), bills: s.bills.filter((x) => x.day >= from), returns: s.returns.filter((x) => x.day >= from), closes: s.closes.filter((x) => x.day >= from) };
 }
 
 /** The shop with Distributor Desk's list on top: names, MRP and rates as they are there now, stock and own products from the shop. */
@@ -159,4 +165,48 @@ export function summary(s: Retail, day: string) {
     margin -= back - (r.restock ? r.qty * l.rate : 0);
   }
   return { bills, cash, upi, margin, refunds, net: cash + upi };
+}
+
+// ---- a supplier's bill, scanned or as a PDF ----
+type Line = { code: string; name: string; mrp: number; units_per_case: number; qty: number; qty_unit: string; rate: number; amount: number; tax: number };
+export type ReadBill = { exact: boolean; warnings: string[]; invoices: { supplier: string; bill_no: string; bill_date: string; total: number; items: Line[] }[] };
+export type DraftRow = { line: Line; qty: string; pid: string | null; skip: boolean };
+export type Draft = { supplier: string; no: string; date: string; total: number; warnings: string[]; rows: DraftRow[] };
+const plain = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '');
+const asDesk = (ps: Product[]) => ps.map((p, id) => ({ id, pid: p.pid, code: p.code, name: p.name, unit: '', mrp: p.mrp / 100, cost: p.rate / 100 }));
+/** What was read, each line with the product it goes to (null = the person chooses). */
+export function drafts(s: Retail, b: ReadBill): Draft[] {
+  const ps = asDesk(s.products), known = new Set(s.products.map((p) => p.pid));
+  return b.invoices.map((v) => ({
+    supplier: v.supplier, no: v.bill_no, date: v.bill_date, total: Math.round(v.total * 100), warnings: b.warnings,
+    rows: v.items.map((line) => {
+      const said = s.names[plain(line.name)];
+      return { line, qty: String(billUnits(line)), pid: said && known.has(said) ? said : matchLine({ ...line, code: line.code ?? '' }, ps)?.pid ?? null, skip: false };
+    }),
+  }));
+}
+/** Everything to compare with the paper before adding: `line` -1 = the whole bill. */
+export function draftIssues(s: Retail, d: Draft): { line: number; text: string }[] {
+  const ps = asDesk(s.products), at = new Map(ps.map((p) => [p.pid, p])), out: { line: number; text: string }[] = [];
+  const c = billCheck({ items: d.rows.map((r) => r.line), total: d.total / 100, other: true }, d.rows.map((r) => (r.skip || !r.pid ? null : at.get(r.pid) ?? null)), ps, null);
+  for (const i of c.issues) if (i.line >= 0) out.push({ ...i, text: i.text.replace('last time', 'in the list') });
+  d.rows.forEach((r, line) => { if (!r.skip && !/^\d+$/.test(r.qty.trim())) out.push({ line, text: 'type whole packets' }); });
+  if (d.warnings.length) for (const w of d.warnings) out.push({ line: -1, text: w.replace(/!=/g, 'is not') });
+  else if (c.totalOk === false) out.push({ line: -1, text: `the lines add up to ${c.sum}, the bill total is ${d.total / 100}` });
+  const like = s.bills.find((b) => b.total === d.total || b.no === d.no);
+  if (like) out.push({ line: -1, text: `a bill ${like.no} of ₹${like.total / 100} was already added on ${like.day.split('-').reverse().join('-')}: is this the same one?` });
+  return out;
+}
+/** The checked bill into the shop's stock. */
+export function receiveBill(s: Retail, at: number, d: Draft): OpOf<'receive'> {
+  if (s.bills.some((b) => b.no === d.no && b.total === d.total)) throw new Error(`Bill ${d.no} is already in stock.`);
+  const got: Record<string, string> = {}, names: Record<string, string> = {};
+  for (const r of d.rows) {
+    if (r.skip) continue;
+    if (!r.pid) throw new Error(`Choose the product for ${r.line.name}, or leave it out.`);
+    const p = product(s, r.pid);
+    got[r.pid] = String(Number(got[r.pid] ?? 0) + packets(r.qty, true));
+    if (plain(p.name) !== plain(r.line.name) && plain(r.line.name)) names[plain(r.line.name)] = r.pid;
+  }
+  return { ...receive(s, at, got), bill: { supplier: d.supplier, no: d.no, total: d.total }, ...(Object.keys(names).length ? { names } : {}) };
 }

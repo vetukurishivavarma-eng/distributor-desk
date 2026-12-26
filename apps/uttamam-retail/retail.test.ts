@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { after, closeDay, count, dayKey, giveBack, initialRetail, ownProduct, paise, receive, reopen, sale, saleTotal, summary, trim, withList, type Item, type Retail } from './retail.ts';
+import { after, closeDay, count, dayKey, draftIssues, drafts, giveBack, initialRetail, ownProduct, paise, receive, receiveBill, reopen, sale, saleTotal, summary, trim, withList, type Item, type ReadBill, type Retail } from './retail.ts';
 
 const at = Date.parse('2026-12-22T05:30:00Z'), later = at + 864e5;
 const milk: Item = { pid: 'd1', name: 'Test milk', code: 'T1', group: 'Milk', mrp: 2850, rate: 2425 }, ice: Item = { pid: 'd2', name: 'Test ice cream', code: 'T2', group: 'Ice cream', mrp: 5000, rate: 4000 };
@@ -52,6 +52,21 @@ test('two phones: entries made apart add up; a count keeps the other phone\'s sa
   assert.equal(of(x).stock, 4); assert.equal(of(x, 'd2').stock, 4); assert.deepEqual(x.sales.map((y) => y.no), [1, 2]);
   assert.equal(s.sales.length, 0, 'the given state is not changed');
   assert.equal(trim(x, at + 70 * 864e5).sales.length, 0); assert.equal(of(trim(x, at + 70 * 864e5)).stock, 4);
+});
+test('a supplier bill: matched, checked, added once; the shop\'s choice is remembered', () => {
+  const s = see(initialRetail()), ln = (name: string, qty: number, rate: number, x = {}) => ({ code: '', name, mrp: 0, units_per_case: 1, qty, qty_unit: 'PCS', rate, amount: qty * rate, tax: 0, ...x });
+  const read = (no: string, items: ReturnType<typeof ln>[], warnings: string[] = []): ReadBill => ({ exact: true, warnings, invoices: [{ supplier: 'A distributor', bill_no: no, bill_date: '2026-12-22', total: items.reduce((a, i) => a + i.amount, 0), items }] });
+  const [d] = drafts(s, read('10', [ln('Test milk', 20, 24.25), ln('Test ice cream', 6, 40)]));
+  assert.deepEqual(d.rows.map((r) => [r.pid, r.qty]), [['d1', '20'], ['d2', '6']]); assert.deepEqual(draftIssues(s, d), []);
+  const x = see(after(s, [receiveBill(s, at, d)])); assert.deepEqual([of(x).stock, of(x, 'd2').stock], [20, 6]);
+  assert.throws(() => receiveBill(x, at, d), /already in stock/); assert.match(draftIssues(x, { ...d, no: '11' })[0].text, /already added/);
+  const [o] = drafts(x, read('12', [ln('Milky thing', 2, 24)], ['Milky thing: 2 x 24 != 50'])); assert.equal(o.rows[0].pid, null);
+  assert.throws(() => receiveBill(x, at, o), /Choose the product/); assert.match(draftIssues(x, o)[0].text, /is not/);
+  o.rows[0].pid = 'd1'; const y = see(after(x, [receiveBill(x, at, o)])); assert.equal(of(y).stock, 22);
+  assert.equal(drafts(y, read('13', [ln('MILKY THING.', 1, 24)]))[0].rows[0].pid, 'd1');
+  const [w] = drafts(y, read('14', [ln('Test milk', 3, 40, { mrp: 60 }), ln('Test milk', 6.5, 24.25)])), t = draftIssues(y, w).map((i) => i.text).join('|');
+  assert.match(t, /MRP on the bill 60/); assert.match(t, /in the list 24.25/); assert.match(t, /same product as line 1/); assert.match(t, /whole packets/);
+  assert.equal(receiveBill(y, at, { ...w, rows: [w.rows[0], { ...w.rows[1], skip: true }] }).lines[0].qty, 3);
 });
 test('money and days', () => {
   assert.throws(() => paise('10.123')); assert.equal(paise('12.09'), 1209);
