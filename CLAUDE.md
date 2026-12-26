@@ -23,6 +23,8 @@ Android app + website + server for a dairy (GCMMF / Amul) distributor. Start her
 - A scanned bill is checked by `billCheck` / `billVsStock` (`logic.ts`): anything that does not agree must be confirmed on the paper before it goes into stock.
 - Quantities are typed in boxes: no + / − buttons.
 
+- Money trail (`moneyTrail`): shops paid = in the bank + with people + gap. A UPI payment keeps mode `UPI`; `payments.upi_to` says BOI or the person (Business details). That person holds it until a bank entry names them (`transfers.from_acct`; `SHOPS_UPI` = straight from shops).
+
 ## Code map
 - `src/db.ts` all data rules (stock, bills, loads, profit); `src/logic.ts` pure helpers (bill lines, names, reports); `src/schema.ts` tables and added columns; `src/screens/` screens; `src/cloud.ts` server calls.
 - `src/syncengine.ts`, `server/sync.mjs`: sync and what each role may write. The server checks every rule again: a change in `db.ts` for a role usually needs one there too.

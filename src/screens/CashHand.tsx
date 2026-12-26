@@ -20,6 +20,7 @@ const HOW: { k: How; t: string; icon: any }[] = [
 const LINES: { k: keyof db.CashRow; t: string }[] = [
   { k: 'opening', t: 'In hand at start' },
   { k: 'collected', t: 'Cash collected' },
+  { k: 'upi', t: 'UPI to own account' },
   { k: 'got', t: 'Got from others' },
   { k: 'gave', t: 'Handed over' },
   { k: 'banked', t: 'To bank' },
@@ -31,7 +32,7 @@ const LINES: { k: keyof db.CashRow; t: string }[] = [
  * the shops of a rider's route is with that rider; stock point sales are with Deepika. Then it is deposited in the bank, transferred to
  * the bank, or handed over to another person, until nobody holds any.
  */
-export default function CashHand() {
+export default function CashHand({ route }: any) {
   const [d] = useData(() => {
     const day = db.workDay(), ops = db.isOps(), own = db.canRecordOwnCash() ? session()?.user.name ?? '' : '';
     const ledger = ops || own ? db.cashLedger(day) : null;
@@ -40,7 +41,7 @@ export default function CashHand() {
       moves: ledger?.moves.filter((t) => ops || t.from_acct === own || t.to_acct === own) ?? [],
       total: ledger?.total ?? 0, fromCollections: ops ? ledger?.fromCollections ?? 0 : 0, pays: ops ? db.paymentsOn(day) : own ? db.paymentsOn(day).filter((p) => p.by === own && /cash/i.test(p.mode)) : [] };
   });
-  const [showPays, setShowPays] = useState(false);
+  const [showPays, setShowPays] = useState(!!route?.params?.pays);
   const [from, setFrom] = useState('');
   const [how, setHow] = useState<How>('deposit');
   const [to, setTo] = useState('');
@@ -48,6 +49,7 @@ export default function CashHand() {
   const [note, setNote] = useState('');
   const [recipients, setRecipients] = useState<string[]>([]);
   const names = d.everyone;
+  const lines = LINES.filter((l) => l.k !== 'upi' || d.people.some((p) => p.upi)); // only when someone got UPI in their own account
   const giver = d.own || from;
   const held = (n: string) => d.people.find((p) => p.name === n)?.closing ?? 0;
   const money = (amount: number) => d.own ? ownAmount.format(amount) : inr(amount);
@@ -78,13 +80,13 @@ export default function CashHand() {
             <View style={{ flexDirection: 'row' }}>
               <View style={{ borderRightWidth: 1, borderColor: C.line }}>
                 <View style={[cell, { width: 118, backgroundColor: C.blueSoft }]}><Text style={[s.label, { color: C.blue }]}>Person</Text></View>
-                {LINES.map((l) => <View key={l.k} style={[cell, { width: 118, borderTopWidth: 1, borderColor: C.line }]}><Text style={[s.sub, { color: C.ink, fontWeight: l.k === 'closing' ? '800' : '500' }]}>{l.t}</Text></View>)}
+                {lines.map((l) => <View key={l.k} style={[cell, { width: 118, borderTopWidth: 1, borderColor: C.line }]}><Text style={[s.sub, { color: C.ink, fontWeight: l.k === 'closing' ? '800' : '500' }]}>{l.t}</Text></View>)}
               </View>
               <ScrollView horizontal showsHorizontalScrollIndicator>
                 {d.people.map((p) => (
                   <View key={p.name} style={{ borderRightWidth: 1, borderColor: C.line }}>
                     <View style={[cell, { backgroundColor: C.blueSoft }]}><Text style={[s.t, { fontWeight: '800', color: C.blue }]} numberOfLines={1}>{p.name}</Text></View>
-                    {LINES.map((l) => { const v = p[l.k] as number; const last = l.k === 'closing'; return (
+                    {lines.map((l) => { const v = p[l.k] as number; const last = l.k === 'closing'; return (
                       <View key={l.k} style={[cell, { borderTopWidth: 1, borderColor: C.line, backgroundColor: last ? (v > 0.004 ? C.butterSoft : C.greenSoft) : undefined }]}>
                         <Text style={[s.num, { textAlign: 'right', fontWeight: last ? '800' : '600', color: last && v < -0.004 ? C.red : C.ink }]}>{Math.abs(v) < 0.005 ? '—' : `${l.k === 'gave' || l.k === 'banked' ? '− ' : ''}${money(v)}`}</Text>
                       </View>); })}

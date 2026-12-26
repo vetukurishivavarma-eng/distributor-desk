@@ -22,7 +22,7 @@ export default function BankCheck({ navigation }: any) {
   const [form, setForm] = useState<null | 'out' | 'deposit'>(null);
   const [amt, setAmt] = useState(''), [to, setTo] = useState<string>('GCMMF'), [other, setOther] = useState(''), [note, setNote] = useState('');
   const [from, setFrom] = useState<string>('BOI'), [bank, setBank] = useState<string>('BOI');
-  const b = d.b;
+  const b = d.b, [sender, setSender] = useState(''); // who the money came from
   const [etype, setEtype] = useState<string>('Diesel'), [ename, setEname] = useState('');
   const isExp = form === 'out' && to === 'Expense', expName = etype === 'Any other' ? ename.trim() : etype;
   const dest = to === 'Other' ? other : to;
@@ -36,10 +36,10 @@ export default function BankCheck({ navigation }: any) {
 
   const add = () => {
     try {
-      if (form === 'deposit') db.addTransfer(Number(amt), bank, note, db.stamp(), 'Collection', 'deposit');
+      if (form === 'deposit') db.addTransfer(Number(amt), bank, note, db.stamp(), 'Collection', 'deposit', sender);
       else if (isExp) { if (!expName) throw new Error('Name the expense.'); db.addExpense(d.day, expName, Number(amt), note, from); }
       else db.addTransfer(Number(amt), dest, note, db.stamp(), from, 'out');
-      setForm(null); setAmt(''); setNote(''); setOther('');
+      setForm(null); setAmt(''); setNote(''); setSender(''); setOther('');
     } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
   const remove = async (t: db.Transfer) => {
@@ -122,6 +122,8 @@ export default function BankCheck({ navigation }: any) {
         {form === 'deposit' ? <>
           <Text style={s.label}>Deposited into</Text>
           <View style={[s.row, { flexWrap: 'wrap' }]}>{db.BANKS.map((a) => <Chip key={a} on={bank === a} text={a} onPress={() => setBank(a)} />)}</View>
+          <Text style={[s.label, { color: sender ? C.sub : C.red }]}>Who sent it? (tap one)</Text>
+          <View style={[s.row, { flexWrap: 'wrap' }]}>{[db.SHOPS_UPI, ...db.cashPeople()].map((n) => <Chip key={n} on={sender === n} text={n} onPress={() => setSender(n)} />)}</View>
         </> : <>
           <Text style={s.label}>From</Text>
           <View style={[s.row, { flexWrap: 'wrap' }]}>{db.BANKS.map((a) => <Chip key={a} on={from === a} text={a} onPress={() => setFrom(a)} />)}</View>
@@ -136,7 +138,7 @@ export default function BankCheck({ navigation }: any) {
           </>}
         </>}
         <Field label="UTR / note" value={note} onChangeText={setNote} placeholder="UTR or reference no." />
-        <Btn icon="checkmark" title="Save" disabled={!(Number(amt) > 0) || (form === 'out' && !isExp && !dest.trim()) || (isExp && !expName)} onPress={add} />
+        <Btn icon="checkmark" title="Save" disabled={!(Number(amt) > 0) || (form === 'deposit' && !sender) || (form === 'out' && !isExp && !dest.trim()) || (isExp && !expName)} onPress={add} />
       </Sheet>
     </ScrollView>
   );

@@ -27,7 +27,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
     const b = db.stockPointBoard(day);
     return { day, m: db.dashMoney(day), b, dairy: stock ? null : db.dairyStock(day, b.rows), pl: db.dayTally(day).pl,
       // 1.41.3 (client 8-Dec-2026: "show balances in dashboard"): live balances, not only the ones typed at Close the day
-      cash: stock ? null : db.cashLedger(day), banks: stock ? [] : db.bankBalancesAsOf(day), gl: stock ? null : db.gcmmfBalanceLive(day), book: stock ? [] : db.balanceBook(day), lines: stock ? [] : db.collectedByLine(day).filter((line) => line.cash || line.upi), biz: db.isAdmin() || db.isPartner() || db.isChecker() ? db.businessAsOf(day) : null, bill: stock ? null : db.billTonight(day), adj: db.isAdmin() || db.isPartner() || db.isChecker() ? db.adjustments(day) : null, sup: stock ? null : db.suppliersOwed(day + 864e5), shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
+      trail: stock ? null : db.moneyTrail(day, 1).gap, cash: stock ? null : db.cashLedger(day), banks: stock ? [] : db.bankBalancesAsOf(day), gl: stock ? null : db.gcmmfBalanceLive(day), book: stock ? [] : db.balanceBook(day), lines: stock ? [] : db.collectedByLine(day).filter((line) => line.cash || line.upi), biz: db.isAdmin() || db.isPartner() || db.isChecker() ? db.businessAsOf(day) : null, bill: stock ? null : db.billTonight(day), adj: db.isAdmin() || db.isPartner() || db.isChecker() ? db.adjustments(day) : null, sup: stock ? null : db.suppliersOwed(day + 864e5), shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
   });
   const [allShops, setAllShops] = useState(false);
   const m = d.m, today = db.dayKey(d.day);
@@ -44,11 +44,11 @@ export function Dashboard({ navigation }: { navigation: any }) {
         <Tile label="Expected profit today" value={inr(d.pl.book)} tone={d.pl.book < 0 ? C.red : C.green} onPress={() => navigation.navigate('BookProfit')} />
         <Tile label="Realised profit today" value={inr(d.pl.realised)} tone={d.pl.realised < 0 ? C.red : C.green} onPress={() => navigation.navigate('ProfitHow')} />
         <Tile label="Sales" value={inr(m.sales)} onPress={() => navigation.navigate('Reports', { tab: 'Sales' })} />
-        <Tile label="Collected" value={inr(m.collected)} tone={C.green} onPress={() => navigation.navigate('Reports', { tab: 'Day book' })} sub={d.lines.length ? d.lines.map((l) => `${l.line === 'badam' ? 'Badam' : 'Amul'} ${inr(l.total)}`).join(' · ') : undefined} />
+        <Tile label="Collection" value={inr(m.collected)} tone={C.green} onPress={() => navigation.navigate('MoneyTrail')} sub={d.trail == null ? undefined : Math.abs(d.trail) < db.TRAIL_OK ? 'all accounted for ✓' : `gap ${inr(Math.abs(Math.round(d.trail)))}: tap to see`} />
         <Tile label="Pending · old" value={inr(m.pendingOld)} tone={m.pendingOld > 0 ? '#8A5A0B' : C.ink} onPress={() => navigation.navigate('Dues', { tab: 'prev' })} />
         <Tile label="Pending · today" value={inr(m.pendingToday)} tone={m.pendingToday > 0 ? '#8A5A0B' : C.ink} onPress={() => navigation.navigate('Dues', { tab: 'today' })} />
         {d.book.filter((x) => x.acct !== 'GCMMF').map((x) => <BookTile key={x.acct} x={x} label={`${x.acct} balance`} onPress={() => navigation.navigate('Balances', { acct: x.acct })} />)}
-        <Tile label="Cash with people (now)" value={inr(d.cash?.total ?? 0)} tone={C.ink} onPress={() => navigation.navigate('CashHand')}
+        <Tile label="Money with people (now)" value={inr(d.cash?.total ?? 0)} tone={C.ink} onPress={() => navigation.navigate('CashHand')}
           sub={d.cash?.people.filter((p) => Math.abs(p.closing) >= 1).map((p) => `${p.name.split(' ')[0]} ${inr(p.closing)}`).join(' · ') || 'Nobody holds cash'} />
         <Tile label="Cash in hand (typed)" value={bal(m.cash, m.cashDay)} sub={old(m.cashDay)} onPress={() => navigation.navigate('DayClose')} />
         {d.book.filter((x) => x.acct === 'GCMMF').map((x) => <BookTile key={x.acct} x={x} label="GCMMF balance" onPress={() => navigation.navigate('Balances', { acct: x.acct })}

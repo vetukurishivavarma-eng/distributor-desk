@@ -150,7 +150,7 @@ export default function Home({ navigation }: any) {
             </View>
 
             <Step n={6} icon="wallet-outline" title="Collections" done={false}
-              sub={`${inr(d.collected)} collected · ${inr(d.split.today)} of this day's bills to collect`} onPress={() => go('Reports', { tab: 'Day book' })} />
+              sub={`${inr(d.collected)} collected · ${inr(d.split.today)} of this day's bills to collect · tap: who has it, what reached the bank`} onPress={() => go('MoneyTrail')} />
             <Step n={6.2} label="6a" icon="cash-outline" title="Cash in hand" done={!!d.cash && d.cash.people.some((x) => x.collected || x.opening) && Math.abs(d.cash.total) < 0.01}
               sub={d.cash ? (d.cash.people.filter((x) => x.closing > 0.004).map((x) => `${x.name} ${inr(x.closing)}`).join(' · ') || 'Nobody holds cash') + ' · deposit / bank transfer / hand over' : ''} onPress={() => go('CashHand')} />
             <Step n={6.5} label="6b" icon="swap-horizontal-outline" title="Collections vs bank transfers" done={!!d.bank?.list.length && !d.bank.diff}

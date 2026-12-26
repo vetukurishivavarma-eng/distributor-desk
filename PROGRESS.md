@@ -1995,3 +1995,11 @@ Client: a scanned GCMMF bill's Gold 12x1 L line (faint figure) was read with the
 - parse.parseRows: a line whose qty × rate ≠ amount, where amount / rate is a whole number, takes that number as the quantity (rate and
   amount agree, so the quantity is the misread figure). The bill must still prove: lines = net, and cases = the printed "No. of Cases".
 - check.mjs: a made-up nine-line bill with one line misread (75 for 35 crates) comes back as 35 and proves.
+
+## 1.46.39 (165): collection at one look, the money trail (26 Dec 2026)
+Client: shops pay cash, UPI to a person or UPI to BOI; cash passes through people before the bank. Show what was paid, who has it, what
+reached the bank, and the gap, in one tap from the dashboard.
+- Dashboard "Collection" (and Home step 6) opens `MoneyTrail`: shops paid (per way) - reached the bank - with people = gap; day by day;
+  UPI to BOI with no bank entry; UPI with no account; bank entries with no sender (tap to say who).
+- `payments.upi_to` = a person: that person holds it (cashLedger, and the server's own-cash limit) until a bank entry names them.
+- A collection put in the bank now asks who sent it (`transfers.from_acct`: a person, or `SHOPS_UPI`). Unnamed ones work as before.

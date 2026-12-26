@@ -58,6 +58,7 @@ import ProductOrders from './src/screens/ProductOrders';
 import GiveLoad from './src/screens/GiveLoad';
 import VanBack from './src/screens/VanBack';
 import CashHand from './src/screens/CashHand';
+import MoneyTrail from './src/screens/MoneyTrail';
 import { Collect, CollectRoutes, PhonePe } from './src/screens/Collect';
 import { session, onSession } from './src/cloud'; // also starts auto cloud backup
 import { startAutoUpdate } from './src/update';
@@ -143,6 +144,7 @@ export default function App() {
           <Stack.Screen name="ProductOrders" component={ProductOrders} options={{ title: 'Orders of one product' }} />
           <Stack.Screen name="ShopLocations" component={ShopLocations} options={{ title: 'Shop locations' }} />
           <Stack.Screen name="GiveLoad" component={GiveLoad} options={{ title: 'Load to riders' }} />
+          <Stack.Screen name="MoneyTrail" component={MoneyTrail} options={{ title: 'Collection: where the money is' }} />
           <Stack.Screen name="CashHand" component={CashHand} options={{ title: 'Cash in hand' }} />
           <Stack.Screen name="VanBack" component={VanBack} options={{ title: 'After delivery: vans back' }} />
           <Stack.Screen name="Ask" component={Ask} options={{ title: 'Ask about the business' }} />

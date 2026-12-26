@@ -240,6 +240,13 @@ assert.equal(new Set([A.id(), B.id(), D.id(), N.id()]).size, 4);
     assert.equal((await push([give(1, 'BOI', 'deposit', 'Cash deposit', 'opsy')], tok)).rejected.length, 1, 'not another person\'s cash');
     assert.equal((await push([give(1, 'GCMMF', 'transfer', '')], tok)).rejected.length, 1);
     assert.equal((await push([{ ...a, ts: at + 1, d: null }], tok)).rejected.length, 1, 'cannot delete an entry');
+    { // 1.46.39: UPI into this person's own account is theirs to send on; UPI into BOI is not
+      const p1 = D.id(), p2 = D.id(), up = (id: number, amount: number, upi_to: string) => ({ t: 'payments', k: String(id), ts: at, d: { id, retailer_id: R, amount, created_at: at, mode: 'UPI', note: '', upi_to } });
+      assert.deepEqual((await push([up(p1, 40, u.name), up(p2, 500, 'BOI')], admin)).rejected, []);
+      const c1 = give(40, 'BOI', 'deposit', 'Bank transfer');
+      assert.equal((await push([give(41)], tok)).rejected.length, 1, 'UPI to BOI is not in their hands'); assert.deepEqual((await push([c1], tok)).rejected, []);
+      await push([c1, { t: 'payments', k: String(p1) }, { t: 'payments', k: String(p2) }].map(({ t, k }) => ({ t, k, ts: at + 1, d: null })), admin);
+    }
     await push([a, b, { t: 'payments', k: String(pay) }, { t: 'settings', k: key }].map(({ t, k }) => ({ t, k, ts: at + 1, d: null })), admin);
   }
   const editId = B.id(), editTime = Date.now(), billToEdit = B.id();

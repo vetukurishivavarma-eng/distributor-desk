@@ -1561,6 +1561,29 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     D.addTransfer(tot0 + 5000, 'BOI', 'older cash too', D.stamp(), 'Collection', 'deposit');
     assert.ok(D.cashLedger(wd).people.every((x) => x.closing > -0.01), 'nobody goes below 0'); assert.ok(Math.abs(D.cashLedger(wd).total) < 0.01);
     assert.ok(D.cashLedger(wd).fromCollections >= tot0 + 5300); }
+  { // 1.46.39 the money trail: shops paid = in the bank + with people + gap
+    for (const t of D.allTransfers().filter((t) => t.from_acct === 'Collection' && t.at >= D.CASH_FROM)) D.deleteTransfer(t.id);
+    const t0 = D.moneyTrail(wd), near = (a: number, b: number, m: string) => assert.ok(Math.abs(a - b) < 0.01, `${m}: ${a} is not ${b}`);
+    near(t0.gap, t0.total.paid - t0.total.bank - t0.held, 'the sum holds');
+    const boi0 = D.bankBalancesAsOf(wd).find((x) => x.bank === 'BOI')!.amount;
+    D.setEditor('Shyam prasad'); D.addPayment(cs.id, 1000, 'UPI', '', 'amul', 'Owner Z'); D.setEditor('');
+    near(D.moneyTrail(wd).gap, t0.gap, 'UPI to a person is with that person, not a gap'); near(row('Owner Z').closing, 1000, 'the person holds it'); near(row('Owner Z').upi, 1000, 'as UPI');
+    near(D.bankBalancesAsOf(wd).find((x) => x.bank === 'BOI')!.amount, boi0, 'not in BOI yet');
+    D.addCashMove('transfer', 'Owner Z', 'BOI', 700, '');
+    near(row('Owner Z').closing, 300, 'sent on, 300 left'); near(D.moneyTrail(wd).gap, t0.gap, 'still no gap');
+    D.addPayment(cs.id, 444, 'UPI', '', 'amul', 'BOI');
+    { const t = D.moneyTrail(wd); near(t.gap, t0.gap + 444, 'UPI to BOI with no bank entry is the gap'); assert.ok(t.missing.some((p) => p.amount === 444 && p.shop === 'Cash Shop')); assert.ok(t.ways.some((w) => w.label === 'UPI to Owner Z')); }
+    D.addTransfer(444, 'BOI', '', D.stamp(), 'BOI', 'deposit', D.SHOPS_UPI);
+    { const t = D.moneyTrail(wd); near(t.gap, t0.gap, 'found in the bank'); assert.ok(!t.missing.some((p) => p.amount === 444)); near(t.held, t0.held + 300, 'and off nobody'); assert.ok(!t.everyone.includes(D.SHOPS_UPI)); }
+    D.addTransfer(300, 'BOI', '', D.stamp(), 'BOI', 'deposit');
+    const dep = D.moneyTrail(wd).unnamed.find((x) => x.amount === 300)!; assert.ok(dep, 'a bank entry with no sender is listed');
+    D.setDepositFrom(dep.id, 'Owner Z'); near(row('Owner Z').closing, 0, 'named: it comes off that person'); near(D.moneyTrail(wd).gap, t0.gap, 'nothing lost');
+    assert.ok(!D.moneyTrail(wd).unnamed.some((x) => x.id === dep.id));
+    D.setRole('delivery', 91); assert.throws(() => D.setDepositFrom(dep.id, 'Cash rider')); D.setRole('ops', 9);
+    for (const t of D.allTransfers().filter((t) => t.from_acct === 'Owner Z' || t.from_acct === D.SHOPS_UPI)) D.deleteTransfer(t.id);
+    for (const p of D.paymentsOf(cs.id).filter((p) => p.upi_to)) D.deletePayment(p.id);
+    near(D.moneyTrail(wd).gap, t0.gap, 'back to the start');
+  }
 }
 // 1.43.2 live balances: with no per-bank figure yet, the typed bank total is BOI's and deposits move it; GCMMF = typed + paid - bills
 {
