@@ -2,12 +2,12 @@
   "expo": {
     "name": "Uttamam Retail",
     "slug": "uttamam-retail",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "android": {
       "package": "com.uttamam.retail",
-      "versionCode": 2
+      "versionCode": 3
     },
     "web": {
       "bundler": "metro",

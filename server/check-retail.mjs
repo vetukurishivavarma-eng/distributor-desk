@@ -20,34 +20,36 @@ assert.equal((await sync(0, [], D)).s, 403); assert.equal((await sync(0, [], nul
 
 const now = Date.now(), row = (t, k, d) => ({ t, k: String(k), ts: Date.now(), d });
 const push = async (...changes) => { const r = await call('POST', '/sync/push', { changes }, A); assert.equal(r.s, 200); assert.deepEqual(r.j.rejected ?? [], []); };
-const order = (id, rid, at = now) => row('orders', id, { id, retailer_id: rid, total: 97, note: '', created_at: at, counter: 0, assigned_to: 0, assigned_name: '', by_name: '', line: '', gst_no: '' });
-const item = (id, o, p, qty, price) => row('order_items', id, { id, order_id: o, product_id: p, name: 'Test milk', unit: '', qty, price, cost: 20 });
-await push(row('products', 1, { id: 1, code: 'T1', name: 'Test milk', price: 24.5, mrp: 28.5, cost: 20 }), row('retailers', 5, { id: 5, name: 'Test own shop' }), row('retailers', 6, { id: 6, name: 'Another shop' }),
-  order(50, 5), item(500, 50, 1, 3, 24.25), item(501, 50, 1, 1, 24.25), order(60, 6), item(600, 60, 1, 9, 24.5), order(40, 5, now - 5 * 864e5), item(400, 40, 1, 7, 24));
-let r = (await sync(0, [])).j; assert.equal(r.shop, null); assert.deepEqual(r.bills, [], 'nothing before the shop is linked');
-await push(row('settings', 'retail_shop', { k: 'retail_shop', v: `5@${now}` }));
-r = (await sync(0, [])).j;
-assert.equal(r.shop.name, 'Test own shop');
-assert.deepEqual(r.bills, [{ id: 50, at: now, total: 97, lines: [{ pid: 'd1', name: 'Test milk', code: 'T1', mrp: 2850, rate: 2425, qty: 4 }] }], 'its own bills since the link, lines added up, at the billed rate; never the landing price or another shop');
-assert.ok(!JSON.stringify(r).includes('cost'));
+const prod = (id, name, x = {}) => row('products', id, { id, code: `T${id}`, name, category: 'Milk', price: 24.5, mrp: 28.5, cost: 20, stock: 77, ...x });
+// the only link: the product list, with MRP and retailer rate; never the landing price, stock, shops or bills
+await push(prod(1, 'Test milk'), prod(2, 'Test ice cream', { category: 'Dairy · Ice cream', price: 40, mrp: 50 }), prod(3, 'Old drink', { category: 'Badam milk' }), row('retailers', 5, { id: 5, name: 'A shop' }),
+  row('orders', 50, { id: 50, retailer_id: 5, total: 97, note: '', created_at: now, counter: 1, assigned_to: 0, assigned_name: '', by_name: '', line: '', gst_no: '' }));
+let r = (await sync(0, [])).j;
+assert.deepEqual(r.list, [{ pid: 'd1', name: 'Test milk', code: 'T1', group: 'Milk', mrp: 2850, rate: 2450 }, { pid: 'd2', name: 'Test ice cream', code: 'T2', group: 'Ice cream', mrp: 5000, rate: 4000 }]);
+assert.ok(!/cost|stock|A shop|77/.test(JSON.stringify(r)), 'nothing else of the business');
+assert.deepEqual(r.bills, []);
+const same = async (v) => (await call('POST', '/retail-api/sync', { since: 0, ops: [], listV: v }, R)).j;
+assert.equal((await same(r.listV)).list, undefined, 'not sent again when the phone has it');
+await push(row('payments', 9, { id: 9, retailer_id: 5, amount: 1 })); assert.equal((await same(r.listV)).list, undefined, 'other work in Distributor Desk does not send it again');
+await push(prod(1, 'Test milk', { price: 25.5, mrp: 30 }));
+const n2 = await same(r.listV); assert.deepEqual([n2.list[0].mrp, n2.list[0].rate], [3000, 2550], 'a rate changed there is here at the next look');
 
-const op = (id, x, at = now) => ({ id, at, ...x }), take = (id, billId, got, extra = {}) => op(id, { type: 'bill', billId, lines: [{ pid: 'd1', name: 'made up', code: '', mrp: 1, rate: 1, billed: 99, got, ...extra }] });
-assert.match((await sync(0, [take('x1', 60, 9)])).j.rejected[0].why, /cancelled/, 'another shop\'s bill');
-r = (await sync(0, [take('b1', 50, 3)])).j;
-assert.deepEqual(r.ops[0].lines[0], { pid: 'd1', name: 'Test milk', code: 'T1', mrp: 2850, rate: 2425, billed: 4, got: 3 }, 'name, rate and billed come from the bill');
-assert.match((await sync(0, [take('b2', 50, 3)])).j.rejected[0].why, /already/);
-const sale = op('s1', { type: 'sale', payment: 'Cash', reference: '', lines: [{ pid: 'd1', name: 'Test milk', qty: 1, mrp: 2850, rate: 2425 }] }, now + 9e8);
-r = (await sync(r.seq, [sale])).j; assert.equal(r.ops.length, 1); assert.ok(r.ops[0].at <= Date.now(), 'a wrong phone clock cannot date a sale ahead');
-r = (await sync(0, [sale, { ...sale, id: 's2' }])).j; assert.deepEqual(r.ops.map((o) => o.id), ['b1', 's1', 's2'], 'sent twice, kept once; in order');
-assert.match((await sync(0, [op('q', { type: 'sale', payment: 'Due', reference: '', lines: sale.lines })])).j.rejected[0].why, /could not be read/);
-assert.match((await sync(0, [op('o1', { type: 'reopen', day: '2026-12-26' })])).j.rejected[0].why, /Only an admin/);
+// the shop's own entries
+const op = (id, x, at = now) => ({ id, at, ...x }), milk = { pid: 'd1', name: 'Test milk', code: 'T1', group: 'Milk', mrp: 3000, rate: 2550 }, bad = async (o) => (await sync(0, [o])).j.rejected[0]?.why ?? '';
+const sale = op('s1', { type: 'sale', payment: 'Cash', reference: '', lines: [{ pid: 'd1', name: 'Test milk', qty: 1, mrp: 3000, rate: 2550 }] }, now + 9e8);
+r = (await sync(0, [op('r1', { type: 'receive', lines: [{ ...milk, qty: 5 }] }), sale])).j; assert.equal(r.ops.length, 2);
+assert.ok(r.ops[1].at <= Date.now(), 'a wrong phone clock cannot date a sale ahead');
+r = (await sync(0, [sale, { ...sale, id: 's2' }])).j; assert.deepEqual(r.ops.map((o) => o.id), ['r1', 's1', 's2'], 'sent twice, kept once; in order');
+assert.equal((await sync(r.seq, [])).j.ops.length, 0);
+assert.match(await bad(op('q', { type: 'sale', payment: 'Due', reference: '', lines: sale.lines })), /could not be read/);
+assert.match(await bad(op('q2', { type: 'receive', lines: [{ ...milk, qty: -5 }] })), /could not be read/); assert.match(await bad(op('q3', { type: 'constructor' })), /could not be read/);
+assert.match(await bad(op('q4', { type: 'product', ...milk })), /could not be read/, 'a product of the list is changed in Distributor Desk only');
+assert.equal(await bad(op('p0', { type: 'product', ...milk, pid: 'own-1', name: 'Local kulfi' })), ''); assert.equal(await bad(op('c1', { type: 'count', lines: [{ ...milk, was: 3, counted: 4 }] })), '');
+assert.match(await bad(op('o1', { type: 'reopen', day: '2026-12-26' })), /Only an admin/);
 assert.deepEqual((await sync(0, [op('o1', { type: 'reopen', day: '2026-12-26' })], A)).j.rejected, []);
-// the bill changed in Distributor Desk: shown at once; a bill changed before it is received must be looked at again
-await push(item(501, 50, 1, 5, 24.25)); assert.equal((await sync(r.seq, [])).j.bills[0].lines[0].qty, 8);
-await push(order(51, 5), item(510, 51, 1, 2, 24.25), item(511, 51, 2, 2, 10));
-assert.match((await sync(0, [take('b3', 51, 2)])).j.rejected[0].why, /changed this bill/);
 const both = await Promise.all([1, 2, 3, 4].map((i) => sync(0, [{ ...sale, id: `p${i}` }])));
-assert.ok(both.every((x) => x.s === 200)); assert.equal((await sync(0, [])).j.ops.filter((o) => /^p\d/.test(o.id)).length, 4, 'phones sending together lose nothing');
-assert.ok((await call('GET', '/admin/export', undefined, A)).j.tables.desk_retail.length >= 7, 'in the full backup');
+assert.ok(both.every((x) => x.s === 200)); assert.equal((await sync(0, [])).j.ops.filter((o) => /^p[1-4]$/.test(o.id)).length, 4, 'phones sending together lose nothing');
+assert.ok(!/Local kulfi/.test(JSON.stringify((await call('GET', '/sync/pull?since=0&limit=500', undefined, A)).j)), 'nothing of the shop goes into Distributor Desk');
+assert.ok((await call('GET', '/admin/export', undefined, A)).j.tables.desk_retail.length >= 9, 'in the full backup');
 const page = await fetch(base + '/retail'); assert.equal(page.status, 200); assert.match(await page.text(), /\/retail\/_expo/);
 console.log('retail ok'); process.exit(0);

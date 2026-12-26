@@ -2967,16 +2967,6 @@ export const CASH_FROM = new Date(2026, 11, 7).getTime();
 export const CASH_OFFICE = 'Office';
 export const CASH_HOW = { deposit: 'Cash deposit', transfer: 'Bank transfer' } as const;
 const cashPermissionKey = (uid: number) => `cash_handover:${uid}`;
-/** The shop linked to the Uttamam Retail app (26-Dec-2026): bills made for it show there, at the rate on the bill. 0 = none. */
-export const retailShop = () => Number(/^(\d+)@/.exec(db.getFirstSync<{ v: string }>("SELECT v FROM settings WHERE k = 'retail_shop'")?.v ?? '')?.[1] ?? 0);
-export function setRetailShop(rid: number) {
-  need('admin');
-  const r = rid ? retailer(rid) : null;
-  if (rid && (!r || isRetailCustomer(r))) throw new Error('Choose a shop, not a staff name.');
-  if (rid) db.runSync("INSERT OR REPLACE INTO settings(k, v) VALUES ('retail_shop', ?)", `${rid}@${Date.now()}`); // its bills count from today
-  else db.runSync("DELETE FROM settings WHERE k = 'retail_shop'");
-  changed();
-}
 export const cashHandoverEnabled = (uid: number) => db.getFirstSync<{ v: string }>('SELECT v FROM settings WHERE k = ?', cashPermissionKey(uid))?.v === '1';
 /** A rider or the stock point login (25-Dec-2026) with the admin's tick: sees and records its own cash only. */
 export const canRecordOwnCash = () => (isDelivery() || isStockUser()) && cashHandoverEnabled(me);

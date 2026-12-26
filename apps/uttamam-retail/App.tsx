@@ -1,9 +1,9 @@
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { closeDay, closedOn, count, dayKey, differences, editProduct, giveBack, paise, reopen, returnedQty, sale as makeSale, saleTotal, summary, takeBill,
-  type DeskBill, type Op, type Payment, type Retail, type Sale } from './retail';
+import { closeDay, closedOn, count, dayKey, giveBack, isOwn, ownProduct, paise, receive, reopen, returnedQty, sale as makeSale, saleTotal, summary,
+  type Op, type Payment, type Product, type Retail, type Sale } from './retail';
 import { expo } from './app.json';
 import { add, clearProblem, current, signIn, signOut, subscribe, sync, type View as Shop } from './sync';
 
@@ -51,6 +51,15 @@ function Qty({ label, value, onChangeText, placeholder, disabled }: { label: str
     placeholder={placeholder ?? '—'} placeholderTextColor="#9aa8a0" style={[s.qty, !!value && s.qtyOn, disabled && s.disabled]} />;
 }
 
+function Groups({ all, on, pick }: { all: string[]; on: string; pick: (g: string) => void }) {
+  if (all.length < 2) return null;
+  return <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 7 }}>
+    {['', ...all].map((g) => <Pressable key={g} accessibilityRole="button" accessibilityState={{ selected: on === g }} onPress={() => pick(on === g ? '' : g)} style={[s.chip, on === g && { backgroundColor: color.green }]}>
+      <Text style={{ color: on === g ? '#fff' : color.green, fontWeight: '700', fontSize: 13 }}>{g || 'All'}</Text></Pressable>)}
+  </ScrollView>;
+}
+const More = ({ n }: { n: number }) => (n > LIMIT ? <Text style={s.muted}>Showing {LIMIT} of {n}. Search to find the rest.</Text> : null);
+
 function Login() {
   const [user, setUser] = useState(''), [password, setPassword] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const go = async () => {
@@ -69,47 +78,41 @@ function Login() {
   </View></ScrollView></SafeAreaView>;
 }
 
-/** A bill from the stock point: count, change what is short, take it into stock. */
-function Incoming({ bill, locked, take }: { bill: DeskBill; locked: boolean; take: (got: Record<string, string>) => void }) {
-  const [got, setGot] = useState<Record<string, string>>({});
-  const short = bill.lines.some((l) => got[l.pid]?.trim() && Number(got[l.pid]) !== l.qty);
-  return <View style={[s.panel, { backgroundColor: color.sand }]}>
-    <View style={s.spread}><View style={s.mainText}><Text style={s.title}>From the stock point</Text><Text style={s.muted}>Billed {when(bill.at)} · {rupees.format(bill.total)}</Text></View>
-      <Text style={s.label}>Received</Text></View>
-    {bill.lines.map((l) => <View key={l.pid} style={s.productRow}>
-      <View style={s.mainText}><Text style={s.productName}>{l.name}</Text><Text style={s.muted}>Billed {l.qty} · rate {money(l.rate)} · MRP {l.mrp ? money(l.mrp) : 'not known'}</Text></View>
-      <Qty label={`Received: ${l.name}`} value={got[l.pid] ?? ''} placeholder={String(l.qty)} disabled={locked} onChangeText={(v) => setGot((g) => ({ ...g, [l.pid]: v }))} />
-    </View>)}
-    <Text style={s.muted}>Count the packets when they arrive. Type a number only where it is different from the bill.</Text>
-    <Button text={short ? 'Take into stock as typed' : 'All received: take into stock'} icon="checkmark" disabled={locked} onPress={() => take(got)} />
-  </View>;
-}
+/** Milk first, then curd and paneer, ice cream, the rest by name. */
+const rank = (g: string) => { const i = ['milk', 'curd & buttermilk', 'paneer', 'ice cream'].indexOf(g.toLowerCase()); return i < 0 ? 9 : i; };
+const LIMIT = 60; // the list has over 1,400 products: show the first ones, search finds the rest
 
 function RetailApp({ shop }: { shop: Shop }) {
   const { width } = useWindowDimensions(), wide = width >= 780;
-  const { state, bills: deskBills } = shop;
+  const { state } = shop;
   const [screen, setScreen] = useState<Screen>('Counter');
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
   const [query, setQuery] = useState('');
   const [cart, setCart] = useState<Record<string, string>>({});
   const [payment, setPayment] = useState<Payment>('Cash');
   const [reference, setReference] = useState('');
-  const [edit, setEdit] = useState<{ id?: string; name: string; code: string; mrp: string; rate: string } | null>(null);
-  const [counting, setCounting] = useState<{ id: string; qty: string } | null>(null);
+  const [group, setGroup] = useState('');
+  const [mode, setMode] = useState<'shelf' | 'receive' | 'count'>('shelf');
+  const [came, setCame] = useState<Record<string, string>>({}), [shelf, setShelf] = useState<Record<string, string>>({});
+  const [edit, setEdit] = useState<{ pid?: string; name: string; code: string; group: string; mrp: string; rate: string } | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [back, setBack] = useState<{ sale: Sale; pid: string; qty: string; restock: boolean } | null>(null);
   const [opening, setOpening] = useState('0'), [counted, setCounted] = useState('');
   const lastTap = useRef(0);
   const now = Date.now(), day = dayKey(now), close = closedOn(state, now), locked = !!close;
   const daily = summary(state, day);
-  const products = [...state.products].sort((a, b) => a.name.localeCompare(b.name));
+  const products = useMemo(() => [...state.products].sort((a, b) => rank(a.group) - rank(b.group) || a.group.localeCompare(b.group) || a.name.localeCompare(b.name)), [state.products]);
   const q = query.trim().toLowerCase();
-  const match = (p: { name: string; code: string }) => `${p.name} ${p.code}`.toLowerCase().includes(q);
-  const forSale = products.filter((p) => match(p) && (q || p.stock > 0 || cart[p.id]));
-  const cartRows = products.filter((p) => Number(cart[p.id]) > 0);
-  const total = cartRows.reduce((t, p) => t + p.mrp * Number(cart[p.id]), 0);
-  const waiting = deskBills.filter((b) => b.lines.length && !state.received.some((r) => r.billId === b.id));
-  const wrong = shop.at ? differences(state, deskBills, shop.billsFrom) : [];
+  const inShop = products.filter((p) => p.stock !== 0);
+  const onScreen = screen === 'Stock' && mode === 'receive' ? products : inShop; // what the category buttons offer
+  const groups = [...new Set(onScreen.map((p) => p.group))];
+  /** Every word typed must be in the name, code or category. No search: `usual` ones only. */
+  const find = (usual: (p: Product) => boolean) => products.filter((p) => (!group || p.group === group) && (q ? q.split(/\s+/).every((w) => `${p.name} ${p.code} ${p.group}`.toLowerCase().includes(w)) : usual(p)));
+  const forSale = find((p) => p.stock > 0 || !!cart[p.pid]);
+  const forStock = find((p) => (mode === 'receive' ? !!group || p.stock !== 0 || rank(p.group) < 3 || !!came[p.pid] : p.stock !== 0 || !!shelf[p.pid]));
+  const cartRows = products.filter((p) => Number(cart[p.pid]) > 0);
+  const total = cartRows.reduce((t, p) => t + p.mrp * Number(cart[p.pid]), 0);
+  const cameRows = products.filter((p) => Number(came[p.pid]) > 0), shelfRows = products.filter((p) => (shelf[p.pid] ?? '').trim() !== '');
   const sales = [...state.sales].reverse();
 
   /** Check the entry, save it on this phone, send it. A double tap is one entry. */
@@ -118,7 +121,7 @@ function RetailApp({ shop }: { shop: Shop }) {
     try { add(make(current().state, Date.now())); lastTap.current = Date.now(); setNotice({ text }); return true; }
     catch (e: any) { setNotice({ text: e.message ?? 'Not saved.', error: true }); return false; }
   };
-  const go = (next: Screen) => { setScreen(next); setNotice(null); setQuery(''); };
+  const go = (next: Screen) => { setScreen(next); setNotice(null); setQuery(''); setGroup(''); };
   let expected: number | null = null;
   try { expected = paise(opening) + daily.cash; } catch { /* still being typed */ }
   const n = shop.pending.size;
@@ -130,7 +133,7 @@ function RetailApp({ shop }: { shop: Shop }) {
         <View style={s.header}>
           <View style={s.brand}>
             <View style={s.logo}><Ionicons name="storefront-outline" color="#fff" size={24} /></View>
-            <View style={{ flexShrink: 1 }}><Text style={s.brandName}>{shop.shop || 'Uttamam Retail'}</Text><Text style={[s.muted, (n > 0 || shop.online === false) && { color: color.rust }]}>{sent}</Text></View>
+            <View style={{ flexShrink: 1 }}><Text style={s.brandName}>Uttamam Retail</Text><Text style={[s.muted, (n > 0 || shop.online === false) && { color: color.rust }]}>{sent}</Text></View>
           </View>
           <View style={s.headerRight}>
             <Text style={s.muted}>{shop.user?.name}</Text>
@@ -142,7 +145,7 @@ function RetailApp({ shop }: { shop: Shop }) {
           {screens.map((tab) => <Pressable key={tab.name} accessibilityRole="tab" accessibilityLabel={tab.name} accessibilityState={{ selected: screen === tab.name }}
             onPress={() => go(tab.name)} style={[s.tab, screen === tab.name && s.activeTab]}>
             <Ionicons name={tab.icon} size={18} color={color.green} />
-            <Text style={[s.tabText, screen === tab.name && { fontWeight: '800' }]}>{tab.name}{tab.name === 'Stock' && waiting.length ? ` (${waiting.length})` : ''}</Text>
+            <Text style={[s.tabText, screen === tab.name && { fontWeight: '800' }]}>{tab.name}</Text>
           </Pressable>)}
         </View>
 
@@ -152,23 +155,23 @@ function RetailApp({ shop }: { shop: Shop }) {
           <Ionicons name={notice.error ? 'alert-circle-outline' : 'checkmark-circle-outline'} size={21} color={notice.error ? color.rust : color.green} />
           <Text style={[s.muted, { flex: 1 }]}>{notice.text}</Text>
         </View>}
-        {!shop.shop && shop.at > 0 && <View style={[s.notice, s.warning]}><Text style={[s.muted, { flex: 1 }]}>Not linked yet: in Distributor Desk an admin opens this shop under Retailers and taps “Link to the Uttamam Retail app”.</Text></View>}
-        {waiting.length > 0 && screen === 'Counter' && <Pressable onPress={() => go('Stock')} style={[s.notice, { backgroundColor: color.sand }]}><Ionicons name="cube-outline" size={21} color={color.green} />
-          <Text style={[s.productName, { flex: 1 }]}>{waiting.length} stock point {waiting.length === 1 ? 'bill' : 'bills'} to receive ›</Text></Pressable>}
+        {shop.at > 0 && !state.products.length && <View style={[s.notice, s.warning]}><Text style={[s.muted, { flex: 1 }]}>The product list has not come from Distributor Desk yet. Check the internet.</Text></View>}
 
         {screen === 'Counter' && <>
           <Text style={s.heading}>Counter</Text>
           <View style={[s.columns, wide && s.wideColumns]}>
             <View style={[s.panel, { flex: wide ? 1 : undefined }]}>
               <Field label="Find by name or code" value={query} onChangeText={setQuery} placeholder="Search products" />
-              {forSale.length ? forSale.map((p) => <View key={p.id} style={s.productRow}>
-                <View style={s.mainText}><Text style={s.productName}>{p.name}</Text><Text style={[s.muted, Number(cart[p.id]) > p.stock && { color: color.rust }]}>{p.mrp ? money(p.mrp) : 'No MRP'} · {p.stock} in stock</Text></View>
-                <Qty label={`Packets: ${p.name}`} value={cart[p.id] ?? ''} disabled={locked} onChangeText={(v) => setCart((c) => ({ ...c, [p.id]: v }))} />
-              </View>) : <Empty icon="cube-outline" title={q ? 'No matching products' : 'Nothing in stock'} detail={q ? 'Try another name or code.' : 'Stock comes in when you receive a stock point bill.'} />}
+              <Groups all={groups} on={group} pick={setGroup} />
+              {forSale.length ? forSale.slice(0, LIMIT).map((p) => <View key={p.pid} style={s.productRow}>
+                <View style={s.mainText}><Text style={s.productName}>{p.name}</Text><Text style={[s.muted, Number(cart[p.pid]) > p.stock && { color: color.rust }]}>{p.mrp ? money(p.mrp) : 'No MRP'} · {p.stock} in stock</Text></View>
+                <Qty label={`Packets: ${p.name}`} value={cart[p.pid] ?? ''} disabled={locked} onChangeText={(v) => setCart((c) => ({ ...c, [p.pid]: v }))} />
+              </View>) : <Empty icon="cube-outline" title={q ? 'No matching products' : 'Nothing in stock'} detail={q ? 'Try another name or code.' : 'Enter what came to the shop first: Stock → Receive.'} />}
+              <More n={forSale.length} />
             </View>
             <View style={[s.panel, wide && { width: 332 }]}>
               <Text style={s.title}>Current bill</Text>
-              {cartRows.map((p) => <View key={p.id} style={s.productRow}><Text style={s.mainText}>{p.name}</Text><Text style={s.muted}>{cart[p.id]} × {money(p.mrp)}</Text><Text style={s.amount}>{money(p.mrp * Number(cart[p.id]))}</Text></View>)}
+              {cartRows.map((p) => <View key={p.pid} style={s.productRow}><Text style={s.mainText}>{p.name}</Text><Text style={s.muted}>{cart[p.pid]} × {money(p.mrp)}</Text><Text style={s.amount}>{money(p.mrp * Number(cart[p.pid]))}</Text></View>)}
               <View style={s.spread}><Text style={s.title}>Total</Text><Text style={s.total}>{money(total)}</Text></View>
               <View style={s.actions}>
                 {(['Cash', 'UPI'] as const).map((mode) => <Button key={mode} text={mode} secondary={payment !== mode} icon={mode === 'Cash' ? 'cash-outline' : 'phone-portrait-outline'} onPress={() => setPayment(mode)} />)}
@@ -182,46 +185,57 @@ function RetailApp({ shop }: { shop: Shop }) {
         </>}
 
         {screen === 'Stock' && <>
-          <View style={s.spread}><Text style={s.heading}>Stock</Text><Button text="Check for bills" icon="refresh" secondary onPress={() => void sync()} /></View>
-          {waiting.map((b) => <Incoming key={b.id} bill={b} locked={locked} take={(got) => commit((st, at) => takeBill(st, at, b, got), 'Taken into stock.')} />)}
-          {wrong.length > 0 && <View style={[s.panel, { borderColor: color.rust }]}>
-            <Text style={s.title}>Does not agree with the stock point</Text>
-            {wrong.map((w, i) => <Text key={i} style={s.muted}>• {w.text}</Text>)}
-            <Text style={s.muted}>Tell the stock point: when they correct the bill, this goes away. If their bill is right, count that product below.</Text>
-          </View>}
-          {!!edit && <View style={s.panel}>
-            <Text style={s.title}>{edit.id ? 'Edit product' : 'Product from another supplier'}</Text>
-            <Field label="Product name" value={edit.name} onChangeText={(name) => setEdit({ ...edit, name })} />
-            <Field label="Product code" value={edit.code} onChangeText={(code) => setEdit({ ...edit, code })} />
-            <View style={s.actions}>
-              <View style={s.mainText}><Field label="Selling price (MRP ₹)" value={edit.mrp} numeric onChangeText={(mrp) => setEdit({ ...edit, mrp })} /></View>
-              <View style={s.mainText}><Field label="Your cost (₹)" value={edit.rate} numeric onChangeText={(rate) => setEdit({ ...edit, rate })} /></View>
-            </View>
-            <View style={s.actions}>
-              <Button text="Save product" icon="checkmark" disabled={locked} onPress={() => { if (commit((st, at) => editProduct(st, at, edit), 'Product saved.')) setEdit(null); }} />
-              <Button text="Cancel" secondary onPress={() => setEdit(null)} />
-            </View>
-          </View>}
+          <Text style={s.heading}>Stock</Text>
+          <View style={s.actions}>
+            {([['shelf', 'In the shop', 'cube-outline'], ['receive', 'Receive', 'download-outline'], ['count', 'Count', 'clipboard-outline']] as const).map(([m, text, icon]) =>
+              <Button key={m} text={text} icon={icon} secondary={mode !== m} onPress={() => { setMode(m); setNotice(null); setQuery(''); setGroup(''); setEdit(null); }} />)}
+          </View>
           <View style={s.panel}>
-            <Field label="Find by name or code" value={query} onChangeText={setQuery} placeholder="Search stock" />
-            {products.filter(match).map((p) => <View key={p.id} style={s.stockRow}>
+            {mode === 'receive' && <Text style={s.muted}>Type the packets that came to the shop, then save once.</Text>}
+            {mode === 'count' && <Text style={s.muted}>Type what is on the shelf. Products left empty do not change.</Text>}
+            <Field label="Find by name or code" value={query} onChangeText={setQuery} placeholder={`Search all ${products.length} products`} />
+            <Groups all={groups} on={group} pick={setGroup} />
+            {forStock.slice(0, LIMIT).map((p) => <View key={p.pid} style={s.productRow}>
               <View style={s.mainText}>
                 <Text style={s.productName}>{p.name}</Text>
-                <Text style={s.muted}>{p.code} · MRP {p.mrp ? money(p.mrp) : 'not known'} · cost {money(p.rate)}</Text>
-                <Text style={[s.amount, p.stock < 0 && { color: color.rust }]}>{p.stock} packets</Text>
+                <Text style={s.muted}>MRP {p.mrp ? money(p.mrp) : 'not known'} · {isOwn(p) ? 'cost' : 'retailer rate'} {money(p.rate)}{mode === 'shelf' ? '' : ` · ${p.stock} in stock`}</Text>
               </View>
-              {counting?.id === p.id ? <View style={s.actions}>
-                <Qty label={`Counted: ${p.name}`} value={counting.qty} onChangeText={(qty) => setCounting({ id: p.id, qty })} />
-                <Button text="Save count" disabled={!counting.qty} onPress={() => { if (commit((st, at) => count(st, at, p.id, counting.qty), `${p.name}: counted ${counting.qty}.`)) setCounting(null); }} />
-                <Button text="Cancel" secondary onPress={() => setCounting(null)} />
-              </View> : <View style={s.actions}>
-                <Button text="Edit" secondary disabled={locked} onPress={() => { setNotice(null); setEdit({ id: p.id, name: p.name, code: p.code, mrp: priceInput(p.mrp), rate: priceInput(p.rate) }); }} />
-                <Button text="Count" secondary disabled={locked} onPress={() => setCounting({ id: p.id, qty: '' })} />
-              </View>}
+              {mode === 'shelf' ? <>
+                {isOwn(p) && <Button text="Edit" secondary disabled={locked} onPress={() => { setNotice(null); setEdit({ pid: p.pid, name: p.name, code: p.code, group: p.group, mrp: priceInput(p.mrp), rate: priceInput(p.rate) }); }} />}
+                <Text style={[s.amount, p.stock < 0 && { color: color.rust }]}>{p.stock}</Text>
+              </> : mode === 'receive' ? <Qty label={`Came: ${p.name}`} value={came[p.pid] ?? ''} disabled={locked} onChangeText={(v) => setCame((c) => ({ ...c, [p.pid]: v }))} />
+                : <Qty label={`Counted: ${p.name}`} value={shelf[p.pid] ?? ''} disabled={locked} onChangeText={(v) => setShelf((c) => ({ ...c, [p.pid]: v }))} />}
             </View>)}
-            {!products.length && <Empty icon="cube-outline" title="Stock is empty" detail="Products come by themselves with the first stock point bill." />}
+            {!forStock.length && <Empty icon="cube-outline" title={q ? 'No matching products' : 'Nothing in stock'} detail={q ? 'Not in Distributor Desk either? Add it below.' : 'Tap Receive to enter what came to the shop.'} />}
+            <More n={forStock.length} />
           </View>
-          <Button text="Add a product from another supplier" icon="add" secondary disabled={locked} onPress={() => setEdit({ name: '', code: '', mrp: '', rate: '' })} />
+          {mode === 'receive' && cameRows.length > 0 && <View style={s.panel}>
+            <Text style={s.title}>Came to the shop</Text>
+            {cameRows.map((p) => <View key={p.pid} style={s.productRow}><Text style={s.mainText}>{p.name}</Text><Text style={s.amount}>{came[p.pid]}</Text></View>)}
+            <View style={s.spread}><Text style={s.muted}>At the rates shown</Text><Text style={s.amount}>{money(cameRows.reduce((t, p) => t + p.rate * Number(came[p.pid]), 0))}</Text></View>
+            <Button text="Add to stock" icon="checkmark" disabled={locked} onPress={() => { if (commit((st, at) => receive(st, at, came), 'Added to stock.')) { setCame({}); setQuery(''); } }} />
+          </View>}
+          {mode === 'count' && shelfRows.length > 0 && <View style={s.panel}>
+            <Text style={s.title}>Counted</Text>
+            {shelfRows.map((p) => { const d = Number(shelf[p.pid]) - p.stock; return <View key={p.pid} style={s.productRow}><Text style={s.mainText}>{p.name}</Text>
+              <Text style={[s.amount, d < 0 && { color: color.rust }]}>{shelf[p.pid]}{d ? ` (${d > 0 ? `${d} extra` : `${-d} short`})` : ' (agrees)'}</Text></View>; })}
+            <Button text="Save the count" icon="checkmark" disabled={locked} onPress={() => { if (commit((st, at) => count(st, at, shelf), 'Count saved.')) { setShelf({}); setQuery(''); } }} />
+          </View>}
+          {edit ? <View style={s.panel}>
+            <Text style={s.title}>{edit.pid ? 'Edit product' : 'Product not in the list'}</Text>
+            <Field label="Product name" value={edit.name} onChangeText={(name) => setEdit({ ...edit, name })} />
+            <Field label="Category" value={edit.group} onChangeText={(v) => setEdit({ ...edit, group: v })} placeholder="Ice cream, Snacks…" />
+            <View style={s.actions}>
+              <View style={s.mainText}><Field label="MRP (₹)" value={edit.mrp} numeric onChangeText={(mrp) => setEdit({ ...edit, mrp })} /></View>
+              <View style={s.mainText}><Field label="Your cost (₹)" value={edit.rate} numeric onChangeText={(rate) => setEdit({ ...edit, rate })} /></View>
+            </View>
+            <Field label="Code (optional)" value={edit.code} onChangeText={(code) => setEdit({ ...edit, code })} />
+            <View style={s.actions}>
+              <Button text="Save product" icon="checkmark" disabled={locked} onPress={() => { if (commit((st, at) => ownProduct(st, at, edit), edit.pid ? 'Product saved.' : 'Product saved. Now type its packets.')) { if (!edit.pid) { setMode('receive'); setGroup(''); setQuery(edit.name.trim()); } setEdit(null); } }} />
+              <Button text="Cancel" secondary onPress={() => setEdit(null)} />
+            </View>
+          </View> : <Button text="Add a product not in the list" icon="add" secondary disabled={locked} onPress={() => { setNotice(null); setEdit({ name: query.trim(), code: '', group: group || '', mrp: '', rate: '' }); }} />}
+          <Text style={s.muted}>Names, MRP and retailer rates come from Distributor Desk by themselves. Change them there, not here.</Text>
         </>}
 
         {screen === 'Bills' && <>
@@ -259,7 +273,7 @@ function RetailApp({ shop }: { shop: Shop }) {
               <Text style={s.title}>Today</Text>
               {([['Bills', String(daily.bills)], ['Cash after refunds', money(daily.cash)], ['UPI after refunds', money(daily.upi)], ['Refunds', money(daily.refunds)], ['Net sales', money(daily.net)], ['Gross profit', money(daily.margin)]])
                 .map(([label, value]) => <View key={label} style={s.productRow}><Text style={s.mainText}>{label}</Text><Text style={s.amount}>{value}</Text></View>)}
-              <Text style={s.muted}>Gross profit = MRP less the stock point's rate, after returns.</Text>
+              <Text style={s.muted}>Gross profit = MRP less the retailer rate, after returns.</Text>
             </View>
             <View style={[s.panel, wide && { width: 332 }]}>
               <Text style={s.title}>Cash drawer</Text>
@@ -327,6 +341,7 @@ const s = StyleSheet.create({
   input: { color: color.ink, backgroundColor: '#fbfcf9', borderColor: color.line, borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, minHeight: 42 },
   spread: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   productRow: { flexDirection: 'row', alignItems: 'center', gap: 8, borderTopWidth: 1, borderColor: color.line, paddingTop: 10, paddingBottom: 3 },
+  chip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 18, backgroundColor: color.greenTint },
   stockRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10, borderTopWidth: 1, borderColor: color.line, paddingTop: 10 },
   bill: { borderBottomWidth: 1, borderColor: color.line, paddingBottom: 10, gap: 8 },
   productName: { color: color.ink, fontSize: 15, fontWeight: '700' },

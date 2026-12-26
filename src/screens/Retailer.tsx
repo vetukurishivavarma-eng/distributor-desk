@@ -119,15 +119,6 @@ export default function Retailer({ navigation, route }: any) {
         {/* 1.39.1: no standing orders (each day's order is copied from the day before, changed in Orders) */}
 
         <ShopRates rid={r.id} />
-        {admin && !db.isRetailCustomer(r) && (db.retailShop() === r.id || /retail/i.test(r.name)) && <View style={[s.card, { gap: 8 }]}>
-          <Text style={s.t}>{db.retailShop() === r.id ? 'Linked to the Uttamam Retail app' : 'Is this your own Uttamam Retail shop?'}</Text>
-          <Text style={s.sub}>{db.retailShop() === r.id ? 'Every bill made for this shop shows in the Uttamam Retail app, at the rate on the bill. The shop counts the packets and takes them into its stock.' : 'Link it, and every bill made for it from today shows in the Uttamam Retail app.'}</Text>
-          <Btn small kind="ghost" icon="link-outline" title={db.retailShop() === r.id ? 'Remove the link' : 'Link to the Uttamam Retail app'} onPress={() => {
-            const on = db.retailShop() !== r.id;
-            Alert.alert(on ? 'Link this shop?' : 'Remove the link?', on ? `Bills made for ${r.name} from today will show in the Uttamam Retail app.` : 'New bills will no longer show in the Uttamam Retail app. What it already took into stock stays.',
-              [{ text: 'Not now', style: 'cancel' }, { text: on ? 'Link' : 'Remove', onPress: () => { try { db.setRetailShop(on ? r.id : 0); } catch (e: any) { Alert.alert('Not changed', e.message); } } }]);
-          }} />
-        </View>}
         <ShopLocation r={r} navigation={navigation} />
 
         <Text style={[s.label, { marginTop: 6 }]}>Ledger</Text>

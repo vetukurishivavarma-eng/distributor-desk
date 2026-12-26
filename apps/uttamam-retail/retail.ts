@@ -2,27 +2,25 @@
 // works out stock, bills and cash by going through them. So two phones agree, a phone can sell without internet, and nothing is lost with a phone.
 export type Payment = 'Cash' | 'UPI';
 export type SaleLine = { pid: string; name: string; qty: number; mrp: number; rate: number }; // money in paise
-export type BillLine = { pid: string; name: string; code: string; mrp: number; rate: number; billed: number; got: number };
+/** What a product is. Pid "d…" = from Distributor Desk's list (name, MRP and rate always as they are there); "own-…" = added in the shop. */
+export type Item = { pid: string; name: string; code: string; group: string; mrp: number; rate: number };
 type Base = { id: string; at: number };
 export type Op = Base & (
-  | { type: 'bill'; billId: number; lines: BillLine[] } // a stock point bill taken into the shop's stock, as counted
+  | { type: 'receive'; lines: (Item & { qty: number })[] } // packets that came to the shop, whoever they were bought from
   | { type: 'sale'; payment: Payment; reference: string; lines: SaleLine[] }
   | { type: 'return'; saleId: string; pid: string; qty: number; restock: boolean }
-  | { type: 'product'; pid: string; name: string; code: string; mrp: number; rate: number }
-  | { type: 'count'; pid: string; was: number; counted: number }
+  | ({ type: 'product' } & Item) // a product of the shop's own, new or changed
+  | { type: 'count'; lines: (Item & { was: number; counted: number })[] }
   | { type: 'close'; day: string; opening: number; counted: number; expected: number }
   | { type: 'reopen'; day: string });
 type OpOf<T extends Op['type']> = Extract<Op, { type: T }>;
-export type Product = { id: string; name: string; code: string; mrp: number; rate: number; stock: number };
+export type Product = Item & { stock: number };
 export type Sale = { id: string; no: number; day: string; at: number; payment: Payment; reference: string; lines: SaleLine[] };
 export type Return = { saleId: string; day: string; pid: string; qty: number; restock: boolean };
 export type Close = { day: string; opening: number; counted: number; expected: number; at: number };
-export type Received = { billId: number; at: number; lines: BillLine[] };
-export type Retail = { nextNo: number; products: Product[]; sales: Sale[]; returns: Return[]; received: Received[]; closes: Close[] };
-/** A bill the stock point made for this shop, as Distributor Desk has it now. */
-export type DeskBill = { id: number; at: number; total: number; lines: { pid: string; name: string; code: string; mrp: number; rate: number; qty: number }[] };
+export type Retail = { nextNo: number; products: Product[]; sales: Sale[]; returns: Return[]; closes: Close[] };
 
-export const initialRetail = (): Retail => ({ nextNo: 1, products: [], sales: [], returns: [], received: [], closes: [] });
+export const initialRetail = (): Retail => ({ nextNo: 1, products: [], sales: [], returns: [], closes: [] });
 export const newId = () => `${Date.now().toString(36)}-${[0, 1, 2].map(() => Math.random().toString(36).slice(2, 10)).join('')}`;
 // India has one time zone and no summer time: worked out by hand, so it never depends on the phone's setting
 export const dayKey = (at = Date.now()) => new Date(at + 5.5 * 3600e3).toISOString().slice(0, 10);
@@ -43,25 +41,22 @@ export function packets(input: string, allowZero = false) {
 
 // ---- going through the entries ----
 function step(s: Retail, op: Op) {
-  const day = dayKey(op.at), p = (pid: string) => s.products.find((x) => x.id === pid);
-  const put = (x: { pid: string; name: string; code: string; mrp: number; rate: number }) => {
-    const cur = p(x.pid);
-    if (cur) Object.assign(cur, { name: x.name, code: x.code, mrp: x.mrp || cur.mrp, rate: x.rate });
-    else s.products.push({ id: x.pid, name: x.name, code: x.code, mrp: x.mrp, rate: x.rate, stock: 0 });
-    return p(x.pid)!;
+  const day = dayKey(op.at), p = (pid: string) => s.products.find((x) => x.pid === pid);
+  const put = ({ pid, name, code, group, mrp, rate }: Item) => {
+    const cur = p(pid);
+    if (cur) return Object.assign(cur, { name, code, group, mrp, rate });
+    s.products.push({ pid, name, code, group, mrp, rate, stock: 0 });
+    return s.products[s.products.length - 1];
   };
   if (op.type === 'product') put(op);
-  else if (op.type === 'bill') {
-    if (s.received.some((r) => r.billId === op.billId)) return;
-    for (const l of op.lines) put(l).stock += l.got;
-    s.received.push({ billId: op.billId, at: op.at, lines: op.lines });
-  } else if (op.type === 'sale') {
+  else if (op.type === 'receive') for (const l of op.lines) put(l).stock += l.qty;
+  if (op.type === 'sale') {
     s.sales.push({ id: op.id, no: s.nextNo++, day, at: op.at, payment: op.payment, reference: op.reference, lines: op.lines });
     for (const l of op.lines) { const x = p(l.pid); if (x) x.stock -= l.qty; }
   } else if (op.type === 'return') {
     s.returns.push({ saleId: op.saleId, day, pid: op.pid, qty: op.qty, restock: op.restock });
     const x = p(op.pid); if (x && op.restock) x.stock += op.qty;
-  } else if (op.type === 'count') { const x = p(op.pid); if (x) x.stock += op.counted - op.was; } // the difference: a sale on another phone meanwhile still counts
+  } else if (op.type === 'count') for (const l of op.lines) put(l).stock += l.counted - l.was; // the difference: a sale on another phone meanwhile still counts
   else if (op.type === 'close') { if (!s.closes.some((c) => c.day === op.day)) s.closes.push({ day: op.day, opening: op.opening, counted: op.counted, expected: op.expected, at: op.at }); }
   else if (op.type === 'reopen') s.closes = s.closes.filter((c) => c.day !== op.day);
 }
@@ -75,20 +70,29 @@ export function after(state: Retail, ops: Op[]): Retail {
 /** What a phone keeps: two months of bills (the server keeps everything). */
 export function trim(s: Retail, at = Date.now()): Retail {
   const from = dayKey(at - 62 * 864e5);
-  return { ...s, sales: s.sales.filter((x) => x.day >= from), returns: s.returns.filter((x) => x.day >= from), received: s.received.filter((x) => dayKey(x.at) >= from), closes: s.closes.filter((x) => x.day >= from) };
+  return { ...s, sales: s.sales.filter((x) => x.day >= from), returns: s.returns.filter((x) => x.day >= from), closes: s.closes.filter((x) => x.day >= from) };
+}
+
+/** The shop with Distributor Desk's list on top: names, MRP and rates as they are there now, stock and own products from the shop. */
+export function withList(s: Retail, list: Item[]): Retail {
+  const here = new Map(s.products.map((p) => [p.pid, p])), listed = new Set(list.map((i) => i.pid));
+  return { ...s, products: [...list.map((i) => ({ ...i, stock: here.get(i.pid)?.stock ?? 0 })), ...s.products.filter((p) => !listed.has(p.pid))] };
 }
 
 // ---- making an entry: checked here, against what this phone knows ----
 export const closedOn = (s: Retail, at: number) => s.closes.find((c) => c.day === dayKey(at));
 function open(s: Retail, at: number) { if (closedOn(s, at)) throw new Error('This day is closed.'); }
-const product = (s: Retail, pid: string) => { const p = s.products.find((x) => x.id === pid); if (!p) throw new Error('That product is not in this shop.'); return p; };
+const product = (s: Retail, pid: string) => { const p = s.products.find((x) => x.pid === pid); if (!p) throw new Error('That product is not in this shop.'); return p; };
+export const isOwn = (p: { pid: string }) => p.pid.startsWith('own-');
+const itemOf = ({ pid, name, code, group, mrp, rate }: Item): Item => ({ pid, name, code, group, mrp, rate });
+const typed = (q: Record<string, string>) => Object.entries(q).filter(([, v]) => v.trim() !== '');
 const base = (at: number): Base => ({ id: newId(), at });
 
 export function sale(s: Retail, at: number, cart: Record<string, string>, payment: Payment, reference = ''): OpOf<'sale'> {
   open(s, at);
   const lines = Object.entries(cart).filter(([, q]) => q.trim() !== '' && Number(q) !== 0).map(([pid, q]) => {
     const p = product(s, pid), qty = packets(q);
-    if (!p.mrp) throw new Error(`${p.name} has no MRP yet: type it in Stock → Edit.`);
+    if (!p.mrp) throw new Error(`${p.name} has no MRP yet: ${isOwn(p) ? 'type it in Stock → Edit' : 'add it in Distributor Desk'}.`);
     if (qty > p.stock) throw new Error(`Only ${Math.max(0, p.stock)} in stock: ${p.name}.`);
     return { pid, name: p.name, qty, mrp: p.mrp, rate: p.rate };
   });
@@ -103,24 +107,30 @@ export function giveBack(s: Retail, at: number, saleId: string, pid: string, inp
   if (qty > line.qty - returnedQty(s, saleId, pid)) throw new Error('The return is more than what is left on the bill.');
   return { ...base(at), type: 'return', saleId, pid, qty, restock };
 }
-/** Take a stock point bill into stock with the packets counted (`got` per product; not typed = as billed). */
-export function takeBill(s: Retail, at: number, bill: DeskBill, got: Record<string, string>): OpOf<'bill'> {
+/** Packets that came to the shop, all typed in one go. */
+export function receive(s: Retail, at: number, got: Record<string, string>): OpOf<'receive'> {
   open(s, at);
-  if (s.received.some((r) => r.billId === bill.id)) throw new Error('This bill is already in stock.');
-  return { ...base(at), type: 'bill', billId: bill.id, lines: bill.lines.map(({ qty, ...l }) => ({ ...l, billed: qty, got: got[l.pid] == null || got[l.pid].trim() === '' ? qty : packets(got[l.pid], true) })) };
+  const lines = typed(got).filter(([, v]) => Number(v) !== 0).map(([pid, v]) => ({ ...itemOf(product(s, pid)), qty: packets(v) }));
+  if (!lines.length) throw new Error('Type the packets that came first.');
+  return { ...base(at), type: 'receive', lines };
 }
-export function editProduct(s: Retail, at: number, f: { id?: string; name: string; code: string; mrp: string; rate: string }): OpOf<'product'> {
+/** The shelf counted: only the products typed change. */
+export function count(s: Retail, at: number, shelf: Record<string, string>): OpOf<'count'> {
   open(s, at);
-  const name = f.name.trim(), code = f.code.trim().toUpperCase();
-  if (!name || !code) throw new Error('Enter the product name and code.');
-  if (s.products.some((p) => p.code === code && p.id !== f.id)) throw new Error('That product code is already in use.');
+  const lines = typed(shelf).map(([pid, v]) => { const p = product(s, pid); return { ...itemOf(p), was: p.stock, counted: packets(v, true) }; });
+  if (!lines.length) throw new Error('Type the counted packets first.');
+  return { ...base(at), type: 'count', lines };
+}
+/** A product that is not in Distributor Desk's list. */
+export function ownProduct(s: Retail, at: number, f: { pid?: string; name: string; code: string; group: string; mrp: string; rate: string }): OpOf<'product'> {
+  open(s, at);
+  const name = f.name.trim(), code = f.code.trim().toUpperCase(), low = name.toLowerCase();
+  if (name.length < 2) throw new Error('Enter the product name.');
+  const same = s.products.find((p) => p.pid !== f.pid && (p.name.toLowerCase() === low || (code && p.code.toUpperCase() === code)));
+  if (same) throw new Error(`${same.name} is already in the list${isOwn(same) ? '' : ' from Distributor Desk'}.`);
   const mrp = paise(f.mrp), rate = paise(f.rate), b = base(at);
   if (!mrp) throw new Error('Enter the printed MRP.');
-  return { ...b, type: 'product', pid: f.id ?? `own-${b.id}`, name, code, mrp, rate };
-}
-export function count(s: Retail, at: number, pid: string, input: string): OpOf<'count'> {
-  open(s, at);
-  return { ...base(at), type: 'count', pid, was: product(s, pid).stock, counted: packets(input, true) };
+  return { ...b, type: 'product', pid: f.pid ?? `own-${b.id}`, name, code, group: f.group.trim() || 'Other', mrp, rate };
 }
 export function closeDay(s: Retail, at: number, openingInput: string, countedInput: string): OpOf<'close'> {
   open(s, at);
@@ -149,16 +159,4 @@ export function summary(s: Retail, day: string) {
     margin -= back - (r.restock ? r.qty * l.rate : 0);
   }
   return { bills, cash, upi, margin, refunds, net: cash + upi };
-}
-/** Received bills that no longer agree with the stock point's bill: packets short, the bill changed later, or cancelled. */
-export function differences(s: Retail, bills: DeskBill[], from: number) {
-  return s.received.filter((r) => r.at >= from).flatMap((r) => {
-    const b = bills.find((x) => x.id === r.billId);
-    if (!b) return [{ billId: r.billId, text: 'cancelled at the stock point after you received it' }];
-    const now = new Map(b.lines.map((l) => [l.pid, l])), had = new Map(r.lines.map((l) => [l.pid, l]));
-    return [...new Set([...now.keys(), ...had.keys()])].flatMap((pid) => {
-      const n = now.get(pid)?.qty ?? 0, g = had.get(pid)?.got ?? 0;
-      return n === g ? [] : [{ billId: r.billId, text: `${(now.get(pid) ?? had.get(pid))!.name}: billed ${n}, you received ${g}` }];
-    });
-  });
 }

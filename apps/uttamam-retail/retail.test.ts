@@ -1,56 +1,57 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { after, closeDay, count, dayKey, differences, editProduct, giveBack, initialRetail, paise, reopen, sale, saleTotal, summary, takeBill, trim, type DeskBill } from './retail.ts';
+import { after, closeDay, count, dayKey, giveBack, initialRetail, ownProduct, paise, receive, reopen, sale, saleTotal, summary, trim, withList, type Item, type Retail } from './retail.ts';
 
 const at = Date.parse('2026-12-22T05:30:00Z'), later = at + 864e5;
-const bill: DeskBill = { id: 7, at, total: 242.5, lines: [{ pid: 'd1', name: 'Test milk', code: 'T1', mrp: 2850, rate: 2425, qty: 10 }] };
-const ready = () => after(initialRetail(), [takeBill(initialRetail(), at, bill, {})]);
+const milk: Item = { pid: 'd1', name: 'Test milk', code: 'T1', group: 'Milk', mrp: 2850, rate: 2425 }, ice: Item = { pid: 'd2', name: 'Test ice cream', code: 'T2', group: 'Ice cream', mrp: 5000, rate: 4000 };
+const see = (s: Retail, list = [milk, ice]) => withList(s, list);
+const ready = () => see(after(initialRetail(), [receive(see(initialRetail()), at, { d1: '10' })]));
+const of = (s: Retail, pid = 'd1') => s.products.find((p) => p.pid === pid)!;
 
-test('a stock point bill fills the stock at the billed rate, once only', () => {
-  const s = ready();
-  assert.deepEqual(s.products, [{ id: 'd1', name: 'Test milk', code: 'T1', mrp: 2850, rate: 2425, stock: 10 }]);
-  assert.throws(() => takeBill(s, at, bill, {}), /already/);
-  assert.equal(after(s, [takeBill(initialRetail(), at, bill, {})]).products[0].stock, 10, 'the same bill from a second phone adds nothing');
-  assert.deepEqual(differences(s, [bill], 0), []);
+test('the whole list is there with no stock; packets received add up', () => {
+  assert.deepEqual(see(initialRetail()).products.map((p) => [p.pid, p.stock]), [['d1', 0], ['d2', 0]]);
+  assert.deepEqual([of(ready()).stock, of(ready(), 'd2').stock], [10, 0]);
+  assert.throws(() => receive(ready(), at, { d1: '' }), /Type the packets/);
 });
-test('packets short, a bill changed later and a cancelled bill are shown', () => {
-  const s = after(initialRetail(), [takeBill(initialRetail(), at, bill, { d1: '8' })]);
-  assert.equal(s.products[0].stock, 8);
-  assert.match(differences(s, [bill], 0)[0].text, /billed 10, you received 8/);
-  assert.deepEqual(differences(s, [{ ...bill, lines: [{ ...bill.lines[0], qty: 8 }] }], 0), [], 'bill corrected: agrees');
-  assert.match(differences(s, [], 0)[0].text, /cancelled/);
+test('a new MRP, rate or name in Distributor Desk is used at once; old bills keep theirs', () => {
+  const s = after(ready(), [sale(ready(), at, { d1: '1' }, 'Cash')]), now = see(s, [{ ...milk, name: 'Test milk new', mrp: 3000, rate: 2600 }]);
+  assert.deepEqual([of(now).name, of(now).mrp, of(now).stock], ['Test milk new', 3000, 9]);
+  assert.equal(saleTotal(now.sales[0]), 2850); assert.equal(summary(now, dayKey(at)).margin, 425);
+  assert.equal(sale(now, at, { d1: '1' }, 'Cash').lines[0].mrp, 3000);
+  assert.equal(of(see(s, []), 'd1').stock, 9, 'taken off the list: packets on the shelf can still be sold');
 });
-test('sales charge MRP; profit uses the rate on that bill', () => {
-  const op = sale(ready(), at, { d1: '3' }, 'UPI', 'UTR001'), s = after(ready(), [op]);
-  assert.equal(saleTotal(s.sales[0]), 8550);
+test('own products sit beside the list', () => {
+  const s = see(initialRetail()), op = ownProduct(s, at, { name: 'Local kulfi', code: '', group: 'Ice cream', mrp: '20', rate: '15' }), x = see(after(s, [op]));
+  assert.equal(x.products.length, 3); assert.equal(of(x, op.pid).group, 'Ice cream');
+  assert.throws(() => ownProduct(s, at, { name: 'test MILK', code: '', group: '', mrp: '20', rate: '15' }), /already in the list from Distributor Desk/);
+  assert.throws(() => ownProduct(s, at, { name: 'New', code: '', group: '', mrp: '0', rate: '15' }), /MRP/);
+  assert.throws(() => sale(see(after(s, [receive(see(s, [{ ...milk, mrp: 0 }]), at, { d1: '1' })]), [{ ...milk, mrp: 0 }]), at, { d1: '1' }, 'Cash'), /add it in Distributor Desk/);
+});
+test('sales charge MRP; profit uses the retailer rate of that moment', () => {
+  const s = after(ready(), [sale(ready(), at, { d1: '3' }, 'UPI', 'UTR001')]);
   assert.deepEqual(summary(s, dayKey(at)), { bills: 1, cash: 0, upi: 8550, margin: 1275, refunds: 0, net: 8550 });
-  assert.equal(s.products[0].stock, 7);
-  const e = after(s, [editProduct(s, at, { id: 'd1', name: 'Test milk', code: 'T1', mrp: '30', rate: '27' })]);
-  assert.equal(summary(e, dayKey(at)).margin, 1275);
-  assert.throws(() => sale(s, at, { d1: '8' }, 'Cash'), /Only 7/);
-  assert.throws(() => sale(s, at, {}, 'Cash'), /Type the packets/);
-  assert.throws(() => sale(s, at, { d1: '1.5' }, 'Cash'), /whole/);
+  assert.equal(of(s).stock, 7);
+  assert.throws(() => sale(s, at, { d1: '8' }, 'Cash'), /Only 7/); assert.throws(() => sale(s, at, {}, 'Cash'), /Type the packets/); assert.throws(() => sale(s, at, { d1: '1.5' }, 'Cash'), /whole/);
 });
 test('good returns go back to stock, damaged ones cost the packet', () => {
   const s = after(ready(), [sale(ready(), at, { d1: '3' }, 'Cash')]), id = s.sales[0].id;
   const good = after(s, [giveBack(s, later, id, 'd1', '1', true)]), bad = after(good, [giveBack(good, later, id, 'd1', '1', false)]);
-  assert.equal(bad.products[0].stock, 8);
+  assert.equal(of(bad).stock, 8);
   assert.deepEqual(summary(bad, dayKey(later)), { bills: 0, cash: -5700, upi: 0, margin: -3275, refunds: 5700, net: -5700 });
   assert.throws(() => giveBack(bad, later, id, 'd1', '2', true), /more than/);
 });
 test('closing locks the day; opening it again unlocks', () => {
   const s = after(ready(), [sale(ready(), at, { d1: '2' }, 'Cash')]), c = after(s, [closeDay(s, at, '100', '155')]);
   assert.deepEqual(c.closes[0], { day: dayKey(at), opening: 10000, counted: 15500, expected: 15700, at });
-  assert.throws(() => sale(c, at, { d1: '1' }, 'Cash'), /closed/);
+  assert.throws(() => sale(c, at, { d1: '1' }, 'Cash'), /closed/); assert.throws(() => receive(c, at, { d1: '1' }), /closed/);
   assert.equal(sale(c, later, { d1: '1' }, 'Cash').lines.length, 1);
   assert.equal(after(c, [reopen(at)]).closes.length, 0);
 });
 test('two phones: entries made apart add up; a count keeps the other phone\'s sale', () => {
-  const s = ready(), a = sale(s, at, { d1: '2' }, 'Cash'), b = sale(s, at, { d1: '3' }, 'UPI'), c = count(s, at, 'd1', '9');
-  const x = after(s, [a, b, c]);
-  assert.equal(x.products[0].stock, 4); assert.deepEqual(x.sales.map((y) => y.no), [1, 2]);
+  const s = ready(), a = sale(s, at, { d1: '2' }, 'Cash'), b = sale(s, at, { d1: '3' }, 'UPI'), c = count(s, at, { d1: '9', d2: '4' }), x = after(s, [a, b, c]);
+  assert.equal(of(x).stock, 4); assert.equal(of(x, 'd2').stock, 4); assert.deepEqual(x.sales.map((y) => y.no), [1, 2]);
   assert.equal(s.sales.length, 0, 'the given state is not changed');
-  assert.equal(trim(x, at + 70 * 864e5).sales.length, 0); assert.equal(trim(x, at + 70 * 864e5).products[0].stock, 4);
+  assert.equal(trim(x, at + 70 * 864e5).sales.length, 0); assert.equal(of(trim(x, at + 70 * 864e5)).stock, 4);
 });
 test('money and days', () => {
   assert.throws(() => paise('10.123')); assert.equal(paise('12.09'), 1209);

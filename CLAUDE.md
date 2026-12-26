@@ -19,7 +19,7 @@ Android app + website + server for a dairy (GCMMF / Amul) distributor. Start her
 - Stock shown while billing is what is free: received less billed. A shelf count is what is physically there. Free stock may go below 0 only when fewer packets came than were billed.
 - The morning check saves opening + received, less the bills already made; later bills come off as usual.
 - Cost: only GCMMF bills change a product's landing price. Urgent stock from another distributor keeps it; the difference is `stock_moves.extra` and shows as "Extra paid on urgent stock". A product GCMMF never sent uses that supplier's price.
-- Uttamam stock point is wholesale: only retailers get products from it (no walk-in sales; staff take their own packets from a separate "Staff" list, on their due). Uttamam Retail is a separate shop with its own app (`apps/uttamam-retail`, also at `/retail` on the server): an admin links the shop under Retailers, its bills show there at the retailer rate, and the shop takes them into its own stock.
+- Uttamam stock point is wholesale: only retailers get products from it (no walk-in sales; staff take their own packets from a separate "Staff" list, on their due). Uttamam Retail is a separate business (counter sales at MRP) with its own app (`apps/uttamam-retail`, also at `/retail` on the server). Never mix the two: the only link is the product list (names, MRP, retailer rates) going from Distributor Desk to the shop app; bills, stock, sales and cash stay apart.
 - A scanned bill is checked by `billCheck` / `billVsStock` (`logic.ts`): anything that does not agree must be confirmed on the paper before it goes into stock.
 - Quantities are typed in boxes: no + / − buttons.
 
