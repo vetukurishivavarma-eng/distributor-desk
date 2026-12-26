@@ -4,7 +4,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import { s, C, Btn, Empty, Pill, Sheet, Search, ask, useData } from '../ui';
-import { isGcmmfLine, inr, matchLine, billUnits, productFromLine, landingCost, packTag, pname } from '../logic';
+import { billCheck, billVsStock, isGcmmfLine, inr, matchLine, billUnits, productFromLine, landingCost, packTag, pname } from '../logic';
 import { Bill, Invoice, billFile, bills, deleteBill, retryBill, session, uploadBill } from '../cloud';
 import * as db from '../db';
 import { openPdf, pdfTab, readBase64 } from '../files';
@@ -19,6 +19,13 @@ export default function Bills({ navigation }: any) {
   const [receiving, setReceiving] = useState<Invoice | null>(null);
   const [other, setOther] = useState(false); // 1.46.11: another supplier's bill (not GCMMF)
   const [received] = useData(db.receivedBillNos);
+  // bills in stock from the last 10 days: does the stock added match the bill's own lines? (26-Dec-2026)
+  const [stockOf] = useData(() => ({ lines: db.receivedLines(Date.now() - 10 * 864e5), products: db.products() }));
+  const matches = useMemo(() => {
+    const m = new Map<string, ReturnType<typeof billVsStock>>();
+    for (const b of list) for (const i of b.summary?.invoices ?? []) { const l = stockOf.lines.get(i.bill_no); if (l && !m.has(i.bill_no)) m.set(i.bill_no, billVsStock(i, l, stockOf.products)); }
+    return m;
+  }, [list, stockOf]);
   const ready = !!session();
 
   const load = useCallback(async (quiet = false) => {
@@ -140,6 +147,7 @@ export default function Bills({ navigation }: any) {
               </View>
               <View style={[s.row, { flexWrap: 'wrap', gap: 6 }]}>
                 {x.warnings?.length > 0 && <Pill tone="red" text={`${x.warnings.length} to check`} />}
+                {x.invoices.some((i) => matches.get(i.bill_no)?.diffs.length) && <Pill tone="red" text="Stock differs from the bill" />}
                 {x.invoices.every((i) => received.has(i.bill_no)) ? <Pill tone="green" text="All in stock" />
                   : <Pill tone="butter" text={`${x.invoices.filter((i) => !received.has(i.bill_no)).length} to add to stock`} />}
               </View>
@@ -153,6 +161,16 @@ export default function Bills({ navigation }: any) {
                       <Text style={[s.t, { fontWeight: '700' }]}>Bill {inv.bill_no}</Text>
                       {received.has(inv.bill_no) ? <Pill tone="green" text="In stock" /> : null}
                     </View>
+                    {matches.has(inv.bill_no) && (() => {
+                      const c = matches.get(inv.bill_no)!;
+                      return c.diffs.length ? <View style={{ backgroundColor: C.redSoft, borderRadius: 10, padding: 10, gap: 4 }}>
+                        <Text style={{ color: C.red, fontWeight: '800' }}>Stock differs from the bill</Text>
+                        {c.diffs.map((d, i) => <Text key={i} style={[s.t, s.num, { fontSize: 14 }]}>{d.name}: bill {d.bill}, added to stock {d.stock}</Text>)}
+                        <Text style={s.sub}>Right if different packets really came. If not, correct it.</Text>
+                      </View> : <Text style={{ color: C.green, fontWeight: '700' }}>✓ Stock matches the bill: {c.packets} packets</Text>;
+                    })()}
+                    {matches.has(inv.bill_no) && billCheck({ ...inv, other: inv.other || !db.isGcmmfBill(inv.supplier) }, inv.items.map((it) => matchLine(it, stockOf.products)), stockOf.products, inv.crates_in_invoice ?? null).issues.map((c, i) => (
+                      <Text key={`c${i}`} style={{ color: C.red, fontSize: 13 }}>• {c.line >= 0 ? `Line ${c.line + 1}, ${inv.items[c.line].name}: ` : ''}{c.text}</Text>))}
                     {inv.items.map((it, i) => (
                       <View key={i} style={[s.row, { justifyContent: 'space-between' }]}>
                         <Text style={[s.t, { flex: 1, fontSize: 14 }]}>{it.name}</Text>
@@ -220,7 +238,13 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
   const own = useMemo(() => new Map(other ? matched.filter((p): p is number => typeof p === 'number').map((id) => [id, db.ownCost(id)]) : []), [matched]); // eslint-disable-line react-hooks/exhaustive-deps
   const nameOf = (id: number) => { const p = products.find((x) => x.id === id); return p ? `${pname(p)}` : '?'; };
 
+  // 26-Dec-2026: the scanned figures checked by the app; whatever does not agree must be looked at on the paper before adding
+  const check = useMemo(() => billCheck({ ...inv, other }, pick.map((p) => (typeof p === 'number' ? products.find((x) => x.id === p) ?? null : p === 'new' ? 'new' : null)), products, crSent.trim() ? Number(crSent) : null), [inv, pick, products, crSent]);
+  const key = check.issues.map((x) => `${x.line}${x.text}`).join('|');
+  const [seen, setSeen] = useState('');
+  const blocked = check.issues.length > 0 && seen !== key;
   const save = () => {
+    if (blocked) return;
     try {
       const lines = inv.items.flatMap((it, i) => {
         if (pick[i] == null || !(unitsAt(i) > 0)) return [];
@@ -278,6 +302,15 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
   const qtyBox = { width: 72, textAlign: 'center', fontSize: 17, fontWeight: '800', color: C.ink, paddingVertical: 5, borderWidth: 1.5, borderRadius: 9, borderColor: C.butter, backgroundColor: '#fff' } as const;
   return (
     <Sheet visible onClose={onClose} title={`Add bill ${inv.bill_no} to stock`}>
+      <View style={{ backgroundColor: check.issues.length ? C.redSoft : C.greenSoft, borderRadius: 10, padding: 10, gap: 4 }}>
+        <Text style={{ fontWeight: '800', color: check.issues.length ? C.red : C.green }}>{check.issues.length ? check.issues.length === 1 ? 'Check this on the paper bill' : `Check these ${check.issues.length} on the paper bill` : '✓ Scanned figures agree'}</Text>
+        <Text style={[s.t, s.num, { fontSize: 14 }]}>{check.lines} lines · {check.packets} packets{check.crates ? ` · ${check.crates} crates${check.cratesOk ? ' ✓' : ''}` : ''} · {inr(check.sum)}{check.totalOk ? ' ✓' : ''}</Text>
+        {check.issues.map((x, i) => <Text key={i} style={[s.t, s.num, { fontSize: 14 }]}>{x.line >= 0 ? `Line ${x.line + 1}, ${inv.items[x.line].name}: ` : ''}{x.text}</Text>)}
+        {check.issues.length > 0 && <Pressable onPress={() => setSeen(blocked ? key : '')} style={[s.row, { paddingTop: 4 }]} accessibilityRole="checkbox" accessibilityState={{ checked: !blocked }}>
+          <Ionicons name={blocked ? 'square-outline' : 'checkbox'} size={24} color={C.red} />
+          <Text style={[s.t, { flex: 1, fontWeight: '700' }]}>I checked the paper: the products and packets below are right</Text>
+        </Pressable>}
+      </View>
       <Text style={s.sub}>Check what came against the bill. Untick a line if a different item or quantity came, then set what really came.</Text>
       <ScrollView style={{ maxHeight: 440 }} keyboardShouldPersistTaps="handled">
         {inv.items.map((it, i) => {
@@ -287,7 +320,7 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
           return (
             <View key={i} style={{ paddingVertical: 9, borderBottomWidth: 1, borderColor: C.line, gap: 4, backgroundColor: ok ? 'transparent' : C.butterSoft }}>
               <View style={[s.row, { justifyContent: 'space-between' }]}>
-                <Text style={[s.t, { flex: 1, fontSize: 14 }]}>{it.name}</Text>
+                <Text style={[s.t, { flex: 1, fontSize: 14 }, check.issues.some((x) => x.line === i) && { color: C.red, fontWeight: '700' }]}>{i + 1}. {it.name}</Text>
                 <Text style={[s.sub, s.num]}>bill: {billUnits(it)} pkts</Text>
               </View>
               {indent.size > 0 && typeof pick[i] === 'number' && (() => {
@@ -354,7 +387,7 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
       })()}
       {changed > 0 && <Text style={{ color: '#8A5A0B', fontWeight: '700' }}>{changed} line{changed === 1 ? '' : 's'} not as billed: stock will follow what really came.</Text>}
       <Text style={[s.sub, { color: C.blue, fontWeight: '700' }]}>Adds to stock on {new Date(db.workDay()).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'short' })} (today's working date). The date printed on the bill does not matter.</Text>
-      <Btn icon="checkmark" title={`Add to stock · ${new Date(db.workDay()).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`} onPress={save} />
+      <Btn icon="checkmark" title={`Add to stock · ${new Date(db.workDay()).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`} disabled={blocked} onPress={save} />
     </Sheet>
   );
 }

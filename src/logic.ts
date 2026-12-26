@@ -453,21 +453,31 @@ export type BillLine = { code: string; name: string; units_per_case: number; qty
 export const billUnits = (l: BillLine) => round2((l.qty || 0) * (l.units_per_case || 1));
 /** Pack size as "500ml" / "1l" / "200g" (bill says "24x500 ml", price list says "500 ml"). */
 const sizeOf = (s: string) => {
-  const m = s.toLowerCase().match(/(\d+(?:\.\d+)?)\s*(ml|ltr|lt|l|kg|gm|g)\b/);
+  const m = s.toLowerCase().match(/(\d+(?:\.\d+)?)\s*(ml|ltrs?|lt|lit(?:re|er)?s?|l|kgs?|gms?|g)\b/); // "500gms", "1 Litre": other suppliers' bills
   if (!m) return '';
-  const u = { ltr: 'l', lt: 'l', gm: 'g' }[m[2]] ?? m[2];
+  const u = m[2].startsWith('l') ? 'l' : m[2].startsWith('kg') ? 'kg' : m[2].startsWith('g') ? 'g' : m[2];
   return +m[1] + u;
 };
-const NOISE = new Set(['amul', 'pouch', 'crate', 'carton', 'bucket', 'pack', 'tetra', 'tp', 'cup', 'box', 'ml', 'l', 'ltr', 'kg', 'g', 'gm']);
+const NOISE = new Set(['amul', 'pouch', 'crate', 'carton', 'bucket', 'pack', 'tetra', 'tp', 'cup', 'box', 'ml', 'l', 'ltr', 'kg', 'g', 'gm', 'gms', 'kgs', 'ltrs', 'litre', 'liter']);
 const words = (s: string) => s.toLowerCase().replace(/\d+(\.\d+)?\s*x\s*\d+(\.\d+)?/g, ' ').replace(/[^a-z]+/g, ' ').split(' ').filter((w) => w.length > 1 && !NOISE.has(w));
 
+/** How well a bill line's MRP and landing price agree with a product (0 to 2). */
+const priceFit = (l: BillLine, p: { mrp?: number; cost?: number }) => {
+  const c = landingCost(l);
+  return Number(!!l.mrp && !!p.mrp && Math.abs(l.mrp - p.mrp) < 0.01) + Number(c > 0 && !!p.cost && Math.abs(c - p.cost) <= p.cost * 0.08);
+};
 /** Product for a bill line: same material code first, else same pack size + most name words in common. null = ask the user. */
-export function matchLine<P extends { id: number; code: string; name: string; unit: string }>(l: BillLine, products: P[]): P | null {
+export function matchLine<P extends { id: number; code: string; name: string; unit: string; mrp?: number; cost?: number }>(l: BillLine, products: P[]): P | null {
   const code = l.code.trim().toLowerCase();
-  if (code) { const p = products.find((x) => hasCode(x, code)); if (p) return p; }
   // the very same name as on the bill: that product, even when GCMMF printed another material code for it this time
   const nm = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '');
-  if (nm(l.name)) { const same = products.filter((x) => nm(x.name) === nm(l.name)); if (same.length === 1) return same[0]; }
+  const same = nm(l.name) ? products.filter((x) => nm(x.name) === nm(l.name)) : [], named = same.length === 1 ? same[0] : null;
+  const coded = code ? products.find((x) => hasCode(x, code)) : undefined;
+  // 26-Dec-2026: "Gold 24x500 ml" read with the 1 L code went into Gold 1 L. When the code and the name are two products, the MRP and
+  // the landing price say which one it is; with nothing to tell them apart the code stays (billCheck asks to look at the paper either way)
+  if (coded && named && coded.id !== named.id) return priceFit(l, named) > priceFit(l, coded) ? named : coded;
+  if (coded) return coded;
+  if (named) return named;
   const size = sizeOf(l.name), w = words(l.name);
   let best: P | null = null, bestScore = 0;
   for (const p of products) {
@@ -575,6 +585,51 @@ export const landingCost = (l: BillLine & { tax?: number; line_total?: number })
   const total = l.line_total && l.line_total > 0 ? l.line_total : (l.amount || 0) + (l.tax || 0);
   return units > 0 && total > 0 ? round2(total / units) : 0;
 };
+
+type CheckProduct = { id: number; code: string; name: string; unit: string; mrp?: number; cost?: number };
+export type CheckBill = { items: (BillLine & { tax?: number; line_total?: number; qty_unit?: string | null })[]; total: number; items_sum?: number; tax_sum?: number; other?: boolean };
+/**
+ * A scanned bill against itself and the products it goes to (26-Dec-2026: "give me some check to check the scanned figures"). Every
+ * problem is a line to compare with the paper before the bill goes into stock. `picks`: the product of each line (null = skipped).
+ */
+export function billCheck(b: CheckBill, picks: (CheckProduct | null | 'new')[], products: CheckProduct[], crates: number | null) {
+  const issues: { line: number; text: string }[] = [], n2 = (v: number) => String(round2(v)), add = (line: number, text: string) => issues.push({ line, text });
+  const crt = b.items.filter((i) => /CRT/i.test(i.qty_unit || '')).reduce((a, i) => a + (i.qty || 0), 0);
+  const packets = round2(b.items.reduce((a, l) => a + billUnits(l), 0)), sum = round2(b.items.reduce((a, l) => a + (l.amount || 0), 0)), tax = round2(b.items.reduce((a, l) => a + (l.tax || 0), 0));
+  const first = new Map<number, number>();
+  b.items.forEach((l, i) => {
+    // other suppliers print the rate before their discount
+    if (!b.other && l.rate > 0 && l.amount > 0 && Math.abs((l.qty || 0) * l.rate - l.amount) > Math.max(1, l.amount * 0.002)) add(i, `${n2(l.qty)} × ${n2(l.rate)} is not ${n2(l.amount)}`);
+    const per = l.name.match(/(?:^|[^\dx.])(\d+)\s*x\s*\d+(?:\.\d+)?\s*(?:ml|ltr|lt|l|kg|gm|g)\b/i);
+    if (per && l.units_per_case > 1 && Number(per[1]) !== l.units_per_case) add(i, `name says ${per[1]} in a case, read as ${l.units_per_case}`);
+    const p = picks[i];
+    if (p === 'new') add(i, 'no product found: choose it below, else a new product is made');
+    if (!p || p === 'new') return;
+    const a = sizeOf(l.name), z = sizeOf(`${p.name} ${p.unit}`);
+    if (!a && z) add(i, `no pack size read, goes into ${p.name}`);
+    if (a && z && a !== z) add(i, `pack on the bill ${a}, product ${z}`);
+    const owner = l.code.trim() ? products.find((x) => hasCode(x, l.code)) : undefined;
+    if (owner && owner.id !== p.id) add(i, `code ${l.code.trim()} is the code of ${owner.name}`);
+    if (l.mrp && p.mrp && Math.abs(l.mrp - p.mrp) > 0.01) add(i, `MRP on the bill ${n2(l.mrp)}, product ${n2(p.mrp)}`);
+    const c = landingCost(l);
+    if (c > 0 && p.cost && Math.abs(c - p.cost) > p.cost * 0.1) add(i, `price ${n2(c)} a packet, last time ${n2(p.cost)}`);
+    const f = first.get(p.id);
+    if (f != null) add(i, `same product as line ${f + 1}: both go into ${p.name}`); else first.set(p.id, i);
+  });
+  const cratesOk = crates == null || !crt ? null : crates === crt, totalOk = b.total > 0 ? Math.abs(sum + tax - b.total) <= 2 : null;
+  if (cratesOk === false) add(-1, `lines add up to ${n2(crt)} crates, the bill says ${n2(crates!)}`);
+  if (totalOk === false) add(-1, `lines add up to ${n2(sum + tax)}, the bill total is ${n2(b.total)}`);
+  return { issues, lines: b.items.length, packets, crates: crt, cratesOk, sum: round2(sum + tax), totalOk };
+}
+/** A bill already in stock: packets on the bill against the packets the app added, per product. Only the differences. */
+export function billVsStock(b: CheckBill, received: { product_id: number; name: string; qty: number }[], products: CheckProduct[]) {
+  const m = new Map<number, { name: string; bill: number; stock: number }>(), at = (id: number, name: string) => { const x = m.get(id) ?? { name, bill: 0, stock: 0 }; m.set(id, x); return x; };
+  let lost = 0; const unknown: string[] = [];
+  for (const l of b.items) { const p = matchLine(l, products); if (p) at(p.id, p.name).bill += billUnits(l); else { lost += billUnits(l); unknown.push(l.name); } }
+  for (const r of received) at(r.product_id, r.name).stock += r.qty;
+  return { diffs: [...m.values()].map((x) => ({ ...x, bill: round2(x.bill), stock: round2(x.stock) })).filter((x) => Math.abs(x.bill - x.stock) > 0.001)
+    .concat(lost ? [{ name: unknown.join(', '), bill: round2(lost), stock: 0 }] : []), packets: round2(received.reduce((a, r) => a + r.qty, 0)) };
+}
 
 export type SaleLine = { product_id: number | null; name: string; unit: string; retailer_id: number; shop: string; qty: number; price: number; cost: number };
 export type ReturnLine = { product_id: number | null; name: string; unit: string; retailer_id: number | null; shop: string | null; qty: number; price: number; cost: number; restock: number };

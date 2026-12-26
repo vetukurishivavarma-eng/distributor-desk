@@ -228,6 +228,32 @@ console.log('day-book + sales report checks passed');
   assert.equal(packTag({ name: 'Amul Taaza 2x6 L Pouch', unit: '1 L' }), '1 L'); // sold by the litre: say so
   console.log('bill matching checks passed');
 }
+{ // 26-Dec-2026: the 500 ml line read with the 1 L code, and the check of a scanned bill
+  const { matchLine, billCheck, billVsStock } = await import('../src/logic.ts');
+  const P = [{ id: 1, code: 'FCLCP01', name: 'Amul Gold 24x500 ml Pouch', unit: '500 ml', mrp: 36, cost: 33.13 }, { id: 2, code: 'FCLCP02', name: 'Amul Gold 12x1 L Pouch', unit: '1 L', mrp: 72, cost: 66.17 }];
+  const l = (code: string, name: string, qty: number, per: number, rate: number, mrp: number) => ({ code, name, qty, units_per_case: per, rate, amount: Math.round(qty * rate * 100) / 100, mrp, qty_unit: 'CRT' });
+  const half = l('FCLCP02', 'Amul Gold 24x500 ml Pouch', 2, 24, 795, 36), litre = l('FCLCP02', 'Amul Gold 12x1 L Pouch', 3, 12, 794.04, 72), bill = { items: [half, litre], total: 3972.12 };
+  assert.deepEqual(bill.items.map((x) => matchLine(x, P)?.id), [1, 2], 'a wrong code does not beat name, MRP and price');
+  assert.equal(matchLine(l('FCLCP02', 'Amul Gold 24x500 ml Pouch', 1, 12, 794.04, 72), P)?.id, 2, 'a misread name does not beat code, MRP and price');
+  const at = (ids: number[], b = bill, crates: number | null = 5) => billCheck(b, ids.map((i) => P[i - 1]), P, crates).issues.map((x) => `${x.line}:${x.text}`);
+  assert.deepEqual(at([1, 2]), ['0:code FCLCP02 is the code of Amul Gold 12x1 L Pouch'], 'right product, still asked to look');
+  assert.equal(at([2, 2]).length, 4, 'the wrong product: pack, MRP, price and two lines on one product');
+  const good = { ...bill, items: [{ ...half, code: 'FCLCP01' }, litre] };
+  assert.deepEqual(at([1, 2], good), []); assert.deepEqual(at([1, 2], good, 6), ['-1:lines add up to 5 crates, the bill says 6']);
+  assert.deepEqual(at([1, 2], { ...good, total: 4972.12 }), ['-1:lines add up to 3972.12, the bill total is 4972.12']);
+  assert.deepEqual(at([1, 2], { ...good, items: [{ ...good.items[0], units_per_case: 12 }, litre] })[0], '0:name says 24 in a case, read as 12');
+  assert.match(at([1, 2], { ...good, items: [{ ...good.items[0], qty: 20 }, litre] })[0], /0:20 × 795 is not 1590/);
+  const S = (a: number, b: number) => [{ product_id: 1, name: P[0].name, qty: a }, { product_id: 2, name: P[1].name, qty: b }];
+  assert.deepEqual(billVsStock(bill, S(48, 36), P), { diffs: [], packets: 84 });
+  assert.deepEqual(billVsStock(bill, S(0, 84), P).diffs.map((d) => [d.bill, d.stock]), [[48, 0], [36, 84]]);
+  // "500gms" on another supplier's bill went into Butter 10x10 g: the size is read, and without a sure product the app asks
+  const B = [{ id: 5, code: 'BTRCP02', name: 'Amul Butter 30x500 Gm CP', unit: '500 g', mrp: 325, cost: 288 }, { id: 6, code: 'BTRCP17', name: 'Amul Butter 100x10x10 g', unit: '10 g', mrp: 690, cost: 599 }];
+  const g = { code: '', name: 'Butter 500gms 325/-', qty: 60, units_per_case: 1, rate: 303, amount: 17000 };
+  assert.equal(matchLine(g, B), null);
+  const o = (p: (typeof B)[0] | 'new') => billCheck({ items: [g], total: 0, other: true }, [p], B, null).issues.map((x) => x.text);
+  assert.deepEqual(o(B[0]), []); assert.deepEqual(o('new').length, 1); assert.deepEqual(o(B[1]), ['pack on the bill 500g, product 10g', 'price 283.33 a packet, last time 599']);
+  console.log('scanned bill checks passed');
+}
 {
   const { productFromLine, matchLine } = await import('../src/logic.ts');
   const p = productFromLine({ hsn: '040120', code: 'STDCP01', name: 'Amul Shakti 24x500 ml Pouch', units_per_case: 24, qty: 4, rate: 727.2, amount: 2908.8, mrp: 33 });

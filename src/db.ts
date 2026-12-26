@@ -3,7 +3,7 @@ import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION,
 import type { Sql } from './syncengine';
 import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct, pname } from './logic';
 import { lineOf, lineKey, LINES, isGcmmfLine, countKey, type BizLine } from './logic';
-import { setMoneyHidden, isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, splitModes, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart, loads, creditOver } from './logic';
+import { setMoneyHidden, hasCode, isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, splitModes, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart, loads, creditOver } from './logic';
 import { gstinOk, taxOf, gstInvoice, finYear, GST_STATES, groupOf } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
@@ -251,6 +251,8 @@ export function saveProduct(p: Pick<Product, 'name' | 'code' | 'unit' | 'categor
 /** A product takes the bill's name; a new GCMMF material code is added to its codes (GCMMF changes codes of the same item), own short codes give way. */
 function setBillName(id: number, name: string, code: string, at: number) {
   const cur = db.getFirstSync<{ code: string }>('SELECT code FROM products WHERE id = ?', id)?.code ?? '';
+  // a code another product already carries was misread or misprinted on this line: never give it to two products (26-Dec-2026)
+  if (code.trim() && db.getAllSync<{ id: number; code: string }>('SELECT id, code FROM products WHERE id <> ? AND code LIKE ?', id, `%${code.trim()}%`).some((p) => hasCode(p, code))) code = '';
   const keep = !isGcmmfCode(code) ? (cur || code.trim()) : isGcmmfCode(cur) ? addCode(cur, code) : code.trim();
   db.runSync('UPDATE products SET name = ?, code = ?, updated_at = ? WHERE id = ?', name.trim(), keep, at, id);
 }
@@ -2272,6 +2274,13 @@ export function sales(from: number, to: number) {
 }
 
 // ---- supplier bills -> stock received ----
+/** Packets each bill added to stock, by bill number (bills received since `from`). */
+export function receivedLines(from: number) {
+  const m = new Map<string, { product_id: number; name: string; qty: number }[]>();
+  for (const r of db.getAllSync<{ no: string; product_id: number; name: string; qty: number }>(`SELECT u.bill_no no, m.product_id, p.name, m.qty FROM purchases u
+      JOIN stock_moves m ON m.created_at = u.created_at AND m.kind = 'recv' JOIN products p ON p.id = m.product_id WHERE u.created_at >= ?`, from)) m.set(r.no, [...(m.get(r.no) ?? []), r]);
+  return m;
+}
 export const receivedBillNos = () => new Set(db.getAllSync<{ bill_no: string }>('SELECT bill_no FROM purchases').map((r) => r.bill_no));
 /**
  * The product's own landing price (GCMMF's bill or price sheet), null when it has none: no price yet, or its price came from another

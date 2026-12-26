@@ -2324,6 +2324,14 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.deleteOrder(big);
   assert.equal(count().counted, counted); assert.equal(stock(), 20);
 }
+{ // 26-Dec-2026: a line read with another product's code never puts that code on the product it goes to; the bill is compared with its stock
+  D.setRole('admin'); D.setWorkDay(Date.now());
+  const half = D.saveProduct({ name: 'Codetest 24x500 ml Pouch', code: 'ZZLCP01', unit: '500 ml', category: 'Milk', price: 34, mrp: 36, stock: 0, low_at: 0 }), litre = D.saveProduct({ name: 'Codetest 12x1 L Pouch', code: 'ZZLCP02', unit: '1 L', category: 'Milk', price: 67, mrp: 72, stock: 0, low_at: 0 });
+  D.receiveBill({ bill_no: 'CODETEST1', supplier: 'GCMMF (Amul)', bill_date: '', total: 100 }, [{ productId: half, units: 48, cost: 33, billName: 'Codetest 24x500 ml Pouch', billCode: 'ZZLCP02' }, { productId: litre, units: 36, cost: 66, billName: 'Codetest 12x1 L Pouch', billCode: 'ZZLCP02' }]);
+  assert.deepEqual([half, litre].map((i) => { const p = D.products().find((x) => x.id === i)!; return [p.code, p.stock]; }), [['ZZLCP01', 48], ['ZZLCP02', 36]]);
+  assert.deepEqual(D.receivedLines(0).get('CODETEST1')!.map((l) => [l.product_id, l.qty]).sort(), [[half, 48], [litre, 36]].sort());
+  D.deletePurchase((D.syncSql.all("SELECT id FROM purchases WHERE bill_no = 'CODETEST1'") as { id: number }[])[0].id); for (const i of [half, litre]) D.deleteProduct(i);
+}
 { // 25-Dec-2026: the stock point login's own cash, with the admin's tick
   D.setRole('admin'); D.setWorkDay(Date.now());
   assert.throws(() => { D.setRole('stock', 9031); D.addCashMove('deposit', 'x', 'BOI', 1); });
