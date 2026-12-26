@@ -2019,3 +2019,5 @@ one tap marks all of a shop's UPI payments with no account; open the shop to cha
 `markPayments` checks every payment first, then saves all in one transaction (`changed()` must stay outside a transaction).
 Also in 167: the WhatsApp indent is in GCMMF's milk order form (`indentText`): AMD name, retailer no. (Business details, `amd_name` /
 `amd_no`), then product name as in the app and the crates. No product codes, no total.
+Also in 167: a shop can pay by "UPI to other ›" = any app user (`PayChips`, one component for every payment form: shop page, counter sale,
+corrections, Cash in hand, How each shop paid). That person then holds the money until a bank entry names them. Each shop shows its totals by way.

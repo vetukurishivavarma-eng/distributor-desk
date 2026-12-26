@@ -6,6 +6,7 @@ import * as db from '../db';
 import { C, s, Btn, Search, Sheet, useData } from '../ui';
 import { inr, round2, groupOf, packTag, pname } from '../logic';
 import { Chip } from './Retailers';
+import PayChips from './PayChips';
 
 type Mode = 'Cash' | 'UPI' | 'Credit';
 
@@ -98,8 +99,8 @@ export default function StockSale({ navigation }: any) {
           <Text style={s.sub}>{chosen.length} product{chosen.length === 1 ? '' : 's'}</Text>
           <Text style={[s.h2, s.num]}>Total {inr(total)}</Text>
         </View>
+        <PayChips value={{ mode, to }} extra={[{ label: 'Credit (due)', mode: 'Credit', to: '' }]} onPick={(w) => { setMode(w.mode as Mode); setTo(w.to); }} />
         <View style={[s.row, { gap: 8, flexWrap: 'wrap' }]}>
-          {[...db.payWays(), { label: 'Credit (due)', mode: 'Credit', to: '' }].map((w) => <Chip key={w.label} on={mode === w.mode && (w.mode !== 'UPI' || to === w.to)} text={w.label} onPress={() => { setMode(w.mode as Mode); setTo(w.to); }} />)}
           {mode !== 'Credit' && <TextInput value={paid} onChangeText={(v) => setPaid(v.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" placeholder={total ? String(total) : 'received'}
             placeholderTextColor="#8A9196" accessibilityLabel="Amount received"
             style={{ flex: 1, minWidth: 90, borderWidth: 1, borderColor: C.line, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6, fontSize: 16, color: C.ink, backgroundColor: '#fff' }} />}

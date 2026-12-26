@@ -8,6 +8,7 @@ import { C, s, Btn, useData, ask } from '../ui';
 import { inr } from '../logic';
 import DateBar from './DateBar';
 import { Chip } from './Retailers';
+import PayChips from './PayChips';
 
 const hm = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
 const ownAmount = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
@@ -158,11 +159,7 @@ export default function CashHand({ route }: any) {
                   <Text style={s.t} numberOfLines={1}>{p.shop} <Text style={[s.num, { fontWeight: '800' }]}>{inr(p.amount)}</Text></Text>
                   <Text style={s.sub} numberOfLines={1}>{hm(p.at)}{p.route ? ` · ${p.route}` : ''}{p.by ? ` · by ${p.by}` : ''}{p.mode === 'UPI' && !p.upi_to ? ' · UPI: which account?' : ''}</Text>
                 </View>
-                {p.mode === 'Cash' || p.mode === 'UPI' ? db.payWays().map((w) => { const on = db.payText(p) === w.label; return (
-                  <Pressable key={w.label} onPress={() => { try { db.setPaymentMode(p.id, w.mode as 'Cash' | 'UPI', w.to); } catch (e: any) { Alert.alert('Not changed', e.message); } }} accessibilityRole="radio" accessibilityState={{ selected: on }}
-                    style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 99, borderWidth: 1, borderColor: on ? C.blue : C.line, backgroundColor: on ? C.blue : '#fff' }}>
-                    <Text style={{ fontWeight: '700', color: on ? '#fff' : C.ink }}>{w.label}</Text>
-                  </Pressable>); }) : <Text style={s.sub}>{p.mode}</Text>}
+                {p.mode === 'Cash' || p.mode === 'UPI' ? <PayChips value={{ mode: p.mode, to: p.upi_to }} onPick={(w) => { try { db.markPayments([p.id], w); } catch (e: any) { Alert.alert('Not changed', e.message); } }} /> : <Text style={s.sub}>{p.mode}</Text>}
               </View>
             ))}
           </View>

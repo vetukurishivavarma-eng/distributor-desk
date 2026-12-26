@@ -1587,6 +1587,7 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     assert.throws(() => D.markPayments(ids(), Z), /frozen|closed/); assert.equal(get(61).upi_to, '', 'one frozen day in it: none are changed');
     const was = get(500)?.upi_to; D.setRole('admin', 1); D.markPayments([get(61).id, get(64).id], Z);
     assert.deepEqual([get(61).upi_to, get(64).upi_to, get(62).upi_to, get(63).mode, get(500)?.upi_to], ['Owner Z', 'Owner Z', 'BOI', 'Cash', was]);
+    assert.ok(me().how.some((h) => h.label === 'UPI to Owner Z' && h.amount === 125), 'the total to any other person is shown'); assert.ok(D.cashPeople().includes('Owner Z'), 'who then holds that money');
     for (const a of [61, 62, 63, 64]) D.deletePayment(get(a).id); D.setRole('ops', 9);
   }
   { // 1.46.39 the money trail: shops paid = in the bank + with people + gap

@@ -6,6 +6,7 @@ import { C, s, Btn, Field, Sheet, useData, Empty } from '../ui';
 import { dayText, inr, parseDay, round2, packTag } from '../logic';
 import { fmtDate } from '../files';
 import { Chip } from './Retailers';
+import PayChips from './PayChips';
 
 const WHAT: Record<string, string> = { order: 'Order', payment: 'Payment', return: 'Return', crates: 'Crates', prevdue: 'Previous due' };
 const when = (ms: number) => `${fmtDate(ms)} ${new Date(ms).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`;
@@ -101,7 +102,7 @@ export function CorrectEntrySheet({ entry, onClose }: { entry: LedgerEntry; onCl
       <Field label="Date (DD-MM-YYYY)" value={date} onChangeText={setDate} keyboardType="numbers-and-punctuation" />
       {p && <>
         <Field label="Amount ₹" value={a} onChangeText={setA} keyboardType="decimal-pad" />
-        <View style={[s.row, { flexWrap: 'wrap' }]}>{[...db.payWays(), { label: 'Cheque/Bank', mode: 'Cheque/Bank', to: '' }].map((m) => <Chip key={m.label} on={mode.mode === m.mode && mode.to === m.to} text={m.label} onPress={() => setMode({ mode: m.mode, to: m.to })} />)}</View>
+        <PayChips value={mode} extra={[{ label: 'Cheque/Bank', mode: 'Cheque/Bank', to: '' }]} onPick={(m) => setMode({ mode: m.mode, to: m.to })} />
         <Field label="Note" value={note} onChangeText={setNote} />
       </>}
       {r && <>

@@ -1570,7 +1570,7 @@ export const setPhonepeShops = (ids: number[]) => setCollectRoute(PHONEPE, 'Phon
 export function phonepeList(day: number) {
   const ids = phonepeShops(), end = day + DAY;
   const rs = new Map(retailers().map((r) => [r.id, r])), split = dueSplitMap(day);
-  const last = new Map(db.getAllSync<{ id: number; at: number; amount: number; mode: string }>(`SELECT p.retailer_id id, p.created_at at, p.amount, p.mode FROM payments p
+  const last = new Map(db.getAllSync<{ id: number; at: number; amount: number; mode: string; upi_to: string }>(`SELECT p.retailer_id id, p.created_at at, p.amount, p.mode, p.upi_to FROM payments p
       WHERE p.created_at < ? AND p.created_at = (SELECT MAX(q.created_at) FROM payments q WHERE q.retailer_id = p.retailer_id AND q.created_at < ?)`, end, end).map((x) => [x.id, x]));
   const bill = new Map(db.getAllSync<{ id: number; at: number }>('SELECT retailer_id id, MAX(created_at) at FROM orders WHERE created_at < ? GROUP BY retailer_id', end).map((x) => [x.id, x.at]));
   const paidToday = new Map(db.getAllSync<{ id: number; v: number }>('SELECT retailer_id id, SUM(amount) v FROM payments WHERE created_at >= ? AND created_at < ? GROUP BY retailer_id', day, end).map((x) => [x.id, x.v]));
@@ -1579,7 +1579,7 @@ export function phonepeList(day: number) {
     const days = lp ? Math.max(0, Math.round((dayStart(day) - dayStart(lp.at)) / DAY)) : null; // days since the last payment (0 = today)
     const late = r.due >= 1 && (days == null || days >= PHONEPE_LATE);
     return { id: r.id, name: r.name, route: r.route, due: round2(r.due), prev: round2(sp.prev), today: round2(sp.today), paidToday: round2(paidToday.get(r.id) ?? 0),
-      lastPaid: lp ? { at: lp.at, amount: round2(lp.amount), mode: lp.mode } : null, days, lastBill: bill.get(r.id) ?? null, late };
+      lastPaid: lp ? { at: lp.at, amount: round2(lp.amount), mode: payText(lp) } : null, days, lastBill: bill.get(r.id) ?? null, late };
   }).sort((a, b) => Number(b.late) - Number(a.late) || Number(b.due >= 1) - Number(a.due >= 1) || (b.days ?? 1e9) - (a.days ?? 1e9) || b.due - a.due); // not paying, then owing (longest unpaid first), then the rest
   return { shops, due: round2(shops.reduce((a, x) => a + Math.max(0, x.due), 0)), paidToday: round2(shops.reduce((a, x) => a + x.paidToday, 0)),
     late: shops.filter((x) => x.late).length, lateDue: round2(shops.filter((x) => x.late).reduce((a, x) => a + x.due, 0)), missing: ids.length - shops.length };
@@ -1944,13 +1944,15 @@ export function deletePayment(id: number) {
 export const setPaymentMode = (id: number, mode: 'Cash' | 'UPI', upiTo = '') => markPayments([id], { label: '', mode, to: upiTo });
 /** 1.46.41: every payment since 1 December by shop; `open` = its UPI payments with no account said. Most to mark first. */
 export const MARK_FROM = new Date(2026, 11, 1).getTime();
-export type MarkShop = { id: number; name: string; route: string; pays: { id: number; at: number; amount: number; mode: string; upi_to: string }[]; open: { id: number; amount: number }[] };
+export type MarkShop = { id: number; name: string; route: string; how: { label: string; amount: number }[]; // how: the totals, cash / UPI to whom
+  pays: { id: number; at: number; amount: number; mode: string; upi_to: string }[]; open: { id: number; amount: number }[] };
 export function paymentsToMark(): MarkShop[] {
   const m = new Map<number, MarkShop>();
   for (const p of db.getAllSync<{ id: number; at: number; amount: number; mode: string; upi_to: string; rid: number; name: string; route: string }>(`SELECT p.id, p.created_at at, p.amount, p.mode, p.upi_to, r.id rid, r.name, r.route
       FROM payments p JOIN retailers r ON r.id = p.retailer_id WHERE p.created_at >= ? ORDER BY p.created_at DESC`, MARK_FROM)) {
-    const x = m.get(p.rid) ?? { id: p.rid, name: p.name, route: p.route || MAIN_POINT, pays: [], open: [] }; m.set(p.rid, x);
+    const x = m.get(p.rid) ?? { id: p.rid, name: p.name, route: p.route || MAIN_POINT, how: [], pays: [], open: [] }; m.set(p.rid, x);
     x.pays.push(p); if (p.mode === 'UPI' && !p.upi_to) x.open.push(p);
+    const l = p.mode === 'UPI' && !p.upi_to ? 'UPI, account not said' : payText(p), h = x.how.find((y) => y.label === l); if (h) h.amount = round2(h.amount + p.amount); else x.how.push({ label: l, amount: p.amount });
   }
   const t = (x: MarkShop) => x.open.reduce((a, p) => a + p.amount, 0);
   return [...m.values()].sort((a, b) => t(b) - t(a) || a.name.localeCompare(b.name));
