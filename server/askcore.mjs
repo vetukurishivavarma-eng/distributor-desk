@@ -1179,6 +1179,9 @@ function bankDay(day) {
   };
 }
 var CASH_FROM = new Date(2026, 11, 7).getTime();
+var PERSON_OUT = "(kind NOT IN ('deposit', 'handover') AND to_acct = 'GCMMF' AND from_acct NOT IN ('', 'BOI', 'Central Bank', 'HDFC', 'Uttamam', 'Own money', 'Collection'))";
+var cashMoves = (from, end) => db.getAllSync(`SELECT * FROM transfers WHERE (kind IN ('deposit', 'handover') OR ${PERSON_OUT}) AND at >= ? AND at < ? ORDER BY at`, from, end);
+var toGcmmfDirect = (t) => t.kind !== "deposit" && t.kind !== "handover";
 var sentToGcmmf = (day) => db.getFirstSync(`SELECT ROUND(COALESCE(SUM(amount), 0), 2) t FROM transfers WHERE to_acct = 'GCMMF' AND kind != 'deposit' AND at >= ? AND at < ?`, day, day + DAY).t;
 function bizSetup() {
   const m = Object.fromEntries(db.getAllSync("SELECT k, v FROM settings WHERE k LIKE 'biz_%'").map((r) => [r.k, r.v]));
@@ -1414,11 +1417,12 @@ function dayTally(day, lite = false) {
   const yk = dayKey(day - DAY), stale = { cash: !!prevCash && prevCash.k !== yk, bank: !!prevBank && prevBank.k !== yk, gcmmf: !!prevG && prevG.k !== yk };
   const gmv = bookMoves("GCMMF", day, to);
   const typed = { cash: row?.cash ?? null, bank: row?.bank ?? null, gcmmf: row?.balance ?? null };
-  const depCash = round2(Math.max(0, bk.deposited - m.upi - m.other));
+  const direct = round2(cashMoves(day, to).filter(toGcmmfDirect).reduce((a, t) => a + t.amount, 0));
+  const depCash = round2(Math.max(0, bk.deposited + direct - m.upi - m.other));
   const expect = {
     cash: prevCash && !stale.cash ? round2(prevCash.cash + m.cash - depCash - expCash) : null,
     // expenses paid in cash
-    bank: prevBank && !stale.bank ? round2(prevBank.bank + bk.deposited - sentOut - expBank) : null,
+    bank: prevBank && !stale.bank ? round2(prevBank.bank + bk.deposited - (sentOut - direct) - expBank) : null,
     gcmmf: prevG && !stale.gcmmf ? round2(prevG.balance + gmv.inn - gmv.out + gmv.crates + gmv.adj) : null
   };
   const diff = (a, b) => a != null && b != null ? round2(a - b) : null;

@@ -1627,6 +1627,13 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
       drop(); D.addTransfer(1033, 'BOI', '', D.stamp(), 'BOI', 'deposit'); assert.equal(left(), 0); assert.equal(D.moneyTrail(wd).unnamed.find((x) => x.amount === 1033)?.maybe, D.SHOPS_UPI, 'still asks who sent it, with the likely answer');
       drop(); for (const p of D.paymentsOn(wd)) if (p.upi_to === 'BOI' && !boi.includes(p.id)) D.deletePayment(p.id); D.setRole('ops', 9);
     }
+    { // 1.46.42 GCMMF paid from a person's own account: off that person, to GCMMF, no bank moves, still no gap
+      const z = () => row('Owner Z')?.closing ?? 0, z0 = z(), g0 = D.moneyTrail(wd).gap, b0 = D.bankBalancesAsOf(wd).find((x) => x.bank === 'BOI')!.amount, s0 = D.sentToGcmmf(wd);
+      D.addCashMove('gcmmf', 'Owner Z', '', 120, ''); near(z(), z0 - 120, 'off the person'); near(D.moneyTrail(wd).gap, g0, 'no gap'); near(D.moneyTrail(wd).direct.today, 120, 'said on its own line');
+      near(D.bankBalancesAsOf(wd).find((x) => x.bank === 'BOI')!.amount, b0, 'BOI does not move'); near(D.sentToGcmmf(wd), s0 + 120, 'GCMMF got it');
+      assert.throws(() => D.addCashMove('gcmmf', 'BOI', '', 5), /whose account/); D.setRole('delivery', 91); assert.throws(() => D.addCashMove('gcmmf', 'Owner Z', '', 5)); D.setRole('ops', 9);
+      D.deleteTransfer(D.allTransfers().find((t) => t.from_acct === 'Owner Z' && t.to_acct === 'GCMMF')!.id); near(z(), z0, 'deleted: back');
+    }
     const dep = D.moneyTrail(wd).unnamed.find((x) => x.amount === 300)!; assert.ok(dep, 'a bank entry with no sender is listed');
     D.setDepositFrom(dep.id, 'Owner Z'); near(row('Owner Z').closing, 0, 'named: it comes off that person'); near(D.moneyTrail(wd).gap, t0.gap, 'nothing lost');
     assert.ok(!D.moneyTrail(wd).unnamed.some((x) => x.id === dep.id));

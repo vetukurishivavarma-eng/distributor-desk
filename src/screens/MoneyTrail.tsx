@@ -44,7 +44,8 @@ export default function MoneyTrail({ navigation }: any) {
           <Line big name="1. Shops paid" a={t.today.paid} b={t.total.paid} onPress={() => go('WayShops')} />
           {t.ways.map((w) => <Line key={w.label} name={w.label} a={w.today} b={w.total} onPress={() => go('WayShops', { way: w.label })} />)}
           <Text style={[s.sub, { paddingLeft: 12, paddingBottom: 6 }]}>Tap a line to see its shops.</Text>
-          <Line big name="2. Reached the bank" a={t.today.bank} b={t.total.bank} tone={C.green} onPress={edit ? () => go('BankCheck') : undefined} />
+          <Line big name={t.direct.total > 0 ? '2. Reached the bank or GCMMF' : '2. Reached the bank'} a={t.today.bank + t.direct.today} b={t.total.bank + t.direct.total} tone={C.green} onPress={edit ? () => go('BankCheck') : undefined} />
+          {t.direct.total > 0 && <Line name="Paid to GCMMF from people's accounts" a={t.direct.today} b={t.direct.total} />}
           <View style={[s.row, { gap: 6, paddingVertical: 8, borderTopWidth: 1, borderColor: C.line }]}>
             <Text style={{ flex: 1, fontSize: 15, fontWeight: '800', color: '#8A5A0B' }} onPress={edit ? () => go('CashHand') : undefined}>3. Still with people now{edit ? ' ›' : ''}</Text>{num(t.held, { fontWeight: '800', color: '#8A5A0B' })}
           </View>

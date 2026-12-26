@@ -12,19 +12,20 @@ import PayChips from './PayChips';
 
 const hm = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
 const ownAmount = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
-type How = 'deposit' | 'transfer' | 'handover';
+type How = 'deposit' | 'transfer' | 'handover' | 'gcmmf';
 const HOW: { k: How; t: string; icon: any }[] = [
   { k: 'deposit', t: 'Cash deposit', icon: 'business-outline' },
   { k: 'transfer', t: 'UPI to bank', icon: 'phone-portrait-outline' },
   { k: 'handover', t: 'Handed over', icon: 'people-outline' },
+  { k: 'gcmmf', t: 'Paid GCMMF from own account', icon: 'receipt-outline' }, // ops / admin only
 ];
 const LINES: { k: keyof db.CashRow; t: string }[] = [
   { k: 'opening', t: 'In hand at start' },
   { k: 'collected', t: 'Cash collected' },
-  { k: 'upi', t: 'UPI to own account' },
+  { k: 'upi', t: 'UPI received' },
   { k: 'got', t: 'Got from others' },
   { k: 'gave', t: 'Handed over' },
-  { k: 'banked', t: 'To bank' },
+  { k: 'banked', t: 'Bank / GCMMF' },
   { k: 'closing', t: 'In hand now' },
 ];
 
@@ -55,7 +56,8 @@ export default function CashHand({ route }: any) {
   const held = (n: string) => d.people.find((p) => p.name === n)?.closing ?? 0;
   const money = (amount: number) => d.own ? ownAmount.format(amount) : inr(amount);
   const loadRecipients = () => cashRecipients().then(setRecipients).catch((e: Error) => Alert.alert('Could not load users', e.message));
-  useEffect(() => { if (d.own) loadRecipients(); }, [d.own]);
+  useEffect(() => { if (d.own) loadRecipients(); else if (d.ops) cashRecipients().then(setRecipients).catch(() => {}); }, [d.own, d.ops]);
+  const all = [...new Set([...names, ...(d.ops ? [...recipients, session()?.user.name ?? ''] : [])])].filter((n) => n && n !== db.CASH_OFFICE); // ops: every active user can be given money
   const pickFrom = (n: string) => { setFrom(n); const h = held(n); setAmt(h > 0 ? String(h) : ''); if (to === n) setTo(''); };
   const save = async () => {
     const a = Number(amt);
@@ -112,13 +114,14 @@ export default function CashHand({ route }: any) {
               <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>{names.map((n) => <Chip key={n} on={from === n} text={`${n}${held(n) > 0.004 ? ` · ${inr(held(n))}` : ''}`} onPress={() => pickFrom(n)} />)}</View>
             </>}
             <Text style={s.label}>What happened</Text>
-            <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>{HOW.map((h) => <Chip key={h.k} on={how === h.k} text={h.t} onPress={() => { setHow(h.k); setTo(''); }} />)}</View>
-            <Text style={s.label}>{how === 'handover' ? 'Given to' : 'Into bank'}</Text>
-            <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>
-              {(how === 'handover' ? (d.own ? recipients : [...names.filter((n) => n !== from && n !== db.CASH_OFFICE), ...(names.includes(db.CASH_OFFICE) || from === db.CASH_OFFICE ? [] : [db.CASH_OFFICE])]) : [...db.BANKS]).map((n) => <Chip key={n} on={to === n} text={n} onPress={() => setTo(n)} />)}
-            </View>
+            <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>{HOW.filter((h) => d.ops || h.k !== 'gcmmf').map((h) => <Chip key={h.k} on={how === h.k} text={h.t} onPress={() => { setHow(h.k); setTo(''); }} />)}</View>
+            {how === 'gcmmf' && <Text style={s.sub}>{from || 'This person'} paid GCMMF from a personal account. It comes off the money with them and counts as paid to GCMMF. The BOI balance does not change.</Text>}
+            {how !== 'gcmmf' && <Text style={s.label}>{how === 'handover' ? 'Given to' : 'Into bank'}</Text>}
+            {how !== 'gcmmf' && <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>
+              {(how === 'handover' ? (d.own ? recipients : [...all.filter((n) => n !== from), ...(names.includes(db.CASH_OFFICE) || from === db.CASH_OFFICE ? [] : [db.CASH_OFFICE])]) : [...db.BANKS]).map((n) => <Chip key={n} on={to === n} text={n} onPress={() => setTo(n)} />)}
+            </View>}
             {how === 'handover' && !!d.own && !recipients.length && <Btn kind="ghost" title="Reload users" onPress={loadRecipients} />}
-            {how === 'handover' && d.ops && <TextInput value={names.includes(to) || to === db.CASH_OFFICE ? '' : to} onChangeText={setTo} placeholder="Someone else: type the name (e.g. Mallina prasad)"
+            {how === 'handover' && d.ops && <TextInput value={all.includes(to) || to === db.CASH_OFFICE ? '' : to} onChangeText={setTo} placeholder="Someone else: type the name (e.g. Mallina prasad)"
               style={{ fontSize: 15, color: C.ink, borderWidth: 1, borderColor: C.line, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8 }} />}
             <View style={{ gap: 8 }}>
               <TextInput value={amt} onChangeText={(v) => setAmt(v.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" placeholder="Amount ₹" selectTextOnFocus
@@ -126,7 +129,7 @@ export default function CashHand({ route }: any) {
               <TextInput value={note} onChangeText={setNote} placeholder="Note (optional)"
                 style={{ fontSize: 15, color: C.ink, borderWidth: 1, borderColor: C.line, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8 }} />
             </View>
-            <Btn icon="checkmark" title="Save" disabled={!giver || !to || !(Number(amt) > 0)} onPress={save} />
+            <Btn icon="checkmark" title="Save" disabled={!giver || (!to && how !== 'gcmmf') || !(Number(amt) > 0)} onPress={save} />
           </View>
         )}
 

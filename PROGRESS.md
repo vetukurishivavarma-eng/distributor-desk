@@ -2029,3 +2029,5 @@ PhonePe Business QR (shops pay BOI through it) sends one total for several shops
 (or 2-3 days') UPI to BOI, then shop by shop. A total that agrees with nothing is said (`loose`), not guessed.
 Admin allows Ops or one delivery login (`mark_old:<ops|uid>`, on How each shop paid) to say how payments from 1 Dec were made, nothing else; a
 delivery login never for money counted with itself. The server checks the same.
+GCMMF paid from a person's account while net banking is down: Cash in hand → "Paid GCMMF from own account" (`addCashMove('gcmmf')`: kind out, from_acct = the
+person). It comes off that person, counts as paid to GCMMF, no bank balance moves, and Collection shows it on its own line.
