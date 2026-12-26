@@ -3,7 +3,7 @@ import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import * as db from '../db';
 import { C, s, Btn, Field, Pill, Search, Sheet } from '../ui';
 import { parseOrderMessages, matchOrderItem, packTag, pname } from '../logic';
-import { dayLabel } from './Requests';
+import { dayLabel } from './OrderDay';
 
 type Line = { raw: string; name: string; qty: number; crates: boolean; pid: number | null };
 

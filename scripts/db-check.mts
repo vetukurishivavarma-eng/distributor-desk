@@ -823,6 +823,24 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   assert.equal(L.indentQty(row.requested, 24).packets, 48, 'rounded up to 2 crates');
   D.saveIndent(tmr, [{ id: P, qty: 48 }]);
   assert.equal(D.indentOf(tmr).get(P), 48);
+  { // 1.46.40 orders and indent together: ordered 32, free stock taken off, whole crates suggested; the typed indent and the orders stay
+    const at = () => D.indentPlan(tmr).find((r) => r.id === P)!, st = (n: number) => D.syncSql.run('UPDATE products SET stock = ? WHERE id = ?', n, P);
+    assert.deepEqual([at().requested, at().free, at().suggest, at().indent], [32, 0, 48, 48]);
+    st(10); assert.deepEqual([at().free, at().suggest], [10, 24], '22 more needed: 1 crate');
+    D.setRole('admin'); D.saveRetailer({ name: 'Unbilled Shop', phone: '', area: '', code: 'UBS', opening_due: 0, credit_limit: 0, route: '', route_days: 127, route_seq: 0 }); D.setRole('ops');
+    const sC = D.retailers().find((r) => r.name === 'Unbilled Shop')!; // not billed today: its order for today comes off the free stock
+    D.setRequest(sC.id, today, [{ product: Pr, qty: 6 }]); D.setRequest(sC.id, tmr, [], 1, true); st(10);
+    assert.deepEqual([at().requested, at().free, at().suggest], [32, 4, 48], "today's order still to bill is not free");
+    D.setRequest(sC.id, today, []); D.setRequest(sC.id, tmr, []); D.setRole('admin'); D.deleteRetailer(sC.id); D.setRole('ops');
+    st(0); assert.equal(D.indentPlan(today).find((r) => r.id === P)!.suggest, 0, 'no suggestion once the day has come');
+    const sum = (more?: Map<number, number>) => L.indentSums(D.indentPlan(tmr).filter((r) => r.id === P), more);
+    assert.deepEqual([sum().orders, sum().indent, sum().short], [1.3, 2, []]);
+    assert.deepEqual(sum(new Map([[P, 20]])).short, [{ id: P, packets: 4 }], 'what is being typed counts');
+    assert.equal(D.indentSent(tmr), null); D.markIndentSent(tmr); assert.equal(D.indentSent(tmr)!.changed, false);
+    D.saveIndent(tmr, [{ id: P, qty: 24 }]); assert.equal(D.indentSent(tmr)!.changed, true, 'changed after sending'); assert.equal(sum().short[0].packets, 8);
+    assert.deepEqual(D.requestOf(sA.id, tmr).map((x) => x.qty), [20], 'cutting the indent leaves the order'); D.saveIndent(tmr, [{ id: P, qty: 48 }]); assert.equal(D.indentSent(tmr)!.changed, false);
+    const m = D.indentMoney(tmr); assert.ok(m.have == null || Math.abs(m.have - (m.gcmmf! + m.bank! + m.people)) < 0.01);
+  }
   D.setRole('delivery'); assert.throws(() => D.setRequest(sA.id, tmr, [{ product: Pr, qty: 1 }]), /cannot do this/); D.setRole('ops');
   // a previous day is frozen for requests / indent too
   assert.throws(() => D.setRequest(sA.id, today - 2 * 864e5, [{ product: Pr, qty: 1 }]), /frozen|closed/);

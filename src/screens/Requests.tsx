@@ -6,19 +6,9 @@ import * as db from '../db';
 import { C, s, Btn, useData } from '../ui';
 import { DAY, dayStart, onDay } from '../logic';
 import { Chip } from './Retailers';
+import { DeliveryDay, dayLabel } from './OrderDay';
+import { IndentBody } from './Indent';
 
-export const dayLabel = (ms: number) => new Date(ms).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
-/** Today / Tomorrow / Day after chips for a delivery date (requests are taken the day before). */
-export function DeliveryDay({ day, setDay }: { day: number; setDay: (d: number) => void }) {
-  const t0 = dayStart(Date.now());
-  return (
-    <View style={[s.row, { gap: 8, flexWrap: 'wrap' }]}>
-      {[['Today', t0], ['Tomorrow', t0 + DAY], ['Day after', t0 + 2 * DAY]].map(([l, ms]) => (
-        <Chip key={l as string} on={day === ms} text={`${l} · ${dayLabel(ms as number)}`} onPress={() => setDay(ms as number)} />
-      ))}
-    </View>
-  );
-}
 
 /** Make the bills of the confirmed orders, after showing what will be billed, what is short and who is over the credit limit. */
 export function makeBillsFlow(day: number) {
@@ -52,6 +42,7 @@ const hm = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: 'numer
 export default function Requests({ navigation, route }: any) {
   const [day, setDay] = useState<number>(route.params?.day ?? dayStart(Date.now()) + DAY);
   const [d] = useData(() => ({ rows: db.requestShops(day), conf: db.ordersConfirmed(day), mm: db.billMismatches(day), shops: db.retailers() }), [day]);
+  const [tab, setTab] = useState<'orders' | 'indent'>(route.params?.tab === 'indent' ? 'indent' : 'orders'), [seen, setSeen] = useState(tab === 'indent');
   const first = d.rows.filter((r) => r.n === 1), extra = d.rows.filter((r) => r.n > 1);
   const ops = db.isOps();
   // 1.41.2 (client 8-Dec-2026: "why is Falloda not showing in orders but showing in retailers"): a route shop due that day with no
@@ -76,12 +67,18 @@ export default function Requests({ navigation, route }: any) {
   );
   return (
     <SafeAreaView style={s.screen} edges={['bottom']}>
-      <ScrollView contentContainerStyle={{ padding: 16, gap: 8 }}>
+      <View style={{ paddingHorizontal: 16, paddingTop: 12, gap: 8 }}>
         <DeliveryDay day={day} setDay={setDay} />
+        <View style={[s.row, { gap: 8 }]}>
+          <Chip on={tab === 'orders'} text="1. Shops' orders" onPress={() => setTab('orders')} />
+          <Chip on={tab === 'indent'} text="2. GCMMF indent" onPress={() => { setSeen(true); setTab('indent'); }} />
+        </View>
+      </View>
+      {seen && <View style={{ flex: 1, display: tab === 'indent' ? 'flex' : 'none' }}><IndentBody day={day} navigation={navigation} /></View>}
+      <ScrollView style={{ display: tab === 'orders' ? 'flex' : 'none' }} contentContainerStyle={{ padding: 16, gap: 8 }}>
         <Text style={s.sub}>Orders for {dayLabel(day)}: taken the night before. Each shop starts from its last order (the day before); tap Modify to change it, or "No order today". A new order on the day is kept apart and does not change the first one. Everything adds up into the shop's bill and the GCMMF indent.</Text>
         {ops && d.mm.length > 0 && <BillsDiffer day={day} mm={d.mm} />}
         {ops && <Btn icon="logo-whatsapp" kind="wa" title="Paste the order from WhatsApp" onPress={() => navigation.navigate('PasteOrders', { day })} />}
-        <Btn icon="document-text-outline" title={`GCMMF indent for ${dayLabel(day)} ›`} onPress={() => navigation.navigate('Indent', { day })} />
         <Text style={[s.h2, { marginTop: 6 }]}>Orders ({first.length} shop{first.length === 1 ? '' : 's'} · {first.filter((x) => x.asked).length} typed)</Text>
         {first.length ? first.map(row) : <Text style={s.sub}>No orders for {dayLabel(day)} yet.</Text>}
         {noOrder.length > 0 && <>

@@ -1179,6 +1179,18 @@ export function indentQty(packets: number, perCrate: number) {
   const crates = Math.ceil(packets / perCrate - 1e-9);
   return { packets: crates * perCrate, crates };
 }
+/** Orders and indent side by side (1.46.40): `more` = packets being typed now, not saved yet (product id -> change). Short = the orders
+ *  need more than the free stock + the indent; only told once an indent is typed. */
+export function indentSums(rows: { id: number; per_crate: number; requested: number; free: number; indent: number }[], more: Map<number, number> = new Map()) {
+  const r1 = (n: number) => Math.round(n * 10) / 10, typed = rows.some((r) => r.indent > 0), short: { id: number; packets: number }[] = [];
+  let orders = 0, indent = 0;
+  for (const r of rows) {
+    const need = Math.max(0, r.requested + (more.get(r.id) ?? 0)), left = Math.round((need - r.free - r.indent) * 1000) / 1000;
+    if (r.per_crate > 0) { orders += need / r.per_crate; indent += r.indent / r.per_crate; }
+    if (typed && left > 0) short.push({ id: r.id, packets: left });
+  }
+  return { orders: r1(orders), indent: r1(indent), typed, short };
+}
 /** The indent as a message to send to GCMMF (WhatsApp): one line per product, crates when known. */
 export function indentText(biz: string, dayText: string, rows: { code: string; name: string; unit: string; per_crate: number; qty: number }[]) {
   const lines = rows.filter((r) => r.qty > 0).map((r) => {

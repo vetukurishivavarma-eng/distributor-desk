@@ -2003,3 +2003,12 @@ reached the bank, and the gap, in one tap from the dashboard.
   UPI to BOI with no bank entry; UPI with no account; bank entries with no sender (tap to say who).
 - `payments.upi_to` = a person: that person holds it (cashLedger, and the server's own-cash limit) until a bank entry names them.
 - A collection put in the bank now asks who sent it (`transfers.from_acct`: a person, or `SHOPS_UPI`). Unnamed ones work as before.
+
+## 1.46.40 (166): tomorrow's orders and the GCMMF indent on one screen (26 Dec 2026)
+Client: while typing tomorrow's order, show tomorrow's indent and let it be raised or cut as per the bill and the collection.
+- `Requests` ("Orders and indent") has two tabs; the second is `IndentBody` (Indent.tsx). Home's indent step opens that tab.
+- `indentPlan`: shops ordered, free stock (less today's orders still to bill), suggested whole crates. The indent stays what is typed;
+  cutting it never changes an order, it shows the shortage and which shops ordered (ProductOrders).
+- `NewOrder` for a coming day shows all orders against the indent, counting what is being typed. `indentMoney`: GCMMF + BOI + with people
+  against the expected bill; dues apart; a warning while the money trail has a gap.
+- `markIndentSent` / `indentSent`: a `days` row "indent sent <date>" when it is opened in WhatsApp, so a later change shows.

@@ -173,7 +173,7 @@ export default function Home({ navigation }: any) {
               sub={d.gcmmf?.balance != null ? `Balance ${inr(d.gcmmf.balance)} entered` : 'After closing: GCMMF balance, cash in hand, crates credited'} onPress={() => go('GcmmfAccount')} />
             <Step n={10} icon="calendar-outline" title="Next day GCMMF indent" done={d.indentNext > 0}
               sub={d.indentNext ? `Saved · ${d.indentNext} product${d.indentNext === 1 ? '' : 's'}` : 'Enter the products to order, send it to GCMMF on WhatsApp'}
-              onPress={() => go('Indent', { day: d.day + DAY })} />
+              onPress={() => go('Requests', { day: d.day + DAY, tab: 'indent' })} />
             {db.isAdmin() && <Btn kind="ghost" icon="briefcase-outline" title="Business as on date ›" onPress={() => go('BusinessAsOf')} />}
           </>
         ) : null}

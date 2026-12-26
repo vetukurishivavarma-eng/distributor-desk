@@ -6,7 +6,7 @@ import * as db from '../db';
 import * as cloud from '../cloud';
 import { WhoList } from './Dispatch';
 import { C, s, useData, Btn, Search, Empty, Pill, ask, Sheet, Field } from '../ui';
-import { inr, round2, creditOver, linesFrom, groupOf, pointOf, MAIN_POINT, pname, packTag } from '../logic';
+import { indentSums, inr, round2, creditOver, linesFrom, groupOf, pointOf, MAIN_POINT, pname, packTag } from '../logic';
 
 export default function NewOrder({ navigation, route }: any) {
   const [rid, setRid] = useState<number | undefined>(route.params?.retailerId);
@@ -57,6 +57,8 @@ export default function NewOrder({ navigation, route }: any) {
     else if (deliver) { /* a new order: only what is typed now */ }
     else if (saved && (standingMode || route.params?.fill === 'standing' || saved.standing.length)) { fill(saved.standing); setPrefillFrom('standing'); setPrefilled(saved.standing.length > 0 && !standingMode); }
   }, [saved]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 1.46.40: the coming day's indent beside the order being typed, with what is typed now counted in
+  const plan = useMemo(() => (reqDay != null && reqDay > db.workDay() && db.isOps() ? { rows: db.indentPlan(reqDay), was: orderNo === 'new' ? [] : db.dayRequests(reqDay).find((r) => r.id === rid && r.n === orderNo)?.lines ?? [] } : null), [data, reqDay]); // eslint-disable-line react-hooks/exhaustive-deps
   const usual = useMemo(() => new Set([...(saved?.standing ?? []), ...(saved?.last ?? [])].map((l) => l.product_id)), [saved]);
 
   const lines = data.ps.filter((p) => qty[p.id] > 0).map((p) => ({ product: p, qty: qty[p.id], price: rateOf(p) }));
@@ -242,6 +244,13 @@ export default function NewOrder({ navigation, route }: any) {
       </Sheet>}
       {rateFor && <RateSheet p={rateFor} shop={shop} current={rateOf(rateFor)} own={data.own.get(rateFor.id)} onClose={() => setRateFor(null)}
         onBill={(price) => setBillRate((m) => { const x = { ...m }; if (price == null) delete x[rateFor.id]; else x[rateFor.id] = price; return x; })} />}
+      {plan && shop && (() => {
+        const more = new Map(lines.map((l) => [l.product.id, l.qty])); for (const l of plan.was) if (l.product_id != null) more.set(l.product_id, (more.get(l.product_id) ?? 0) - l.qty);
+        const t = indentSums(plan.rows, more), bad = t.short.length;
+        return <Pressable onPress={() => navigation.navigate('Indent', { day: reqDay })} accessibilityRole="button" accessibilityLabel="Open the GCMMF indent" style={[s.row, { paddingHorizontal: 14, paddingVertical: 8, backgroundColor: bad ? C.redSoft : C.blueSoft }]}>
+          <Text style={{ flex: 1, fontSize: 14, fontWeight: '700', color: bad ? C.red : C.blue }}>All orders {t.orders} crates · GCMMF indent {t.typed ? `${t.indent}${bad ? ` · ${bad} product${bad === 1 ? '' : 's'} short` : ''}` : 'not typed'}</Text>
+          <Text style={{ fontSize: 14, fontWeight: '800', color: bad ? C.red : C.blue }}>Change ›</Text></Pressable>;
+      })()}
       <View style={{ backgroundColor: C.card, borderTopWidth: 1, borderColor: C.line, padding: 14, gap: 10, display: kb ? 'none' : 'flex' }}>
         {lines.length > 0 && !standingMode && <TextInput value={note} onChangeText={setNote} placeholder="Note (optional)" placeholderTextColor="#9AA2A5" style={{ fontSize: 15, color: C.ink, paddingVertical: 4 }} />}
         {lines.length > 0 && !standingMode && (

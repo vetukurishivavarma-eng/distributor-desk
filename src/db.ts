@@ -1,7 +1,7 @@
 import { openDatabaseSync } from './sqlite'; // phone: expo-sqlite; website: sql.js (sqlite.web.ts)
 import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION, deriveCounts, OTHER_SUPPLIER_RECEIPT, otherSupplierReceiptTimes, isOtherSupplierReceipt } from './schema';
 import type { Sql } from './syncengine';
-import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct, pname } from './logic';
+import { indentQty, profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct, pname } from './logic';
 import { lineOf, lineKey, LINES, isGcmmfLine, countKey, type BizLine } from './logic';
 import { setMoneyHidden, hasCode, isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, splitModes, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart, loads, creditOver } from './logic';
 import { gstinOk, taxOf, gstInvoice, finYear, GST_STATES, groupOf } from './logic';
@@ -561,6 +561,43 @@ export function indentDay(day: number): IndentRow[] {
   const ids = new Set([...req.keys(), ...ind.keys(), ...rec.keys()]);
   return products().filter((p) => ids.has(p.id) && isGcmmfLine(p.category)).map((p) => ({ id: p.id, code: p.code, name: p.name, unit: p.unit, per_crate: p.per_crate, category: p.category,
     requested: round2(req.get(p.id) ?? 0), ordered: ind.has(p.id) ? ind.get(p.id)! : null, received: round2(rec.get(p.id) ?? 0) }));
+}
+/**
+ * Orders and indent together (1.46.40, client 26-Dec-2026: "club tomorrow's order and the GCMMF indent"): every GCMMF product with what
+ * the shops ordered, the stock left for it (free now, less today's orders still to bill) and the crates to order. Only a suggestion:
+ * the indent stays what is typed, and nothing here changes a shop's order. Only for a coming day whose GCMMF bill is not in yet.
+ */
+export type PlanRow = IndentRow & { free: number; suggest: number; indent: number };
+export function indentPlan(day: number): PlanRow[] {
+  const ask = new Map(indentDay(day).map((r) => [r.id, r.requested])), rows = indentProducts(day), coming = day > today0() && !rows.some((r) => r.received > 0);
+  const stock = new Map(products().map((p) => [p.id, p.stock]));
+  if (coming) for (let d = today0(); d < day; d += DAY) for (const x of ordersVsStock(d).list) stock.set(x.id, (stock.get(x.id) ?? 0) - x.toBill);
+  // a day in between (order for the day after tomorrow): its own indent comes in before this one
+  if (coming) for (let d = today0() + DAY; d < day; d += DAY) for (const [id, q] of indentOf(d)) stock.set(id, (stock.get(id) ?? 0) + q);
+  return rows.map((r) => {
+    const requested = ask.get(r.id) ?? 0, free = coming ? round2(Math.max(0, stock.get(r.id) ?? 0)) : 0;
+    return { ...r, requested, free, suggest: coming ? indentQty(requested - free, r.per_crate).packets : 0, indent: r.ordered ?? 0 };
+  });
+}
+/** The money there is for a coming day's GCMMF bill, the evening before. A balance never typed = null, and then nothing is concluded. */
+export function indentMoney(day: number) {
+  const eve = day - DAY, boi = bankBalancesAsOf(eve).find((b) => b.bank === 'BOI');
+  const gcmmf = gcmmfBalanceLive(eve)?.balance ?? null, bank = boi?.k ? boi.amount : null, people = cashLedger(eve).total;
+  return { gcmmf, bank, people, have: gcmmf == null || bank == null ? null : round2(gcmmf + bank + people), gap: moneyTrail(eve, 1).gap, dues: round2(retailers().reduce((a, r) => a + Math.max(0, r.due), 0)) };
+}
+const sentKey = (day: number) => `indent sent ${dayKey(day)}`;
+/** Kept when the indent is opened in WhatsApp to send: what was in it, so a later change shows. */
+export function markIndentSent(day: number) {
+  need('ops');
+  db.runSync('INSERT OR REPLACE INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', sentKey(day), Date.now(), editor, JSON.stringify([...indentOf(day)]));
+  changed();
+}
+export function indentSent(day: number) {
+  const r = db.getFirstSync<{ closed_at: number; by_name: string; summary: string }>('SELECT closed_at, by_name, summary FROM days WHERE k = ?', sentKey(day));
+  if (!r) return null;
+  let was = new Map<number, number>(); try { was = new Map(JSON.parse(r.summary)); } catch { /* bad row */ }
+  const now = indentOf(day);
+  return { at: r.closed_at, by: r.by_name, changed: [...new Set([...was.keys(), ...now.keys()])].some((id) => Math.abs((was.get(id) ?? 0) - (now.get(id) ?? 0)) > 1e-9) };
 }
 /** Save the GCMMF indent (packets per product) for a delivery day; replaces the day's indent. Ops/admin. */
 export function saveIndent(day: number, lines: { id: number; qty: number }[]) {
