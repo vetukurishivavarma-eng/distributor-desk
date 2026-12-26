@@ -3,7 +3,7 @@ import { Alert, Pressable, ScrollView, Text, TextInput, View } from 'react-nativ
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
-import { C, s, Btn, useData } from '../ui';
+import { C, s, Btn, Search, useData } from '../ui';
 import DateBar from './DateBar';
 
 const hm = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
@@ -18,30 +18,49 @@ const box = { minWidth: 58, textAlign: 'center' as const, fontSize: 17, fontWeig
 export default function VanBack({ navigation }: any) {
   const [d] = useData(() => {
     const day = db.workDay();
-    return { day, plan: db.vanBackPlan(day), shelf: db.shortByReason(day), counted: db.shelfCountsOn(day).length };
+    return { day, plan: db.vanBackPlan(day), shelf: db.shortByReason(day), counted: db.shelfCountsOn(day).length, products: db.products() };
   });
   const [open, setOpen] = useState<number | null>(null);
   const [good, setGood] = useState<Record<string, string>>({});
   const [leak, setLeak] = useState<Record<string, string>>({});
+  const [added, setAdded] = useState<db.BackLine[]>([]);
+  const [query, setQuery] = useState('');
   const start = (x: (typeof d.plan)[number]) => {
     setGood(Object.fromEntries(x.lines.map((l) => [l.key, l.good != null ? String(l.good) : ''])));
     setLeak(Object.fromEntries(x.lines.map((l) => [l.key, l.leaked != null && l.leaked > 0 ? String(l.leaked) : ''])));
+    setAdded([]);
+    setQuery('');
     setOpen(x.uid);
   };
+  const linesFor = (x: (typeof d.plan)[number]) => [...x.lines, ...added.filter((line) => !x.lines.some((l) => l.key === line.key))];
+  const addProduct = (product: db.Product) => {
+    setAdded((lines) => [...lines, {
+      key: `p${product.id}`, product_id: product.id, name: product.name, unit: product.unit, per_crate: product.per_crate,
+      took: 0, sold: 0, returned: 0, leakedRet: 0, expected: 0, good: null, leaked: null, missing: null,
+    }]);
+    setQuery('');
+  };
   const allBack = (x: (typeof d.plan)[number]) => {
-    setGood(Object.fromEntries(x.lines.map((l) => [l.key, String(Math.round((l.expected - l.leakedRet) * 1000) / 1000)])));
-    setLeak(Object.fromEntries(x.lines.map((l) => [l.key, l.leakedRet > 0 ? String(l.leakedRet) : ''])));
+    const expected = x.lines.filter((l) => l.took || l.sold || l.returned);
+    setGood((values) => ({ ...values, ...Object.fromEntries(expected.map((l) => [l.key, String(Math.round((l.expected - l.leakedRet) * 1000) / 1000)])) }));
+    setLeak((values) => ({ ...values, ...Object.fromEntries(expected.map((l) => [l.key, l.leakedRet > 0 ? String(l.leakedRet) : ''])) }));
   };
   const save = (x: (typeof d.plan)[number]) => {
-    if (x.lines.some((l) => good[l.key] === '' || good[l.key] == null)) return Alert.alert('Type every product', 'Type the good packets that came back for each product (0 if none), or tap "All came back".');
+    const lines = linesFor(x);
+    if (lines.some((l) => good[l.key] === '' || good[l.key] == null)) return Alert.alert('Type every product', 'Enter the good packets for each product. Enter 0 if none came back in good condition.');
     try {
-      db.saveVanBack(d.day, x.uid, x.name, x.lines.map((l) => ({ key: l.key, good: Number(good[l.key] || 0), leaked: Number(leak[l.key] || 0) })));
+      db.saveVanBack(d.day, x.uid, x.name, lines.map((l) => ({ key: l.key, good: Number(good[l.key] || 0), leaked: Number(leak[l.key] || 0) })));
       setOpen(null);
     } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
   const vans = d.plan.filter((x) => x.saved);
   const vMiss = vans.reduce((a, x) => a + x.missing, 0), vLeak = vans.reduce((a, x) => a + x.leaked, 0);
   const shelfShort = d.shelf.reduce((a, r) => a + r.qty, 0);
+  const openVan = d.plan.find((x) => x.uid === open);
+  const search = query.trim().toLowerCase();
+  const openKeys = new Set(openVan ? linesFor(openVan).map((l) => l.key) : []);
+  const matches = search ? d.products.filter((p) => !openKeys.has(`p${p.id}`) &&
+    `${p.name} ${p.code} ${p.unit}`.toLowerCase().includes(search)).slice(0, 8) : [];
   return (
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <ScrollView contentContainerStyle={s.pad} keyboardShouldPersistTaps="handled">
@@ -80,7 +99,13 @@ export default function VanBack({ navigation }: any) {
               <View style={{ gap: 8, borderTopWidth: 1, borderColor: C.line, paddingTop: 8 }}>
                 {x.open > 0 && <Text style={[s.sub, { color: '#8A5A0B' }]}>{x.open} bill{x.open === 1 ? ' is' : 's are'} not marked delivered yet: the rider marks them first (what the shop did not keep comes back as a return).</Text>}
                 <Btn small kind="ghost" icon="checkmark-done-outline" title="All came back as expected" onPress={() => allBack(x)} />
-                {x.lines.map((l) => {
+                <Search value={query} onChangeText={setQuery} placeholder="Add a product that came back" />
+                {search.length > 0 && matches.length === 0 && <Text style={s.sub}>No additional products match.</Text>}
+                {matches.map((product) => (
+                  <Btn key={product.id} small kind="ghost" icon="add-outline"
+                    title={`${product.name} ${product.unit}`.trim()} onPress={() => addProduct(product)} />
+                ))}
+                {linesFor(x).map((l) => {
                   const g = Number(good[l.key] || 0), k = Number(leak[l.key] || 0), miss = Math.round((l.expected - g - k) * 1000) / 1000, typed = good[l.key] !== '' && good[l.key] != null;
                   return (
                     <View key={l.key} style={{ gap: 4, borderTopWidth: 1, borderColor: C.line, paddingTop: 6 }}>

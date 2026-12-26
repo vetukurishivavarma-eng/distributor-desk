@@ -155,7 +155,7 @@ export function parseRows(text) {
     const hsn = left.match(/\b0\d{5}\b/)?.[0] ?? '';
     const name = left.replace(/\b0\d{5}\b/, '').replace(code, '').replace(/^[\s\-|]+|[\s\-|]+$/g, '').replace(/\s*-\s*-\s*/g, ' - ').trim();
     const it = { hsn, code, name, mrp: n(mrp), units_per_case: n(upc), qty: n(qty), qty_unit: unit.toUpperCase(), rate: n(rate), amount: n(amount), tax: n(tax) || 0 };
-    // 26-Dec-2026: bill 1166106439, Gold 12x1 L "35 CRT" (faint 3) read as 75: rate and amount agree on 35 (27,791.40 / 794.04),
+    // 26-Dec-2026: a faint crate count on a scan was read wrong (35 CRT as 75) while the rate and amount agreed on 35,
     // so a quantity that breaks qty x rate = amount, where amount / rate is a whole number, is the misread figure
     if (!near(it.qty * it.rate, it.amount, 0.03 + it.qty * 0.006) && it.rate > 0) {
       const q = Math.round(it.amount / it.rate);

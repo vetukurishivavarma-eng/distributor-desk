@@ -1,0 +1,46 @@
+name: Tests
+
+# Runs on every push to a working branch, and inside the Android release (android.yml): no phone gets a build whose tests failed.
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+
+permissions:
+  contents: read
+
+jobs:
+  all:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres: # empty, thrown away after the run; the live database is never used here
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            server/package-lock.json
+      - run: npm ci --no-audit
+      - run: npm ci --no-audit --prefix server
+      - run: npm install --no-audit --prefix "$RUNNER_TEMP/tsx" tsx@4.23.16
+      - name: All checks
+        run: TSX="$RUNNER_TEMP/tsx/node_modules/.bin/tsx" PG_BASE=postgres://postgres:postgres@127.0.0.1:5432 sh scripts/test-all.sh
+      - name: Ask chatbot has the app's current logic
+        run: |
+          sh scripts/build-ask.sh
+          git diff --quiet -- server/askcore.mjs || { echo "::error::server/askcore.mjs is old: run scripts/build-ask.sh and commit it."; exit 1; }

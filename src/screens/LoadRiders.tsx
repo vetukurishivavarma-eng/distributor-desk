@@ -19,7 +19,7 @@ type Row = ReturnType<typeof db.riderBoard>[number];
  * difference shows, with one button to give it.
  */
 export default function LoadRiders({ navigation }: any) {
-  const [d] = useData(() => ({ day: db.workDay(), list: db.riderBoard(db.workDay()), products: db.products(), today: db.isWorkToday() }));
+  const [d] = useData(() => ({ day: db.workDay(), list: db.riderBoard(db.workDay()), products: db.activeProducts(), today: db.isWorkToday() }));
   const [open, setOpen] = useState<number | null>(null);
   const [extra, setExtra] = useState<Record<number, db.GivenLine[]>>({});
   const [find, setFind] = useState('');

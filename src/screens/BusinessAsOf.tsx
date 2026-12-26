@@ -45,6 +45,7 @@ export default function BusinessAsOf({ navigation, route }: any) {
             <Row k="+ Own money put in (adjustments)" v={inr(x.topups)} onPress={admin ? () => setTop(true) : undefined} />
             {x.setup.confirmedTo ? <Row k={`+ Profit confirmed to ${dmy(x.setup.confirmedTo)}`} v={inr(x.setup.confirmedProfit)} /> : null}
             {x.appDays > 0 && <Row k={`+ Profit from bills in the app (${x.appDays} day${x.appDays === 1 ? '' : 's'})`} v={inr(x.appProfit)} />}
+            {!!x.urgent && <Text style={s.sub}>{x.urgent > 0 ? `After ${inr(x.urgent)} extra paid` : `With ${inr(-x.urgent)} saved`} on urgent stock from other distributors.</Text>}
             {x.missingDays > 0 && <Row k={`+ Estimate: ${x.missingDays} day${x.missingDays === 1 ? '' : 's'} with no bills × ${inr(x.avgProfit)}`} v={`≈ ${inr(x.estimate)}`} tone="#8A5A0B" />}
             <Row k="= Cumulative profit" v={`${x.exact ? '' : '≈ '}${inr(x.profit)}`} />
             <Row k="= Should be in business" v={`${x.exact ? '' : '≈ '}${inr(x.should)}`} big />

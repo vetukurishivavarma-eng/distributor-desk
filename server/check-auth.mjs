@@ -101,6 +101,36 @@ assert.equal((await call('GET', '/auth/me', null, D)).s, 401);
   assert.equal((await call('PATCH', `/users/${v.id}`, { name: 'x' }, A)).s, 404, 'a deleted user cannot be edited');
 }
 
+// Stock point users receive bills only when separately authorised by an admin.
+{
+  const stock = (await call('POST', '/users', { username: 'stock1', password: 'stockpass', role: 'stock', can_bills: true }, A)).j;
+  const S = (await call('POST', '/auth/login', { username: 'stock1', password: 'stockpass' })).j.token;
+  const id = 551001;
+  const product = { id, name: 'Milk', code: 'M', cost: 25, stock: 0, price: 30, mrp: 32 };
+  const move = { id, product_id: id, kind: 'recv', qty: 12, created_at: Date.now(), counted: null, reason: 'Other supplier receipt' };
+  const receipt = { id, bill_no: 'STOCK-RECEIPT-1', supplier: 'Metro', units: 12, total: 300, created_at: move.created_at };
+  const push = async (token, rows) => {
+    const result = await call('POST', '/sync/push', { changes: rows.map(([t, d]) => ({ t, d, k: String(id), ts: Date.now() })) }, token);
+    assert.equal(result.s, 200);
+    return result.j.rejected;
+  };
+  const incoming = [['purchases', receipt], ['stock_moves', move]];
+  assert.deepEqual(await push(A, [['products', product]]), []);
+  assert.equal((await push(S, incoming)).length, 2, 'upload permission alone is insufficient');
+  assert.equal((await call('PATCH', `/users/${stock.id}`, { can_receive_bills: true }, S)).s, 403);
+  assert.equal((await call('PATCH', `/users/${stock.id}`, { can_receive_bills: true }, A)).j.can_receive_bills, true);
+  assert.equal((await call('GET', '/auth/me', null, S)).j.can_receive_bills, true);
+  assert.deepEqual(await push(S, [['products', { ...product, cost: 26, price: 1 }], ...incoming]), []);
+  const saved = (await pool.query("SELECT d FROM desk_rows WHERE t='products' AND k=$1", [String(id)])).rows[0].d;
+  assert.equal(saved.price, 30, 'receiving can update cost but cannot change selling price');
+  assert.equal(saved.cost, 26);
+  const savedMove = (await pool.query("SELECT d FROM desk_rows WHERE t='stock_moves' AND k=$1", [String(id)])).rows[0].d;
+  assert.equal(savedMove.reason, move.reason);
+  assert.equal((await push(S, [['purchases', { ...receipt, units: 99 }], ['stock_moves', { ...move, qty: 99 }]])).length, 2);
+  assert.equal((await call('PATCH', `/users/${stock.id}`, { can_receive_bills: false }, A)).s, 200);
+  assert.equal((await push(S, [['purchases', receipt], ['stock_moves', { ...move, qty: 13 }]])).length, 2, 'revocation applies to existing sessions');
+}
+
 // logout
 assert.equal((await call('POST', '/auth/logout', null, A)).s, 200);
 assert.equal((await call('GET', '/auth/me', null, A)).s, 401);

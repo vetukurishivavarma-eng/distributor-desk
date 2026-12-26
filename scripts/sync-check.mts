@@ -192,13 +192,61 @@ assert.equal(new Set([A.id(), B.id(), D.id(), N.id()]).size, 4);
   const old = await all('');
   assert.ok(!old.some((r: any) => r.t === 'deliveries') && old.some((r: any) => r.t === 'returns'));
   assert.ok((await all('&v=2')).some((r: any) => r.t === 'deliveries'));
-  // 1.19.0 transfers: held back from v6 phones (their sync would stop on an unknown table), sent to v7; delivery cannot write them
+  // Transfers are held back from v6 phones. Only enabled riders can write their own cash moves.
   await api('POST', '/sync/push', { changes: [{ t: 'transfers', k: '77', ts: Date.now(), d: { id: 77, at: Date.now(), amount: 10, to_acct: 'GCMMF', note: '', by_name: '' } }] }, tokens.ops);
   assert.ok(!(await all('&v=6')).some((r: any) => r.t === 'transfers'));
   assert.ok((await all('&v=7')).some((r: any) => r.t === 'transfers'));
   const rej = await api('POST', '/sync/push', { changes: [{ t: 'transfers', k: '78', ts: Date.now(), d: { id: 78, at: Date.now(), amount: 10, to_acct: 'HDFC', note: '', by_name: '' } }] }, tokens.delivery);
   assert.equal(rej.rejected.length, 1);
   await api('POST', '/sync/push', { changes: [{ t: 'transfers', k: '77', ts: Date.now() + 1, d: null }] }, tokens.ops);
+  const cashRider = await api('POST', '/users', { username: 'cashrider', password: 'secret1', role: 'delivery' }, admin);
+  const cashToken = await login('cashrider');
+  await assert.rejects(api('GET', '/cash/recipients', undefined, cashToken), /403/);
+  const cashAt = Date.now(), cashKey = `cash_handover:${cashRider.id}`, cashPayment = D.id();
+  const deposit = (id: number, to: string, amount: number, kind = 'deposit', note = 'Cash deposit', from = cashRider.name) => ({
+    t: 'transfers', k: String(id), ts: cashAt, d: { id, at: cashAt, amount, kind, to_acct: to, from_acct: from, note, by_name: 'client' },
+  });
+  const push = (changes: unknown[], token = cashToken) => api('POST', '/sync/push', { changes }, token);
+  await push([{ t: 'settings', k: cashKey, ts: cashAt, d: { k: cashKey, v: '1' } }], admin);
+  assert.ok((await api('GET', '/cash/recipients', undefined, cashToken)).includes('opsy'));
+  assert.ok(!(await api('GET', '/cash/recipients', undefined, cashToken)).includes(cashRider.name));
+  await push([{ t: 'payments', k: String(cashPayment), ts: cashAt, d: { id: cashPayment, retailer_id: R, amount: 100, created_at: cashAt, mode: 'Cash' } }]);
+  const handover = deposit(D.id(), 'opsy', 35, 'handover', '');
+  const bankCash = deposit(D.id(), 'BOI', 25);
+  const bankUpi = deposit(D.id(), 'Central Bank', 20, 'deposit', 'Bank transfer');
+  assert.deepEqual((await push([handover, bankCash, bankUpi])).rejected, []);
+  assert.deepEqual((await push([handover])).rejected, [], 'retrying a recorded transfer does not create another one');
+  assert.equal((await push([deposit(D.id(), 'BOI', 21)])).rejected.length, 1, 'cannot give more than the remaining cash');
+  assert.equal((await push([deposit(D.id(), 'BOI', 1, 'deposit', 'Cash deposit', 'opsy')])).rejected.length, 1, 'cannot move another user’s cash');
+  assert.equal((await push([deposit(D.id(), 'unlisted recipient', 1, 'handover', '')])).rejected.length, 1);
+  assert.equal((await push([{ ...handover, ts: cashAt + 1, d: null }])).rejected.length, 1, 'a rider cannot delete a cash entry');
+  const cashRows = (await all('&v=7')).filter((r: any) => [handover.k, bankCash.k, bankUpi.k].includes(r.k) && r.t === 'transfers');
+  assert.deepEqual(cashRows.map((r: any) => [r.d.by_name, r.d.to_acct, r.d.amount]), [['cashrider', 'opsy', 35], ['cashrider', 'BOI', 25], ['cashrider', 'Central Bank', 20]]);
+  await push([handover, bankCash, bankUpi, { t: 'payments', k: String(cashPayment) }, { t: 'settings', k: cashKey }]
+    .map(({ t, k }) => ({ t, k, ts: cashAt + 1, d: null })), admin);
+  const editId = B.id(), editTime = Date.now(), billToEdit = B.id();
+  await push([{ t: 'orders', k: String(billToEdit), ts: editTime, d: { id: billToEdit, retailer_id: R, created_at: editTime, total: 100 } }], tokens.ops);
+  const orderEdit = { t: 'edits', k: String(editId), ts: Date.now(), d: {
+    id: editId, what: 'order', ref: billToEdit, before: JSON.stringify({ at: editTime, lines: [] }),
+    after: JSON.stringify({ at: editTime, lines: [] }), by_name: 'client',
+  } };
+  assert.deepEqual((await push([orderEdit], tokens.ops)).rejected, []);
+  assert.equal((await all('&v=10')).find((r: any) => r.t === 'edits' && r.k === orderEdit.k).d.by_name, 'opsy');
+  assert.equal((await push([{ ...orderEdit, ts: orderEdit.ts + 1, d: null }], tokens.ops)).rejected.length, 1);
+  // ops delete a delivered bill with its delivery mark and return; a return with no bill stays admin only, and riders delete nothing
+  const gone = B.id(), gd = B.id(), gr = B.id(), loose = B.id();
+  await push([{ t: 'orders', k: String(gone), ts: editTime, d: { id: gone, retailer_id: R, created_at: editTime, total: 50 } },
+    { t: 'deliveries', k: String(gd), ts: editTime, d: { id: gd, order_id: gone, user_id: 1, at: editTime } },
+    { t: 'returns', k: String(gr), ts: editTime, d: { id: gr, retailer_id: R, order_id: gone, item_id: null, qty: 1, price: 5, created_at: editTime } },
+    { t: 'returns', k: String(loose), ts: editTime, d: { id: loose, retailer_id: R, order_id: null, item_id: null, qty: 1, price: 5, created_at: editTime } }], admin);
+  const drop = [['deliveries', gd], ['orders', gone], ['returns', gr]].map(([t, k]) => ({ t, k: String(k), ts: editTime + 1, d: null }));
+  assert.equal((await push(drop, tokens.delivery)).rejected.length, 3);
+  assert.deepEqual((await push(drop, tokens.ops)).rejected, []);
+  assert.equal((await push([{ t: 'returns', k: String(loose), ts: editTime + 1, d: null }], tokens.ops)).rejected.length, 1);
+  await push([{ t: 'returns', k: String(loose), ts: editTime + 1, d: null }], admin);
+  const paymentEdit = B.id();
+  assert.equal((await push([{ ...orderEdit, k: String(paymentEdit), d: { ...orderEdit.d, id: paymentEdit, what: 'payment' } }], tokens.ops)).rejected.length, 1);
+  await push([{ t: 'orders', k: String(billToEdit), ts: orderEdit.ts + 1, d: null }, { ...orderEdit, ts: orderEdit.ts + 1, d: null }], admin);
   // 1.23.0 stock point login: shelf counts only; a product row from it changes nothing; no money tables
   await api('POST', '/users', { username: 'shelf', password: 'secret1', role: 'stock' }, admin);
   const st = await login('shelf'), now = Date.now();
@@ -236,6 +284,28 @@ assert.equal(new Set([A.id(), B.id(), D.id(), N.id()]).size, 4);
   assert.deepEqual(r4.rejected.map((x: any) => String(x.k)), [String(R)], 'an existing shop cannot be changed by the stock login');
   const nc = await srv('retailers', '9911');
   assert.deepEqual([nc.name, nc.route, nc.credit_limit, nc.opening_due], ['Ramana', '', 0, 0], 'a new counter customer: no route, no limit, no opening due');
+  // 1.46.29 the stock point login gives a new order to somebody, and moves an open van bill; nothing else about a bill
+  {
+    const uid = async (u: string) => (await pool.query('SELECT id, name FROM desk_users WHERE username = $1', [u])).rows[0];
+    await api('POST', '/users', { username: 'spare', name: 'Spare', password: 'secret1', role: 'delivery' }, admin);
+    const w = await uid('spare'), me2 = await uid('shelf'), t0 = Date.now(), dk = new Date(t0 + 5.5 * 3600e3).toISOString().slice(0, 10), rate = Number((await srv('rates', `${R}:${P1}`))?.price ?? (await srv('products', pk)).price);
+    const o = (id: number, x: any = {}) => ({ id, retailer_id: R, total: rate, note: 'New order', created_at: t0, counter: 0, assigned_to: w.id, assigned_name: 'anything', by_name: 'x', line: '', gst_no: '', ...x });
+    const it = (id: number, order_id: number, price = rate) => ({ t: 'order_items', k: String(id), ts: t0, d: { id, order_id, product_id: P1, name: 'x', unit: '', qty: 1, price, cost: 0 } });
+    const ord = (d: any, ts = t0) => ({ t: 'orders', k: String(d.id), ts, d }), rej = async (changes: any[]) => (await api('POST', '/sync/push', { changes }, st)).rejected.map((x: any) => x.k).sort();
+    const rq = (day: string, n: number) => ({ t: 'requests', k: `${day}#${n}:${R}:${P1}`, ts: t0, d: { k: `${day}#${n}`, retailer_id: R, product_id: P1, qty: 1, updated_at: t0, by_name: 'x' } });
+    assert.deepEqual(await rej([ord(o(9931)), it(9932, 9931), rq(dk, 7), ord(o(9933, { note: '' })), ord(o(9934, { assigned_to: me2.id })), ord(o(9935, { created_at: t0 - 2 * 86400e3 })), it(9936, 9931, rate + 1), rq('2020-01-01', 2)]),
+      ['2020-01-01#2:' + R + ':' + P1, '9933', '9934', '9935', '9936'].sort(), 'only a new order for today, to somebody who delivers, at the shop rate');
+    assert.deepEqual(await rej([ord(o(9951, { assigned_to: 0 })), it(9952, 9951)]), [], 'a new order with its rider chosen at loading'); assert.deepEqual([(await srv('orders', '9951')).assigned_to, (await srv('orders', '9951')).assigned_name], [0, '']);
+    assert.deepEqual([(await srv('orders', '9931')).assigned_name, (await srv('orders', '9931')).by_name], ['Spare', me2.name]);
+    // an ops van bill: who delivers may change, nothing else, and not once delivered; no lines can be added to it
+    await api('POST', '/sync/push', { changes: [ord(o(9941, { note: '', assigned_to: 0, assigned_name: '' })), it(9942, 9941)] }, admin);
+    const base = await srv('orders', '9941');
+    assert.deepEqual(await rej([ord({ ...base, assigned_to: w.id, total: 0 }, t0 + 1)]), ['9941']); assert.deepEqual(await rej([it(9943, 9941)]), ['9943']);
+    assert.deepEqual(await rej([ord({ ...base, assigned_to: w.id, assigned_name: 'Spare' }, t0 + 2)]), []); assert.equal((await srv('orders', '9941')).assigned_to, w.id);
+    await api('POST', '/sync/push', { changes: [{ t: 'deliveries', k: '9944', ts: t0, d: { id: 9944, order_id: 9941, user_id: 1, at: t0 } }] }, admin);
+    assert.deepEqual(await rej([ord({ ...base, assigned_to: (await uid('shelf')).id }, t0 + 3)]), ['9941']); assert.deepEqual(await rej([ord({ ...base, assigned_to: 1 }, t0 + 4)]), ['9941'], 'delivered: stays');
+    assert.ok((await api('GET', '/users/deliverers', undefined, st)).some((x: any) => x.name === 'Spare')); await assert.rejects(api('GET', '/users/staff', undefined, st), /403/);
+  }
   // 1.27.0 partner (investor) login: reads everything it needs (pull), writes nothing
   await api('POST', '/users', { username: 'investor', password: 'secret1', role: 'partner' }, admin);
   const inv = await login('investor');

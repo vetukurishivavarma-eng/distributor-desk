@@ -15,7 +15,7 @@ export const SPECS: Spec[] = [
   { t: 'order_items', keys: ['id'], cols: ['id', 'order_id', 'product_id', 'name', 'unit', 'qty', 'price', 'cost'] },
   { t: 'payments', keys: ['id'], cols: ['id', 'retailer_id', 'amount', 'mode', 'note', 'created_at', 'by_name', 'line'] }, // by_name: who entered it = who holds the cash (1.41.0)
   { t: 'returns', keys: ['id'], cols: ['id', 'retailer_id', 'product_id', 'name', 'unit', 'qty', 'price', 'reason', 'restock', 'created_at', 'order_id', 'item_id', 'cost'] },
-  { t: 'stock_moves', keys: ['id'], cols: ['id', 'product_id', 'kind', 'qty', 'created_at', 'counted', 'reason', 'saved_at'] },
+  { t: 'stock_moves', keys: ['id'], cols: ['id', 'product_id', 'kind', 'qty', 'created_at', 'counted', 'reason', 'saved_at', 'received_count', 'extra'] },
   { t: 'crates', keys: ['id'], cols: ['id', 'retailer_id', 'order_id', 'given', 'taken', 'created_at'] },
   { t: 'standing', keys: ['retailer_id', 'product_id'], cols: ['retailer_id', 'product_id', 'qty'] },
   { t: 'purchases', keys: ['id'], cols: ['id', 'bill_no', 'supplier', 'bill_date', 'total', 'units', 'created_at', 'crates_sent', 'crate_closing'] },
@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS returns(
   restock INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, order_id INTEGER, item_id INTEGER, cost REAL NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS stock_moves(
   id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL, qty REAL NOT NULL, created_at INTEGER NOT NULL, counted REAL, reason TEXT NOT NULL DEFAULT '', saved_at INTEGER);
+  kind TEXT NOT NULL, qty REAL NOT NULL, created_at INTEGER NOT NULL, counted REAL, reason TEXT NOT NULL DEFAULT '', saved_at INTEGER, received_count REAL, extra REAL);
 CREATE TABLE IF NOT EXISTS crates(
   id INTEGER PRIMARY KEY, retailer_id INTEGER NOT NULL REFERENCES retailers(id), order_id INTEGER REFERENCES orders(id) ON DELETE CASCADE,
   given INTEGER NOT NULL DEFAULT 0, taken INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
@@ -119,7 +119,7 @@ CREATE TABLE IF NOT EXISTS sync_state(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 `;
 
 /** Sent with every pull: the server only sends tables this version knows (2 = deliveries, 1.5.0). */
-export const SCHEMA_VERSION = 9; // 9 = expenses (1.33.0), 3 = edits (1.9.0), 4 = days (1.11.0), 5 = rates (1.16.0), 6 = gcmmf (1.18.0), 7 = transfers (1.19.0), 8 = requests + indent (1.21.0)
+export const SCHEMA_VERSION = 10; // 10 = original morning receipt count, 9 = expenses (1.33.0), 3 = edits (1.9.0), 4 = days (1.11.0), 5 = rates (1.16.0), 6 = gcmmf (1.18.0), 7 = transfers (1.19.0), 8 = requests + indent (1.21.0)
 
 /** Columns added after 1.4.x: phones that already have desk2.db get them with ALTER TABLE (CREATE TABLE IF NOT EXISTS skips them). */
 export const ADDED_COLUMNS: [table: string, col: string, def: string][] = [
@@ -151,6 +151,8 @@ export const ADDED_COLUMNS: [table: string, col: string, def: string][] = [
   ['orders', 'counter', 'INTEGER NOT NULL DEFAULT 0'],
   ['stock_moves', 'counted', 'REAL'], // shelf counts: the quantity counted (the move's qty is the difference) (1.18.3)
   ['stock_moves', 'reason', "TEXT NOT NULL DEFAULT ''"],
+  ['stock_moves', 'received_count', 'REAL'], // packets physically received at the shelf, as entered in the morning check
+  ['stock_moves', 'extra', 'REAL'], // urgent stock from another supplier: ₹ a packet paid above (−: below) the product's own landing price (1.46.32)
   ['stock_moves', 'saved_at', 'INTEGER'], // shelf counts: the real moment it was saved (a final count is dated 23:59:59) (1.21.4) // shelf count short: 'Leak' or 'Not traceable' (1.18.4)
   ['gcmmf', 'bank', 'REAL'],
   ['gcmmf', 'expenses', 'REAL'], // the day's expenses paid (diesel, salaries, rent...), typed at Close the day (1.27.0)
@@ -188,10 +190,11 @@ export const TRIGGERS_SQL = SPECS.map((s) => {
  * Local writes only (the caller turns sync off): each phone works the same numbers out from the same rows.
  */
 export function deriveCounts(q: { all<T = any>(sql: string, ...p: any[]): T[]; run(sql: string, ...p: any[]): void }, dayOf = (t: number) => new Date(t).setHours(0, 0, 0, 0)) {
-  type E = { p: number; at: number; id: number; q: number; kind: string; counted: number | null; ord: number };
+  type E = { p: number; at: number; id: number; q: number; kind: string; counted: number | null; ord: number; otherSupplier?: boolean };
   const ev: E[] = [];
-  for (const m of q.all<{ id: number; p: number; kind: string; qty: number; counted: number | null; at: number }>('SELECT id, product_id p, kind, qty, counted, created_at at FROM stock_moves'))
-    ev.push({ p: m.p, at: m.at, id: m.id, q: m.qty, kind: m.kind, counted: m.counted, ord: 1 });
+  const supplierTimes = otherSupplierReceiptTimes((sql, ...params) => q.all(sql, ...params));
+  for (const m of q.all<{ id: number; p: number; kind: string; qty: number; counted: number | null; at: number; reason: string }>('SELECT id, product_id p, kind, qty, counted, created_at at, reason FROM stock_moves'))
+    ev.push({ p: m.p, at: m.at, id: m.id, q: m.qty, kind: m.kind, counted: m.counted, ord: 1, otherSupplier: isOtherSupplierReceipt(m.reason, m.at, supplierTimes) });
   for (const i of q.all<{ id: number; p: number; qty: number; at: number }>('SELECT i.id, i.product_id p, i.qty, o.created_at at FROM order_items i JOIN orders o ON o.id = i.order_id WHERE i.product_id IS NOT NULL'))
     ev.push({ p: i.p, at: i.at, id: i.id, q: -i.qty, kind: 'bill', counted: null, ord: 1 });
   for (const r of q.all<{ id: number; p: number; qty: number; at: number; shop: number | null; restock: number }>('SELECT id, product_id p, qty, created_at at, retailer_id shop, restock FROM returns WHERE product_id IS NOT NULL'))
@@ -199,7 +202,7 @@ export function deriveCounts(q: { all<T = any>(sql: string, ...p: any[]): T[]; r
   // first morning check per product per day: a GCMMF bill entered later that day belongs before it
   const firstM = new Map<string, number>();
   for (const e of ev) if (e.kind === 'mcount' && e.counted != null) { const k = `${e.p}|${dayOf(e.at)}`; if (!(firstM.get(k)! <= e.at)) firstM.set(k, e.at); }
-  for (const e of ev) if (e.kind === 'recv') { const m = firstM.get(`${e.p}|${dayOf(e.at)}`); if (m != null && e.at >= m) { e.at = m; e.ord = 0; } }
+  for (const e of ev) if (e.kind === 'recv' && !e.otherSupplier) { const m = firstM.get(`${e.p}|${dayOf(e.at)}`); if (m != null && e.at >= m) { e.at = m; e.ord = 0; } }
   ev.sort((a, b) => a.p - b.p || a.at - b.at || a.ord - b.ord || a.id - b.id);
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
   let cur = NaN, s = 0, n = 0;
@@ -213,6 +216,17 @@ export function deriveCounts(q: { all<T = any>(sql: string, ...p: any[]): T[]; r
   }
   return n;
 }
+export const OTHER_SUPPLIER_RECEIPT = 'Other supplier receipt';
+
+/** Older receipts share their purchase timestamp. Only use that link when it identifies one purchase. */
+export function otherSupplierReceiptTimes(all: (sql: string, ...params: any[]) => { at: number }[], from = 0, to = Number.MAX_SAFE_INTEGER) {
+  return new Set(all(`SELECT created_at at FROM purchases WHERE created_at >= ? AND created_at < ?
+    GROUP BY created_at HAVING COUNT(*) = 1 AND MAX(CASE WHEN TRIM(COALESCE(supplier, '')) <> ''
+      AND LOWER(LTRIM(supplier)) NOT LIKE 'gcmmf%' THEN 1 ELSE 0 END) = 1`, from, to).map((row) => row.at));
+}
+export const isOtherSupplierReceipt = (reason: string, at: number, legacy: Set<number>) =>
+  reason === OTHER_SUPPLIER_RECEIPT || (reason === '' && legacy.has(at));
+
 /** products.stock = stock moves - delivered + shop returns put back - godown damage. Derived, so two phones can never disagree. */
 export const RECOMPUTE_STOCK_SQL = `UPDATE products SET stock = ROUND(
     COALESCE((SELECT SUM(qty) FROM stock_moves m WHERE m.product_id = products.id), 0)

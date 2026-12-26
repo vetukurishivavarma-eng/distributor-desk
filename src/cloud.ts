@@ -8,9 +8,9 @@ const get = (k: string) => db.getFirstSync<{ v: string }>('SELECT v FROM cloud W
 const put = (k: string, v: string) => db.runSync('INSERT OR REPLACE INTO cloud(k, v) VALUES (?, ?)', k, v);
 
 // The website is served by the server itself (/web): talk to whichever server the page came from.
-export const SERVER_URL = Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : 'https://distributor-desk-cloud.onrender.com';
+export const SERVER_URL = Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : 'https://distributor-desk-2maq.onrender.com';
 export type Role = 'admin' | 'ops' | 'delivery' | 'stock' | 'partner' | 'checker';
-export type User = { id: number; username: string; name: string; role: Role; can_bills?: boolean };
+export type User = { id: number; username: string; name: string; role: Role; can_bills?: boolean; can_receive_bills?: boolean };
 export type AppUser = User & { active: boolean };
 
 // The login session lives on the phone only (token + who). Logging out or a 401 clears it.
@@ -21,10 +21,10 @@ export const session = (): { token: string; user: User } | null => {
 const listeners = new Set<() => void>();
 export const onSession = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 const setSession = (s: { token: string; user: User } | null) => {
-  put('token', s?.token ?? ''); put('user', s ? JSON.stringify(s.user) : ''); setRole(s?.user.role ?? null, s?.user.id ?? 0); setEditor(s?.user.name || (s?.user as any)?.username || '');
+  put('token', s?.token ?? ''); put('user', s ? JSON.stringify(s.user) : ''); setRole(s?.user.role ?? null, s?.user.id ?? 0, !!s?.user.can_receive_bills); setEditor(s?.user.name || (s?.user as any)?.username || '');
   listeners.forEach((f) => f());
 };
-setRole(session()?.user.role ?? null, session()?.user.id ?? 0); setEditor(session()?.user.name || (session()?.user as any)?.username || '');
+setRole(session()?.user.role ?? null, session()?.user.id ?? 0, !!session()?.user.can_receive_bills); setEditor(session()?.user.name || (session()?.user as any)?.username || '');
 // Old versions kept a server address and access key here; they are not used any more.
 db.runSync("DELETE FROM cloud WHERE k IN ('url', 'key')");
 
@@ -50,13 +50,13 @@ export async function call<T>(method: string, path: string, body?: unknown, auth
 
 // ---- accounts ----
 /** May upload GCMMF bills: ops / admin, or a login the admin switched on for it (e.g. a van driver: upload only, no "Add to stock"). */
-export const canUploadBills = () => { const u = session()?.user; return !!u && (u.role === 'admin' || u.role === 'ops' || !!u.can_bills); };
+export const canUploadBills = () => { const u = session()?.user; return !!u && (u.role === 'admin' || u.role === 'ops' || !!u.can_bills || (u.role === 'stock' && !!u.can_receive_bills)); };
 /** The login's details again from the server (an admin may have changed what it can do since it logged in). */
 export async function refreshMe() {
   const s = session();
   if (!s) return;
   const u = await call<User>('GET', '/auth/me');
-  if (u && (u.role !== s.user.role || !!u.can_bills !== !!s.user.can_bills || u.name !== s.user.name)) setSession({ token: s.token, user: { ...s.user, ...u } });
+  if (u && (u.role !== s.user.role || !!u.can_bills !== !!s.user.can_bills || !!u.can_receive_bills !== !!s.user.can_receive_bills || u.name !== s.user.name)) setSession({ token: s.token, user: { ...s.user, ...u } });
 }
 export const needsSetup = async () => (await call<{ needsSetup: boolean }>('GET', '/auth/status', undefined, false)).needsSetup;
 export async function signIn(setup: boolean, username: string, password: string, name?: string) {
@@ -72,8 +72,8 @@ export async function signOut() { try { await call('POST', '/auth/logout'); } ca
 export const users = () => call<AppUser[]>('GET', '/users');
 /** Admin: delete all shared business data on every phone (server backs up first; logins + business details stay). */
 export const clearAll = () => call<{ cleared: number; bills: number; undo: number }>('POST', '/admin/clear');
-export const addUser = (u: { username: string; password: string; name: string; role: Role }) => call<AppUser>('POST', '/users', u);
-export const updateUser = (id: number, u: Partial<{ role: Role; active: boolean; password: string; name: string; can_bills: boolean }>) => call<AppUser>('PATCH', `/users/${id}`, u);
+export const addUser = (u: { username: string; password: string; name: string; role: Role; can_bills?: boolean; can_receive_bills?: boolean }) => call<AppUser>('POST', '/users', u);
+export const updateUser = (id: number, u: Partial<{ role: Role; active: boolean; password: string; name: string; can_bills: boolean; can_receive_bills: boolean }>) => call<AppUser>('PATCH', `/users/${id}`, u);
 /** Admin: remove a login for good. Everything that person entered stays, with their name. */
 export const deleteUser = (id: number) => call<{ ok: true }>('DELETE', `/users/${id}`);
 
@@ -108,6 +108,15 @@ export async function riders(): Promise<Rider[]> {
   return r;
 }
 
+/** Everyone who can take a new order to a shop: riders, ops, admin (kept for offline; before the first answer: the riders known). */
+export type Deliverer = Rider & { role: string };
+export const cachedDeliverers = (): Deliverer[] => { try { const l = JSON.parse(get('deliverers') || '[]'); if (l.length) return l; } catch { /* old copy */ } return cachedRiders().map((r) => ({ ...r, role: 'delivery' })); };
+export async function deliverers(): Promise<Deliverer[]> {
+  const r = await call<Deliverer[]>('GET', '/users/deliverers');
+  put('deliverers', JSON.stringify(r));
+  return r;
+}
+
 // ---- live GPS of delivery logins (ops/admin) ----
 /** Delivery and stock point logins (for who has which route / who runs the stock point). */
 // admin chatbot (Ask): answered on the server from the live database (the server looks the data up and calls the free model)
@@ -115,6 +124,7 @@ export type AskStep = { tool: string; args: string; rows?: number; error?: strin
 export const aiAsk = (question: string, history: { q: string; a: string }[]) =>
   call<{ answer: string; steps: AskStep[]; model?: string; asOf: number; at: number }>('POST', '/ai/ask', { question, history });
 export const staff = () => call<(Rider & { role: string })[]>('GET', '/users/staff');
+export const cashRecipients = () => call<string[]>('GET', '/cash/recipients');
 export type RiderSpot = { user_id: number; name: string; at: number; lat: number; lng: number; acc: number | null; today: number };
 export const riderSpots = () => call<RiderSpot[]>('GET', '/track/latest');
 /** Today's GPS trail of every delivery login: points are [at, lat, lng, accuracy m]. `from` = start of the day on this phone. */

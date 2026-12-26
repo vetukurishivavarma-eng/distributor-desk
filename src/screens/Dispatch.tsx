@@ -25,6 +25,7 @@ const pkts = (rows: LoadRow[], k: 'loaded' | 'kept' | 'back') => `${sumOf(rows, 
 export default function Dispatch({ navigation }: any) {
   const [d] = useData(() => ({ orders: db.dispatchOrders(db.workDay()).filter((o) => !o.counter), products: db.products(), leaked: db.stockPointBoard(db.workDay()).rows.filter((r) => r.leaked > 0), checks: db.loadChecks(db.workDay()) })); // Uttamam stock point sales never go on a van
   const [rs, setRs] = useState<cloud.Rider[]>(cloud.cachedRiders);
+  const [all, setAll] = useState<cloud.Deliverer[]>(cloud.cachedDeliverers); // anyone who can deliver: riders, ops, admin
   const [route, setRoute] = useState('');
   const [pick, setPick] = useState<number[] | null>(null);
   const [spots, setSpots] = useState<cloud.RiderSpot[]>([]);
@@ -34,6 +35,7 @@ export default function Dispatch({ navigation }: any) {
   const admin = db.isAdmin();
   useFocusEffect(useCallback(() => {
     cloud.riders().then(setRs).catch(() => {});
+    cloud.deliverers().then(setAll).catch(() => {});
     if (db.isAdmin()) cloud.staff().then(setTeam).catch(() => {});
     const load = () => cloud.riderSpots().then(setSpots).catch(() => {});
     load();
@@ -42,7 +44,7 @@ export default function Dispatch({ navigation }: any) {
   }, []));
 
   const L = useMemo(() => loads(d.orders), [d.orders]);
-  const nameOf = (id: number) => rs.find((r) => r.id === id)?.name ?? d.orders.find((o) => o.assigned_to === id)?.assigned_name ?? 'Delivery';
+  const nameOf = (id: number) => (rs.find((r) => r.id === id) ?? all.find((r) => r.id === id))?.name ?? d.orders.find((o) => o.assigned_to === id)?.assigned_name ?? 'Delivery';
   const routes = [...new Set(d.orders.map((o) => o.route || 'No route'))];
   const shown = d.orders.filter((o) => !route || (o.route || 'No route') === route);
   const openIds = shown.filter((o) => !o.delivered_at).map((o) => o.id);
@@ -175,7 +177,7 @@ export default function Dispatch({ navigation }: any) {
       )}
       {pick && (
         <Sheet visible onClose={() => setPick(null)} title={pick.length === 1 ? 'Who delivers this order?' : `Give ${pick.length} orders to`}>
-          {rs.map((r) => <Btn key={r.id} kind="ghost" icon="bicycle-outline" title={r.name} onPress={() => assign(pick, r.id)} />)}
+          <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ gap: 8 }}><WhoList list={all} onPick={(w) => assign(pick, w.id)} /></ScrollView>
           <Btn kind="danger" icon="close-circle-outline" title="Not assigned" onPress={() => assign(pick, 0)} />
         </Sheet>
       )}
@@ -183,13 +185,104 @@ export default function Dispatch({ navigation }: any) {
   );
 }
 
+type VanExtra = { p: db.Product; qty: number };
+function vanExtras(stock?: ReturnType<typeof db.riderVanStock>): VanExtra[] {
+  const available = stock ? new Map(stock.lines.map((line) => [line.key, line.available])) : db.myVanExtra();
+  return db.activeProducts().flatMap((p) => {
+    const qty = available.get(`p${p.id}`);
+    return qty ? [{ p, qty }] : [];
+  });
+}
+
 /** Delivery login: my orders, in route order. Mark each shop delivered; less than loaded = unsold, back into stock. */
+/** Riders, then ops and admin: who delivers it. */
+export function WhoList({ list, onPick }: { list: cloud.Deliverer[]; onPick: (w: cloud.Deliverer) => void }) {
+  return <>{list.map((r) => <Btn key={r.id} kind="ghost" icon={r.role === 'delivery' ? 'bicycle-outline' : 'person-outline'} title={r.role === 'delivery' ? r.name : `${r.name} (${r.role})`} onPress={() => onPick(r)} />)}</>;
+}
+
+/**
+ * Orders to load (25-Dec-2026: "we shall choose the rider when it got loaded in stock point, after the order has been given by ops, admin or
+ * Deepika"): bills with nobody chosen yet. Tick what goes together, choose the rider, then type the packets loaded.
+ */
+export function OrdersToLoad({ navigation }: any) {
+  const [os] = useData(() => (db.isWorkToday() && db.canStock() ? db.ordersToLoad(db.workDay()) : []));
+  const [all, setAll] = useState<cloud.Deliverer[]>(cloud.cachedDeliverers);
+  const [on, setOn] = useState<number[]>([]);
+  const [pick, setPick] = useState(false);
+  const has = os.length > 0;
+  useEffect(() => { if (has) cloud.deliverers().then(setAll).catch(() => {}); }, [has]);
+  if (!has) return null;
+  const chosen = os.filter((o) => on.includes(o.id)), ids = (chosen.length ? chosen : os.length === 1 ? os : []).map((o) => o.id);
+  const give = (w: cloud.Deliverer) => {
+    setPick(false);
+    try { db.assignOrders(ids, w.id, w.name); setOn([]); navigation.navigate('GiveLoad', { uid: w.id }); } catch (e: any) { Alert.alert('Could not save', e.message); }
+  };
+  return (
+    <View style={[s.card, { gap: 4, backgroundColor: C.redSoft, borderColor: '#F0C9B8' }]}>
+      <Text style={[s.h2, { color: C.red }]}>Orders to load: {os.length}</Text>
+      <Text style={[s.sub, { color: C.ink }]}>Tick what goes together, choose the rider, then type the packets loaded.</Text>
+      {os.map((o) => { const t = ids.includes(o.id); return (
+        <Pressable key={o.id} onPress={() => setOn(on.includes(o.id) ? on.filter((x) => x !== o.id) : [...on, o.id])} accessibilityRole="checkbox" accessibilityState={{ checked: t }} style={[s.row, { paddingVertical: 8, borderTopWidth: 1, borderColor: C.line }]}>
+          <Ionicons name={t ? 'checkbox' : 'square-outline'} size={24} color={C.blue} />
+          <View style={{ flex: 1 }}>
+            <Text style={[s.t, { fontWeight: '700' }]}>{o.shop}</Text>
+            <Text style={[s.sub, { color: C.ink }]}>{o.lines.map((l) => `${pname(l)} × ${l.qty}`).join(', ')}</Text>
+          </View>
+        </Pressable>); })}
+      <Btn icon="bicycle-outline" title={ids.length ? `Choose the rider (${ids.length})` : 'Tick the orders to load'} disabled={!ids.length} onPress={() => setPick(true)} />
+      {pick && <Sheet visible onClose={() => setPick(false)} title="Who takes it?">
+        <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ gap: 8 }}>
+          <WhoList list={all} onPick={give} />
+          {!all.length && <Text style={s.sub}>No names yet: needs internet once.</Text>}
+        </ScrollView>
+      </Sheet>}
+    </View>
+  );
+}
+
+/** Stock point (Deepika): today's van bills not delivered yet, and who has them; tap one to give it to somebody else. */
+export function OpenBills() {
+  const [os] = useData(() => (db.isWorkToday() ? db.dispatchOrders(db.workDay()).filter((o) => !o.counter && !o.delivered_at && o.assigned_to > 0) : []));
+  const [all, setAll] = useState<cloud.Deliverer[]>(cloud.cachedDeliverers);
+  const [show, setShow] = useState(false);
+  const [pick, setPick] = useState<db.DispatchOrder | null>(null);
+  useEffect(() => { cloud.deliverers().then(setAll).catch(() => {}); }, []);
+  if (!os.length) return null;
+  return (
+    <View style={[s.card, { gap: 4 }]}>
+      <Pressable onPress={() => setShow(!show)} accessibilityRole="button" style={s.row}>
+        <View style={{ flex: 1 }}><Text style={s.h2}>Orders not delivered yet: {os.length}</Text><Text style={s.sub}>See who has each one, or give it to somebody else</Text></View>
+        <Ionicons name={show ? 'chevron-up' : 'chevron-down'} size={20} color={C.blue} />
+      </Pressable>
+      {show && os.map((o) => (
+        <Pressable key={o.id} onPress={() => setPick(o)} accessibilityRole="button" style={{ paddingVertical: 8, borderTopWidth: 1, borderColor: C.line, gap: 2 }}>
+          <View style={[s.row, { justifyContent: 'space-between' }]}>
+            <Text style={[s.t, { flex: 1, fontWeight: '600' }]} numberOfLines={1}>{o.shop}</Text>
+            <Pill tone={o.assigned_to ? 'blue' : 'red'} text={o.assigned_to ? o.assigned_name || 'Delivery' : 'Not assigned'} />
+          </View>
+          <Text style={s.sub} numberOfLines={2}>{o.lines.map((l) => `${pname(l)} × ${l.qty}`).join(', ')}</Text>
+        </Pressable>
+      ))}
+      {pick && <Sheet visible onClose={() => setPick(null)} title={`Who delivers to ${pick.shop}?`}>
+        <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ gap: 8 }}>
+          <WhoList list={all} onPick={(w) => { try { db.assignOrders([pick.id], w.id, w.name); } catch (e: any) { Alert.alert('Could not change', e.message); } setPick(null); }} />
+        </ScrollView>
+      </Sheet>}
+    </View>
+  );
+}
+
 export function MyDeliveries({ navigation }: any) {
   const me = cloud.session()?.user;
-  const [d] = useData(() => { const orders = me ? db.dispatchOrders(db.workDay(), me.id) : [], rl = me ? db.riderLoad(db.workDay(), me.id) : { given: null, direct: false, rows: [] };
-    const ex = db.myVanExtra(), P = db.products();
-    const extras = [...ex.entries()].map(([key, qty]) => { const p = P.find((x) => `p${x.id}` === key); return p ? { p, qty } : null; }).filter(Boolean) as { p: db.Product; qty: number }[];
-    return { orders, rl, extras, ask: me ? db.riderOrders(db.workDay(), me.id) : [], ordConf: db.ordersConfirmed(db.workDay()), shops: db.retailers(), conf: me && rl.rows.length ? db.loadConfirm(db.workDay(), me.id, rl.rows.map((r) => ({ key: r.key, loaded: r.loaded }))) : null }; }, [me?.id]);
+  const [d] = useData(() => {
+    const day = db.workDay();
+    const orders = me ? db.dispatchOrders(day, me.id) : [];
+    const rl = me ? db.riderLoad(day, me.id) : { given: null, direct: false, rows: [] };
+    const stock = me ? db.riderVanStock(day, me.id) : null;
+    const extras = stock ? vanExtras(stock) : [];
+    return { orders, rl, extras, stock, ask: me ? db.riderOrders(day, me.id) : [], ordConf: db.ordersConfirmed(day), shops: db.retailers(),
+      conf: me && rl.rows.length ? db.loadConfirm(day, me.id, rl.rows.map((r) => ({ key: r.key, loaded: r.loaded }))) : null };
+  }, [me?.id]);
   const [edit, setEdit] = useState<Record<string, string> | null>(null);
   const [sell, setSell] = useState(false);
   const [open, setOpen] = useState<db.DispatchOrder | null>(null);
@@ -204,6 +297,9 @@ export function MyDeliveries({ navigation }: any) {
   };
   const rows = loads(d.orders).get(me?.id ?? -1) ?? [];
   const lrows = d.rl.rows as LoadRow[];
+  const physicalLoad = d.rl.given?.typed === true;
+  const loadTitle = physicalLoad ? 'Physical load given' : 'Load as per order';
+  const billRows = new Map(rows.map((row) => [row.key, row]));
   const done = d.orders.filter((o) => o.delivered_at).length;
   return (
     <SafeAreaView style={s.screen} edges={['bottom']}>
@@ -219,10 +315,29 @@ export function MyDeliveries({ navigation }: any) {
         <NotMarked shops={[...new Set(d.orders.filter((o) => !o.delivered_at).map((o) => o.shop))]} />
         {!d.orders.length && lrows.length > 0 && (
           <View style={[s.card, { gap: 6 }]}>
-            <Text style={s.h2}>My load</Text>
-            {d.rl.given && <Text style={[s.sub, { fontWeight: '700' }]}>{d.rl.direct ? 'Bills made' : 'Load given'} by {d.rl.given.by || 'the stock point'} at {new Date(d.rl.given.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</Text>}
-            {lrows.map((r) => <View key={r.key} style={s.row}><Text style={[s.t, { flex: 1, fontSize: 14 }]}>{r.name} <Text style={s.sub}>{packTag(r)}</Text></Text><Text style={[s.sub, s.num]}>{r.loaded} given</Text></View>)}
+            <Text style={s.h2}>{loadTitle}</Text>
+            {physicalLoad && d.rl.given && <Text style={[s.sub, { fontWeight: '700' }]}>Recorded by {d.rl.given.by || 'the stock point'} at {new Date(d.rl.given.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</Text>}
+            {lrows.map((r) => <View key={r.key} style={s.row}><Text style={[s.t, { flex: 1, fontSize: 14 }]}>{r.name} <Text style={s.sub}>{packTag(r)}</Text></Text><Text style={[s.sub, s.num]}>{r.loaded} {physicalLoad ? 'given' : 'planned'}</Text></View>)}
             <LoadCheck rows={lrows} conf={d.conf} edit={edit} setEdit={setEdit} direct={d.rl.direct} />
+          </View>
+        )}
+        {d.stock && (d.stock.handedBack || d.stock.lines.length > 0) && (
+          <View style={[s.card, { gap: 6 }]}>
+            <View style={[s.row, { justifyContent: 'space-between' }]}>
+              <Text style={s.h2}>Stock on your van</Text>
+              <Pill tone={d.stock.handedBack ? 'green' : 'blue'} text={d.stock.handedBack ? 'Handed back' : `${d.stock.total} packets`} />
+            </View>
+            {!d.stock.handedBack && <Text style={s.sub}>Estimated balance after deliveries and returns.</Text>}
+            {d.stock.lines.map((line) => (
+              <View key={line.key} style={[s.row, { paddingVertical: 4 }]}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[s.t, { fontSize: 14 }]}>{line.name} <Text style={s.sub}>{packTag(line)}</Text></Text>
+                  {!!line.pending && <Text style={s.sub}>{line.pending} on pending deliveries</Text>}
+                  {!!line.unsellable && <Text style={[s.sub, { color: C.red }]}>{line.unsellable} damaged or leaked</Text>}
+                </View>
+                <Text style={[s.t, s.num]}>{line.good} good</Text>
+              </View>
+            ))}
           </View>
         )}
         {d.extras.length > 0 && (
@@ -252,19 +367,21 @@ export function MyDeliveries({ navigation }: any) {
         {!d.orders.length ? (d.ask.length ? null : <Empty icon="bicycle-outline" title="Nothing to deliver yet" hint="When the office gives you orders they show here (they sync by themselves; pull in More → Sync now if you are in a hurry)." />) : <>
           <View style={[s.card, { gap: 6 }]}>
             <View style={[s.row, { justifyContent: 'space-between' }]}>
-              <Text style={s.h2}>My load</Text>
+              <Text style={s.h2}>{loadTitle}</Text>
               <Pill tone={done === d.orders.length ? 'green' : 'blue'} text={`${done}/${d.orders.length} shops done`} />
             </View>
-            {rows.map((r) => (
+            {(physicalLoad ? lrows : rows).map((r) => (
               <View key={r.key} style={[s.row, { justifyContent: 'space-between' }]}>
                 <Text style={[s.t, { flex: 1, fontSize: 14 }]}>{r.name} <Text style={s.sub}>{packTag(r)}</Text></Text>
-                <Text style={[s.sub, s.num]}>{r.loaded} loaded</Text>
-                {r.back > 0 && <Text style={[s.num, { color: C.red, fontWeight: '700', fontSize: 13 }]}>  {r.back} to Uttamam stock point</Text>}
+                <Text style={[s.sub, s.num]}>{r.loaded} {physicalLoad ? 'given' : 'planned'}</Text>
+                {!!billRows.get(r.key)?.back && <Text style={[s.num, { color: C.red, fontWeight: '700', fontSize: 13 }]}>  {billRows.get(r.key)?.back} shops returned</Text>}
               </View>
             ))}
-            {d.rl.given && <Text style={[s.sub, { fontWeight: '700' }]}>{d.rl.direct ? 'Bills made' : 'Load given'} by {d.rl.given.by || 'the stock point'} at {new Date(d.rl.given.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}: {Math.round(lrows.reduce((a, r) => a + r.loaded, 0) * 1000) / 1000} packets</Text>}
+            {physicalLoad && d.rl.given && <Text style={[s.sub, { fontWeight: '700' }]}>Recorded by {d.rl.given.by || 'the stock point'} at {new Date(d.rl.given.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</Text>}
             <LoadCheck rows={lrows} conf={d.conf} edit={edit} setEdit={setEdit} direct={d.rl.direct} />
-            {done === d.orders.length && <Text style={[s.t, { color: C.green, fontWeight: '700' }]}>All done. Hand over {pkts(rows, 'back')} (unsold and leaked) at the Uttamam stock point.</Text>}
+            {done === d.orders.length && <Text style={[s.t, { color: C.green, fontWeight: '700' }]}>
+              {d.stock?.total ? `All delivered. Hand over ${d.stock.total} packets at the Uttamam stock point.` : 'All deliveries recorded.'}
+            </Text>}
           </View>
           {d.orders.map((o) => {
             const back = o.lines.reduce((a, l) => a + l.returned, 0);
@@ -281,7 +398,7 @@ export function MyDeliveries({ navigation }: any) {
           })}
         </>}
       </ScrollView>
-      {open && me && <MarkSheet o={open} userId={me.id} extras={d.extras} onClose={() => setOpen(null)} />}
+      {open && me && <MarkSheet o={open} userId={me.id} onClose={() => setOpen(null)} />}
       {sell && <VanSaleSheet shops={d.shops} extras={d.extras} onClose={() => setSell(false)} />}
     </SafeAreaView>
   );
@@ -351,14 +468,17 @@ export function NotMarked({ shops, onPress }: { shops: string[]; onPress?: () =>
 }
 
 /** A shop not on my list buys from the extra on my van (client 7-Dec-2026). */
-function VanSaleSheet({ shops, extras, onClose }: { shops: db.RetailerRow[]; extras: { p: db.Product; qty: number }[]; onClose: () => void }) {
+function VanSaleSheet({ shops, extras: available, onClose }: { shops: db.RetailerRow[]; extras: VanExtra[]; onClose: () => void }) {
+  const [extras] = useState(available);
   const [find, setFind] = useState('');
   const [shop, setShop] = useState<db.RetailerRow | null>(null);
-  const [n, setN] = useState<Record<number, number>>({});
-  const total = Object.values(n).reduce((a, x) => a + x, 0);
+  const [n, setN] = useState<ExtraInputs>({});
+  const lines = extraLines(extras, n);
+  const total = lines?.reduce((a, line) => a + line.qty, 0) ?? 0;
   const found = find.trim() ? shops.filter((r) => `${r.name} ${r.area} ${r.code}`.toLowerCase().includes(find.trim().toLowerCase())).slice(0, 6) : [];
   const save = () => {
-    try { db.vanSale(shop!.id, extras.filter((x) => (n[x.p.id] ?? 0) > 0).map((x) => ({ product: x.p, qty: n[x.p.id] }))); onClose(); }
+    if (!shop || !lines?.length) return;
+    try { db.vanSale(shop.id, lines); onClose(); }
     catch (e: any) { Alert.alert('Not saved', e.message); }
   };
   return (
@@ -369,13 +489,8 @@ function VanSaleSheet({ shops, extras, onClose }: { shops: db.RetailerRow[]; ext
         {found.map((r) => <Pressable key={r.id} onPress={() => setShop(r)} style={{ paddingVertical: 10, borderBottomWidth: 1, borderColor: C.line }}><Text style={s.t}>{r.name} <Text style={s.sub}>{r.area}</Text></Text></Pressable>)}
       </> : <>
         <Pressable onPress={() => setShop(null)}><Text style={[s.t, { fontWeight: '800' }]}>{shop.name} <Text style={s.sub}>· change</Text></Text></Pressable>
-        <ScrollView style={{ maxHeight: 320 }}>
-          {extras.map((x) => (
-            <View key={x.p.id} style={[s.row, { paddingVertical: 6, borderBottomWidth: 1, borderColor: C.line }]}>
-              <View style={{ flex: 1 }}><Text style={s.t}>{x.p.name} <Text style={s.sub}>{packTag(x.p)}</Text></Text><Text style={s.sub}>{x.qty} extra on the van</Text></View>
-              <Stepper label={x.p.name} value={n[x.p.id] ?? 0} onMinus={() => setN({ ...n, [x.p.id]: Math.max(0, (n[x.p.id] ?? 0) - 1) })} onPlus={() => setN({ ...n, [x.p.id]: Math.min(x.qty, (n[x.p.id] ?? 0) + 1) })} />
-            </View>
-          ))}
+        <ScrollView style={{ maxHeight: 320 }} keyboardShouldPersistTaps="handled">
+          <ExtraPacketInputs extras={extras} values={n} onChange={setN} />
         </ScrollView>
         <Btn icon="checkmark-done" kind="primary" title={`Delivered ${total} extra to ${shop.name}`} disabled={!total} onPress={save} />
         <Text style={s.sub}>A bill is made for {shop.name} at its rate and added to its due.</Text>
@@ -410,19 +525,63 @@ export function LoadChecks({ list }: { list: ReturnType<typeof db.loadChecks> })
   );
 }
 
-export function MarkSheet({ o, userId, extras = [], onClose }: { o: db.DispatchOrder; userId: number; extras?: { p: db.Product; qty: number }[]; onClose: () => void }) {
+type ExtraInputs = Record<number, string>;
+function extraLines(extras: VanExtra[], values: ExtraInputs): db.BillLine[] | null {
+  const lines: db.BillLine[] = [];
+  for (const { p, qty } of extras) {
+    const typed = Number(values[p.id] ?? '');
+    if (!Number.isFinite(typed) || typed < 0 || typed > qty) return null;
+    if (typed > 0) lines.push({ product: p, qty: typed });
+  }
+  return lines;
+}
+
+function ExtraPacketInputs({ extras, values, onChange }: { extras: VanExtra[]; values: ExtraInputs; onChange: (value: ExtraInputs) => void }) {
+  return extras.map(({ p, qty }) => {
+    const value = values[p.id] ?? '';
+    const number = Number(value) || 0;
+    const step = (delta: number) => onChange({ ...values, [p.id]: String(Math.round(Math.min(qty, Math.max(0, number + delta)) * 1000) / 1000) });
+    return (
+      <View key={p.id} style={[s.row, { paddingVertical: 6, borderBottomWidth: 1, borderColor: C.line }]}>
+        <View style={{ flex: 1 }}>
+          <Text style={s.t}>{p.name} <Text style={s.sub}>{packTag(p)}</Text></Text>
+          <Text style={[s.sub, Number(value) > qty && { color: C.red }]}>Up to {qty} extra on the van</Text>
+        </View>
+        <Stepper value={number} label={`extra ${p.name}`} onMinus={() => step(-1)} onPlus={() => step(1)}
+          input={<TextInput value={value} onChangeText={(v) => {
+            const next = v.replace(',', '.');
+            if (/^\d*(?:\.\d{0,3})?$/.test(next)) onChange({ ...values, [p.id]: next });
+          }} keyboardType="decimal-pad" placeholder="0" placeholderTextColor={C.sub}
+            accessibilityLabel={`Extra packets for ${p.name}`} selectTextOnFocus
+            style={{ width: 58, borderWidth: 1, borderColor: C.line, borderRadius: 10, padding: 8, textAlign: 'center', fontSize: 16, color: C.ink }} />} />
+      </View>
+    );
+  });
+}
+
+export function MarkSheet({ o, userId, onClose }: { o: db.DispatchOrder; userId: number; onClose: () => void }) {
+  const [extras] = useState(vanExtras);
+  const [typed] = useState(() => !!db.loadGiven(db.workDay(), userId)?.typed);
   const [kept, setKept] = useState<Record<number, number>>(() => Object.fromEntries(o.lines.map((l) => [l.id, l.left])));
   const back = o.lines.reduce((a, l) => a + l.left - kept[l.id], 0);
-  const [more, setMore] = useState<Record<number, number>>({}); // extra from the van, by product id
-  const moreN = Object.values(more).reduce((a, n) => a + n, 0);
+  const [more, setMore] = useState<ExtraInputs>({});
+  const originalLineByProduct = new Map(o.lines.filter((l) => l.left > 0 && l.product_id != null).reverse().map((l) => [l.product_id, l.id]));
+  const add = extraLines(extras, more);
+  const moreN = add?.reduce((a, line) => a + line.qty, 0) ?? 0;
   const [busy, setBusy] = useState(false);
   const save = async (cancel = false) => {
+    if (!cancel && !add) return Alert.alert('Check extra packets', 'Enter a quantity between zero and the extra stock available on the van.');
     setBusy(true);
-    const pos = await track.stampPosition(); // proof of delivery; null if no permission / no fix
     try {
-      db.markDelivered(o.id, cancel ? Object.fromEntries(o.lines.map((l) => [l.id, 0])) : kept, userId, pos, cancel ? db.CANCELLED : db.UNSOLD);
-      const add = extras.filter((x) => (more[x.p.id] ?? 0) > 0).map((x) => ({ product: x.p, qty: more[x.p.id] }));
-      if (!cancel && add.length) db.vanSale(o.retailer_id, add);
+      const pos = await track.stampPosition();
+      const latest = db.orderLines(o.id);
+      if (latest.length !== o.lines.length || latest.some((line, i) => line.id !== o.lines[i].id || line.left !== o.lines[i].left)) {
+        onClose();
+        Alert.alert('Bill changed', 'Open the bill again and check the quantities before marking it delivered.');
+        return;
+      }
+      db.markDelivered(o.id, cancel ? Object.fromEntries(o.lines.map((l) => [l.id, 0])) : kept,
+        userId, pos, cancel ? db.CANCELLED : db.UNSOLD, cancel ? [] : add ?? []);
       onClose();
     } catch (e: any) { Alert.alert('Could not save', e.message); } finally { setBusy(false); }
   };
@@ -430,31 +589,45 @@ export function MarkSheet({ o, userId, extras = [], onClose }: { o: db.DispatchO
     [{ text: 'No', style: 'cancel' }, { text: 'Yes, cancelled', style: 'destructive', onPress: () => save(true) }]);
   return (
     <Sheet visible onClose={onClose} title={o.shop}>
-      <Text style={s.sub}>Set how many the shop kept. The rest is unsold: bring it back, it goes into stock and the shop is not charged for it.</Text>
-      <ScrollView style={{ maxHeight: 340 }}>
-        {o.lines.filter((l) => l.left > 0).map((l) => (
-          <View key={l.id} style={[s.row, { paddingVertical: 6, borderBottomWidth: 1, borderColor: C.line }]}>
-            <View style={{ flex: 1 }}>
-              <Text style={s.t}>{l.name} <Text style={s.sub}>{packTag(l)}</Text></Text>
-              <Text style={s.sub}>Loaded {l.left}{l.left - kept[l.id] ? ` · ${l.left - kept[l.id]} back` : ''}</Text>
-            </View>
-            <Stepper label={l.name} value={kept[l.id]} onMinus={() => setKept({ ...kept, [l.id]: Math.max(0, kept[l.id] - 1) })}
-              onPlus={() => setKept({ ...kept, [l.id]: Math.min(l.left, kept[l.id] + 1) })} />
-          </View>
-        ))}
-        {extras.length > 0 && <>
-          <Text style={[s.label, { marginTop: 10 }]}>Shop took more (from the extra on your van)</Text>
-          {extras.map((x) => (
-            <View key={x.p.id} style={[s.row, { paddingVertical: 6, borderBottomWidth: 1, borderColor: C.line }]}>
+      <Text style={s.sub}>Set how many the shop kept. Use + to add extra packets available on the van. Bring back any packets the shop did not take.</Text>
+      <ScrollView style={{ maxHeight: 340 }} keyboardShouldPersistTaps="handled">
+        {o.lines.filter((l) => l.left > 0).map((l) => {
+          const pid = l.product_id;
+          const canAddHere = pid != null && originalLineByProduct.get(pid) === l.id;
+          const available = canAddHere ? extras.find((item) => item.p.id === pid)?.qty ?? 0 : 0;
+          const extra = canAddHere ? Number(more[pid] ?? 0) || 0 : 0;
+          const keptQty = kept[l.id];
+          const step = (delta: -1 | 1) => {
+            if (delta > 0 && keptQty >= l.left) {
+              if (pid != null && extra < available) {
+                setMore((values) => ({ ...values, [pid]: String(Math.min(available, Math.round((extra + 1) * 1000) / 1000)) }));
+              } else {
+                Alert.alert('Extra stock', available > 0
+                  ? `All ${available} extra ${pname(l)} available on your van have been added.`
+                  : `No extra ${pname(l)} ${typed ? 'is available after reserving pending deliveries. Check your saved van load.' : 'can be added: your load is not typed yet today. Ask the stock point or ops to type it, then try again.'}`);
+              }
+              return;
+            }
+            if (delta < 0 && pid != null && extra > 0) {
+              setMore((values) => ({ ...values, [pid]: String(Math.max(0, Math.round((extra - 1) * 1000) / 1000)) }));
+              return;
+            }
+            setKept((values) => ({ ...values, [l.id]: Math.min(l.left, Math.max(0, values[l.id] + delta)) }));
+          };
+          return (
+            <View key={l.id} style={[s.row, { paddingVertical: 6, borderBottomWidth: 1, borderColor: C.line }]}>
               <View style={{ flex: 1 }}>
-                <Text style={s.t}>{x.p.name} <Text style={s.sub}>{packTag(x.p)}</Text></Text>
-                <Text style={s.sub}>{x.qty} extra on the van</Text>
+                <Text style={s.t}>{l.name} <Text style={s.sub}>{packTag(l)}</Text></Text>
+                <Text style={s.sub}>Billed {l.left}{l.left - keptQty ? ` · ${l.left - keptQty} back` : ''}{extra ? ` · ${extra} extra added` : ''}</Text>
               </View>
-              <Stepper label={x.p.name} value={more[x.p.id] ?? 0} onMinus={() => setMore({ ...more, [x.p.id]: Math.max(0, (more[x.p.id] ?? 0) - 1) })}
-                onPlus={() => setMore({ ...more, [x.p.id]: Math.min(x.qty, (more[x.p.id] ?? 0) + 1) })} />
+              <Stepper label={l.name} value={Math.round((keptQty + extra) * 1000) / 1000} onMinus={() => step(-1)} onPlus={() => step(1)} />
             </View>
-          ))}
-        </>}
+          );
+        })}
+        <Text style={[s.label, { marginTop: 10 }]}>Extra packets delivered</Text>
+        {!typed && <Text style={[s.sub, { color: C.red }]}>Your load is not typed yet today, so the app knows only the billed packets and what shops gave back. To give more, ask the stock point or ops to type your load.</Text>}
+        {extras.length ? <ExtraPacketInputs extras={extras} values={more} onChange={setMore} />
+          : typed ? <Text style={s.sub}>No extra stock is available on this van. Ask the stock point to check the saved load.</Text> : null}
       </ScrollView>
       <Btn icon="checkmark-done" kind={back ? 'butter' : 'primary'} busy={busy} title={`${back ? `Delivered (${back} back as unsold)` : 'Delivered all'}${moreN ? ` + ${moreN} extra` : ''}`} onPress={() => save()} />
       <Btn icon="close-circle-outline" kind="danger" busy={busy} title="Shop cancelled the order" onPress={cancelAll} />

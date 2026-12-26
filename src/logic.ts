@@ -458,7 +458,7 @@ const sizeOf = (s: string) => {
   const u = { ltr: 'l', lt: 'l', gm: 'g' }[m[2]] ?? m[2];
   return +m[1] + u;
 };
-const NOISE = new Set(['amul', 'pouch', 'crate', 'carton', 'bucket', 'pack', 'tetra', 'cup', 'box', 'ml', 'l', 'ltr', 'kg', 'g', 'gm']);
+const NOISE = new Set(['amul', 'pouch', 'crate', 'carton', 'bucket', 'pack', 'tetra', 'tp', 'cup', 'box', 'ml', 'l', 'ltr', 'kg', 'g', 'gm']);
 const words = (s: string) => s.toLowerCase().replace(/\d+(\.\d+)?\s*x\s*\d+(\.\d+)?/g, ' ').replace(/[^a-z]+/g, ' ').split(' ').filter((w) => w.length > 1 && !NOISE.has(w));
 
 /** Product for a bill line: same material code first, else same pack size + most name words in common. null = ask the user. */
@@ -538,8 +538,10 @@ export function productFromLine(l: BillLine & { hsn?: string }) {
   const m = l.name.match(/(\d+(?:\.\d+)?)\s*(ml|ltr|lt|l|kg|gm|g)\b/i);
   const u = m ? ({ ml: 'ml', ltr: 'L', lt: 'L', l: 'L', kg: 'kg', gm: 'g', g: 'g' } as Record<string, string>)[m[2].toLowerCase()] : '';
   const hsn = (l.hsn ?? '').slice(0, 4), n = l.name.toLowerCase();
-  const category = hsn === '0401' ? 'Milk' : hsn === '0403' || /curd|dahi|buttermilk|lassi/.test(n) ? 'Curd & buttermilk'
+  // cream and anything not milk / curd / paneer / butter is packaged dairy, wherever it was bought (Metro's Fresh Cream was shown with the milk)
+  const fresh = hsn === '0401' ? 'Milk' : hsn === '0403' || /curd|dahi|buttermilk|lassi/.test(n) ? 'Curd & buttermilk'
     : hsn === '0406' || /paneer|cheese/.test(n) ? 'Paneer & cheese' : hsn === '0405' || /butter|ghee/.test(n) ? 'Butter & ghee' : /milk/.test(n) ? 'Milk' : 'Other';
+  const category = fresh === 'Other' || /cream|cheese|ghee|butter(?!milk)/.test(n) ? dairyCategory(l.name, l.code) : fresh;
   return { name: l.name.trim(), code: l.code.trim(), unit: m ? `${+m[1]} ${u}` : '', category,
     price: round2((l.rate || 0) / (l.units_per_case || 1)), mrp: l.mrp || 0 };
 }

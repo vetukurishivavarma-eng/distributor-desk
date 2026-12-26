@@ -1980,9 +1980,18 @@ Fresh Cream 1 L, ₹5,700.13) was read as 24 × pack of 24 = 576 packets at ₹9
 - db.receiveBill: another supplier's bill number already received under any supplier name is refused ("already in stock"); a short
   number (< 6 characters) must also have the same total. check.mjs: PCS / blank unit / rate≈MRP → 1, a real box stays; db-check: re-receive refused.
 
-## Server: GCMMF bill quantity repaired from amount / rate (built, not released; server only, app stays 1.46.12)
-Client 26-Dec: "How gold 1 litre is 75 crates" → "Wrongly reading 1 litre crates" (scan of bill 1166106439, 25-12-2026: Amul Gold
-12x1 L FCLCP02 35 CRT × 794.04 = 27,791.40; the faint 3 was read as 75).
-- parse.parseRows: a line whose qty × rate ≠ amount, where amount / rate is a whole number, takes that number as the quantity (the
-  quantity is the misread figure: rate and amount agree). The bill then still has to prove: lines = net and cases = the printed
-  "No. of Cases" (104 here, 144 with the misread). check.mjs: this bill's nine lines with 75 → 35 and proved.
+## 1.46.13 (139) — 22 Dec 2026
+- New backend https://distributor-desk-2maq.onrender.com on Singapore Free, same active Postgres database. Keep the old migration variables unset. Old endpoint distributor-desk-cloud was suspended for usage. Do not rely on it.
+- Install the signed APK over 1.46.12 once per device. Never clear data or uninstall for the switch. Check login, pending sync and More > Check for updates after installation.
+- Includes confirmed deliveries during payment collection, advance recognition at billing and separate profit allocation. npm test and tsc --noEmit passed on Windows.
+- Cloud builds: push the version bump in app.json (version and increasing android.versionCode) to private main or run Android workflow manually on main. GitHub Actions builds ARM64 and signs on a separate runner. Download Distributor-Desk-signed from the successful run. Never upload the unsigned artifact. No local keystore needed for cloud builds.
+- Publishing is separate. Only signed APKs belong in vetukurishivavarma-eng/distributor-desk-releases (public). Never push source there. The update server accepts signed builds through the authenticated admin upload.
+- RELEASED 22 Dec. Signed by the cloud workflow at https://github.com/vetukurishivavarma-eng/distributor-desk/actions/runs/50928170804 (ee27b21). App ID com.distributordesk.app, same certificate as 1.46.12. Verified the new URL in the compiled bundle. Both authenticated /app/apk and the anonymous GitHub download matched SHA-256 d341c8a5c68437dcccee6e792d5a1d0c3410b72d293ef9b98c6bffb4cc573635 (32246359 bytes). Feed /app/latest reports 139. No physical phone installation tested.
+- Direct link https://github.com/vetukurishivavarma-eng/distributor-desk-releases/releases/download/v1.46.13/Distributor-Desk-1.46.13.apk
+- Later Codex Cloud sessions can trigger a build with a main app.json bump or gh workflow run android.yml --ref main using authorized GitHub access. Workflow dispatch on main produces the signed artifact. Publishing credentials are separate from signing. The local Windows build was superseded by the verified cloud build.
+
+## Server: a misread GCMMF bill quantity is repaired from amount / rate (26 Dec 2026, server only)
+Client: a scanned GCMMF bill's Gold 12x1 L line (faint figure) was read with the wrong crate count, so stock showed far too many crates.
+- parse.parseRows: a line whose qty × rate ≠ amount, where amount / rate is a whole number, takes that number as the quantity (rate and
+  amount agree, so the quantity is the misread figure). The bill must still prove: lines = net, and cases = the printed "No. of Cases".
+- check.mjs: a made-up nine-line bill with one line misread (75 for 35 crates) comes back as 35 and proves.

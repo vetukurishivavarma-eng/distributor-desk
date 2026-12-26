@@ -53,7 +53,7 @@ var SPECS = [
   { t: "payments", keys: ["id"], cols: ["id", "retailer_id", "amount", "mode", "note", "created_at", "by_name", "line"] },
   // by_name: who entered it = who holds the cash (1.41.0)
   { t: "returns", keys: ["id"], cols: ["id", "retailer_id", "product_id", "name", "unit", "qty", "price", "reason", "restock", "created_at", "order_id", "item_id", "cost"] },
-  { t: "stock_moves", keys: ["id"], cols: ["id", "product_id", "kind", "qty", "created_at", "counted", "reason", "saved_at"] },
+  { t: "stock_moves", keys: ["id"], cols: ["id", "product_id", "kind", "qty", "created_at", "counted", "reason", "saved_at", "received_count", "extra"] },
   { t: "crates", keys: ["id"], cols: ["id", "retailer_id", "order_id", "given", "taken", "created_at"] },
   { t: "standing", keys: ["retailer_id", "product_id"], cols: ["retailer_id", "product_id", "qty"] },
   { t: "purchases", keys: ["id"], cols: ["id", "bill_no", "supplier", "bill_date", "total", "units", "created_at", "crates_sent", "crate_closing"] },
@@ -105,7 +105,7 @@ CREATE TABLE IF NOT EXISTS returns(
   restock INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, order_id INTEGER, item_id INTEGER, cost REAL NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS stock_moves(
   id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL, qty REAL NOT NULL, created_at INTEGER NOT NULL, counted REAL, reason TEXT NOT NULL DEFAULT '', saved_at INTEGER);
+  kind TEXT NOT NULL, qty REAL NOT NULL, created_at INTEGER NOT NULL, counted REAL, reason TEXT NOT NULL DEFAULT '', saved_at INTEGER, received_count REAL, extra REAL);
 CREATE TABLE IF NOT EXISTS crates(
   id INTEGER PRIMARY KEY, retailer_id INTEGER NOT NULL REFERENCES retailers(id), order_id INTEGER REFERENCES orders(id) ON DELETE CASCADE,
   given INTEGER NOT NULL DEFAULT 0, taken INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
@@ -154,7 +154,7 @@ CREATE TABLE IF NOT EXISTS syncflag(on_ INTEGER NOT NULL);
 INSERT INTO syncflag SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM syncflag);
 CREATE TABLE IF NOT EXISTS sync_state(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 `;
-var SCHEMA_VERSION = 9;
+var SCHEMA_VERSION = 10;
 var ADDED_COLUMNS = [
   ["payments", "by_name", "TEXT NOT NULL DEFAULT ''"],
   ["payments", "line", "TEXT NOT NULL DEFAULT ''"],
@@ -202,6 +202,10 @@ var ADDED_COLUMNS = [
   ["stock_moves", "counted", "REAL"],
   // shelf counts: the quantity counted (the move's qty is the difference) (1.18.3)
   ["stock_moves", "reason", "TEXT NOT NULL DEFAULT ''"],
+  ["stock_moves", "received_count", "REAL"],
+  // packets physically received at the shelf, as entered in the morning check
+  ["stock_moves", "extra", "REAL"],
+  // urgent stock from another supplier: ₹ a packet paid above (−: below) the product's own landing price (1.46.32)
   ["stock_moves", "saved_at", "INTEGER"],
   // shelf counts: the real moment it was saved (a final count is dated 23:59:59) (1.21.4) // shelf count short: 'Leak' or 'Not traceable' (1.18.4)
   ["gcmmf", "bank", "REAL"],
@@ -234,8 +238,9 @@ var TRIGGERS_SQL = SPECS.map((s) => {
 }).join("\n");
 function deriveCounts(q, dayOf2 = (t) => new Date(t).setHours(0, 0, 0, 0)) {
   const ev = [];
-  for (const m of q.all("SELECT id, product_id p, kind, qty, counted, created_at at FROM stock_moves"))
-    ev.push({ p: m.p, at: m.at, id: m.id, q: m.qty, kind: m.kind, counted: m.counted, ord: 1 });
+  const supplierTimes = otherSupplierReceiptTimes((sql, ...params) => q.all(sql, ...params));
+  for (const m of q.all("SELECT id, product_id p, kind, qty, counted, created_at at, reason FROM stock_moves"))
+    ev.push({ p: m.p, at: m.at, id: m.id, q: m.qty, kind: m.kind, counted: m.counted, ord: 1, otherSupplier: isOtherSupplierReceipt(m.reason, m.at, supplierTimes) });
   for (const i of q.all("SELECT i.id, i.product_id p, i.qty, o.created_at at FROM order_items i JOIN orders o ON o.id = i.order_id WHERE i.product_id IS NOT NULL"))
     ev.push({ p: i.p, at: i.at, id: i.id, q: -i.qty, kind: "bill", counted: null, ord: 1 });
   for (const r of q.all("SELECT id, product_id p, qty, created_at at, retailer_id shop, restock FROM returns WHERE product_id IS NOT NULL"))
@@ -245,7 +250,7 @@ function deriveCounts(q, dayOf2 = (t) => new Date(t).setHours(0, 0, 0, 0)) {
     const k = `${e.p}|${dayOf2(e.at)}`;
     if (!(firstM.get(k) <= e.at)) firstM.set(k, e.at);
   }
-  for (const e of ev) if (e.kind === "recv") {
+  for (const e of ev) if (e.kind === "recv" && !e.otherSupplier) {
     const m = firstM.get(`${e.p}|${dayOf2(e.at)}`);
     if (m != null && e.at >= m) {
       e.at = m;
@@ -271,6 +276,13 @@ function deriveCounts(q, dayOf2 = (t) => new Date(t).setHours(0, 0, 0, 0)) {
   }
   return n;
 }
+var OTHER_SUPPLIER_RECEIPT = "Other supplier receipt";
+function otherSupplierReceiptTimes(all, from = 0, to = Number.MAX_SAFE_INTEGER) {
+  return new Set(all(`SELECT created_at at FROM purchases WHERE created_at >= ? AND created_at < ?
+    GROUP BY created_at HAVING COUNT(*) = 1 AND MAX(CASE WHEN TRIM(COALESCE(supplier, '')) <> ''
+      AND LOWER(LTRIM(supplier)) NOT LIKE 'gcmmf%' THEN 1 ELSE 0 END) = 1`, from, to).map((row) => row.at));
+}
+var isOtherSupplierReceipt = (reason, at2, legacy) => reason === OTHER_SUPPLIER_RECEIPT || reason === "" && legacy.has(at2);
 var RECOMPUTE_STOCK_SQL = `UPDATE products SET stock = ROUND(
     COALESCE((SELECT SUM(qty) FROM stock_moves m WHERE m.product_id = products.id), 0)
   - COALESCE((SELECT SUM(qty) FROM order_items i WHERE i.product_id = products.id), 0)
@@ -492,6 +504,8 @@ if (migrate((s) => db.execSync(s), (t) => db.getAllSync(`PRAGMA table_info(${t})
   db.runSync("INSERT OR REPLACE INTO sync_state(k, v) VALUES ('cursor', '0')");
 db.runSync("INSERT OR REPLACE INTO sync_state(k, v) VALUES ('schema', ?)", String(SCHEMA_VERSION));
 db.execSync(TRIGGERS_SQL);
+var state = (k) => db.getFirstSync("SELECT v FROM sync_state WHERE k = ?", k)?.v;
+var setState = (k, v) => db.runSync("INSERT OR REPLACE INTO sync_state(k, v) VALUES (?, ?)", k, v);
 var listeners = /* @__PURE__ */ new Set();
 var pending = null;
 function restock() {
@@ -523,16 +537,22 @@ var syncSql = {
   exec: (sql) => db.execSync(sql),
   tx: (fn) => db.withTransactionSync(fn)
 };
+if (!state("supplier_receipt_stock")) {
+  restock();
+  setState("supplier_receipt_stock", "1");
+}
 function getBiz() {
   const rows = db.getAllSync("SELECT k, v FROM settings");
   const m = Object.fromEntries(rows.map((r) => [r.k, r.v]));
   return { name: m.name || "My Distribution", phone: m.phone || "", gstin: m.gstin || "", address: m.address || "", upi: m.upi || "", gst_prefix: m.gst_prefix || "", gst_from: m.gst_from || "" };
 }
 var role = null;
+var receiveBills = false;
 var me = 0;
-var setRole = (r, userId = 0) => {
+var setRole = (r, userId = 0, receive = false) => {
   if (userId !== me) work = 0;
   role = r;
+  receiveBills = r === "stock" && receive;
   me = userId;
   setMoneyHidden(r === "delivery" ? () => !hasCollectRound(me) : false);
   changed();
@@ -551,6 +571,7 @@ var dayKey = (ms) => {
   return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
 };
 var products = () => db.getAllSync("SELECT * FROM products ORDER BY category, name");
+var discontinuedOrderProducts = (day) => new Set(dayStart(day) >= today0() ? db.getAllSync("SELECT id FROM products WHERE LOWER(LTRIM(category)) LIKE 'badam%'").map((p) => p.id) : []);
 var RET_SQL = `
 SELECT r.*, COALESCE(o.t, 0) ordered, COALESCE(p.t, 0) paid, ROUND(COALESCE(x.t, 0), 2) returned, COALESCE(c.t, 0) crates, o.last last_order
 FROM retailers r
@@ -580,6 +601,8 @@ function carriedOrder(rid, day, last, standing) {
 }
 function dayRequests(day) {
   const k = dayKey(day), noon = dayStart(day) + 12 * 36e5;
+  const discontinued = discontinuedOrderProducts(day);
+  const active = (lines) => lines.filter((l) => l.product_id == null || !discontinued.has(l.product_id));
   const req = /* @__PURE__ */ new Map();
   for (const r of db.getAllSync("SELECT retailer_id rid, product_id, qty FROM requests WHERE k = ?", k))
     req.set(r.rid, [...req.get(r.rid) ?? [], { product_id: r.product_id, qty: r.qty }]);
@@ -598,11 +621,11 @@ function dayRequests(day) {
   const last = lastOrders(day);
   const first = shops.flatMap((r) => {
     const asked = req.has(r.id), carried = !asked && onDay(r.route_days, noon) ? carriedOrder(r.id, day, last, st.get(r.id) ?? []) : null;
-    const lines = asked ? req.get(r.id).filter((l) => l.qty > 0) : carried?.lines ?? [];
+    const lines = active(asked ? req.get(r.id).filter((l) => l.qty > 0) : carried?.lines ?? []);
     return lines.length || asked ? [{ ...r, n: 1, at: 0, by: "", asked, none: asked && !lines.length, from: carried?.from ?? "", lines, items: lines.length, packets: pk(lines) }] : [];
   });
   const byId = new Map(shops.map((r) => [r.id, r]));
-  const extras = [...extra.values()].filter((e) => byId.has(e.rid)).sort((a, b) => a.at - b.at).map((e) => ({ ...byId.get(e.rid), n: e.n, at: e.at, by: e.by, asked: true, none: false, from: "", lines: e.lines, items: e.lines.length, packets: pk(e.lines) }));
+  const extras = [...extra.values()].filter((e) => byId.has(e.rid)).sort((a, b) => a.at - b.at).map((e) => ({ ...e, lines: active(e.lines) })).filter((e) => e.lines.length > 0).map((e) => ({ ...byId.get(e.rid), n: e.n, at: e.at, by: e.by, asked: true, none: false, from: "", lines: e.lines, items: e.lines.length, packets: pk(e.lines) }));
   return [...first, ...extras];
 }
 var requestShops = (day) => dayRequests(day);
@@ -611,18 +634,35 @@ function stockPointBoard(day) {
   const to = day + DAY, r32 = (n) => Math.round(n * 1e3) / 1e3;
   const rep = new Map(stockReport(day).map((r) => [r.p.id, r]));
   const lastBy = (kind) => new Map(db.getAllSync(
-    "SELECT product_id p, counted, created_at at FROM stock_moves WHERE kind = ? AND counted IS NOT NULL AND created_at >= ? AND created_at < ? ORDER BY created_at, id",
+    "SELECT id, product_id p, counted, received_count, created_at at FROM stock_moves WHERE kind = ? AND counted IS NOT NULL AND created_at >= ? AND created_at < ? ORDER BY created_at, id",
     kind,
     day,
     to
   ).map((x) => [x.p, x]));
   const mc = lastBy("mcount"), fc = lastBy("count");
-  const items = db.getAllSync(`SELECT i.product_id p, o.counter, i.qty, o.created_at at FROM order_items i
+  const items = db.getAllSync(`SELECT i.product_id p, o.counter, o.assigned_to rider, i.qty, o.created_at at FROM order_items i
     JOIN orders o ON o.id = i.order_id WHERE i.product_id IS NOT NULL AND o.created_at >= ? AND o.created_at < ?`, day, to);
-  const rets = db.getAllSync(`SELECT product_id p, qty, restock, reason, created_at at,
-    retailer_id shop FROM returns WHERE product_id IS NOT NULL AND created_at >= ? AND created_at < ?`, day, to);
+  const rets = db.getAllSync(`SELECT r.product_id p, r.qty, r.restock, r.reason, r.created_at at,
+    r.retailer_id shop, o.assigned_to rider FROM returns r
+    LEFT JOIN orders o ON o.id = r.order_id AND o.counter = 0 AND o.created_at >= ? AND o.created_at < ?
+    WHERE r.product_id IS NOT NULL AND r.created_at >= ? AND r.created_at < ?`, day, to, day, to);
+  const direct = directRiders();
+  const loads2 = new Map(db.getAllSync("SELECT k FROM days WHERE k LIKE ?", `given ${dayKey(day)} %`).flatMap(({ k }) => {
+    const uid = Number(k.slice(k.lastIndexOf(" ") + 1));
+    if (!(uid > 0) || direct.has(uid)) return [];
+    const given = loadGiven(day, uid);
+    if (!given?.physicallyTyped) return [];
+    const saved = vanBackSaved(day, uid);
+    return [[uid, { given, loaded: keyLine(given.lines), back: new Map(saved?.lines.map((line) => [line.key, line.good])) }]];
+  }));
   const heldNow = leakHeld(to);
   const gb = db.getAllSync("SELECT product_id p, qty, created_at at FROM stock_moves WHERE kind = 'leak' AND reason = ? AND created_at >= ? AND created_at < ?", GCMMF_BACK, day, to);
+  const supplierTimes = otherSupplierReceiptTimes((sql, ...params) => db.getAllSync(sql, ...params), day, to);
+  const supplierReceipts = db.getAllSync(
+    "SELECT id, product_id p, qty, created_at at, reason FROM stock_moves WHERE kind = 'recv' AND created_at >= ? AND created_at < ?",
+    day,
+    to
+  ).filter((row) => isOtherSupplierReceipt(row.reason, row.at, supplierTimes));
   const rows = products().map((p) => {
     const r = rep.get(p.id), m = mc.get(p.id), f = fc.get(p.id), from = m?.at ?? -1, until = f?.at ?? Infinity;
     const live = (t) => t >= from && t < until;
@@ -630,11 +670,27 @@ function stockPointBoard(day) {
     const mine = items.filter((x) => x.p === p.id && live(x.at)), back = rets.filter((x) => x.p === p.id && live(x.at));
     const opening = r?.opening ?? 0, recv = r?.recv ?? 0;
     const morning = m ? m.counted : r32(opening + recv);
-    const routes = sum(mine.filter((x) => !x.counter)), counter = sum(mine.filter((x) => x.counter));
-    const returned = r32(sum(back.filter((x) => x.shop != null && x.restock)) - sum(back.filter((x) => x.shop == null)));
+    const key2 = `p${p.id}`;
+    const billedRoutes = sum(mine.filter((x) => !x.counter));
+    const billedReturns = sum(back.filter((x) => x.shop != null && x.restock));
+    let routes = billedRoutes, returned = billedReturns;
+    for (const [uid, load] of loads2) {
+      if (m && m.received_count == null && load.given.first < m.at) continue;
+      routes += (load.loaded.get(key2) ?? 0) - sum(mine.filter((x) => !x.counter && x.rider === uid));
+      returned += (load.back.get(key2) ?? 0) - sum(back.filter((x) => x.restock && x.rider === uid));
+      if (m?.received_count != null) {
+        routes -= sum(items.filter((x) => !x.counter && x.rider === uid && x.p === p.id && x.at < m.at));
+        returned += sum(rets.filter((x) => x.restock && x.rider === uid && x.p === p.id && x.at < m.at));
+      }
+    }
+    const loadAdjustment = r32(billedRoutes - routes + returned - billedReturns);
+    routes = r32(routes);
+    returned = r32(returned - sum(back.filter((x) => x.shop == null)));
+    const counter = sum(mine.filter((x) => x.counter));
     const leaked = sum(back.filter((x) => x.shop != null && !x.restock && /leak/i.test(x.reason)));
     const fromGcmmf = sum(gb.filter((x) => x.p === p.id && live(x.at)));
-    const sellable = r32(morning - routes - counter + returned + fromGcmmf);
+    const receivedLater = m ? sum(supplierReceipts.filter((x) => x.p === p.id && (!f || x.at < f.at || x.at === f.at && x.id < f.id) && (x.at > m.at || x.at === m.at && x.id > m.id))) : 0;
+    const sellable = r32(morning + receivedLater - routes - counter + returned + fromGcmmf);
     const held = heldNow.get(p.id) ?? 0;
     return {
       id: p.id,
@@ -649,18 +705,21 @@ function stockPointBoard(day) {
       recv,
       checked: !!m,
       morning,
+      morningReceived: m?.received_count ?? null,
+      receivedLater,
       routes,
       counter,
       returned,
       fromGcmmf,
       leaked,
       sellable,
+      loadAdjustment,
       total: r32(sellable + leaked),
       closing: f ? f.counted : sellable,
       finalCounted: !!f
     };
   });
-  const active = rows.filter((x) => [x.opening, x.morning, x.routes, x.counter, x.returned, x.fromGcmmf, x.leaked, x.sellable, x.closing, x.held].some((v) => v !== 0));
+  const active = rows.filter((x) => x.checked || x.finalCounted || [x.opening, x.morning, x.receivedLater, x.routes, x.counter, x.returned, x.fromGcmmf, x.leaked, x.sellable, x.closing, x.held, x.loadAdjustment].some((v) => v !== 0));
   const add = (k) => r32(active.reduce((a, x) => a + x[k], 0));
   return {
     rows: active,
@@ -668,6 +727,7 @@ function stockPointBoard(day) {
     totals: {
       opening: add("opening"),
       morning: add("morning"),
+      receivedLater: add("receivedLater"),
       routes: add("routes"),
       counter: add("counter"),
       returned: add("returned"),
@@ -681,6 +741,40 @@ function stockPointBoard(day) {
     },
     checked: active.some((x) => x.checked)
   };
+}
+var givenKey = (day, uid) => `given ${dayKey(day)} ${uid}`;
+function loadGiven(day, uid) {
+  const r = db.getFirstSync("SELECT closed_at, by_name, summary FROM days WHERE k = ?", givenKey(day, uid));
+  if (!r) return null;
+  let lines = [], extra = null, first = r.closed_at, typed = true, physicallyTyped = false, returned = [];
+  try {
+    const j = JSON.parse(r.summary);
+    lines = j.lines ?? [];
+    extra = Array.isArray(j.extra) ? j.extra : null;
+    first = Number(j.first) || r.closed_at;
+    typed = j.typed !== false;
+    physicallyTyped = j.typed === true;
+    returned = Array.isArray(j.returned) ? j.returned : [];
+  } catch {
+  }
+  return { at: r.closed_at, first, by: r.by_name, lines, extra, typed, physicallyTyped, returned };
+}
+var keyLine = (l) => new Map(l.map((x) => [x.key, x.qty]));
+var backKey = (day, uid) => `back ${dayKey(day)} ${uid}`;
+function vanBackSaved(day, uid) {
+  const r = db.getFirstSync("SELECT closed_at, by_name, summary FROM days WHERE k = ?", backKey(day, uid));
+  if (!r) return null;
+  let lines = [];
+  try {
+    lines = JSON.parse(r.summary).lines ?? [];
+  } catch {
+  }
+  return { at: r.closed_at, by: r.by_name, lines };
+}
+var DIRECT_KEY = "gcmmf_direct";
+function directRiders() {
+  const v = db.getFirstSync("SELECT v FROM settings WHERE k = ?", DIRECT_KEY)?.v || "";
+  return new Set(v.split(",").map(Number).filter((n) => n > 0));
 }
 var collectKey = (uid) => `collect:${uid}`;
 var parseCollect = (uid, v) => {
@@ -788,6 +882,8 @@ function orderLines(orderId) {
   return db.getAllSync(`SELECT i.*, COALESCE((SELECT SUM(r.qty) FROM returns r WHERE r.item_id = i.id), 0) returned
     FROM order_items i WHERE i.order_id = ? ORDER BY i.id`, orderId).map((l) => ({ ...l, left: round2(l.qty - l.returned) }));
 }
+var NEW_NOTE = "New order";
+var NEW_LIKE = NEW_NOTE + "%";
 function dispatchOrders(from, onlyUser) {
   const os = db.getAllSync(`SELECT o.*, r.name shop, r.phone, r.area, r.route, r.route_seq,
       (SELECT MIN(d.at) FROM deliveries d WHERE d.order_id = o.id) delivered_at
@@ -871,6 +967,12 @@ function profit(from, to) {
   const rets = db.getAllSync(`SELECT x.product_id, x.name, x.unit, x.retailer_id, r.name shop, x.qty, x.price, x.cost, x.restock
     FROM returns x LEFT JOIN retailers r ON r.id = x.retailer_id WHERE x.created_at >= ? AND x.created_at < ?`, from, to);
   return profitReport(lines, rets);
+}
+function urgentExtra(from, to) {
+  const items = db.getAllSync(`SELECT p.name, p.unit, SUM(m.qty) qty, ROUND(SUM(m.qty * m.extra), 2) value
+    FROM stock_moves m JOIN products p ON p.id = m.product_id WHERE m.kind = 'recv' AND m.extra IS NOT NULL AND ABS(m.extra) > 0.001 AND m.created_at >= ? AND m.created_at < ?
+    GROUP BY p.id ORDER BY value DESC`, from, to);
+  return { total: round2(items.reduce((a, x) => a + x.value, 0)), items };
 }
 var stockMismatch = (day) => db.getAllSync(
   `SELECT m.id, m.product_id, p.name, p.unit, m.kind, m.qty diff, m.counted, m.reason, m.created_at at FROM stock_moves m JOIN products p ON p.id = m.product_id
@@ -1006,7 +1108,7 @@ function dayPosition(day) {
     };
   };
   const today = at2(day), prev = at2(day - DAY);
-  const pr = round2(profit(day, day + DAY).profit), row = gcmmfRow(day), expenses = round2(row?.expenses ?? 0), net2 = round2(pr - expenses);
+  const pr = round2(profit(day, day + DAY).profit), row = gcmmfRow(day), expenses = round2(row?.expenses ?? 0), urgent = urgentExtra(day, day + DAY).total, net2 = round2(pr - expenses - urgent);
   const top = db.getFirstSync("SELECT COALESCE(SUM(amount), 0) t FROM topups WHERE at >= ? AND at < ?", day, day + DAY).t;
   const change = round2(today.total - prev.total);
   return {
@@ -1014,6 +1116,7 @@ function dayPosition(day) {
     prev,
     profit: pr,
     expenses,
+    urgent,
     net: net2,
     topups: round2(top),
     change,
@@ -1106,6 +1209,8 @@ function businessAsOf(day) {
       appDays++;
     } else missingDays++;
   }
+  const urgent = urgentExtra(conf, end).total;
+  appProfit -= urgent;
   const crates = crateAccount().days.filter((x) => x.closing != null && x.k <= dayKey(day)).pop() ?? null;
   const rate = crateRate();
   const top = db.getFirstSync("SELECT COALESCE(SUM(amount), 0) t FROM topups WHERE at < ?", end).t;
@@ -1134,6 +1239,7 @@ function businessAsOf(day) {
     days,
     confirmedDays,
     appProfit: round2(appProfit),
+    urgent,
     appDays,
     missingDays,
     topups: round2(top),
@@ -1173,31 +1279,41 @@ var duesAsOf = (at2) => round2(db.getFirstSync(`SELECT
   - COALESCE((SELECT SUM(qty * price) FROM returns WHERE retailer_id IS NOT NULL AND created_at < ?), 0) d`, at2, at2, at2, at2).d);
 function collectedProfit(from, to) {
   const pay = db.getAllSync(`SELECT retailer_id id,
-      COALESCE(SUM(CASE WHEN created_at < ? THEN amount ELSE 0 END), 0) before, COALESCE(SUM(amount), 0) upto
-    FROM payments WHERE created_at < ? GROUP BY retailer_id HAVING SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) > 0`, from, to, from);
+      CASE WHEN line = 'badam' THEN 1 ELSE 0 END badam,
+      SUM(CASE WHEN created_at < ? THEN amount ELSE 0 END) before, SUM(amount) upto
+    FROM payments WHERE created_at < ? AND retailer_id IN (
+      SELECT retailer_id FROM payments WHERE created_at >= ? AND created_at < ?
+      UNION SELECT retailer_id FROM orders WHERE created_at >= ? AND created_at < ?
+    ) GROUP BY retailer_id, 2`, from, to, from, to, from, to);
   if (!pay.length) return { profit: 0, paid: 0, shops: [] };
-  const ids = pay.map((p) => p.id), inIds = `(${ids.join(",")})`;
+  const ids = [...new Set(pay.map((p) => p.id))], inIds = `(${ids.join(",")})`;
   const open = new Map(db.getAllSync(`SELECT id, CASE WHEN created_at < ? THEN opening_due ELSE 0 END d FROM retailers WHERE id IN ${inIds}`, to).map((r) => [r.id, r.d]));
   const names = new Map(db.getAllSync(`SELECT id, name FROM retailers WHERE id IN ${inIds}`).map((r) => [r.id, r.name]));
-  const bills = db.getAllSync(`SELECT o.retailer_id rid,
+  const bills = db.getAllSync(`SELECT o.retailer_id rid, o.created_at at, o.line,
       o.total - COALESCE((SELECT SUM(x.qty * x.price) FROM returns x WHERE x.order_id = o.id), 0) amt,
       COALESCE((SELECT SUM(i.qty * (i.price - i.cost)) FROM order_items i WHERE i.order_id = o.id AND i.cost > 0), 0)
       - COALESCE((SELECT SUM(CASE WHEN x.restock = 1 THEN x.qty * (x.price - x.cost) ELSE x.qty * x.price END) FROM returns x WHERE x.order_id = o.id AND (x.cost > 0 OR x.restock = 0)), 0) prof
     FROM orders o WHERE o.retailer_id IN ${inIds} AND o.created_at < ? ORDER BY o.created_at, o.id`, to);
   const by = /* @__PURE__ */ new Map();
   for (const b of bills) (by.get(b.rid) ?? (by.set(b.rid, []), by.get(b.rid))).push(b);
-  const covered = (rid, paid) => {
-    let left = paid - Math.max(0, open.get(rid) ?? 0), got = 0;
+  const covered = (rid, badam, paid, until) => {
+    let left = paid - (badam ? 0 : Math.max(0, open.get(rid) ?? 0)), got = 0;
     for (const b of by.get(rid) ?? []) {
-      if (left <= 0) break;
-      if (b.amt <= 0) continue;
+      if (left <= 0 || b.at >= until) break;
+      if (b.amt <= 0 || b.line === "badam" !== badam) continue;
       const take = Math.min(left, b.amt);
       got += take * b.prof / b.amt;
       left -= take;
     }
     return got;
   };
-  const shops = pay.map((p) => ({ id: p.id, name: names.get(p.id) ?? "", paid: round2(p.upto - p.before), profit: round2(covered(p.id, p.upto) - covered(p.id, p.before)) })).sort((a, b) => b.profit - a.profit);
+  const totals = new Map(ids.map((id) => [id, { id, name: names.get(id) ?? "", paid: 0, profit: 0 }]));
+  for (const p of pay) {
+    const shop = totals.get(p.id);
+    shop.paid += p.upto - p.before;
+    shop.profit += covered(p.id, !!p.badam, p.upto, to) - covered(p.id, !!p.badam, p.before, from);
+  }
+  const shops = [...totals.values()].map((s) => ({ ...s, paid: round2(s.paid), profit: round2(s.profit) })).filter((s) => s.paid !== 0 || s.profit !== 0).sort((a, b) => b.profit - a.profit);
   return { profit: round2(shops.reduce((a, x) => a + x.profit, 0)), paid: round2(shops.reduce((a, x) => a + x.paid, 0)), shops };
 }
 function landedBook(from, to) {
@@ -1365,7 +1481,8 @@ function dayTally(day, lite = false) {
   const stockLoss = sum(mis.map((x) => x.value));
   const moneyDiff = round2((money.diff.cash ?? 0) + (money.diff.bank ?? 0) + (money.diff.gcmmf ?? 0));
   const cp = collectedProfit(day, to), uncollected = round2(cp.profit - pr.profit);
-  const realised = round2(cp.profit + stockLoss + moneyDiff - expenses);
+  const urg = urgentExtra(day, to);
+  const realised = round2(cp.profit + stockLoss + moneyDiff - expenses - urg.total);
   const lb = landedBook(day, to), rates = round2(pr.profit - lb.book + lb.unsold);
   const pl = {
     sales: pr.sales,
@@ -1395,6 +1512,8 @@ function dayTally(day, lite = false) {
     gcmmfDiff: money.diff.gcmmf,
     moneyDiff,
     expenses,
+    urgent: urg.total,
+    urgentItems: urg.items,
     realised
   };
   const biz = lite ? null : businessAsOf(day);
@@ -1493,11 +1612,13 @@ function periodTally(from, to) {
     stockLoss: sum((t) => t.pl.stockLoss),
     moneyDiff: sum((t) => t.pl.moneyDiff),
     expenses: sum((t) => t.pl.expenses),
+    urgent: sum((t) => t.pl.urgent),
+    urgentItems: merge((t) => t.pl.urgentItems, (x) => x.name, (x) => [x.qty, x.value]).map(([name, [qty, value]]) => ({ name, qty, value })),
     realised: sum((t) => t.pl.realised)
   };
   const start = days.length ? dayPosition(days[0].day).prev : null, endPos = days.length ? dayPosition(last) : null;
   const top = db.getFirstSync("SELECT COALESCE(SUM(amount), 0) t FROM topups WHERE at >= ? AND at < ?", dayStart(from), last + DAY).t;
-  const net2 = round2(sold - pl.expenses), change = start && endPos ? round2(endPos.today.total - start.total) : 0;
+  const net2 = round2(sold - pl.expenses - pl.urgent), change = start && endPos ? round2(endPos.today.total - start.total) : 0;
   const pos = start && endPos ? { start, end: endPos.today, change, net: net2, topups: round2(top), unexplained: round2(change - net2 - top), checked: start.typed && endPos.today.typed } : null;
   const biz = days.length ? businessAsOf(last) : null;
   const invested = biz ? round2(biz.setup.opening + biz.topups) : null;
@@ -1604,7 +1725,7 @@ var NOTES = `Notes on the data (Amul / GCMMF milk distributor; money in Indian r
 - returns: packets that came back from a shop (credit = qty * price; reason e.g. Unsold, Leak, Damaged; restock=1 put back on the shelf).
 - payments: money collected from shops (mode Cash / UPI / Bank / Cheque...). A shop's due = opening_due + SUM(orders.total) - SUM(payments.amount) - SUM(returns.qty*price); prefer the shop_dues tool.
 - products: price = selling rate, cost = landing cost, stock = packets in stock now, per_crate = packets per crate.
-- stock_moves: kind recv = received from GCMMF, mcount = morning check, count = closing count (qty = counted - expected, counted = what was counted; reason Extra / Not traceable / Leak / Extra from GCMMF / Leaked packets return = good packets GCMMF sent for leaked ones, found extra in the morning check), adj = correction, leak = leaked packets (qty 0, counted = packets out with reason Sent to GCMMF / Destroyed / Replaced by GCMMF (old), counted < 0 = found leaked; reason Received from GCMMF = good packets GCMMF gave back for leaked ones: counted 0, qty = packets added to the good stock).
+- stock_moves: kind recv = received from GCMMF, or urgent stock from another distributor when reason = 'Other supplier receipt' (extra = Rs per packet paid above GCMMF's price, negative = below; total extra = SUM(qty * extra), it lowers the realised profit), mcount = morning check, count = closing count (qty = counted - expected, counted = what was counted; reason Extra / Not traceable / Leak / Extra from GCMMF / Leaked packets return = good packets GCMMF sent for leaked ones, found extra in the morning check), adj = correction, leak = leaked packets (qty 0, counted = packets out with reason Sent to GCMMF / Destroyed / Replaced by GCMMF (old), counted < 0 = found leaked; reason Received from GCMMF = good packets GCMMF gave back for leaked ones: counted 0, qty = packets added to the good stock).
 - Leaked packets held (kept apart, not for sale, still in the physical stock) = returns with a leak reason and restock=0 + shelf counts short with reason Leak - stock_moves kind leak; use the leaked_held tool.
 - purchases = GCMMF bills received. indent = what was ordered from GCMMF per day. requests = shops' orders for a delivery date. days: k = a date (YYYY-MM-DD) means that day was closed; k = 'orders YYYY-MM-DD' means the orders for that delivery date were confirmed (closed_at = when, by_name = who).
 - gcmmf (one row per day k): balance = money in the GCMMF account, cash = cash in hand, bank = money in bank, expenses = that day's expense total (typed at day end).

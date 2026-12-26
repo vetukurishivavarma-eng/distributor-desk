@@ -27,19 +27,19 @@ export default function ProfitHow({ navigation }: any) {
       <View style={[s.card, { gap: 4, alignItems: 'center' }]}>
         <Text style={s.label}>Realised profit</Text>
         <Text style={[s.h1, s.num, { fontSize: 30, color: pl.realised < 0 ? C.red : C.green }]}>{inr(pl.realised)}</Text>
-        <Text style={[s.sub, { textAlign: 'center' }]}>The actual profit: on the money shops paid this day, after packets lost or found, money differences and expenses.</Text>
+        <Text style={[s.sub, { textAlign: 'center' }]}>Profit on paid bills, including advances applied this day, adjusted for stock differences, money differences{pl.urgent ? ', extra paid for urgent stock' : ''} and expenses.</Text>
       </View>
 
       <View style={[s.card, { gap: 2 }]}>
-        <Step n={nx()} text="Stock landed" sub="scanned bills (GCMMF, Badam) at the price you sell at" v={inr(pl.landed.sales)} />
+        <Step n={nx()} text="Stock landed" sub="scanned purchase bills at the price you sell at" v={inr(pl.landed.sales)} />
         <Step n={nx()} text="That stock cost you" sub="at the GCMMF landing price" v={`−${inr(pl.landed.cost)}`} />
         <Total text="Expected profit" v={pl.book} />
         <Step n={nx()} text={pl.unsoldQty >= 0 ? 'Not sold yet' : 'Earlier stock sold'} sub={pl.unsoldQty >= 0 ? `${pl.unsoldQty} pkts landed but not billed: their margin comes when they are sold` : `${-pl.unsoldQty} pkts more billed than landed: margin of stock landed before`} v={sign(pl.unsold)} tone={pl.unsold < 0 ? C.red : undefined} />
         {pl.unsoldItems.filter((i) => Math.abs(i.value) >= 1).slice(0, 5).map((i) => <Small key={i.name + i.unit} text={`${i.name}: ${i.inn} in, ${i.out} billed`} v={sign(-i.value)} />)}
         <Step n={nx()} text="Shop rates and returns" sub={`shops' own rates, returns${pl.damageLoss > 0 ? ', damage' : ''} vs the list price`} v={sign(pl.rates)} tone={pl.rates < 0 ? C.red : undefined} />
         <Total text="Profit on the bills" v={pl.sold} />
-        <Step n={nx()} text={pl.uncollected <= 0 ? 'Not collected yet' : 'Collected from earlier bills'} sub={`profit is realised when the shop pays: ${inr(pl.collectedPaid)} collected today brought ${inr(pl.collected)} profit (payments clear the oldest bills first)`} v={sign(pl.uncollected)} tone={pl.uncollected < 0 ? C.red : undefined} />
-        {pl.collectedShops.filter((x) => Math.abs(x.profit) >= 1).slice(0, 5).map((x) => <Small key={x.id} text={`${x.name}: paid ${inr(x.paid)}`} v={sign(x.profit)} />)}
+        <Step n={nx()} text={pl.uncollected <= 0 ? 'Not collected yet' : 'Collected from earlier bills'} sub={`Collected this day ${inr(pl.collectedPaid)}. Profit on paid bills ${inr(pl.collected)}. Payments clear the oldest bills in their own business first. Advances count when billed.`} v={sign(pl.uncollected)} tone={pl.uncollected < 0 ? C.red : undefined} />
+        {pl.collectedShops.filter((x) => Math.abs(x.profit) >= 1).slice(0, 5).map((x) => <Small key={x.id} text={`${x.name}: paid this day ${inr(x.paid)}`} v={sign(x.profit)} />)}
         <Total text="Profit on money collected" v={pl.collected} />
         <Step n={nx()} text="Stock differences" sub={pl.stock.length ? 'packets counted more (+) or less (−) than the app, at landing price' : 'shelf counts matched the app'} v={sign(pl.stockLoss)} tone={pl.stockLoss < 0 ? C.red : undefined} />
         {pl.stock.map((x) => <Small key={x.reason} text={`${x.reason}: ${x.qty > 0 ? '+' : ''}${x.qty} pkts`} v={sign(x.value)} />)}
@@ -47,6 +47,8 @@ export default function ProfitHow({ navigation }: any) {
         {pl.cashDiff != null && Math.abs(pl.cashDiff) >= 0.01 && <Small text="Cash" v={sign(pl.cashDiff)} />}
         {pl.bankDiff != null && Math.abs(pl.bankDiff) >= 0.01 && <Small text="Bank" v={sign(pl.bankDiff)} />}
         {pl.gcmmfDiff != null && Math.abs(pl.gcmmfDiff) >= 0.01 && <Small text="GCMMF" v={sign(pl.gcmmfDiff)} />}
+        {!!pl.urgent && <Step n={nx()} text={pl.urgent > 0 ? 'Extra paid for urgent stock' : 'Saved on urgent stock'} sub="bought from another distributor, compared with the GCMMF price" v={sign(-pl.urgent)} tone={pl.urgent > 0 ? C.red : undefined} />}
+        {pl.urgentItems.map((x) => <Small key={x.name} text={`${x.name}: ${x.qty} pkts`} v={sign(-x.value)} />)}
         <Step n={nx()} text="Expenses" sub={d.exp.length ? 'diesel, salary, rent, loading…' : 'none entered for this day'} v={`−${inr(pl.expenses)}`} />
         {d.exp.map((x) => <Small key={x.type} text={x.type} v={`−${inr(x.amount)}`} />)}
         <Total text="Realised profit" v={pl.realised} big />

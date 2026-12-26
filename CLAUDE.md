@@ -1,0 +1,42 @@
+# Distributor Desk: project guide
+
+Android app + website + server for a dairy (GCMMF / Amul) distributor. Start here; `PROGRESS.md` is the long history (search it, don't read it whole).
+
+**This repository is public.** Never write people's or shops' names, phone numbers, amounts, bank details, keys or live data in files, comments, tests or commit messages. Use roles and made-up shops.
+
+## Talking to the user
+- The user runs the business and is not a programmer: plain English, short, what to tap, no code words.
+- "Not showing" / "wrong figure": look at how the screen works out the figure first, then explain the cause with the numbers.
+- Live data changes only when the user asks for that change. Say exactly what will change first; keep the old value in `desk_history`.
+- Pushing to `main` updates the live website and server at once AND publishes the app to phones. Get a clear yes for each release.
+
+## How the business works
+- Roles: `admin`; `ops` (office); `delivery` (riders); `stock` (stock point login: counts, loads the riders, new orders for today); `partner` and `checker` (read only).
+- Day: orders the night before -> GCMMF bill added to stock -> morning stock check -> each rider's load is typed by the stock point -> deliveries -> returns, van back -> final count -> close the day.
+- Bills are normally made from the orders when a rider's load is saved. A shop's rider comes from its route. A shop with no van route collects at the stock point.
+- New orders after the vans left: saved with nobody chosen, wait under "Orders to load"; the rider (or ops, or anyone who delivers) is chosen when it is loaded.
+- One rider's round can be mornings only: don't suggest an evening round.
+- Stock shown while billing is what is free: received less billed. A shelf count is what is physically there. Free stock may go below 0 only when fewer packets came than were billed.
+- The morning check saves opening + received, less the bills already made; later bills come off as usual.
+- Cost: only GCMMF bills change a product's landing price. Urgent stock from another distributor keeps it; the difference is `stock_moves.extra` and shows as "Extra paid on urgent stock". A product GCMMF never sent uses that supplier's price.
+- Quantities are typed in boxes: no + / − buttons.
+
+## Code map
+- `src/db.ts` all data rules (stock, bills, loads, profit); `src/logic.ts` pure helpers (bill lines, names, reports); `src/schema.ts` tables and added columns; `src/screens/` screens; `src/cloud.ts` server calls.
+- `src/syncengine.ts`, `server/sync.mjs`: sync and what each role may write. The server checks every rule again: a change in `db.ts` for a role usually needs one there too.
+- A new column: `schema.ts` (SPECS, TABLES_SQL, ADDED_COLUMNS) and `NEW_FIELDS` in `server/sync.mjs`, so an older phone cannot wipe it.
+- `server/askcore.mjs` (Ask chatbot) and `server/web` (website) are built files: never edit them.
+- Phones run SQLite, the website sql.js, the server Postgres (`desk_rows` holds each row as JSON).
+
+## Tests
+`PG_BASE=postgres://postgres@127.0.0.1:5544 TSX=/path/to/tsx sh scripts/test-all.sh` runs everything side by side on a throwaway local Postgres (about a minute) and prints one line per check. Add a check for every fix: `scripts/db-check.mts` (data rules), `scripts/sync-check.mts` (roles, sync), `scripts/check.ts` (logic). Screens: Playwright against `server/index.mjs` with a throwaway database.
+
+## Release
+1. Put several fixes in one release where possible.
+2. Raise `version` and `android.versionCode` in `app.json`.
+3. `sh scripts/build-web.sh`; if `src/db.ts`, `logic.ts`, `schema.ts`, `syncengine.ts` or `assistant.ts` changed, also `sh scripts/build-ask.sh`.
+4. Run the tests, commit, push the working branch. GitHub runs the tests there too (`tests.yml`): wait for green.
+5. After the user's yes, push to `main`. GitHub then tests, builds, signs and publishes to phones by itself (`android.yml`). Nothing reaches phones if a test fails. Do not start `publish-android.yml` as well: it is only for publishing an earlier build by hand.
+6. Check once: the release run is green, and the website serves the new `index-*.js`.
+
+The website and server deploy from `main` straight away and do not wait for the tests on `main`: that is why step 4 must be green first. To change only documents or workflows, leave `app.json` alone and put `[skip render]` in the commit message.

@@ -319,8 +319,8 @@ const httpErr = (status, message) => Object.assign(new Error(message), { status 
 const okPublish = (k) => { const P = process.env.PUBLISH_KEY; return !!P && P.length >= 32 && typeof k === 'string' && k.length === P.length && timingSafeEqual(Buffer.from(k), Buffer.from(P)); };
 const okKey = (k) => !!APP_KEY && typeof k === 'string' && k.length === APP_KEY.length && timingSafeEqual(Buffer.from(k), Buffer.from(APP_KEY));
 // Who may call what. The old access key still opens the two update routes (so 1.3.x phones can fetch the login version).
-const ACCESS = { backup: ['admin'], bills: ['admin', 'ops'], users: ['admin'], staff: ['admin', 'ops'], admin: ['admin'], app: ['admin', 'ops', 'delivery', 'stock', 'partner', 'checker'], history: ['admin', 'ops', 'stock'], ai: ['admin'] }; // /sync/*: any role, checked per table
-const area = (path) => path === '/users/delivery' || path === '/users/staff' || path === '/track/latest' || path === '/track/today' ? 'staff' : path.startsWith('/bills') || path.startsWith('/bank/') ? 'bills' : path.startsWith('/backup') ? 'backup' : path.startsWith('/users') ? 'users' : path.startsWith('/admin/') ? 'admin' : path.startsWith('/history/') ? 'history' : path.startsWith('/ai/') ? 'ai' : 'app';
+const ACCESS = { backup: ['admin'], bills: ['admin', 'ops'], users: ['admin'], staff: ['admin', 'ops'], deliverers: ['admin', 'ops', 'stock'], admin: ['admin'], app: ['admin', 'ops', 'delivery', 'stock', 'partner', 'checker'], history: ['admin', 'ops', 'stock'], ai: ['admin'] }; // /sync/*: any role, checked per table
+const area = (path) => path === '/users/deliverers' ? 'deliverers' : path === '/users/delivery' || path === '/users/staff' || path === '/track/latest' || path === '/track/today' ? 'staff' : path.startsWith('/bills') || path.startsWith('/bank/') ? 'bills' : path.startsWith('/backup') ? 'backup' : path.startsWith('/users') ? 'users' : path.startsWith('/admin/') ? 'admin' : path.startsWith('/history/') ? 'history' : path.startsWith('/ai/') ? 'ai' : 'app';
 
 async function body(req, limit) {
   const chunks = []; let n = 0;
@@ -393,7 +393,7 @@ const server = http.createServer(async (req, res) => {
       return res.writeHead(200, { 'content-type': PAGE[path][0], 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer',
         'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'" }).end(PAGE[path][1]);
     }
-    const known = fn || del || retry || crates || billFile || (req.method === 'GET' && path === '/app/apk') || path.startsWith('/auth/') || path.startsWith('/users') || path.startsWith('/sync/') || path.startsWith('/admin/') || path.startsWith('/track') || path === '/route/trip' || path.startsWith('/bank/') || path === '/history/stock' || path === '/ai/ask';
+    const known = fn || del || retry || crates || billFile || (req.method === 'GET' && (path === '/app/apk' || path === '/cash/recipients')) || path.startsWith('/auth/') || path.startsWith('/users') || path.startsWith('/sync/') || path.startsWith('/admin/') || path.startsWith('/track') || path === '/route/trip' || path.startsWith('/bank/') || path === '/history/stock' || path === '/ai/ask';
     if (!known) throw httpErr(404, 'Not found');
     const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress).split(',')[0].trim();
     const authBody = async () => await body(req, 20e3);
@@ -407,10 +407,18 @@ const server = http.createServer(async (req, res) => {
       if (publisher) return json(res, 200, await admin.uploadApk(pool, req));
       if (!me && !legacy) throw httpErr(401, 'Please log in.');
       // a login with "can upload GCMMF bills" (admin switch): upload a bill and see the list, nothing else in /bills
-      const billUploader = me?.can_bills && ((req.method === 'POST' && path === '/bills') || (req.method === 'GET' && path === '/bills') || billFile);
+      const billUploader = (me?.can_bills || (me?.role === 'stock' && me.can_receive_bills)) && ((req.method === 'POST' && path === '/bills') || (req.method === 'GET' && path === '/bills') || billFile);
       if (me && !ACCESS[area(path)].includes(me.role) && !billUploader) throw httpErr(403, 'Your role cannot do this.');
     }
     if (path === '/auth/me') return json(res, 200, me);
+    if (path === '/cash/recipients' && req.method === 'GET') {
+      if (me.role !== 'admin' && me.role !== 'ops') {
+        const { rowCount } = await pool.query("SELECT 1 FROM desk_rows WHERE t='settings' AND k=$1 AND NOT deleted AND d->>'v'='1'", [`cash_handover:${me.id}`]);
+        if (me.role !== 'delivery' || !rowCount) throw httpErr(403, 'Cash handovers are not enabled for your login.');
+      }
+      const { rows } = await pool.query('SELECT DISTINCT name FROM desk_users WHERE active AND deleted_at IS NULL AND name <> $1 ORDER BY name', [me.name]);
+      return json(res, 200, rows.map((u) => u.name));
+    }
     if (path === '/auth/logout' && req.method === 'POST') { await auth.logout(pool, req.headers.authorization); return json(res, 200, { ok: true }); }
     // bank alert emails (Collections vs bank): ops/admin
     if (path === '/bank/mail' && req.method === 'GET') return json(res, 200, await bankmail.pending(pool, { force: new URL(req.url, 'http://x').searchParams.get('check') === '1' }));
@@ -421,6 +429,9 @@ const server = http.createServer(async (req, res) => {
     if (path === '/track/today' && req.method === 'GET') return json(res, 200, await track.today(pool, new URL(req.url, 'http://x').searchParams.get('from')));
     // Ops needs the delivery logins (id + name only) to assign orders.
     if (path === '/users/delivery' && req.method === 'GET') return json(res, 200, (await auth.listUsers(pool)).filter((u) => u.role === 'delivery' && u.active).map(({ id, name }) => ({ id, name })));
+    // Anyone who can take a new order to a shop (1.46.27): riders first, then ops and admin.
+    if (path === '/users/deliverers' && req.method === 'GET') { const rank = ['delivery', 'ops', 'admin'];
+      return json(res, 200, (await auth.listUsers(pool)).filter((u) => rank.includes(u.role) && u.active).map(({ id, name, role }) => ({ id, name, role })).sort((a, b) => rank.indexOf(a.role) - rank.indexOf(b.role) || a.name.localeCompare(b.name))); }
     // Riders and stock point logins (id, name, role): who has which route and who runs the stock point.
     if (path === '/users/staff' && req.method === 'GET') return json(res, 200, (await auth.listUsers(pool)).filter((u) => (u.role === 'delivery' || u.role === 'stock') && u.active).map(({ id, name, role }) => ({ id, name, role })));
     if (path === '/users' && req.method === 'GET') return json(res, 200, await auth.listUsers(pool));

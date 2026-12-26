@@ -26,7 +26,8 @@ export default function Order({ navigation, route }: any) {
   const returned = round2(lines.reduce((a, l) => a + l.returned * l.price, 0));
   const net = round2(o.total - returned);
   const canReturn = lines.some((l) => l.left > 0);
-  const locked = !!dl || lines.some((l) => l.returned > 0); // delivered or returns recorded: cannot be cancelled
+  const done = !!dl || lines.some((l) => l.returned > 0); // delivered or returns recorded: deleting takes those away too
+  const block = db.isOps() ? db.orderBlock(o) : ''; // why ops cannot change this bill
 
   const sendText = async () => {
     if (!r.phone) return Alert.alert('No WhatsApp number', 'Add a mobile number for this retailer first.');
@@ -57,9 +58,9 @@ export default function Order({ navigation, route }: any) {
       [`Total ${inr(g.total)} · GST ${inr(g.tax)}`, ...notes, o.gst_no ? '' : 'The number is given to this bill for good.'].filter(Boolean).join('\n\n'),
       [{ text: 'Cancel', style: 'cancel' }, { text: o.gst_no ? 'Share' : 'Make & share', onPress: makeGst }]);
   };
-  const cancel = () => Alert.alert(locked ? 'Delete this delivered order?' : 'Cancel this order?', (locked ? 'Its delivery mark and returns are deleted too. ' : '') + 'Stock is returned and the retailer\'s due goes down by ' + inr(o.total) + '.', [
+  const cancel = () => Alert.alert(done ? 'Delete this order?' : 'Cancel this order?', (done ? 'Its delivery mark and returns are deleted too. Payments stay. ' : '') + 'Stock is returned and the retailer\'s due goes down by ' + inr(net) + '.', [
     { text: 'Keep', style: 'cancel' },
-    { text: 'Cancel order', style: 'destructive', onPress: () => { try { db.deleteOrder(o.id); navigation.goBack(); } catch (e: any) { Alert.alert('Cannot cancel', e.message); } } },
+    { text: done ? 'Delete order' : 'Cancel order', style: 'destructive', onPress: () => { try { db.deleteOrder(o.id); navigation.goBack(); } catch (e: any) { Alert.alert('Not deleted', e.message); } } },
   ]);
 
   return (
@@ -119,10 +120,11 @@ export default function Order({ navigation, route }: any) {
         <Text style={[s.sub, { textAlign: 'center' }]}>PDF opens the share sheet: pick WhatsApp, then the retailer.</Text>
         <CorrectedNote refId={o.id} />
         {canReturn && <Btn kind="ghost" icon="return-down-back-outline" title="Return from this order" onPress={() => setReturning(true)} />}
-        {db.isAdmin() && <Btn kind="ghost" icon="create-outline" title="Correct this order (admin)" onPress={() => setCorrecting(true)} />}
+        {db.isOps() && !block && <Btn kind="ghost" icon="create-outline" title="Edit order" onPress={() => setCorrecting(true)} />}
         {route.params.fresh
           ? <Btn kind="ghost" icon="add" title="Another order" onPress={() => navigation.replace('NewOrder', {})} />
-          : db.isOps() && (!locked || db.isAdmin()) ? <Btn kind="danger" icon="trash-outline" title={locked ? 'Delete order (admin)' : 'Cancel order'} onPress={cancel} /> : null}
+          : db.isOps() && !block ? <Btn kind="danger" icon="trash-outline" title={done ? 'Delete order' : 'Cancel order'} onPress={cancel} /> : null}
+        {!!block && <Text style={[s.sub, { textAlign: 'center' }]}>{block}</Text>}
       </ScrollView>
       {returning && <ReturnSheet orderId={o.id} lines={lines} onClose={() => setReturning(false)} />}
       {correcting && <CorrectOrderSheet order={o} lines={lines} onClose={() => setCorrecting(false)} />}
@@ -159,12 +161,12 @@ function ReturnSheet({ orderId, lines, onClose }: { orderId: number; lines: db.O
   );
 }
 
-export function Stepper({ value, onMinus, onPlus, label }: { value: number; onMinus: () => void; onPlus: () => void; label: string }) {
+export function Stepper({ value, onMinus, onPlus, label, input }: { value: number; onMinus: () => void; onPlus: () => void; label: string; input?: React.ReactNode }) {
   const b = (bg: string) => ({ width: 40, height: 40, borderRadius: 20, backgroundColor: bg, alignItems: 'center' as const, justifyContent: 'center' as const });
   return (
     <View style={s.row}>
       <Pressable accessibilityLabel={`One less ${label}`} onPress={onMinus} hitSlop={6} style={b(C.redSoft)}><Ionicons name="remove" size={22} color={C.red} /></Pressable>
-      <Text style={[s.h2, s.num, { width: 40, textAlign: 'center' }]}>{value}</Text>
+      {input ?? <Text style={[s.h2, s.num, { width: 40, textAlign: 'center' }]}>{value}</Text>}
       <Pressable accessibilityLabel={`One more ${label}`} onPress={onPlus} hitSlop={6} style={b(C.blueSoft)}><Ionicons name="add" size={22} color={C.blue} /></Pressable>
     </View>
   );

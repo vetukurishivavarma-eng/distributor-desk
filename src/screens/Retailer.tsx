@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ScrollView, Text, View, Pressable, Alert, Linking } from 'react-native';
+import { ScrollView, Text, View, Pressable, Alert, Linking, Keyboard } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
@@ -16,7 +16,7 @@ export default function Retailer({ navigation, route }: any) {
   const id: number = route.params.id;
   const [d] = useData(() => {
     const r = db.retailer(id);
-    return r ? { r, orders: db.ordersOf(id), pays: db.paymentsOf(id), rets: db.returnsOf(id), crs: db.cratesOf(id), standing: linesFrom(db.standingOf(id), db.products()), age: db.ageOf(r), biz: db.getBiz(), admin: db.isAdmin(), lines: db.duesByLine(id, r.due), badam: db.hasBadam(), split: db.dueSplitMap(db.workDay()).get(id) ?? { prev: 0, today: 0 } } : null;
+    return r ? { r, orders: db.ordersOf(id), pays: db.paymentsOf(id), rets: db.returnsOf(id), crs: db.cratesOf(id), standing: linesFrom(db.standingOf(id), db.products()), age: db.ageOf(r), biz: db.getBiz(), admin: db.isAdmin(), lines: db.duesByLine(id, r.due), split: db.dueSplitMap(db.workDay()).get(id) ?? { prev: 0, today: 0 } } : null;
   }, [id]);
   const [pay, setPay] = useState(false);
   const [autoPay, setAutoPay] = useState<boolean>(!!route.params.pay); // came from Pay on the Retailers list
@@ -30,7 +30,8 @@ export default function Retailer({ navigation, route }: any) {
   const [crt, setCrt] = useState(false);
 
   if (!d) return <View style={s.screen} />;
-  const { r, orders, pays, rets, crs, standing, age, biz, admin, lines, badam, split } = d;
+  const { r, orders, pays, rets, crs, standing, age, biz, admin, lines, split } = d;
+  const badamDue = lines.some((entry) => entry.line === 'badam' && entry.due > 0);
   if (autoPay) { setAutoPay(false); setAmt(r.due > 0 ? String(r.due) : ''); setPay(true); }
   const ledger = [
     ...orders.map((o) => ({ k: 'o' + o.id, kind: 'order' as const, id: o.id, amount: o.total, at: o.created_at, sub: `Order #${o.id}` + (o.line === 'badam' ? ' · Badam milk' : '') })),
@@ -51,8 +52,8 @@ export default function Retailer({ navigation, route }: any) {
     const a = Number(amt);
     if (!(a > 0)) return Alert.alert('Enter the amount received');
     if (!mode) return Alert.alert('Cash or UPI?', 'Tap how the shop paid: Cash, UPI, Cheque or Bank.');
-    if (badam && !line) return Alert.alert('Which business?', 'Tap what this money is for: Amul milk & curd, or Badam milk.');
-    db.addPayment(r.id, a, mode, note.trim(), line || 'amul');
+    if (badamDue && !line) return Alert.alert('Which business?', 'Tap what this money is for: Amul milk & curd, or Badam milk.');
+    db.addPayment(r.id, a, mode, note.trim(), badamDue ? line || 'amul' : 'amul');
     setPay(false); setAmt(''); setNote(''); setMode(''); setLine('');
     const left = r.due - a;
     Alert.alert('Payment recorded', `${inr(a)} received. Balance now ${inr(left)}.`, [
@@ -135,6 +136,7 @@ export default function Retailer({ navigation, route }: any) {
       </ScrollView>
 
       <Sheet visible={pay} onClose={() => setPay(false)} title={`Payment from ${r.name}`}>
+        {pay && <PaymentDeliveries retailerId={r.id} />}
         {/* 1.43.1 (client 9-Dec-2026): one tap for old dues, today's due, the full due, or type another amount */}
         {r.due > 0 && <View style={[s.row, { flexWrap: 'wrap' }]}>
           {split.prev > 0 && <Chip on={amt === String(split.prev)} text={`Old dues ${inr(split.prev)}`} onPress={() => setAmt(String(split.prev))} />}
@@ -145,7 +147,7 @@ export default function Retailer({ navigation, route }: any) {
         <Field label="Amount received ₹" value={amt} onChangeText={setAmt} keyboardType="decimal-pad" autoFocus selectTextOnFocus />
         <Text style={[s.label, { color: mode ? C.sub : C.red }]}>How paid? (tap one)</Text>
         <View style={[s.row, { flexWrap: 'wrap' }]}>{MODES.map((m) => <Chip key={m} on={mode === m} text={m} onPress={() => setMode(m)} />)}</View>
-        {badam && <>
+        {badamDue && <>
           <Text style={[s.label, { color: line ? C.sub : C.red }]}>For which business? (tap one)</Text>
           <View style={[s.row, { flexWrap: 'wrap' }]}>{(['amul', 'badam'] as BizLine[]).map((l) => <Chip key={l} on={line === l} text={`${LINES[l].name}${((x) => (x ? (x.due < 0 ? ' · advance ' + inr(-x.due) : ' · due ' + inr(x.due)) : ''))(lines.find((x) => x.line === l))}`} onPress={() => setLine(l)} />)}</View>
         </>}
@@ -157,6 +159,41 @@ export default function Retailer({ navigation, route }: any) {
       <RetailerForm value={edit} onClose={() => setEdit(null)} onDeleted={() => navigation.goBack()} />
       {fix && <CorrectEntrySheet entry={fix} onClose={() => setFix(null)} />}
     </SafeAreaView>
+  );
+}
+
+function PaymentDeliveries({ retailerId }: { retailerId: number }) {
+  const [expanded, setExpanded] = useState(false);
+  const [deliveries] = useData(() => db.collectionDeliveries(retailerId, db.workDay()), [retailerId]);
+  if (!deliveries) return null;
+
+  return (
+    <View style={{ gap: 6 }}>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded }} style={s.row} onPress={() => {
+        if (!expanded) Keyboard.dismiss();
+        setExpanded(!expanded);
+      }}>
+        <Text style={[s.t, { flex: 1, color: C.blue }]}>Delivered products</Text>
+        <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={C.blue} />
+      </Pressable>
+      {expanded && <ScrollView style={{ maxHeight: 150 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">
+        {!deliveries.length && <Text style={s.sub}>No deliveries recorded for this shop on the selected day.</Text>}
+        {deliveries.map((delivery) => (
+          <View key={delivery.id} style={{ paddingVertical: 6, borderTopWidth: 1, borderColor: C.line }}>
+            <Text style={s.label}>{LINES[delivery.line === 'badam' ? 'badam' : 'amul'].name} · {fmtDate(delivery.at)}</Text>
+            {delivery.lines.map((item) => (
+              <View key={item.id} style={[s.row, { paddingVertical: 4, gap: 8 }]}>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.t}>{[item.name, packTag(item)].filter(Boolean).join(' · ')}</Text>
+                  <Text style={s.sub}>{item.kept} kept{item.returned > 0 ? ` · ${item.returned} returned` : ''}</Text>
+                </View>
+                <Text style={s.num}>{inr(item.amount)}</Text>
+              </View>
+            ))}
+          </View>
+        ))}
+      </ScrollView>}
+    </View>
   );
 }
 

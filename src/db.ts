@@ -1,5 +1,5 @@
 import { openDatabaseSync } from './sqlite'; // phone: expo-sqlite; website: sql.js (sqlite.web.ts)
-import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION, deriveCounts } from './schema';
+import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION, deriveCounts, OTHER_SUPPLIER_RECEIPT, otherSupplierReceiptTimes, isOtherSupplierReceipt } from './schema';
 import type { Sql } from './syncengine';
 import { profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct, pname } from './logic';
 import { lineOf, lineKey, LINES, isGcmmfLine, countKey, type BizLine } from './logic';
@@ -52,6 +52,12 @@ export const syncSql: Sql = {
   run: (sql, ...p) => { db.runSync(sql, ...p); }, exec: (sql) => db.execSync(sql), tx: (fn) => db.withTransactionSync(fn),
 };
 
+// Restore receipts already on this phone, even if the first sync after updating has no new rows.
+if (!state('supplier_receipt_stock')) {
+  restock();
+  setState('supplier_receipt_stock', '1');
+}
+
 // ---- types ----
 /** price = what shops pay us; cost = landing price (what one packet costs us from GCMMF); mrp = what the shop sells it for. */
 export type Product = { id: number; code: string; name: string; category: string; unit: string; price: number; mrp: number; stock: number; low_at: number; updated_at: number; cost: number; per_crate: number; hsn?: string; gst?: number | null };
@@ -86,14 +92,16 @@ export function setBiz(b: Biz) {
 // This replaces the old local admin PIN.
 export type Role = 'admin' | 'ops' | 'delivery' | 'stock' | 'partner' | 'checker';
 let role: Role | null = null;
+let receiveBills = false;
 let me = 0; // the logged-in user's id (a delivery login sees only the orders given to it)
 /** Set on login / logout. A new login starts on today (the working date of the previous login on this phone does not carry over). */
-export const setRole = (r: Role | null, userId = 0) => { if (userId !== me) work = 0; role = r; me = userId; setMoneyHidden(r === 'delivery' ? () => !hasCollectRound(me) : false); changed(); };
+export const setRole = (r: Role | null, userId = 0, receive = false) => { if (userId !== me) work = 0; role = r; receiveBills = r === 'stock' && receive; me = userId; setMoneyHidden(r === 'delivery' ? () => !hasCollectRound(me) : false); changed(); };
 export const isDelivery = () => role === 'delivery';
 export const myId = () => me;
 export const isAdmin = () => role === 'admin';
 export const isOps = () => role === 'admin' || role === 'ops';
 /** The stock point login (counts only). */
+export const canReceiveBills = () => isOps() || receiveBills;
 export const isStockUser = () => role === 'stock';
 /** Investor login: sees Business as on date (totals) only, enters nothing (1.27.0). */
 export const isPartner = () => role === 'partner';
@@ -167,6 +175,11 @@ export function reopenDay(day: number) {
 
 // ---- products ----
 export const products = () => db.getAllSync<Product>('SELECT * FROM products ORDER BY category, name');
+/** Catalogue for new sales, loads and requests. The full catalogue still resolves historical records. */
+export const activeProducts = () => products().filter((p) => lineOf(p.category) !== 'badam');
+const discontinuedOrderProducts = (day: number) => new Set(dayStart(day) >= today0()
+  ? db.getAllSync<{ id: number }>("SELECT id FROM products WHERE LOWER(LTRIM(category)) LIKE 'badam%'").map((p) => p.id)
+  : []);
 export const productCount = () => db.getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM products')!.n;
 export const existingForDiff = () => db.getAllSync<Existing>('SELECT id, code, name, unit, price, mrp, cost, per_crate, category FROM products');
 
@@ -195,10 +208,21 @@ export function applyPriceImport(changes: PriceChange[], added: ProductIn[], upd
 }
 
 /** Every stock change that isn't an order or a return is logged here, so the day-wise stock report adds up. */
-const move = (id: number, kind: 'recv' | 'adj' | 'count' | 'mcount' | 'leak', qty: number, at = stamp(), counted: number | null = null, reason = '') =>
-  db.runSync('INSERT INTO stock_moves(id, product_id, kind, qty, created_at, counted, reason, saved_at) VALUES (?,?,?,?,?,?,?,?)', newId(), id, kind, qty, at, counted, reason,
-    kind === 'count' || kind === 'mcount' || kind === 'leak' ? Date.now() : null); // a shelf count remembers when it was really saved
+const move = (id: number, kind: 'recv' | 'adj' | 'count' | 'mcount' | 'leak', qty: number, at = stamp(), counted: number | null = null, reason = '', receivedCount: number | null = null, extra: number | null = null) =>
+  db.runSync('INSERT INTO stock_moves(id, product_id, kind, qty, created_at, counted, reason, saved_at, received_count, extra) VALUES (?,?,?,?,?,?,?,?,?,?)', newId(), id, kind, qty, at, counted, reason,
+    kind === 'count' || kind === 'mcount' || kind === 'leak' ? Date.now() : null, receivedCount, extra); // a shelf count remembers when it was really saved
 
+/**
+ * The morning check is saved as opening + received LESS the bills made before it, so it has to follow those bills. `back` packets of a
+ * bill dated `at` are no longer out (negative = more went out): that day's later morning checks change by as much. Without this a bill
+ * deleted after the check and made again came off the stock twice (24-Dec-2026, Gold 500 ml). A check with no received quantity and the
+ * final shelf count are left alone: what was counted stays.
+ */
+const rebill = (productId: number | null, at: number, back: number) => {
+  if (productId == null || Math.abs(back) < 1e-9) return;
+  db.runSync(`UPDATE stock_moves SET counted = ROUND(counted + ?, 3) WHERE kind = 'mcount' AND counted IS NOT NULL AND received_count IS NOT NULL
+    AND product_id = ? AND created_at > ? AND created_at < ?`, back, productId, at, dayStart(at) + DAY);
+};
 /** `stock` = the "stock now" field (changing it on an existing product is a correction: admin only); `received` is added on top. */
 export function saveProduct(p: Pick<Product, 'name' | 'code' | 'unit' | 'category' | 'price' | 'mrp' | 'stock' | 'low_at'> & { id?: number; cost?: number }, received = 0) {
   need('ops');
@@ -320,8 +344,9 @@ function carriedOrder(rid: number, day: number, last?: Map<number, { from: strin
  * day and no order 1 was saved) + its new orders. `after`: only new orders saved after that moment (the shop was billed already).
  */
 export function dayOrderOf(rid: number, day: number, after = 0): Saved[] {
+  const discontinued = discontinuedOrderProducts(day);
   const sum = new Map<number, number>();
-  const add = (xs: Saved[]) => { for (const l of xs) if (l.product_id != null) sum.set(l.product_id, round2((sum.get(l.product_id) ?? 0) + l.qty)); };
+  const add = (xs: Saved[]) => { for (const l of xs) if (l.product_id != null && !discontinued.has(l.product_id)) sum.set(l.product_id, round2((sum.get(l.product_id) ?? 0) + l.qty)); };
   if (!after) {
     const first = requestOf(rid, day);
     if (first.length) add(first);
@@ -372,6 +397,8 @@ function syncBillIn(rid: number, day: number, onlyDown = false): BillSync {
   return { kind: rank.find((k) => rs.some((r) => r.kind === k)) ?? 'same', short: rs.flatMap((r) => r.short), id: rs[0].id };
 }
 function syncBillLine(rid: number, day: number, onlyDown: boolean, line: BizLine): BillSync {
+  // Existing Badam bills still belong to the ledger. Do not recreate or reconcile them as active orders.
+  if (line === 'badam' && dayStart(day) >= today0()) return { kind: 'none', short: [] };
   const P = new Map(products().map((p) => [p.id, p]));
   const want = new Map<number, number>();
   for (const l of dayOrderOf(rid, day)) if (l.product_id != null && l.qty > 0 && billLineOf(P.get(l.product_id)?.category) === line) want.set(l.product_id, round2((want.get(l.product_id) ?? 0) + l.qty));
@@ -400,18 +427,18 @@ function syncBillLine(rid: number, day: number, onlyDown: boolean, line: BizLine
     if (onlyDown) w = Math.min(w, it.qty);
     if (w < it.qty - 1e-9) {
       if (w <= 1e-9) db.runSync('DELETE FROM order_items WHERE id = ?', it.id); else db.runSync('UPDATE order_items SET qty = ? WHERE id = ?', round2(w), it.id);
-      take(it.product_id, -(it.qty - w)); changedAny = true;
+      take(it.product_id, -(it.qty - w)); rebill(it.product_id, created_at, it.qty - w); changedAny = true;
     } else if (w > it.qty + 1e-9) {
       const add = w - it.qty; // 1.38.9: the bill is the order in full
       if (live && add > stockOf(it.product_id) + 1e-9) short.push(`${pname(it)}: more than the app's stock (${round2(Math.max(0, stockOf(it.product_id)))})`);
-      if (add > 1e-9) { db.runSync('UPDATE order_items SET qty = ? WHERE id = ?', round2(it.qty + add), it.id); take(it.product_id, add); changedAny = true; }
+      if (add > 1e-9) { db.runSync('UPDATE order_items SET qty = ? WHERE id = ?', round2(it.qty + add), it.id); take(it.product_id, add); rebill(it.product_id, created_at, -add); changedAny = true; }
     }
   }
   if (!onlyDown) for (const [pid, w] of want) {
     const p = P.get(pid); if (!p || !(w > 0)) continue;
     const add = w;
     if (live && add > stockOf(pid) + 1e-9) short.push(`${pname(p)}: more than the app's stock (${round2(Math.max(0, stockOf(pid)))})`);
-    if (add > 1e-9) { db.runSync('INSERT INTO order_items(id, order_id, product_id, name, unit, qty, price, cost) VALUES (?,?,?,?,?,?,?,?)', newId(), id, p.id, p.name, p.unit, round2(add), own.get(p.id) ?? p.price, p.cost ?? 0); take(p.id, add); changedAny = true; }
+    if (add > 1e-9) { db.runSync('INSERT INTO order_items(id, order_id, product_id, name, unit, qty, price, cost) VALUES (?,?,?,?,?,?,?,?)', newId(), id, p.id, p.name, p.unit, round2(add), own.get(p.id) ?? p.price, p.cost ?? 0); take(p.id, add); rebill(p.id, created_at, -add); changedAny = true; }
   }
   if (!changedAny) return { kind: 'same', short, id };
   const left = db.getAllSync<Item>('SELECT * FROM order_items WHERE order_id = ?', id);
@@ -421,6 +448,7 @@ function syncBillLine(rid: number, day: number, onlyDown: boolean, line: BizLine
 }
 /** Shops of the day whose van bill is not the same as their order (product by product). */
 export function billMismatches(day: number) {
+  const discontinued = discontinuedOrderProducts(day);
   const P = new Map(products().map((p) => [p.id, p]));
   const bills = db.getAllSync<{ id: number; rid: number; name: string; route: string; seq: number }>(`SELECT o.id, o.retailer_id rid, r.name, r.route, r.route_seq seq FROM orders o JOIN retailers r ON r.id = o.retailer_id
     WHERE o.created_at >= ? AND o.created_at < ? AND o.counter = 0 AND o.note <> ? ORDER BY r.route, r.route_seq, r.name`, day, day + DAY, VAN_NOTE);
@@ -430,7 +458,7 @@ export function billMismatches(day: number) {
   for (const b of bills) { const x = shops.get(b.rid) ?? { rid: b.rid, name: b.name, route: b.route, ids: [] }; x.ids.push(b.id); shops.set(b.rid, x); }
   for (const b of shops.values()) {
     const got = new Map<number, number>();
-    for (const oid of b.ids) for (const it of db.getAllSync<Item>('SELECT * FROM order_items WHERE order_id = ?', oid)) if (it.product_id != null) got.set(it.product_id, round2((got.get(it.product_id) ?? 0) + it.qty));
+    for (const oid of b.ids) for (const it of db.getAllSync<Item>('SELECT * FROM order_items WHERE order_id = ?', oid)) if (it.product_id != null && !discontinued.has(it.product_id)) got.set(it.product_id, round2((got.get(it.product_id) ?? 0) + it.qty));
     const want = new Map<number, number>(); for (const l of dayOrderOf(b.rid, day)) if (l.product_id != null && l.qty > 0) want.set(l.product_id, round2((want.get(l.product_id) ?? 0) + l.qty));
     const diffs = [...new Set([...want.keys(), ...got.keys()])].map((pid) => ({ name: P.get(pid) ? pname(P.get(pid)!) : '?', ordered: want.get(pid) ?? 0, billed: got.get(pid) ?? 0 }))
       .filter((x) => Math.abs(x.ordered - x.billed) > 1e-9);
@@ -477,6 +505,8 @@ export function requestsFromStanding(day: number) {
  */
 export function dayRequests(day: number) {
   const k = dayKey(day), noon = dayStart(day) + 12 * 3600e3;
+  const discontinued = discontinuedOrderProducts(day);
+  const active = (lines: Saved[]) => lines.filter((l) => l.product_id == null || !discontinued.has(l.product_id));
   const req = new Map<number, Saved[]>();
   for (const r of db.getAllSync<{ rid: number; product_id: number; qty: number }>('SELECT retailer_id rid, product_id, qty FROM requests WHERE k = ?', k))
     req.set(r.rid, [...(req.get(r.rid) ?? []), { product_id: r.product_id, qty: r.qty }]);
@@ -493,11 +523,12 @@ export function dayRequests(day: number) {
   const last = lastOrders(day);
   const first = shops.flatMap((r) => {
     const asked = req.has(r.id), carried = !asked && onDay(r.route_days, noon) ? carriedOrder(r.id, day, last, st.get(r.id) ?? []) : null;
-    const lines = asked ? req.get(r.id)!.filter((l) => l.qty > 0) : carried?.lines ?? [];
+    const lines = active(asked ? req.get(r.id)!.filter((l) => l.qty > 0) : carried?.lines ?? []);
     return lines.length || asked ? [{ ...r, n: 1, at: 0, by: '', asked, none: asked && !lines.length, from: carried?.from ?? '', lines, items: lines.length, packets: pk(lines) }] : []; // none: "no order today"
   });
   const byId = new Map(shops.map((r) => [r.id, r]));
   const extras = [...extra.values()].filter((e) => byId.has(e.rid)).sort((a, b) => a.at - b.at)
+    .map((e) => ({ ...e, lines: active(e.lines) })).filter((e) => e.lines.length > 0)
     .map((e) => ({ ...byId.get(e.rid)!, n: e.n, at: e.at, by: e.by, asked: true, none: false, from: '', lines: e.lines, items: e.lines.length, packets: pk(e.lines) }));
   return [...first, ...extras];
 }
@@ -696,7 +727,7 @@ export function assignByRoute(day: number) {
   let n = 0;
   db.withTransactionSync(() => {
     for (const o of db.getAllSync<{ id: number; route: string; assigned_to: number }>(`SELECT o.id, r.route, o.assigned_to FROM orders o JOIN retailers r ON r.id = o.retailer_id
-        WHERE o.counter = 0 AND o.created_at >= ? AND o.created_at < ? AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.order_id = o.id)`, day, day + DAY)) {
+        WHERE o.counter = 0 AND NOT (o.note LIKE ?) AND o.created_at >= ? AND o.created_at < ? AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.order_id = o.id)`, NEW_LIKE, day, day + DAY)) {
       const w = routeRider(o.route);
       if (w && w.id !== o.assigned_to) { db.runSync('UPDATE orders SET assigned_to = ?, assigned_name = ? WHERE id = ?', w.id, w.name, o.id); n++; }
     }
@@ -720,18 +751,18 @@ export type Crates = { given: number; taken: number };
 const noCrates: Crates = { given: 0, taken: 0 };
 export type BillLine = { product: Product; qty: number; price?: number };
 /** One bill per business line (1.43.0: Badam milk on its own bill, its own dues and collection). Returns the first bill's id. */
-function insertOrder(retailerId: number, lines0: BillLine[], note: string, cr: Crates, at: number, counter = false, fromOrder = false) {
+function insertOrder(retailerId: number, lines0: BillLine[], note: string, cr: Crates, at: number, counter = false, fromOrder = false, sent = false) {
   const by = new Map<BizLine, BillLine[]>();
   for (const l of lines0) { const k: BizLine = lineOf(l.product.category ?? '') === 'badam' ? 'badam' : 'amul'; /* packaged dairy stays on the Amul bill for now */ by.set(k, [...(by.get(k) ?? []), l]); }
-  if (by.size <= 1) return insertOne(retailerId, lines0, note, cr, at, counter, fromOrder, [...by.keys()][0] ?? 'amul');
+  if (by.size <= 1) return insertOne(retailerId, lines0, note, cr, at, counter, fromOrder, [...by.keys()][0] ?? 'amul', sent);
   let first = 0;
   for (const k of (['amul', 'dairy', 'badam'] as BizLine[]).filter((x) => by.has(x))) {
-    const id = insertOne(retailerId, by.get(k)!, note, first ? noCrates : cr, at, counter, fromOrder, k); // crates go with the first bill
+    const id = insertOne(retailerId, by.get(k)!, note, first ? noCrates : cr, at, counter, fromOrder, k, sent); // crates go with the first bill
     first ||= id;
   }
   return first;
 }
-function insertOne(retailerId: number, lines0: BillLine[], note: string, cr: Crates, at: number, counter: boolean, fromOrder: boolean, line: BizLine) {
+function insertOne(retailerId: number, lines0: BillLine[], note: string, cr: Crates, at: number, counter: boolean, fromOrder: boolean, line: BizLine, sent = false) {
   // the rate: typed on the bill, else this shop's own rate, else the product's rate
   const own = ratesOf(retailerId);
   const lines = lines0.map((l) => ({ ...l, rate: l.price ?? own.get(l.product.id) ?? l.product.price }));
@@ -739,7 +770,7 @@ function insertOne(retailerId: number, lines0: BillLine[], note: string, cr: Cra
   const total = round2(lines.reduce((s, l) => s + l.qty * l.rate, 0));
   // a shop with no route (or the route "Stock point") is served at the stock point: its bills are counter sales, never on a van
   const sr = db.getFirstSync<{ route: string }>('SELECT route FROM retailers WHERE id = ?', retailerId)?.route ?? '';
-  if (pointOf(sr) === MAIN_POINT) counter = true;
+  if (pointOf(sr) === MAIN_POINT && !sent) counter = true; // `sent`: somebody takes it to the shop
   // who takes it (client 6-Dec-2026): a van bill goes to the rider of the shop's route, a stock point sale to the stock point person
   const who = counter ? pointPerson() : routeRider(sr);
   const id = newId();
@@ -753,6 +784,7 @@ function insertOne(retailerId: number, lines0: BillLine[], note: string, cr: Cra
     if (!fromOrder && dayStart(at) === today0() && qty > have + 1e-9) throw new Error(`Not enough stock: ${pname(p)} has ${Math.max(0, Math.round(have * 1000) / 1000)}, this needs ${qty}. Add the GCMMF bill to stock first, or bill less.`);
     db.runSync('INSERT INTO order_items(id, order_id, product_id, name, unit, qty, price, cost) VALUES (?,?,?,?,?,?,?,?)', newId(), id, p.id, p.name, p.unit, qty, rate, p.cost ?? 0);
     db.runSync('UPDATE products SET stock = stock - ? WHERE id = ?', qty, p.id);
+    rebill(p.id, at, -qty); // a bill dated before that day's morning check
   }
   if (cr.given || cr.taken) db.runSync('INSERT INTO crates(id, retailer_id, order_id, given, taken, created_at) VALUES (?,?,?,?,?,?)', newId(), retailerId, id, cr.given, cr.taken, at);
   return id;
@@ -766,12 +798,29 @@ export function placeOrders(batch: { retailerId: number; lines: BillLine[] }[], 
   changed();
 }
 /** `counter` = sold at the stock point: the shop collected it there, so it never goes on a van (no loading, no delivery step). */
-export function placeOrder(retailerId: number, lines: BillLine[], note: string, cr: Crates = noCrates, counter = false) {
-  need('ops');
+/**
+ * `who` (24-Dec-2026: "after distribution completed there might be new orders which need to be assigned to Satish or ops or any one"):
+ * this person delivers it, whoever has the shop's route. Such a bill (note "New order") is never given back to the route's rider, and
+ * what the shop had not ordered yet is saved as its new order too, so its orders and bills still agree. `who` = AT_LOADING (25-Dec-2026:
+ * "we shall choose the rider when it got loaded in stock point"): nobody yet; it waits under Orders to load until the rider is chosen.
+ */
+export function placeOrder(retailerId: number, lines: BillLine[], note: string, cr: Crates = noCrates, counter = false, who: Who | null = null) {
+  need(who ? 'stock' : 'ops'); // the stock point login only makes orders somebody is chosen to deliver
   let id = 0;
   const now = stamp();
   assertOpen(now);
-  db.withTransactionSync(() => { id = insertOrder(retailerId, lines, note, cr, now, counter); });
+  db.withTransactionSync(() => {
+    if (!who) { id = insertOrder(retailerId, lines, note, cr, now, counter); return; }
+    const day = dayStart(now), open = new Map(orderMinusBill(retailerId, day)), k = reqKey(day, nextOrderNo(retailerId, day));
+    const had = new Set(db.getAllSync<{ id: number }>('SELECT id FROM orders WHERE retailer_id = ?', retailerId).map((o) => o.id));
+    id = insertOrder(retailerId, lines, note ? `${NEW_NOTE}: ${note}` : NEW_NOTE, cr, now, false, false, true);
+    for (const o of db.getAllSync<{ id: number }>('SELECT id FROM orders WHERE retailer_id = ?', retailerId)) if (!had.has(o.id)) // Badam milk has its own bill
+      db.runSync('UPDATE orders SET assigned_to = ?, assigned_name = ? WHERE id = ?', who.id, who.name, o.id);
+    for (const l of lines) {
+      const more = round2(l.qty - Math.max(0, open.get(l.product.id) ?? 0));
+      if (more > 0) db.runSync('INSERT INTO requests(k, retailer_id, product_id, qty, updated_at, by_name) VALUES (?,?,?,?,?,?)', k, retailerId, l.product.id, more, now, editor);
+    }
+  });
   changed();
   return id;
 }
@@ -783,24 +832,39 @@ export function placeOrder(retailerId: number, lines: BillLine[], note: string, 
  */
 /**
  * Stock point stock per product for a day (client 5-Dec-2026):
- *   stock point = morning physical count - loaded on all routes - counter sales + returned + leaked packets brought back.
+ *   stock point = morning stock + later supplier receipts - van loads - counter sales + good returns.
  * The morning count already holds yesterday's closing (opening) and the GCMMF bill, so the opening is shown, not added again.
  * Bills and returns made BEFORE that product's morning check are already in the count, so only those after it are taken.
- * No morning check yet: opening + GCMMF bill stands in for it (checked = false). Leaked packets are kept apart (not sellable).
+ * No morning check yet: opening + all receipts stands in for it (checked = false). Leaked packets are kept apart (not sellable).
  * Closing = the final shelf count when saved, else the sellable stock; it is the next day's opening.
  */
 export function stockPointBoard(day: number) {
   const to = day + DAY, r3 = (n: number) => Math.round(n * 1000) / 1000;
   const rep = new Map(stockReport(day).map((r) => [r.p.id, r]));
-  const lastBy = (kind: string) => new Map(db.getAllSync<{ p: number; counted: number; at: number }>(
-    'SELECT product_id p, counted, created_at at FROM stock_moves WHERE kind = ? AND counted IS NOT NULL AND created_at >= ? AND created_at < ? ORDER BY created_at, id', kind, day, to).map((x) => [x.p, x]));
+  const lastBy = (kind: string) => new Map(db.getAllSync<{ id: number; p: number; counted: number; received_count: number | null; at: number }>(
+    'SELECT id, product_id p, counted, received_count, created_at at FROM stock_moves WHERE kind = ? AND counted IS NOT NULL AND created_at >= ? AND created_at < ? ORDER BY created_at, id', kind, day, to).map((x) => [x.p, x]));
   const mc = lastBy('mcount'), fc = lastBy('count');
-  const items = db.getAllSync<{ p: number; counter: number; qty: number; at: number }>(`SELECT i.product_id p, o.counter, i.qty, o.created_at at FROM order_items i
+  const items = db.getAllSync<{ p: number; counter: number; rider: number; qty: number; at: number }>(`SELECT i.product_id p, o.counter, o.assigned_to rider, i.qty, o.created_at at FROM order_items i
     JOIN orders o ON o.id = i.order_id WHERE i.product_id IS NOT NULL AND o.created_at >= ? AND o.created_at < ?`, day, to);
-  const rets = db.getAllSync<{ p: number; qty: number; restock: number; reason: string; at: number; shop: number | null }>(`SELECT product_id p, qty, restock, reason, created_at at,
-    retailer_id shop FROM returns WHERE product_id IS NOT NULL AND created_at >= ? AND created_at < ?`, day, to);
+  const rets = db.getAllSync<{ p: number; qty: number; restock: number; reason: string; at: number; shop: number | null; rider: number | null }>(`SELECT r.product_id p, r.qty, r.restock, r.reason, r.created_at at,
+    r.retailer_id shop, o.assigned_to rider FROM returns r
+    LEFT JOIN orders o ON o.id = r.order_id AND o.counter = 0 AND o.created_at >= ? AND o.created_at < ?
+    WHERE r.product_id IS NOT NULL AND r.created_at >= ? AND r.created_at < ?`, day, to, day, to);
+  const direct = directRiders();
+  const loads = new Map(db.getAllSync<{ k: string }>("SELECT k FROM days WHERE k LIKE ?", `given ${dayKey(day)} %`).flatMap(({ k }) => {
+    const uid = Number(k.slice(k.lastIndexOf(' ') + 1));
+    if (!(uid > 0) || direct.has(uid)) return [];
+    const given = loadGiven(day, uid);
+    if (!given?.physicallyTyped) return [];
+    const saved = vanBackSaved(day, uid);
+    return [[uid, { given, loaded: keyLine(given.lines), back: new Map(saved?.lines.map((line) => [line.key, line.good])) }]] as const;
+  }));
   const heldNow = leakHeld(to);
   const gb = db.getAllSync<{ p: number; qty: number; at: number }>("SELECT product_id p, qty, created_at at FROM stock_moves WHERE kind = 'leak' AND reason = ? AND created_at >= ? AND created_at < ?", GCMMF_BACK, day, to);
+  const supplierTimes = otherSupplierReceiptTimes((sql, ...params) => db.getAllSync(sql, ...params), day, to);
+  const supplierReceipts = db.getAllSync<{ id: number; p: number; qty: number; at: number; reason: string }>(
+    "SELECT id, product_id p, qty, created_at at, reason FROM stock_moves WHERE kind = 'recv' AND created_at >= ? AND created_at < ?", day, to)
+    .filter((row) => isOtherSupplierReceipt(row.reason, row.at, supplierTimes));
   const rows = products().map((p) => {
     const r = rep.get(p.id), m = mc.get(p.id), f = fc.get(p.id), from = m?.at ?? -1, until = f?.at ?? Infinity;
     const live = (t: number) => t >= from && t < until; // after the morning check, before the final count
@@ -808,20 +872,59 @@ export function stockPointBoard(day: number) {
     const mine = items.filter((x) => x.p === p.id && live(x.at)), back = rets.filter((x) => x.p === p.id && live(x.at));
     const opening = r?.opening ?? 0, recv = r?.recv ?? 0;
     const morning = m ? m.counted : r3(opening + recv);
-    const routes = sum(mine.filter((x) => !x.counter)), counter = sum(mine.filter((x) => x.counter));
-    const returned = r3(sum(back.filter((x) => x.shop != null && x.restock)) - sum(back.filter((x) => x.shop == null))); // less damaged at the stock point
+    // A morning receipt entry already deducts bills made before the check. Put those back for each
+    // rider whose physical load replaces their bills. A legacy shelf count stays the starting balance.
+    const key = `p${p.id}`;
+    const billedRoutes = sum(mine.filter((x) => !x.counter));
+    const billedReturns = sum(back.filter((x) => x.shop != null && x.restock));
+    let routes = billedRoutes, returned = billedReturns;
+    for (const [uid, load] of loads) {
+      if (m && m.received_count == null && load.given.first < m.at) continue;
+      routes += (load.loaded.get(key) ?? 0) - sum(mine.filter((x) => !x.counter && x.rider === uid));
+      returned += (load.back.get(key) ?? 0) - sum(back.filter((x) => x.restock && x.rider === uid));
+      if (m?.received_count != null) {
+        routes -= sum(items.filter((x) => !x.counter && x.rider === uid && x.p === p.id && x.at < m.at));
+        returned += sum(rets.filter((x) => x.restock && x.rider === uid && x.p === p.id && x.at < m.at));
+      }
+    }
+    const loadAdjustment = r3(billedRoutes - routes + returned - billedReturns);
+    routes = r3(routes);
+    returned = r3(returned - sum(back.filter((x) => x.shop == null)));
+    const counter = sum(mine.filter((x) => x.counter));
     const leaked = sum(back.filter((x) => x.shop != null && !x.restock && /leak/i.test(x.reason)));
     const fromGcmmf = sum(gb.filter((x) => x.p === p.id && live(x.at))); // good packets given back for leaked ones (before the morning check they are in it)
-    const sellable = r3(morning - routes - counter + returned + fromGcmmf);
+    const receivedLater = m ? sum(supplierReceipts.filter((x) => x.p === p.id &&
+      (!f || x.at < f.at || (x.at === f.at && x.id < f.id)) &&
+      (x.at > m.at || (x.at === m.at && x.id > m.id)))) : 0;
+    const sellable = r3(morning + receivedLater - routes - counter + returned + fromGcmmf);
     const held = heldNow.get(p.id) ?? 0; // leaked packets held: physical stock, not for sale
-    return { id: p.id, held, physical: r3(sellable + held), name: p.name, unit: p.unit, per_crate: p.per_crate, cost: p.cost ?? 0, category: p.category, opening, recv, checked: !!m, morning,
-      routes, counter, returned, fromGcmmf, leaked, sellable, total: r3(sellable + leaked), closing: f ? f.counted : sellable, finalCounted: !!f };
+    return { id: p.id, held, physical: r3(sellable + held), name: p.name, unit: p.unit, per_crate: p.per_crate, cost: p.cost ?? 0, category: p.category, opening, recv, checked: !!m, morning, morningReceived: m?.received_count ?? null, receivedLater,
+      routes, counter, returned, fromGcmmf, leaked, sellable, loadAdjustment, total: r3(sellable + leaked), closing: f ? f.counted : sellable, finalCounted: !!f };
   });
-  const active = rows.filter((x) => [x.opening, x.morning, x.routes, x.counter, x.returned, x.fromGcmmf, x.leaked, x.sellable, x.closing, x.held].some((v) => v !== 0));
-  const add = (k: 'opening' | 'morning' | 'routes' | 'counter' | 'returned' | 'fromGcmmf' | 'leaked' | 'sellable' | 'total' | 'closing' | 'held' | 'physical') => r3(active.reduce((a, x) => a + x[k], 0));
+  const active = rows.filter((x) => x.checked || x.finalCounted || [x.opening, x.morning, x.receivedLater, x.routes, x.counter, x.returned, x.fromGcmmf, x.leaked, x.sellable, x.closing, x.held, x.loadAdjustment].some((v) => v !== 0));
+  const add = (k: 'opening' | 'morning' | 'receivedLater' | 'routes' | 'counter' | 'returned' | 'fromGcmmf' | 'leaked' | 'sellable' | 'total' | 'closing' | 'held' | 'physical') => r3(active.reduce((a, x) => a + x[k], 0));
   return { rows: active, value: round2(active.reduce((a, x) => a + x.sellable * x.cost, 0)),
-    totals: { opening: add('opening'), morning: add('morning'), routes: add('routes'), counter: add('counter'), returned: add('returned'), fromGcmmf: add('fromGcmmf'), leaked: add('leaked'),
+    totals: { opening: add('opening'), morning: add('morning'), receivedLater: add('receivedLater'), routes: add('routes'), counter: add('counter'), returned: add('returned'), fromGcmmf: add('fromGcmmf'), leaked: add('leaked'),
       sellable: add('sellable'), total: add('total'), closing: add('closing'), held: add('held'), physical: add('physical') }, checked: active.some((x) => x.checked) };
+}
+
+/** Metro receipts share their purchase timestamp with the stock movements, including older bills. */
+export function dairyStock(day: number, rows: ReturnType<typeof stockPointBoard>['rows']) {
+  const metro = new Set(db.getAllSync<{ id: number }>(`
+    WITH metro_receipts AS (
+      SELECT created_at FROM purchases WHERE created_at < ? GROUP BY created_at
+      HAVING COUNT(*) = 1 AND MAX(CASE
+        WHEN LOWER(supplier) LIKE '%metro%' OR LOWER(bill_no) LIKE 'metro/%' THEN 1 ELSE 0 END) = 1
+    )
+    SELECT DISTINCT m.product_id id FROM stock_moves m JOIN metro_receipts r ON r.created_at = m.created_at
+    WHERE m.kind = 'recv' AND m.qty > 0`, day + DAY).map((row) => row.id));
+  const products = rows.filter((row) => row.sellable !== 0 &&
+    (groupOf(row.category) === 'dairy' || metro.has(row.id)));
+  return {
+    rows: products,
+    packets: round3(products.reduce((sum, row) => sum + row.sellable, 0)),
+    value: round2(products.reduce((sum, row) => sum + row.sellable * row.cost, 0)),
+  };
 }
 // ---- orders confirmed for a delivery day (client 6-Dec-2026) ----
 // After taking the shops' orders in Home step 7b, ops / admin press "Confirm orders": only then the stock point sees the packing lists.
@@ -980,15 +1083,15 @@ export function confirmLoad(day: number, lines: LoadLine[]) {
 }
 // ---- load given by the stock point (client 7-Dec-2026): Deepika enters what she hands each rider, the rider confirms it ----
 // A 'days' row keyed "given <date> <rider id>" (summary = {rider, lines}). Prefilled from the rider's bills that day, else from the
-// orders for the rider's routes; extra packets (to sell on the way) are typed on top. Changes no stock (see the load check above).
+// orders for the rider's routes; extra packets (to sell on the way) are typed on top. The typed load feeds the stock-point view.
 export type GivenLine = { key: string; product_id: number | null; name: string; unit: string; per_crate: number; qty: number };
 const givenKey = (day: number, uid: number) => `given ${dayKey(day)} ${uid}`;
 export function loadGiven(day: number, uid: number) {
   const r = db.getFirstSync<{ closed_at: number; by_name: string; summary: string }>('SELECT closed_at, by_name, summary FROM days WHERE k = ?', givenKey(day, uid));
   if (!r) return null;
-  let lines: GivenLine[] = [], extra: GivenLine[] | null = null, first = r.closed_at, typed = true, returned: VanReturn[] = [];
-  try { const j = JSON.parse(r.summary); lines = j.lines ?? []; extra = Array.isArray(j.extra) ? j.extra : null; first = Number(j.first) || r.closed_at; typed = j.typed !== false; returned = Array.isArray(j.returned) ? j.returned : []; } catch { /* bad row */ }
-  return { at: r.closed_at, first, by: r.by_name, lines, extra, typed, returned };
+  let lines: GivenLine[] = [], extra: GivenLine[] | null = null, first = r.closed_at, typed = true, physicallyTyped = false, returned: VanReturn[] = [];
+  try { const j = JSON.parse(r.summary); lines = j.lines ?? []; extra = Array.isArray(j.extra) ? j.extra : null; first = Number(j.first) || r.closed_at; typed = j.typed !== false; physicallyTyped = j.typed === true; returned = Array.isArray(j.returned) ? j.returned : []; } catch { /* bad row */ }
+  return { at: r.closed_at, first, by: r.by_name, lines, extra, typed, physicallyTyped, returned };
 }
 /** `extra` (1.43.9): the packets on top of the bills (to sell on the way), kept apart so a later change of the bills is shown alone.
  *  `typed` (1.46.0, client 18-Dec-2026: "make loading of packets manual by typing in Deepika, ops and admin"): true = the packets were
@@ -999,7 +1102,7 @@ export function giveLoad(day: number, uid: number, rider: string, lines: GivenLi
   if (typed && !isOps() && isDirectRider(uid)) throw new Error(`${rider} loads at the GCMMF godown: ops types that load.`);
   const tidy = (xs: GivenLine[]) => xs.filter((l) => l.qty > 0).map((l) => ({ key: l.key, product_id: l.product_id, name: l.name, unit: l.unit, per_crate: l.per_crate ?? 0, qty: Math.round(l.qty * 1000) / 1000 }));
   const clean = tidy(lines);
-  if (!clean.length) throw new Error('Type the packets given.');
+  if (!clean.length && (!typed || !lines.length)) throw new Error('Type the packets given.');
   if (lines.some((l) => !(l.qty >= 0) || !Number.isFinite(l.qty))) throw new Error('Packets must be 0 or more.');
   const was = loadGiven(day, uid);
   db.runSync('INSERT OR REPLACE INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', givenKey(day, uid), Date.now(), editor,
@@ -1028,8 +1131,8 @@ export type VanReturn = { key: string; name: string; unit: string; qty: number; 
 /**
  * 1.46.2 (client 18-Dec-2026: "flag the differences in the loading to riders and also add return of the packets"): packets handed back
  * from a van to the stock point (an order cut after loading, a shop that took nothing). The load given comes down by them (extra first,
- * then the rest), the rider checks the new load, vans back expects that many less. Stock does not move: a load never takes stock out
- * (the bills do). Stock point, ops, admin.
+ * then the rest), the rider checks the new load, and vans back expects that many less. The stock-point view uses the reduced load.
+ * Stock point, ops, admin.
  */
 export function returnFromVan(day: number, uid: number, rider: string, back: { key: string; qty: number }[]) {
   need('stock');
@@ -1082,11 +1185,11 @@ export function riderLoad(day: number, uid: number) {
 }
 /** Riders the stock point loads today: every route's rider and anyone with van bills; what is expected (bills, else orders) and the status. */
 export function loadPlan(day: number) {
-  const os = dispatchOrders(day).filter((o) => !o.counter && o.assigned_to > 0);
+  const all = dispatchOrders(day).filter((o) => !o.counter), os = all.filter((o) => o.assigned_to > 0);
   const P = new Map(products().map((p) => [p.id, p]));
   const riders = new Map<number, { uid: number; name: string; routes: string[] }>();
   for (const { route, who } of routeRiders()) if (who && who.id > 0) { const x = riders.get(who.id) ?? { uid: who.id, name: who.name, routes: [] }; x.routes.push(route); riders.set(who.id, x); }
-  for (const o of os) { const x = riders.get(o.assigned_to) ?? { uid: o.assigned_to, name: o.assigned_name || 'Delivery', routes: [] }; if (o.route && o.note !== VAN_NOTE && !x.routes.includes(o.route)) x.routes.push(o.route); riders.set(o.assigned_to, x); } // selling extra to another route's shop does not take on that route
+  for (const o of os) { const x = riders.get(o.assigned_to) ?? { uid: o.assigned_to, name: o.assigned_name || 'Delivery', routes: [] }; const own = routeRider(o.route); /* a bill of a shop on another rider's route does not bring that whole route */ if (o.route && o.note !== VAN_NOTE && !o.note.startsWith(NEW_NOTE) && (!own || own.id === o.assigned_to) && !x.routes.includes(o.route)) x.routes.push(o.route); riders.set(o.assigned_to, x); } // selling extra to another route's shop does not take on that route
   const reqs = dayRequests(day), direct = directRiders();
   const r3 = (n: number) => Math.round(n * 1000) / 1000;
   // 1.46.1 (client 18-Dec-2026: "Load to riders is as per orders, not as per bill"): a billed shop whose order changed after its bill
@@ -1102,7 +1205,14 @@ export function loadPlan(day: number) {
     // the rider's bills, plus the orders of its routes' shops that have no bill yet (bills made later replace their orders)
     const billedShops = new Set(mine.filter((o) => o.note !== VAN_NOTE).map((o) => o.retailer_id)); // an extra-from-van bill is on top of the shop's order
     for (const o of mine) for (const l of o.lines) add(l.product_id, l.name, l.unit, l.qty);
-    for (const r of reqs.filter((r) => x.routes.includes(r.route) && !billedShops.has(r.id))) for (const l of r.lines) { const p = l.product_id != null ? P.get(l.product_id) : undefined; add(l.product_id, p?.name ?? '?', p?.unit ?? '', l.qty); }
+    // an order already billed on somebody else (or waiting for its rider to be chosen at loading) is theirs to deliver, not this rider's
+    const theirs = new Map<string, number>();
+    for (const o of all) if (o.assigned_to !== x.uid && o.note !== VAN_NOTE && (o.assigned_to > 0 || o.note.startsWith(NEW_NOTE))) for (const l of o.lines) theirs.set(`${o.retailer_id}|${l.product_id}`, (theirs.get(`${o.retailer_id}|${l.product_id}`) ?? 0) + l.qty);
+    for (const r of reqs.filter((r) => x.routes.includes(r.route) && !billedShops.has(r.id))) for (const l of r.lines) {
+      const p = l.product_id != null ? P.get(l.product_id) : undefined, k = `${r.id}|${l.product_id}`, off = Math.min(l.qty, theirs.get(k) ?? 0);
+      if (off) theirs.set(k, (theirs.get(k) ?? 0) - off);
+      if (l.qty - off > 1e-9) add(l.product_id, p?.name ?? '?', p?.unit ?? '', l.qty - off);
+    }
     for (const mm of mism.filter((mm) => x.routes.includes(mm.route) && billedShops.has(mm.rid))) for (const [pid, dq] of orderMinusBill(mm.rid, day)) add(pid, P.get(pid)?.name ?? '?', P.get(pid)?.unit ?? '', dq);
     const expected = [...m.values()].filter((l) => l.qty > 0).sort((a, b) => a.name.localeCompare(b.name));
     const given = loadGiven(day, x.uid), rl = riderLoad(day, x.uid);
@@ -1113,6 +1223,24 @@ export function loadPlan(day: number) {
     return { ...x, direct: direct.has(x.uid), from: mine.length ? 'bills' as const : 'orders' as const, expected, given, c, extra, packets: r3((given ? given.lines : expected).reduce((a, l) => a + l.qty, 0)) };
   }).filter((x) => x.expected.length || x.given).sort((a, b) => a.name.localeCompare(b.name));
 }
+/**
+ * Packets the stock point still has to type on Load to riders because of an order given out late (1.46.30, "whatever it is, Deepika needs
+ * to load the riders"): a rider with no load typed who has a new order or a bill moved from the route's rider, or a rider whose typed load is short for a bill made after it was typed
+ * or not delivered yet; or a rider already delivering with no load typed. Riders loading at the GCMMF godown are typed by ops.
+ */
+export function loadsToType(day: number) {
+  const os = dispatchOrders(day).filter((o) => !o.counter && o.assigned_to > 0 && o.note !== VAN_NOTE);
+  return loadPlan(day).filter((x) => !x.direct).flatMap((x) => {
+    const mine = os.filter((o) => o.assigned_to === x.uid), typed = !!x.given?.typed;
+    // already delivering with no load typed (25-Dec-2026): until it is typed the rider cannot give a shop the extra packets on the van
+    const gone = !typed && mine.some((o) => o.delivered_at) && !vanBackSaved(day, x.uid);
+    const late = mine.filter((o) => (typed ? !o.delivered_at || o.created_at > x.given!.at : o.note.startsWith(NEW_NOTE) || (routeRider(o.route)?.id ?? x.uid) !== x.uid || gone));
+    const pids = new Set(late.flatMap((o) => o.lines.map((l) => l.product_id)));
+    const have = keyLine(typed ? x.given!.lines : []);
+    const lines = !late.length ? [] : x.expected.filter((l) => !typed || pids.has(l.product_id)).map((l) => ({ ...l, qty: Math.round((l.qty - (have.get(l.key) ?? 0)) * 1000) / 1000 })).filter((l) => l.qty > 0);
+    return lines.length ? [{ uid: x.uid, name: x.name, typed, lines }] : [];
+  });
+}
 // ---- load riders in one step (1.43.9, client 11-Dec-2026: "after receiving stock ops is getting confused giving orders to riders; the order
 // keeps changing till the riders leave; make it simple") ----
 // Before a rider leaves nothing is fixed: the rider's list is the live orders of its routes (and bills already made). One button when the
@@ -1121,11 +1249,12 @@ export function loadPlan(day: number) {
 const keyLine = (l: { key: string; qty: number }[]) => new Map(l.map((x) => [x.key, x.qty]));
 /** A shop's order minus its van bills of the day, per product (only the products that differ). */
 function orderMinusBill(rid: number, day: number) {
+  const discontinued = discontinuedOrderProducts(day);
   const m = new Map<number, number>();
   for (const l of dayOrderOf(rid, day)) if (l.product_id != null && l.qty > 0) m.set(l.product_id, (m.get(l.product_id) ?? 0) + l.qty);
   for (const it of db.getAllSync<{ product_id: number | null; qty: number }>(`SELECT i.product_id, i.qty FROM order_items i JOIN orders o ON o.id = i.order_id
       WHERE o.retailer_id = ? AND o.created_at >= ? AND o.created_at < ? AND o.counter = 0 AND o.note <> ?`, rid, day, day + DAY, VAN_NOTE))
-    if (it.product_id != null) m.set(it.product_id, (m.get(it.product_id) ?? 0) - it.qty);
+    if (it.product_id != null && !discontinued.has(it.product_id)) m.set(it.product_id, (m.get(it.product_id) ?? 0) - it.qty);
   return [...m].map(([pid, q]) => [pid, Math.round(q * 1000) / 1000] as const).filter(([, q]) => Math.abs(q) > 1e-9);
 }
 export function riderBoard(day: number) {
@@ -1173,9 +1302,12 @@ export function riderLeaving(day: number, uid: number, rider: string, extra: Giv
     for (const x of fix) syncBillIn(x.rid, day, true);
     for (const x of fix) for (const t of syncBillIn(x.rid, day).short) short.add(t);
     for (const b of mine) insertOrder(b.r.id, b.lines, '', noCrates, at, false, true);
-    // every open bill of these routes goes to this rider
+    // every open bill of these routes goes to this rider, but not one given to somebody else on purpose (a new order, or any bill
+    // moved by hand after this rider left)
+    const left = !!loadGiven(day, uid);
     for (const o of db.getAllSync<{ id: number }>(`SELECT o.id FROM orders o JOIN retailers r ON r.id = o.retailer_id WHERE o.counter = 0 AND o.created_at >= ? AND o.created_at < ?
-        AND r.route IN (${[...routes].map(() => '?').join(',') || "''"}) AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.order_id = o.id)`, day, day + DAY, ...routes))
+        AND r.route IN (${[...routes].map(() => '?').join(',') || "''"}) AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.order_id = o.id)
+        AND NOT ((o.assigned_to > 0 AND ? = 1) OR o.note LIKE ?)`, day, day + DAY, ...routes, left ? 1 : 0, NEW_LIKE))
       db.runSync('UPDATE orders SET assigned_to = ?, assigned_name = ? WHERE id = ? AND assigned_to <> ?', uid, rider, o.id, uid);
   });
   for (const x of plan.short) short.add(x.name);
@@ -1203,8 +1335,7 @@ export function riderLeaving(day: number, uid: number, rider: string, extra: Giv
 // When a van comes back, the stock point counts what is physically on it, per product: good packets and leaked packets.
 // Should come back = what the rider took (received on My load, else given, else the bills) - what the bills sold + what shops gave back.
 // Missing = should come back - good - leaked: packets lost or not accounted for on that van. Kept as a 'days' row
-// "back <date> <rider id>" (summary = {rider, lines}); like the load it changes no stock (bills and returns already did; the final shelf
-// count still sets the stock), it only shows WHERE a difference came from: on a van, or at the stock point (the final count).
+// "back <date> <rider id>" (summary = {rider, lines}). For typed loads, the stock-point view uses the count of good packets back.
 export type BackLine = { key: string; product_id: number | null; name: string; unit: string; per_crate: number; took: number; sold: number; returned: number; leakedRet: number; expected: number; good: number | null; leaked: number | null; missing: number | null };
 const backKey = (day: number, uid: number) => `back ${dayKey(day)} ${uid}`;
 export function vanBackSaved(day: number, uid: number) {
@@ -1213,27 +1344,44 @@ export function vanBackSaved(day: number, uid: number) {
   let lines: { key: string; good: number; leaked: number }[] = []; try { lines = JSON.parse(r.summary).lines ?? []; } catch { /* bad row */ }
   return { at: r.closed_at, by: r.by_name, lines };
 }
-export function vanBackPlan(day: number) {
+export function vanBackPlan(day: number, onlyRider?: number) {
   const r3 = (n: number) => Math.round(n * 1000) / 1000;
   const P = new Map(products().map((p) => [p.id, p]));
   const keyOf = (pid: number | null, name: string, unit: string) => (pid != null ? `p${pid}` : `n${name}|${unit}`);
-  return loadPlan(day).map((x) => {
-    const m = new Map<string, BackLine>();
+  return loadPlan(day).filter((x) => onlyRider == null || x.uid === onlyRider).map((x) => {
+    const planned = keyLine(x.expected);
+    const m = new Map<string, BackLine & { pending: number; van: number; unsellableRet: number; unlinkedGood: number }>();
     const get = (key: string, pid: number | null, name: string, unit: string) => {
       let o = m.get(key);
-      if (!o) { const p = pid != null ? P.get(pid) : undefined; o = { key, product_id: pid, name: p?.name ?? name, unit: p?.unit ?? unit, per_crate: p?.per_crate ?? 0, took: 0, sold: 0, returned: 0, leakedRet: 0, expected: 0, good: null, leaked: null, missing: null }; m.set(key, o); }
+      if (!o) { const p = pid != null ? P.get(pid) : undefined; o = { key, product_id: pid, name: p?.name ?? name, unit: p?.unit ?? unit, per_crate: p?.per_crate ?? 0, took: 0, sold: 0, pending: 0, van: 0, returned: 0, unsellableRet: 0, unlinkedGood: 0, leakedRet: 0, expected: 0, good: null, leaked: null, missing: null }; m.set(key, o); }
       return o;
     };
     const pidOf = (key: string) => (key.startsWith('p') ? Number(key.slice(1)) || null : null);
     // what the rider took: received on My load, else what the stock point entered as given, else the bills
     const os = dispatchOrders(day, x.uid).filter((o) => !o.counter);
-    if (x.c && x.c.lines.length) {
-      for (const l of x.c.lines) get(l.key, pidOf(l.key), l.name, l.unit).took += l.got;
-      for (const b of x.given?.returned ?? []) if (b.at > x.c.at) get(b.key, pidOf(b.key), b.name, b.unit).took -= b.qty; // handed back after the rider's check
+    const check = x.c;
+    const handedBack = check ? (x.given?.returned ?? []).filter((r) => r.at > check.at) : [];
+    // An updated physical load supersedes an earlier confirmation. A hand-back alone just reduces it.
+    let newLoad = false;
+    if (check?.changed && x.given?.physicallyTyped && x.given.at >= check.at) {
+      const previous = new Map(check.lines.map((l) => [l.key, l.loaded]));
+      for (const r of handedBack) previous.set(r.key, r3((previous.get(r.key) ?? 0) - r.qty));
+      const current = keyLine(x.given.lines);
+      newLoad = x.given.lines.some((l) => r3(previous.get(l.key) ?? 0) !== l.qty)
+        || [...previous].some(([key, qty]) => qty > 0 && !current.has(key));
+    }
+    if (check?.lines.length && !newLoad) {
+      for (const l of check.lines) get(l.key, pidOf(l.key), l.name, l.unit).took += l.got;
+      for (const r of handedBack) get(r.key, pidOf(r.key), r.name, r.unit).took -= r.qty;
     }
     else if (x.given) for (const l of x.given.lines) get(l.key, l.product_id, l.name, l.unit).took += l.qty;
-    else for (const o of os) for (const l of o.lines) get(keyOf(l.product_id, l.name, l.unit), l.product_id, l.name, l.unit).took += l.qty;
-    for (const o of os) for (const l of o.lines) get(keyOf(l.product_id, l.name, l.unit), l.product_id, l.name, l.unit).sold += l.qty;
+    // no load typed: the van left with its bills. A bill "Extra from van" came out of those packets, it was never loaded on top of them
+    else for (const o of os) if (o.note !== VAN_NOTE) for (const l of o.lines) get(keyOf(l.product_id, l.name, l.unit), l.product_id, l.name, l.unit).took += l.qty;
+    for (const o of os) for (const l of o.lines) {
+      const row = get(keyOf(l.product_id, l.name, l.unit), l.product_id, l.name, l.unit);
+      row.sold += l.qty; if (o.note === VAN_NOTE) row.van += l.qty;
+      if (!o.delivered_at) row.pending += l.left;
+    }
     // packets the shops gave back on this van: returns on the rider's bills, and returns that day from its routes' shops not tied to a bill
     const ids = os.map((o) => o.id), routes = x.routes;
     const rets = db.getAllSync<{ product_id: number | null; name: string; unit: string; qty: number; restock: number; reason: string; order_id: number | null; route: string | null }>(
@@ -1242,19 +1390,41 @@ export function vanBackPlan(day: number) {
     for (const t of rets) {
       if (!(t.order_id != null ? ids.includes(t.order_id) : t.route != null && routes.includes(t.route))) continue;
       const o = get(keyOf(t.product_id, t.name, t.unit), t.product_id, t.name, t.unit);
-      o.returned += t.qty; if (!t.restock && /leak/i.test(t.reason)) o.leakedRet += t.qty;
+      o.returned += t.qty;
+      if (!t.restock) o.unsellableRet += t.qty;
+      if (t.restock && t.order_id == null) o.unlinkedGood += t.qty;
+      if (!t.restock && /leak/i.test(t.reason)) o.leakedRet += t.qty;
     }
     const saved = vanBackSaved(day, x.uid), sv = new Map((saved?.lines ?? []).map((l) => [l.key, l]));
+    for (const l of sv.values()) {
+      if (m.has(l.key) || (!l.good && !l.leaked)) continue;
+      const pid = pidOf(l.key);
+      const product = pid == null ? undefined : P.get(pid);
+      get(l.key, pid, product?.name ?? 'Product no longer in catalogue', product?.unit ?? '');
+    }
     const lines = [...m.values()].map((o) => {
-      const expected = r3(Math.max(0, o.took - o.sold) + o.returned), b = sv.get(o.key);
+      // an extra sold from the van can be a packet another shop gave back: it does not come back a second time
+      const expected = r3(Math.max(0, Math.max(0, o.took - (o.sold - o.van)) + o.returned - o.van)), b = sv.get(o.key);
       const good = saved ? b?.good ?? 0 : null, leaked = saved ? b?.leaked ?? 0 : null;
-      return { ...o, took: r3(o.took), sold: r3(o.sold), returned: r3(o.returned), leakedRet: r3(o.leakedRet), expected, good, leaked, missing: saved ? r3(expected - good! - leaked!) : null };
+      const stillToBill = r3(Math.max(0, (planned.get(o.key) ?? 0) - o.sold));
+      return { ...o, took: r3(o.took), sold: r3(o.sold), returned: r3(o.returned), leakedRet: r3(o.leakedRet), expected, good, leaked, missing: saved ? r3(expected - good! - leaked!) : null, stillToBill };
     }).filter((o) => o.took || o.sold || o.returned || (o.good ?? 0) || (o.leaked ?? 0)).sort((a, b) => a.name.localeCompare(b.name));
     const sum = (f: (l: BackLine) => number) => r3(lines.reduce((a, l) => a + f(l), 0));
     return { uid: x.uid, name: x.name, routes: x.routes, saved, lines, bills: os.length, open: os.filter((o) => !o.delivered_at).length,
       expected: sum((l) => l.expected), good: sum((l) => l.good ?? 0), leaked: sum((l) => l.leaked ?? 0),
       missing: sum((l) => Math.max(0, l.missing ?? 0)), extra: sum((l) => Math.max(0, -(l.missing ?? 0))) };
   }).filter((x) => x.lines.length);
+}
+/** The rider still carries open deliveries. Only deliveries that happened reduce the load. */
+export function riderVanStock(day: number, uid: number) {
+  const handedBack = vanBackSaved(day, uid);
+  const lines = handedBack ? [] : (vanBackPlan(day, uid)[0]?.lines ?? []).map((line) => {
+    const good = round3(Math.max(0, line.took - line.sold + line.pending + line.returned - line.unsellableRet));
+    const available = round3(Math.max(0, good - line.pending - line.stillToBill - line.unlinkedGood));
+    return { key: line.key, name: line.name, unit: line.unit, good, available, pending: round3(line.pending), unsellable: round3(line.unsellableRet) };
+  }).filter((line) => line.good || line.unsellable);
+  const total = round3(lines.reduce((sum, line) => sum + line.good + line.unsellable, 0));
+  return { lines, total, handedBack: !!handedBack };
 }
 export function saveVanBack(day: number, uid: number, rider: string, lines: { key: string; good: number; leaked: number }[]) {
   need('stock');
@@ -1627,16 +1797,16 @@ export function stockPointSale(retailerId: number, lines: BillLine[], pay: { mod
 /** Cancel an order: stock goes back, due drops. */
 export function deleteOrder(id: number) {
   need('ops');
-  const od = db.getFirstSync<{ created_at: number }>('SELECT created_at FROM orders WHERE id = ?', id);
-  if (od) assertOpen(od.created_at); // cancelling a previous day's bill: frozen
+  const od = order(id);
+  const block = od && orderBlock(od);
+  if (block) throw new Error(block);
   const done = !!db.getFirstSync('SELECT 1 FROM deliveries WHERE order_id = ? UNION ALL SELECT 1 FROM returns WHERE order_id = ?', id, id);
-  // a delivered bill: admin only (client 5-Dec-2026: "add, modify and delete wherever possible for admin"); its delivery mark and
-  // returns go with it, so stock and dues are as if it was never made
-  if (done && !isAdmin()) throw new Error('This order was delivered or has returns: it cannot be cancelled. Record a return instead, or ask an admin.');
+  // a delivered bill (admin; ops too since 24-Dec-2026): its delivery mark and returns go with it, so stock and dues are as if it was never made
   db.withTransactionSync(() => {
+    for (const r of db.getAllSync<Return>('SELECT * FROM returns WHERE order_id = ? AND restock = 1', id)) rebill(r.product_id, r.created_at, -r.qty);
     if (done) { db.runSync('DELETE FROM returns WHERE order_id = ?', id); db.runSync('DELETE FROM deliveries WHERE order_id = ?', id); }
     for (const it of db.getAllSync<Item>('SELECT * FROM order_items WHERE order_id = ?', id))
-      if (it.product_id) db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', it.qty, it.product_id);
+      if (it.product_id) { db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', it.qty, it.product_id); if (od) rebill(it.product_id, od.created_at, it.qty); }
     db.runSync('DELETE FROM crates WHERE order_id = ?', id); db.runSync('DELETE FROM order_items WHERE order_id = ?', id);
     db.runSync('DELETE FROM orders WHERE id = ?', id);
   });
@@ -1650,6 +1820,28 @@ export const orderItems = (id: number) => db.getAllSync<Item>('SELECT * FROM ord
 export const ordersOf = (rid: number) => isDelivery()
   ? db.getAllSync<Order>('SELECT * FROM orders WHERE retailer_id = ? AND assigned_to = ? ORDER BY created_at DESC', rid, me)
   : db.getAllSync<Order>('SELECT * FROM orders WHERE retailer_id = ? ORDER BY created_at DESC', rid);
+
+/** Confirmed deliveries for a shop while taking payment. A collector can review shops on either of their rounds. */
+export function collectionDeliveries(rid: number, day: number) {
+  if (isDelivery()) {
+    const { am, pm } = collectRoute(me);
+    if (!am.includes(rid) && !pm.includes(rid)) return null;
+  } else if (!isOps()) return null;
+
+  const deliveries = db.getAllSync<{ id: number; at: number; line: string }>(`
+    SELECT o.id, MIN(d.at) at, o.line
+    FROM orders o JOIN deliveries d ON d.order_id = o.id
+    WHERE o.retailer_id = ?
+    GROUP BY o.id
+    HAVING MIN(d.at) >= ? AND MIN(d.at) < ?
+    ORDER BY at DESC, o.id DESC`, rid, day, day + DAY);
+  return deliveries.map((delivery) => ({
+    ...delivery,
+    lines: orderLines(delivery.id).map(({ id, name, unit, left, returned, price }) => ({
+      id, name, unit, kept: left, returned, amount: round2(left * price),
+    })),
+  }));
+}
 
 // ---- routes + standing orders ----
 export type Saved = { product_id: number | null; qty: number };
@@ -1864,37 +2056,54 @@ export const UNSOLD = 'Unsold';
 /** The shop cancelled its order after the rider left (client 7-Dec-2026): everything comes back, the shop is not charged. */
 export const CANCELLED = 'Cancelled';
 export const VAN_NOTE = 'Extra from van';
-/** Extra packets on my van (given by the stock point beyond my bills), per product key. */
+/** The rider of the shop's route, when that rider has already left today: a new order needs somebody chosen to deliver it (else null). */
+export function riderGone(rid: number, day = workDay()): Who | null {
+  if (dayStart(day) !== today0()) return null;
+  const w = routeRider(db.getFirstSync<{ route: string }>('SELECT route FROM retailers WHERE id = ?', rid)?.route ?? '');
+  return w && loadGiven(day, w.id) ? w : null;
+}
+/** A bill given to one person on purpose (placeOrder `who`): it stays with them. */
+export const NEW_NOTE = 'New order';
+/** Nobody yet: the rider is chosen when the order is loaded at the stock point. */
+export const AT_LOADING: Who = { id: 0, name: '' };
+/** Bills to be taken to a shop with nobody chosen yet. */
+export const ordersToLoad = (day: number) => dispatchOrders(day).filter((o) => !o.counter && !o.delivered_at && !(o.assigned_to > 0));
+const NEW_LIKE = NEW_NOTE + '%';
+/** Good packets physically left on my van after reserving the rest of my deliveries. */
 export function myVanExtra(day = workDay()) {
-  const x = loadPlan(day).find((r) => r.uid === me);
-  return new Map((x?.extra ?? []).map((e) => [e.key, e.qty]));
+  return new Map(riderVanStock(day, me).lines.filter((line) => line.available > 0).map((line) => [line.key, line.available]));
 }
 /**
  * A shop takes more than its bill (client 7-Dec-2026): the rider bills it from the extra on the van. A new bill for that shop at its
- * rate (note "Extra from van"), on the rider and already delivered; it can never be more than the extra the stock point gave.
+ * rate (note "Extra from van"), on the rider and already delivered; it can never exceed available good stock on the van.
  */
 export function vanSale(retailerId: number, lines: BillLine[]) {
-  if (!isDelivery() && !isOps()) throw new Error('Only a delivery login sells from its van.');
-  const day = workDay(), now = stamp();
-  assertOpen(now);
-  if (!lines.length || lines.some((l) => !(l.qty > 0))) throw new Error('Type how many packets.');
-  const extra = myVanExtra(day);
-  for (const l of lines) {
-    const have = extra.get(`p${l.product.id}`) ?? 0;
-    if (l.qty > have + 1e-9) throw new Error(have > 0 ? `Only ${have} extra ${pname(l.product)} on your van.` : `No extra ${pname(l.product)} on your van (the stock point gives extra on Load to riders).`);
-  }
+  const at = stamp();
   let id = 0;
-  db.withTransactionSync(() => {
-    id = insertOrder(retailerId, lines.map((l) => ({ product: l.product, qty: l.qty })), VAN_NOTE, noCrates, now);
-    db.runSync('UPDATE orders SET assigned_to = ?, assigned_name = ? WHERE id = ?', me, editor, id);
-    db.runSync('INSERT INTO deliveries(id, order_id, user_id, at, lat, lng) VALUES (?,?,?,?,?,?)', newId(), id, me, now, null, null);
-  });
+  db.withTransactionSync(() => { id = insertVanSale(retailerId, lines, at); });
   changed();
+  return id;
+}
+function insertVanSale(retailerId: number, lines: BillLine[], at: number) {
+  if (!isDelivery() && !isOps()) throw new Error('Only a delivery login sells from its van.');
+  assertOpen(at);
+  if (!lines.length || lines.some((l) => !(l.qty > 0) || !Number.isFinite(l.qty))) throw new Error('Type how many packets.');
+  const extra = myVanExtra(dayStart(at));
+  for (const l of lines) {
+    const key = `p${l.product.id}`;
+    const have = extra.get(key) ?? 0;
+    if (l.qty > have + 1e-9) throw new Error(have > 0 ? `Only ${have} extra ${pname(l.product)} on your van.` : `No extra ${pname(l.product)} is available on your van. Check your saved load and pending deliveries.`);
+    extra.set(key, have - l.qty);
+  }
+  const id = insertOrder(retailerId, lines.map((l) => ({ product: l.product, qty: l.qty })), VAN_NOTE, noCrates, at, false, true); // the packets are on the van (checked above): the shelf's free stock does not decide
+  db.runSync('UPDATE orders SET assigned_to = ?, assigned_name = ? WHERE id = ?', me, editor, id);
+  db.runSync('INSERT INTO deliveries(id, order_id, user_id, at, lat, lng) VALUES (?,?,?,?,?,?)', newId(), id, me, at, null, null);
   return id;
 }
 /** Ops: give orders to a delivery login (id 0 = take them back). Delivered orders stay where they are. */
 export function assignOrders(orderIds: number[], userId: number, userName: string) {
-  need('ops');
+  need('stock');
+  if (!isOps() && !(userId > 0)) throw new Error('Choose who delivers.');
   for (const id of orderIds) { const o = db.getFirstSync<{ created_at: number }>('SELECT created_at FROM orders WHERE id = ?', id); if (o) assertOpen(o.created_at); }
   db.withTransactionSync(() => {
     for (const id of orderIds) db.runSync(`UPDATE orders SET assigned_to = ?, assigned_name = ? WHERE id = ?
@@ -1918,13 +2127,17 @@ export function dispatchOrders(from: number, onlyUser?: number): DispatchOrder[]
  * The shop kept `kept[lineId]` of each line; the rest comes back as an 'Unsold' return linked to the order (credited at the order's
  * rate, back into stock). Then the order is marked delivered. Once only.
  */
-export function markDelivered(orderId: number, kept: Record<number, number>, userId: number, pos: { lat: number; lng: number } | null = null, reason = UNSOLD) {
+export function markDelivered(orderId: number, kept: Record<number, number>, userId: number, pos: { lat: number; lng: number } | null = null, reason = UNSOLD, extra: BillLine[] = []) {
   const o = order(orderId);
   if (!o) throw new Error('Order not found.');
   if (db.getFirstSync('SELECT 1 FROM deliveries WHERE order_id = ?', orderId)) throw new Error('Already marked delivered.');
   const lines = orderLines(orderId), now = stamp();
   assertOpen(now);
   db.withTransactionSync(() => {
+    if (extra.length) {
+      if (o.counter || o.assigned_to !== me || userId !== me || reason === CANCELLED) throw new Error('Extra packets can only be billed on your own active van delivery.');
+      insertVanSale(o.retailer_id, extra, now);
+    }
     for (const l of lines) {
       const k = kept[l.id] ?? l.left;
       if (!(k >= 0) || k > l.left + 1e-9) throw new Error(`${l.name}: kept must be 0 to ${l.left}.`);
@@ -2060,12 +2273,29 @@ export function sales(from: number, to: number) {
 
 // ---- supplier bills -> stock received ----
 export const receivedBillNos = () => new Set(db.getAllSync<{ bill_no: string }>('SELECT bill_no FROM purchases').map((r) => r.bill_no));
+/**
+ * The product's own landing price (GCMMF's bill or price sheet), null when it has none: no price yet, or its price came from another
+ * supplier's bill because GCMMF never sent it (then that supplier's newest bill is its price).
+ */
+export function ownCost(id: number): number | null {
+  const cost = db.getFirstSync<{ cost: number }>('SELECT cost FROM products WHERE id = ?', id)?.cost ?? 0;
+  if (!(cost > 0)) return null;
+  const last = db.getFirstSync<{ reason: string }>("SELECT reason FROM stock_moves WHERE product_id = ? AND kind = 'recv' AND extra IS NULL ORDER BY created_at DESC, id DESC", id);
+  return last?.reason === OTHER_SUPPLIER_RECEIPT ? null : cost;
+}
+/** What urgent stock received in [from, to) cost above GCMMF's price (−: it was cheaper), and which products. */
+export function urgentExtra(from: number, to: number) {
+  const items = db.getAllSync<{ name: string; unit: string; qty: number; value: number }>(`SELECT p.name, p.unit, SUM(m.qty) qty, ROUND(SUM(m.qty * m.extra), 2) value
+    FROM stock_moves m JOIN products p ON p.id = m.product_id WHERE m.kind = 'recv' AND m.extra IS NOT NULL AND ABS(m.extra) > 0.001 AND m.created_at >= ? AND m.created_at < ?
+    GROUP BY p.id ORDER BY value DESC`, from, to);
+  return { total: round2(items.reduce((a, x) => a + x.value, 0)), items };
+}
 /** Add a supplier bill's packets to stock (one 'recv' move per product). A bill number can only be received once. */
 export type NewProduct = { name: string; code: string; unit: string; category: string; price: number; mrp: number };
 /** Lines with productId = null and a newProduct create that product first (stock starts at the bill's packets). */
 export function receiveBill(bill: { bill_no: string; supplier: string; bill_date: string; total: number; crates_sent?: number | null; crate_closing?: number | null },
   lines: { productId: number | null; newProduct?: NewProduct; units: number; cost?: number; billName?: string; billCode?: string; hsn?: string; gst?: number }[]) {
-  need('ops');
+  if (!canReceiveBills()) throw new Error('Your login cannot add bills to stock.');
   if (!bill.bill_no) throw new Error('This bill has no bill number.');
   // the stock is on the day the bill is scanned and added (the working date), never the date printed on the bill: GCMMF prints the
   // night before or early morning, so that date confuses (client 5-Dec-2026: "we scan on which date is important")
@@ -2093,12 +2323,15 @@ export function receiveBill(bill: { bill_no: string; supplier: string; bill_date
       // product names follow the GCMMF bill exactly (a line received as billed): "Taaza" becomes "Amul Taaza 24x500 ml Pouch"
       if (l.productId != null && l.billName?.trim())
         setBillName(id, l.billName, l.billCode ?? '', now);
-      // the bill tells us today's landing price: keep the product's cost up to date with it
-      if (l.cost && l.cost > 0) db.runSync('UPDATE products SET stock = stock + ?, updated_at = ?, cost = ? WHERE id = ?', l.units, now, l.cost, id);
+      // the bill tells us today's landing price: keep the product's cost up to date with it. Urgent stock from another distributor
+      // (25-Dec-2026: "which they give at a higher price other than GCMMF") leaves it alone: what it cost above it is kept on the receipt
+      const urgent = l.productId != null && !isGcmmfBill(bill.supplier) ? ownCost(id) : null;
+      const extra = urgent == null ? null : l.cost && l.cost > 0 ? round2(l.cost - urgent) : 0;
+      if (l.cost && l.cost > 0 && urgent == null) db.runSync('UPDATE products SET stock = stock + ?, updated_at = ?, cost = ? WHERE id = ?', l.units, now, l.cost, id);
       else db.runSync('UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?', l.units, now, id);
       // the bill's HSN and GST % (GST tax invoices to shops, 1.44.0)
       if (l.hsn && l.gst != null && l.gst >= 0) db.runSync('UPDATE products SET hsn = ?, gst = ? WHERE id = ? AND (hsn IS NOT ? OR gst IS NOT ?)', l.hsn, l.gst, id, l.hsn, l.gst);
-      move(id, 'recv', l.units, now);
+      move(id, 'recv', l.units, now, null, isGcmmfBill(bill.supplier) ? '' : OTHER_SUPPLIER_RECEIPT, null, extra);
       units += l.units;
     }
     db.runSync('INSERT INTO purchases(id, bill_no, supplier, bill_date, total, units, created_at, crates_sent, crate_closing) VALUES (?,?,?,?,?,?,?,?,?)',
@@ -2113,7 +2346,7 @@ export function receiveBill(bill: { bill_no: string; supplier: string; bill_date
 // that day's closing = the count. A product counted with no difference still gets a 0 move: it shows as counted.
 /** Why the shelf is short (client): a leak goes back to GCMMF the next day and is written off; not traceable = misplaced / lost. */
 export const SHORT_REASONS = ['Leak', 'Not traceable'] as const;
-export type ShelfLine = { id: number; qty: number; reason?: string };
+export type ShelfLine = { id: number; qty: number; reason?: string; receivedCount?: number };
 /**
  * `morning` = the morning stock check, done AFTER the GCMMF bill is in: the shelf should hold yesterday's closing + the bill
  * (sales are not taken off: see morningExpected). Like the evening count it is compared with the app's stock at the moment of counting, so a bill is
@@ -2136,16 +2369,20 @@ export function saveShelfCount(lines: ShelfLine[], morning = false) {
   // stock right now, so after saving, stock = exactly what was counted; bills made after the check come off as usual
   // a morning check: a final count already saved on today is last night's (finished after midnight): put it on yesterday first,
   // or it would cancel this count (and the morning's bill) at the end of the day
+  if (morning && lines.some(({ receivedCount }) => receivedCount != null && (!Number.isFinite(receivedCount) || receivedCount < 0)))
+    throw new Error('Packets received must be 0 or more.');
   if (morning && dayStart(now) === today0() && finalCountsOn(now) > 0) moveCountsToPrevDay(now, true);
   const app = appStockAt(now);
   lines = joinCounted(lines, app);
   db.withTransactionSync(() => {
     for (const l of lines) {
-      if (!(l.qty >= 0) || !Number.isFinite(l.qty)) throw new Error('Shelf stock must be 0 or more.');
+      // morning: qty = opening + received − today's bills, so it is below 0 when fewer packets came than were billed. That is saved as it
+      // is (25-Dec-2026: one packet short of a fully billed milk stopped the whole check): the stock shows how many bills are to be cut.
+      if (!Number.isFinite(l.qty) || (l.qty < 0 && !(morning && l.receivedCount != null))) throw new Error('Shelf stock must be 0 or more.');
       if (!app.has(l.id)) continue;
       const diff = Math.round((l.qty - app.get(l.id)!) * 1000) / 1000;
       if (diff) db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', diff, l.id);
-      move(l.id, morning ? 'mcount' : 'count', diff, now, l.qty, diff < 0 ? l.reason || 'Not traceable' : diff > 0 && morning ? l.reason || '' : '');
+      move(l.id, morning ? 'mcount' : 'count', diff, now, l.qty, diff < 0 ? l.reason || 'Not traceable' : diff > 0 && morning ? l.reason || '' : '', morning ? l.receivedCount ?? null : null);
       if (diff < 0) short -= diff; else extra += diff;
       n++;
     }
@@ -2170,7 +2407,9 @@ export function joinCounted(lines: ShelfLine[], app: Map<number, number>): Shelf
     let left = round3(g.reduce((a, l) => a + l.qty, 0));
     const reason = g.find((l) => l.reason)?.reason;
     const share = ids.slice(1).map((id) => { const q = Math.min(Math.max(0, app.get(id) ?? 0), left); left = round3(left - q); return { id, qty: q, reason }; });
-    out.push({ id: ids[0], qty: left, reason }, ...share);
+    const typed = g.flatMap((l) => l.receivedCount == null ? [] : [l.receivedCount]);
+    const receivedCount = typed.length ? round3(typed.reduce((a, qty) => a + qty, 0)) : undefined;
+    out.push({ id: ids[0], qty: left, reason, receivedCount }, ...share);
   }
   return out;
 }
@@ -2273,12 +2512,16 @@ export function belowZero(at: number) {
   return products().map((p) => ({ id: p.id, name: p.name, unit: p.unit, stock: st.get(p.id) ?? p.stock }))
     .filter((p) => p.stock < 0).sort((a, b) => a.stock - b.stock);
 }
-/** Products counted on the day starting at `day`: the latest count's difference per product (+ when). */
-/** What a day's morning check / final count saved per product: the difference from the app (morning: received - bill) and the reason given last. */
-export const countsSaved = (day: number, morning = false) => new Map(db.getAllSync<{ product_id: number; diff: number; reason: string; counted: number }>(
-  `SELECT product_id, SUM(qty) diff, (SELECT reason FROM stock_moves x WHERE x.product_id = m.product_id AND x.kind = m.kind AND x.created_at >= ? AND x.created_at < ? ORDER BY x.created_at DESC, x.rowid DESC LIMIT 1) reason,
-    (SELECT counted FROM stock_moves x WHERE x.product_id = m.product_id AND x.kind = m.kind AND x.created_at >= ? AND x.created_at < ? ORDER BY x.created_at DESC, x.rowid DESC LIMIT 1) counted
-   FROM stock_moves m WHERE kind = ? AND created_at >= ? AND created_at < ? GROUP BY product_id`, day, day + DAY, day, day + DAY, morning ? 'mcount' : 'count', day, day + DAY).map((r) => [r.product_id, r]));
+/** The day's net stock adjustment and latest saved count per product. */
+export type SavedShelfCount = { product_id: number; diff: number; reason: string; counted: number; received_count: number | null };
+export const countsSaved = (day: number, morning = false) => new Map(db.getAllSync<SavedShelfCount>(
+  `WITH counts AS (
+    SELECT product_id, reason, counted, received_count,
+      SUM(qty) OVER (PARTITION BY product_id) diff,
+      ROW_NUMBER() OVER (PARTITION BY product_id ORDER BY created_at DESC, id DESC) latest
+    FROM stock_moves WHERE kind = ? AND created_at >= ? AND created_at < ?
+  ) SELECT product_id, diff, reason, counted, received_count FROM counts WHERE latest = 1`,
+  morning ? 'mcount' : 'count', day, day + DAY).map((r) => [r.product_id, r]));
 export const shelfCountsOn = (day: number, morning = false) => db.getAllSync<{ product_id: number; diff: number; at: number }>(
   `SELECT product_id, SUM(qty) diff, MAX(created_at) at FROM stock_moves WHERE kind = ? AND created_at >= ? AND created_at < ? GROUP BY product_id`,
   morning ? 'mcount' : 'count', day, day + DAY);
@@ -2639,11 +2882,11 @@ export function dayPosition(day: number) {
       crateBal: crates?.closing ?? null, crateDay: crates && crates.k === k ? crates : null, shopCrates, rate, stockQty: g.closing };
   };
   const today = at(day), prev = at(day - DAY);
-  const pr = round2(profit(day, day + DAY).profit), row = gcmmfRow(day), expenses = round2(row?.expenses ?? 0), net = round2(pr - expenses);
+  const pr = round2(profit(day, day + DAY).profit), row = gcmmfRow(day), expenses = round2(row?.expenses ?? 0), urgent = urgentExtra(day, day + DAY).total, net = round2(pr - expenses - urgent);
   const top = db.getFirstSync<{ t: number }>('SELECT COALESCE(SUM(amount), 0) t FROM topups WHERE at >= ? AND at < ?', day, day + DAY)!.t;
   const change = round2(today.total - prev.total);
   // what the money did today, explained: + net profit (sales profit - expenses paid) + partners' top-ups; the rest is "not explained"
-  return { today, prev, profit: pr, expenses, net, topups: round2(top), change, unexplained: round2(change - net - top), checked: today.typed && prev.typed,
+  return { today, prev, profit: pr, expenses, urgent, net, topups: round2(top), change, unexplained: round2(change - net - top), checked: today.typed && prev.typed,
     row, shopMoves: cratesBetween(day, day + DAY) };
 }
 
@@ -2731,6 +2974,14 @@ export function bankDay(day: number) {
 export const CASH_FROM = new Date(2026, 11, 7).getTime();
 export const CASH_OFFICE = 'Office';
 export const CASH_HOW = { deposit: 'Cash deposit', transfer: 'Bank transfer' } as const;
+const cashPermissionKey = (uid: number) => `cash_handover:${uid}`;
+export const cashHandoverEnabled = (uid: number) => db.getFirstSync<{ v: string }>('SELECT v FROM settings WHERE k = ?', cashPermissionKey(uid))?.v === '1';
+export const canRecordOwnCash = () => isDelivery() && cashHandoverEnabled(me);
+export function setCashHandoverEnabled(uid: number, enabled: boolean) {
+  need('admin');
+  db.runSync('INSERT OR REPLACE INTO settings(k, v) VALUES (?, ?)', cashPermissionKey(uid), enabled ? '1' : '0');
+  changed();
+}
 const cashHolder = (route: string, note: string, riders: Map<string, string>, point: string) =>
   note === 'Sale at stock point' || !route || pointOf(route) === MAIN_POINT ? point : riders.get(route) ?? CASH_OFFICE;
 export function cashPeople() {
@@ -2791,9 +3042,11 @@ export function cashLedger(day: number) {
   const busy = people.filter((x) => [x.opening, x.collected, x.got, x.gave, x.banked].some((v) => Math.abs(v) > 0.004));
   return { people: busy.length ? busy : people, everyone: people.map((x) => x.name), moves: moves.filter((t) => t.at >= day && t.from_acct !== 'Collection'), fromCollections: round2(moves.filter((t) => t.at >= day && t.from_acct === 'Collection' && t.kind === 'deposit').reduce((a, t) => a + t.amount, 0)), total: r2(people.reduce((a, x) => a + x.closing, 0)) };
 }
-/** Cash leaves `from`: deposited or transferred into a bank (BOI / Central Bank), or handed over to another person. Ops / admin. */
+/** Record cash deposited, transferred by UPI or handed over. Enabled riders can record only their own cash. */
 export function addCashMove(how: 'deposit' | 'transfer' | 'handover', from: string, to: string, amount: number, note = '', at = stamp()) {
-  need('ops');
+  const own = canRecordOwnCash();
+  if (!own) need('ops');
+  amount = round2(amount);
   if (!(amount > 0) || !Number.isFinite(amount)) throw new Error('Type the amount.');
   if (!from.trim()) throw new Error('Pick who gives the cash.');
   if (!to.trim()) throw new Error(how === 'handover' ? 'Pick who gets the cash.' : 'Pick the bank.');
@@ -2801,9 +3054,14 @@ export function addCashMove(how: 'deposit' | 'transfer' | 'handover', from: stri
   if (how !== 'handover' && !(BANKS as readonly string[]).includes(to.trim())) throw new Error('Pick BOI or Central Bank.');
   if (at < CASH_FROM) throw new Error('Cash in hand starts on 7 Dec 2026.');
   assertOpen(at);
+  if (own) {
+    if (!editor || from.trim() !== editor) throw new Error('Record cash only from your own collections.');
+    const held = cashLedger(dayStart(at)).people.find((p) => p.name === editor)?.closing ?? 0;
+    if (amount > held + 0.004) throw new Error('The amount exceeds your cash in hand.');
+  }
   const n = how === 'handover' ? note.trim() : [CASH_HOW[how], note.trim()].filter(Boolean).join(' · ');
   db.runSync('INSERT INTO transfers(id, at, amount, to_acct, note, by_name, from_acct, kind) VALUES (?,?,?,?,?,?,?,?)',
-    newId(), at, round2(amount), to.trim(), n, editor, from.trim(), how === 'handover' ? 'handover' : 'deposit');
+    newId(), at, amount, to.trim(), n, editor, from.trim(), how === 'handover' ? 'handover' : 'deposit');
   changed();
 }
 export const allTransfers = () => db.getAllSync<Transfer>('SELECT * FROM transfers ORDER BY at');
@@ -2864,6 +3122,7 @@ export function businessAsOf(day: number) {
     const n = db.getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM orders WHERE created_at >= ? AND created_at < ?', d0, d0 + DAY)!.n;
     if (n) { appProfit += profit(d0, d0 + DAY).profit; appDays++; } else missingDays++;
   }
+  const urgent = urgentExtra(conf, end).total; appProfit -= urgent; // paid above GCMMF's price for urgent stock
   const crates = crateAccount().days.filter((x) => x.closing != null && x.k <= dayKey(day)).pop() ?? null;
   const rate = crateRate();
   const top = db.getFirstSync<{ t: number }>('SELECT COALESCE(SUM(amount), 0) t FROM topups WHERE at < ?', end)!.t;
@@ -2877,7 +3136,7 @@ export function businessAsOf(day: number) {
   const ex = expensesFrom(b.start, dayKey(day));
   const estDays = ex.first ? Math.max(0, Math.round((keyDay(ex.first) - start) / DAY)) : days;
   const expEst = round2(b.expensePerMonth * estDays / 30), expenses = round2(expEst + ex.t);
-  return { setup: b, days, confirmedDays, appProfit: round2(appProfit), appDays, missingDays, topups: round2(top), crates, rate, ...calc,
+  return { setup: b, days, confirmedDays, appProfit: round2(appProfit), urgent, appDays, missingDays, topups: round2(top), crates, rate, ...calc,
     expenses, expEst, estDays, expTyped: round2(ex.t), expFirst: ex.first, afterCosts: round2(calc.should - expenses - calc.interest),
     cash, bank, gcmmf: gb, pending, stock, owedSuppliers, actual, gap: round2(actual - calc.balance) };
 }
@@ -2915,18 +3174,31 @@ export function editPayment(id: number, x: { amount: number; mode: string; note:
   changed();
 }
 
-/** Order: quantity and rate of each line (0 = remove the line), and the date. Total, dues and stock follow.
+/** Why ops cannot edit or delete this bill ('' = they can). Admin always can. Delivered bills are allowed (client 24-Dec-2026). */
+export function orderBlock(o: Order) {
+  if (isAdmin()) return '';
+  if (o.gst_no) return `This bill has GST invoice ${o.gst_no}. Ask an admin to change or delete it.`;
+  try { assertOpen(o.created_at); } catch (e: any) { return String(e.message); }
+  return '';
+}
+
+/** Order: quantity and rate of each line (0 = remove the line), and the date for admin. Total, dues and stock follow.
  *  A line cannot go below what already came back from it. */
 export function editOrder(id: number, x: { at: number; lines: { itemId: number; qty: number; price: number }[] }) {
-  need('admin');
+  need('ops');
   const o = order(id);
   if (!o) throw new Error('Order not found.');
   const cur = orderLines(id);
+  if (!isAdmin()) {
+    const block = orderBlock(o);
+    if (block) throw new Error(block);
+    if (x.at !== o.created_at) throw new Error('Only an admin can change the order date.');
+  }
   const before = { at: o.created_at, lines: cur.map((l) => ({ itemId: l.id, name: l.name, qty: l.qty, price: l.price })) };
   for (const n of x.lines) {
     const l = cur.find((c) => c.id === n.itemId);
     if (!l) throw new Error('Order line not found.');
-    if (!(n.qty >= 0) || !(n.price >= 0)) throw new Error(`${l.name}: quantity and rate must be 0 or more.`);
+    if (!Number.isFinite(n.qty) || !Number.isFinite(n.price) || n.qty < 0 || n.price < 0) throw new Error(`${l.name}: quantity and rate must be 0 or more.`);
     if (n.qty < l.returned) throw new Error(`${l.name}: ${l.returned} already came back from this order, so it cannot be less than that.`);
   }
   const lines = cur.map((l) => { const n = x.lines.find((y) => y.itemId === l.id); return { itemId: l.id, name: l.name, qty: n ? round2(n.qty) : l.qty, price: n ? round2(n.price) : l.price }; });
@@ -2936,6 +3208,8 @@ export function editOrder(id: number, x: { at: number; lines: { itemId: number; 
   db.withTransactionSync(() => {
     for (const l of lines) {
       const old = cur.find((c) => c.id === l.itemId)!;
+      if (x.at === o.created_at) rebill(old.product_id, x.at, old.qty - l.qty);
+      else { rebill(old.product_id, o.created_at, old.qty); rebill(old.product_id, x.at, -l.qty); }
       if (l.qty === 0) db.runSync('DELETE FROM order_items WHERE id = ?', l.itemId);
       else if (l.qty !== old.qty || l.price !== old.price) db.runSync('UPDATE order_items SET qty = ?, price = ? WHERE id = ?', l.qty, l.price, l.itemId);
     }
@@ -3088,38 +3362,50 @@ export const duesAsOf = (at: number) => round2(db.getFirstSync<{ d: number }>(`S
   - COALESCE((SELECT SUM(qty * price) FROM returns WHERE retailer_id IS NOT NULL AND created_at < ?), 0) d`, at, at, at, at)!.d);
 
 /**
- * 1.46.9 (client 20-Dec-2026: "Realised profit should be actuals"): profit is realised when the shop pays. Each shop's payments clear
- * its previous due first (no profit known: from before the app), then its bills oldest first; a payment brings the profit share of the
+ * 1.46.9 (client 20-Dec-2026: "Realised profit should be actuals"): profit is realised when the shop pays. Within each business, a shop's payments clear
+ * its Amul opening due first on Amul bills (no profit known: from before the app), then its bills oldest first; a payment brings the profit share of the
  * bill it clears (bill profit ÷ bill amount, both after returns). The profit realised in [from, to) = the share covered by all payments
  * up to `to` less the share covered by payments before `from` (so a refund / negative payment takes it back). Money paid beyond every
  * bill (an advance) brings none till a bill comes.
  */
 export function collectedProfit(from: number, to: number) {
-  const pay = db.getAllSync<{ id: number; before: number; upto: number }>(`SELECT retailer_id id,
-      COALESCE(SUM(CASE WHEN created_at < ? THEN amount ELSE 0 END), 0) before, COALESCE(SUM(amount), 0) upto
-    FROM payments WHERE created_at < ? GROUP BY retailer_id HAVING SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) > 0`, from, to, from);
+  // Include shops billing against earlier advances, even without a new payment.
+  const pay = db.getAllSync<{ id: number; badam: number; before: number; upto: number }>(`SELECT retailer_id id,
+      CASE WHEN line = 'badam' THEN 1 ELSE 0 END badam,
+      SUM(CASE WHEN created_at < ? THEN amount ELSE 0 END) before, SUM(amount) upto
+    FROM payments WHERE created_at < ? AND retailer_id IN (
+      SELECT retailer_id FROM payments WHERE created_at >= ? AND created_at < ?
+      UNION SELECT retailer_id FROM orders WHERE created_at >= ? AND created_at < ?
+    ) GROUP BY retailer_id, 2`, from, to, from, to, from, to);
   if (!pay.length) return { profit: 0, paid: 0, shops: [] as { id: number; name: string; paid: number; profit: number }[] };
-  const ids = pay.map((p) => p.id), inIds = `(${ids.join(',')})`;
+  const ids = [...new Set(pay.map((p) => p.id))], inIds = `(${ids.join(',')})`;
   const open = new Map(db.getAllSync<{ id: number; d: number }>(`SELECT id, CASE WHEN created_at < ? THEN opening_due ELSE 0 END d FROM retailers WHERE id IN ${inIds}`, to).map((r) => [r.id, r.d]));
   const names = new Map(db.getAllSync<{ id: number; name: string }>(`SELECT id, name FROM retailers WHERE id IN ${inIds}`).map((r) => [r.id, r.name]));
-  const bills = db.getAllSync<{ rid: number; amt: number; prof: number }>(`SELECT o.retailer_id rid,
+  const bills = db.getAllSync<{ rid: number; at: number; line: string; amt: number; prof: number }>(`SELECT o.retailer_id rid, o.created_at at, o.line,
       o.total - COALESCE((SELECT SUM(x.qty * x.price) FROM returns x WHERE x.order_id = o.id), 0) amt,
       COALESCE((SELECT SUM(i.qty * (i.price - i.cost)) FROM order_items i WHERE i.order_id = o.id AND i.cost > 0), 0)
       - COALESCE((SELECT SUM(CASE WHEN x.restock = 1 THEN x.qty * (x.price - x.cost) ELSE x.qty * x.price END) FROM returns x WHERE x.order_id = o.id AND (x.cost > 0 OR x.restock = 0)), 0) prof
     FROM orders o WHERE o.retailer_id IN ${inIds} AND o.created_at < ? ORDER BY o.created_at, o.id`, to);
-  const by = new Map<number, { amt: number; prof: number }[]>();
+  const by = new Map<number, typeof bills>();
   for (const b of bills) (by.get(b.rid) ?? (by.set(b.rid, []), by.get(b.rid)!)).push(b);
-  // profit covered by `paid` rupees of this shop's payments
-  const covered = (rid: number, paid: number) => {
-    let left = paid - Math.max(0, open.get(rid) ?? 0), got = 0;
+  // Compare coverage using only bills that existed at each boundary.
+  const covered = (rid: number, badam: boolean, paid: number, until: number) => {
+    let left = paid - (badam ? 0 : Math.max(0, open.get(rid) ?? 0)), got = 0;
     for (const b of by.get(rid) ?? []) {
-      if (left <= 0) break;
-      if (b.amt <= 0) continue;
+      if (left <= 0 || b.at >= until) break;
+      if (b.amt <= 0 || (b.line === 'badam') !== badam) continue;
       const take = Math.min(left, b.amt); got += (take * b.prof) / b.amt; left -= take;
     }
     return got;
   };
-  const shops = pay.map((p) => ({ id: p.id, name: names.get(p.id) ?? '', paid: round2(p.upto - p.before), profit: round2(covered(p.id, p.upto) - covered(p.id, p.before)) }))
+  const totals = new Map(ids.map(id => [id, { id, name: names.get(id) ?? '', paid: 0, profit: 0 }]));
+  for (const p of pay) {
+    const shop = totals.get(p.id)!;
+    shop.paid += p.upto - p.before;
+    shop.profit += covered(p.id, !!p.badam, p.upto, to) - covered(p.id, !!p.badam, p.before, from);
+  }
+  const shops = [...totals.values()].map(s => ({ ...s, paid: round2(s.paid), profit: round2(s.profit) }))
+    .filter(s => s.paid !== 0 || s.profit !== 0)
     .sort((a, b) => b.profit - a.profit);
   return { profit: round2(shops.reduce((a, x) => a + x.profit, 0)), paid: round2(shops.reduce((a, x) => a + x.paid, 0)), shops };
 }
@@ -3251,7 +3537,8 @@ export function dayTally(day: number, lite = false) {
   const moneyDiff = round2((money.diff.cash ?? 0) + (money.diff.bank ?? 0) + (money.diff.gcmmf ?? 0)); // a GCMMF credit / debit (adjustment) counts on its day
   // 1.46.9: realised = profit on the money actually collected (collectedProfit) + stock and money differences − expenses
   const cp = collectedProfit(day, to), uncollected = round2(cp.profit - pr.profit);
-  const realised = round2(cp.profit + stockLoss + moneyDiff - expenses);
+  const urg = urgentExtra(day, to); // 1.46.32: paid above GCMMF's price for urgent stock, on the day it was bought
+  const realised = round2(cp.profit + stockLoss + moneyDiff - expenses - urg.total);
   // 1.46.7: book profit = margin on the stock landed this day; realised takes off the margin on what was not sold (unsold) and the
   // difference between list price and what the bills really got (shop rates, returns, damage) = rates; realised itself is unchanged
   const lb = landedBook(day, to), rates = round2(pr.profit - lb.book + lb.unsold);
@@ -3259,7 +3546,7 @@ export function dayTally(day: number, lite = false) {
     landed: { sales: lb.sales, cost: lb.cost, uncosted: lb.uncosted }, unsold: -lb.unsold, unsoldQty: lb.unsoldQty, unsoldItems: lb.items, rates,
     collected: cp.profit, collectedPaid: cp.paid, collectedShops: cp.shops, uncollected,
     uncosted: pr.uncosted, stock: [...byReason].map(([reason, v]) => ({ reason, ...v })), stockItems: items.map(({ name, unit, kind, diff, value, reason }) => ({ name, unit, kind, diff, value, reason })), stockLoss, gcmmfSettle, cashDiff: money.diff.cash, bankDiff: money.diff.bank, gcmmfDiff: money.diff.gcmmf,
-    moneyDiff, expenses, realised };
+    moneyDiff, expenses, urgent: urg.total, urgentItems: urg.items, realised };
   // 9: the business: invested, profit, where the money is
   const biz = lite ? null : businessAsOf(day);
   const invested = biz ? round2(biz.setup.opening + biz.topups) : null;
@@ -3349,10 +3636,11 @@ export function periodTally(from: number, to: number) {
     unsold: sum((t) => t.pl.unsold), unsoldQty: sum((t) => t.pl.unsoldQty), rates: sum((t) => t.pl.rates),
     collected: sum((t) => t.pl.collected), collectedPaid: sum((t) => t.pl.collectedPaid), uncollected: sum((t) => t.pl.uncollected),
     stock: merge((t) => t.pl.stock, (x) => x.reason, (x) => [x.qty, x.value]).map(([reason, [qty, value]]) => ({ reason, qty, value })),
-    stockLoss: sum((t) => t.pl.stockLoss), moneyDiff: sum((t) => t.pl.moneyDiff), expenses: sum((t) => t.pl.expenses), realised: sum((t) => t.pl.realised) };
+    stockLoss: sum((t) => t.pl.stockLoss), moneyDiff: sum((t) => t.pl.moneyDiff), expenses: sum((t) => t.pl.expenses), urgent: sum((t) => t.pl.urgent),
+    urgentItems: merge((t) => t.pl.urgentItems, (x) => x.name, (x) => [x.qty, x.value]).map(([name, [qty, value]]) => ({ name, qty, value })), realised: sum((t) => t.pl.realised) };
   const start = days.length ? dayPosition(days[0].day).prev : null, endPos = days.length ? dayPosition(last) : null;
   const top = db.getFirstSync<{ t: number }>('SELECT COALESCE(SUM(amount), 0) t FROM topups WHERE at >= ? AND at < ?', dayStart(from), last + DAY)!.t;
-  const net = round2(sold - pl.expenses), change = start && endPos ? round2(endPos.today.total - start.total) : 0;
+  const net = round2(sold - pl.expenses - pl.urgent), change = start && endPos ? round2(endPos.today.total - start.total) : 0;
   const pos = start && endPos ? { start, end: endPos.today, change, net, topups: round2(top), unexplained: round2(change - net - top), checked: start.typed && endPos.today.typed } : null;
   const biz = days.length ? businessAsOf(last) : null;
   const invested = biz ? round2(biz.setup.opening + biz.topups) : null;

@@ -73,12 +73,24 @@ assert.ok(D.syncSql.all('SELECT * FROM outbox').length > 20, 'triggers recorded 
   assert.equal(Math.round((due0 - dueOf(r2.id)) * 100) / 100, 2 * 27, 'credited 2 at the order rate');
   assert.deepEqual(D.orderLines(o2).map((l) => [l.returned, l.left]), [[2, 8]]);
   assert.throws(() => D.markDelivered(o2, {}, 77), /Already marked delivered/);
-  D.setRole('ops'); assert.throws(() => D.deleteOrder(o2), /cannot be cancelled/); D.setRole('admin'); // 1.29.0: an admin may delete it
-  D.assignOrders([o2], 0, ''); // a delivered order stays with its rider
+    D.assignOrders([o2], 0, ''); // a delivered order stays with its rider
   assert.equal(D.order(o2)!.assigned_to, 77);
   const d = D.dispatchOrders(D.workDay()).find((o) => o.id === o2)!;
   assert.ok(d.delivered_at && d.lines[0].returned === 2);
   assert.equal(D.dispatchOrders(D.workDay(), 77).length, 1, 'rider sees only own orders');
+  const day = D.workDay();
+  D.setCollectRoute(78, 'Collector', 'pm', [r1.id, r2.id]);
+  D.setRole('delivery', 78);
+  assert.equal(D.ordersOf(r2.id).length, 0, 'the bill remains assigned to the other rider');
+  const delivery = D.collectionDeliveries(r2.id, day)!;
+  assert.deepEqual(delivery.map((bill) => bill.id), [o2]);
+  assert.deepEqual(delivery[0].lines.map(({ kept, returned, amount }) => [kept, returned, amount]), [[8, 2, 216]]);
+  assert.deepEqual(D.collectionDeliveries(r1.id, day), [], 'a pending order is not a delivery');
+  assert.deepEqual(D.collectionDeliveries(r2.id, day - 864e5), [], 'only deliveries on the selected day');
+  D.setRole('delivery', 79);
+  assert.equal(D.collectionDeliveries(r2.id, day), null, 'shops outside the collector’s rounds are excluded');
+  D.setRole('admin');
+  D.setCollectRoute(78, '', 'pm', []);
   // a later shop return against order 1: capped at what was delivered, priced at that order
   const lT = D.orderLines(o1).find((l) => l.product_id === p1)!;
   assert.throws(() => D.addOrderReturn(o1, { [lT.id]: 41 }, 'Leaked', false), /only 40 can come back/);
@@ -1006,9 +1018,8 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   const shop = D.retailers()[0];
   const o = D.placeOrder(shop.id, [{ product: P(), qty: 5 }], 'to deliver');
   D.syncSql.run('INSERT INTO deliveries(order_id, user_id, at) VALUES (?, 9, ?)', o, Date.now());
-  D.setRole('ops', 9); assert.throws(() => D.deleteOrder(o), /delivered/);
-  D.setRole('admin', 9); D.deleteOrder(o);
-  assert.equal(D.order(o), null); assert.equal(P().stock, 20, 'delivered order deleted by admin: stock back');
+  D.setRole('ops', 9); D.deleteOrder(o); // ops too since 1.46.24
+  assert.equal(D.order(o), null); assert.equal(P().stock, 20, 'delivered order deleted by ops: stock back');
   D.setRole('delivery', 9); assert.equal(L1.inr(120), '₹ —', 'a route login sees no amounts');
   D.setRole('ops', 9); assert.equal(L1.inr(120), '₹120');
 }
@@ -1445,6 +1456,16 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
       x = vb(); l = x.lines.find((y) => y.key === `p${pid}`)!;
       assert.deepEqual([l.good, l.leaked, l.missing, x.missing, x.leaked], [4, 1, 1, 1, 1]); assert.ok(x.saved);
       assert.equal(D.products().find((p) => p.id === pid)!.stock, st0, 'the van check changes no stock');
+      const paneer = D.saveProduct({ name: 'Paneer van return test', code: 'VBPN', unit: '200 g', category: 'Dairy', price: 90, mrp: 95, stock: 0, low_at: 0 });
+      const paneerKey = `p${paneer}`;
+      assert.ok(!vb().lines.some((y) => y.key === paneerKey), 'paneer has no load or bill on this van');
+      D.setRole('stock', 10);
+      D.saveVanBack(day, 601, 'Load rider', [{ key: `p${pid}`, good: 4, leaked: 1 }, { key: paneerKey, good: 2, leaked: 1 }]);
+      const extra = vb().lines.find((y) => y.key === paneerKey)!;
+      assert.deepEqual([extra.name, extra.expected, extra.good, extra.leaked, vb().extra], ['Paneer van return test', 0, 2, 1, 3]);
+      assert.equal(D.products().find((p) => p.id === paneer)!.stock, 0, 'extra packets are recorded in the van check only');
+      D.saveVanBack(day, 601, 'Load rider', [{ key: `p${pid}`, good: 4, leaked: 1 }]);
+      D.setRole('ops', 9);
       assert.equal(D.dayClosed(day), null, 'a van check is not a day close'); }
   }
   // 1.38.3 bills from the confirmed orders: only on the day; stock shared out in route order; never twice
@@ -1603,6 +1624,8 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   const bid = D.saveProduct({ name: 'Badam milk 200ml', code: 'BM2', unit: 'btl', category: 'Badam milk', price: 20, mrp: 25, stock: 0, low_at: 5, cost: 15 }, 100);
   assert.equal(D.products().find((x) => x.id === bid)!.stock, 100, 'stock received from Uttamam');
   assert.ok(D.hasBadam());
+  assert.ok(!D.activeProducts().some((x) => x.id === bid), 'discontinued Badam milk is hidden from new sales');
+  assert.ok(D.activeProducts().some((x) => x.id === p1), 'ordinary milk remains available');
   assert.ok(!D.indentProducts(wd).some((x) => x.id === bid), 'Badam milk is not on the GCMMF indent');
   D.saveRetailer({ name: 'Badam Shop', phone: '9000000077', area: 'Z', code: 'BS', opening_due: 100, credit_limit: 0, route: 'North', route_days: 127, route_seq: 9 });
   const sh = D.retailers().find((x) => x.name === 'Badam Shop')!;
@@ -1630,11 +1653,12 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   const after = new Map(D.bankBalancesAsOf(wd).map((x) => [x.bank, x.amount]));
   if (D.bankBalancesAsOf(wd).find((x) => x.bank === 'Central Bank')!.k) assert.equal(Math.round((after.get('Central Bank')! - before.get('Central Bank')!) * 100) / 100, Math.round(upiToday * 100) / 100, 'the deposit moves Central Bank');
   assert.equal(after.get('BOI'), before.get('BOI'), 'not BOI');
-  // the order changes: each line's bill follows its own products
-  const r = D.setRequest(sh.id, wd, [{ product: T, qty: 2 }, { product: B, qty: 8 }]);
-  assert.equal(r.kind, 'updated');
-  assert.equal(D.ordersOf(sh.id).find((o) => o.line === 'badam')!.total, 160);
-  assert.ok(!D.billMismatches(wd).some((x) => x.rid === sh.id), 'two bills match the order');
+  // Older Badam orders may still be in the database, but do not carry into billing.
+  D.setRequest(sh.id, wd, [{ product: T, qty: 2 }, { product: B, qty: 8 }]);
+  assert.ok(!D.dayOrderOf(sh.id, wd).some((l) => l.product_id === bid));
+  assert.ok(!D.dayRequests(wd + 864e5).find((x) => x.id === sh.id)?.lines.some((l) => l.product_id === bid));
+  assert.equal(D.ordersOf(sh.id).find((o) => o.line === 'badam')!.total, 100, 'existing Badam bill is unchanged');
+  assert.ok(!D.billMismatches(wd).some((x) => x.rid === sh.id), 'retired products do not show false bill mismatches');
   // stock point sale of both: two counter bills, the money split by bill
   const pt = D.counterShops()[0] ?? sh;
   const sp = D.stockPointSale(pt.id, [{ product: T, qty: 1 }, { product: B, qty: 1 }], { mode: 'Cash', amount: 1000 });
@@ -1642,12 +1666,12 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   // 1.43.8: the Badam milk dashboard (bottles, sales, profit, collected, dues, stock, owed to Uttamam)
   const bd0 = D.badamDash(wd);
   assert.equal(bd0.products, 1); assert.equal(bd0.today.received, 100); assert.equal(bd0.today.receivedValue, 1500, '100 bottles at ₹15');
-  assert.equal(bd0.today.bottles, 9, '8 to the shop + 1 at the counter');
-  assert.equal(bd0.today.cost, 135); assert.equal(bd0.today.profit, Math.round((bd0.today.sales - 135) * 100) / 100);
-  assert.ok(bd0.today.sales >= 160 + 20 - 0.01, 'the shop bill 160 + the counter bottle');
+  assert.equal(bd0.today.bottles, 6, '5 to the shop + 1 at the counter');
+  assert.equal(bd0.today.cost, 90); assert.equal(bd0.today.profit, Math.round((bd0.today.sales - 90) * 100) / 100);
+  assert.ok(bd0.today.sales  >= 100 + 20 - 0.01, 'the shop bill 100 + the counter bottle');
   assert.ok(bd0.today.upi >= 70, 'Badam UPI'); assert.equal(bd0.owedUttamam, 1500, 'nothing paid to Uttamam yet');
-  assert.equal(bd0.shops.find((x) => x.id === sh.id)?.due, 90, 'the shop: 160 − 70 paid');
-  assert.equal(bd0.bottlesOnHand, 91, '100 − 9');
+  assert.equal(bd0.shops.find((x) => x.id === sh.id)?.due, 30, 'the shop: 100 − 70 paid');
+  assert.equal(bd0.bottlesOnHand, 94, '100 − 6');
   const g0 = D.sentToGcmmf(wd);
   D.addTransfer(1000, 'Uttamam', 'Badam milk', D.stamp(), 'Central Bank');
   const bd1 = D.badamDash(wd);
@@ -1978,6 +2002,26 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.addPayment(lbShop, -40, 'Cash', 'refund');
   assert.equal(round(D.collectedProfit(day, day + 864e5).shops.find((x) => x.id === lbShop)!.profit), 6, 'refund: back to 30 paid, 6');
 }
+{ // 25-Dec-2026 urgent stock from another distributor at a higher price: GCMMF's landing price stays, the extra shows on its own
+  D.setRole('ops', 9); D.setEditor('Ops');
+  const day = D.workDay(), to = day + 864e5, r2 = (n: number) => Math.round(n * 100) / 100, cost = (id: number) => D.products().find((p) => p.id === id)!.cost;
+  const cr = D.saveProduct({ name: 'UR Cream 1 L', code: 'URC', unit: '1 L', category: 'Dairy · Milk & cream', price: 232.5, mrp: 250, stock: 0, low_at: 0, cost: 220 });
+  const recv = (bill_no: string, supplier: string, units: number, c?: number) => D.receiveBill({ bill_no, supplier, bill_date: D.dayKey(day), total: 0 }, [{ productId: cr, units, cost: c }]);
+  recv('UR-G1', 'GCMMF', 12, 223.75); assert.equal(cost(cr), 223.75);
+  const t0 = D.dayTally(day), p0 = D.dayPosition(day), u0 = D.urgentExtra(day, to).total;
+  recv('Metro/UR1000001', 'Metro', 24, 237.51);
+  assert.deepEqual([cost(cr), D.products().find((p) => p.id === cr)!.stock], [223.75, 36], 'cost stays GCMMF\'s, stock is in');
+  const t1 = D.dayTally(day), x = r2(24 * 13.76);
+  assert.deepEqual([r2(D.urgentExtra(day, to).total - u0), r2(t1.pl.urgent - t0.pl.urgent), r2(t1.pl.realised - t0.pl.realised), r2(D.dayPosition(day).net - p0.net)], [x, x, -x, -x]);
+  assert.ok(t1.pl.urgentItems.some((i) => i.name === 'UR Cream 1 L' && i.qty === 24 && i.value === x));
+  recv('Metro/UR1000002', 'Metro', 1); assert.equal(r2(D.urgentExtra(day, to).total - u0), x, 'no price on the bill: no extra'); assert.equal(D.ownCost(cr), 223.75, 'still its own price');
+  recv('UR-G2', 'GCMMF', 12, 225); assert.equal(cost(cr), 225, 'the next GCMMF bill sets the price'); assert.equal(r2(D.urgentExtra(day, to).total - u0), x, 'the past extra does not change');
+  recv('Metro/UR1000003', 'Metro', 10, 220); assert.equal(r2(D.urgentExtra(day, to).total - u0), r2(x - 50), 'cheaper than GCMMF: saved');
+  // never from GCMMF: that supplier's newest bill is its price
+  const lo = D.saveProduct({ name: 'UR Local', code: '', unit: '1', category: 'Other', price: 20, mrp: 20, stock: 0, low_at: 0, cost: 0 });
+  for (const [n, c] of [['UR2000001', 10], ['UR2000002', 12]] as const) { D.receiveBill({ bill_no: `Loc/${n}`, supplier: 'Local', bill_date: '', total: 0 }, [{ productId: lo, units: 5, cost: c }]); assert.equal(cost(lo), c); }
+  D.setRole('admin', 1); D.deletePurchase(D.syncSql.first("SELECT id FROM purchases WHERE bill_no = 'Metro/UR1000001'").id); assert.equal(r2(D.urgentExtra(day, to).total - u0), -50, 'bill deleted: its extra goes too');
+}
 { // 1.46.11 another supplier's bill: stock + expected profit; never the GCMMF bill / balance / crates; owed till paid (Bank → out)
   D.setRole('ops', 9); D.setEditor('Ops');
   const day = D.workDay(), g0 = D.gcmmfBilledOn(day - 864e5), gp0 = D.purchasesOn(day).length, lb0 = D.landedBook(day, day + 864e5).book, pos0 = D.dayPosition(day).today.total;
@@ -1998,6 +2042,412 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.deepEqual([v.paid, v.owed], [1000, 50], 'paid from BOI: 50 still owed');
   assert.ok(D.isGcmmfBill('GCMMF (Amul)') && D.isGcmmfBill('') && !D.isGcmmfBill('Sri Vijaya Dairy'));
   void pos0;
+}
+{
+  D.setRole('ops', 9);
+  const day = D.workDay(), end = day + 864e5;
+  D.saveRetailer({ phone: '', area: '', credit_limit: 0, route: 'FIFO', route_days: 127, route_seq: 1, name: 'FIFO Shop', code: 'FIFO', opening_due: 20 });
+  const id = D.retailers().find(r => r.code === 'FIFO')!.id;
+  const mid = D.saveProduct({ name: 'FIFO Milk', code: 'FML', unit: '1', category: 'Milk', price: 10, mrp: 10, stock: 0, low_at: 0, cost: 8 }, 4);
+  const milk = D.products().find(p => p.id === mid)!;
+  const result = (from: number, to: number) => {
+    const rows = D.collectedProfit(from, to).shops.filter(s => s.id === id);
+    return rows.map(s => [s.paid, s.profit]);
+  };
+  D.db.runSync('UPDATE retailers SET created_at=? WHERE id=?', day - 2, id);
+  D.addPayment(id, 50, 'Cash', '');
+  D.db.runSync('UPDATE payments SET created_at=? WHERE retailer_id=?', day - 1, id);
+  D.placeOrder(id, [{ product: milk, qty: 4 }], '');
+  assert.deepEqual(result(day - 864e5, day), [[50, 0]]);
+  assert.deepEqual(result(day, end), [[0, 6]], 'advance after opening due covers 30 of milk');
+  D.addPayment(id, 40, 'Cash', '', 'badam');
+  assert.deepEqual(result(day, end), [[40, 6]], 'Badam payment cannot clear milk');
+  const pid = D.saveProduct({ name: 'FIFO Badam', code: 'FBM', unit: '1', category: 'Badam', price: 40, mrp: 40, stock: 0, low_at: 0, cost: 25 }, 2);
+  D.placeOrder(id, [{ product: D.products().find(p => p.id === pid)!, qty: 1 }], '');
+  assert.deepEqual(result(day, end), [[40, 21]]);
+  assert.deepEqual(result(day - 864e5, end), [[90, 21]]);
+}
+{
+  const product = D.products().find(p => p.id === p1)!;
+  const bill = { bill_no: 'STOCK-PERMISSION-CHECK', supplier: 'GCMMF', bill_date: '', total: 25 };
+  const lines = [{ productId: product.id, units: 1, cost: 25 }];
+  D.setRole('stock', 105);
+  assert.throws(() => D.receiveBill(bill, lines), /cannot add bills/);
+  D.setRole('stock', 105, true);
+  D.receiveBill(bill, lines);
+  assert.ok(D.receivedBillNos().has(bill.bill_no));
+  assert.throws(() => D.receiveBill(bill, lines), /already in stock/);
+  D.setRole('admin');
+}
+{
+  const day = D.workDay();
+  const id = D.saveProduct({ name: 'Morning receipt test', code: 'MRC', unit: '1', category: 'Milk', price: 10, mrp: 10, stock: 0, low_at: 0 });
+  D.setRole('stock', 105);
+  D.saveShelfCount([{ id, qty: 17, receivedCount: 12 }], true);
+  assert.equal(D.countsSaved(day, true).get(id)!.received_count, 12);
+  D.setRole('admin');
+  D.receiveBill({ bill_no: 'MORNING-RECEIPT-CHANGED', supplier: 'GCMMF', bill_date: '', total: 130 }, [{ productId: id, units: 13 }]);
+  assert.equal(D.countsSaved(day, true).get(id)!.received_count, 12, 'adding a later bill cannot change the physical count');
+  const board = () => D.stockPointBoard(day).rows.find((row) => row.id === id);
+  assert.deepEqual([board()?.morningReceived, board()?.morning], [12, 17], 'show the exact entry alongside the morning balance');
+
+  // The receipt travels through the standard stock movement sync schema.
+  const changes = [
+    { t: 'products', d: D.db.getFirstSync('SELECT * FROM products WHERE id = ?', id) },
+    { t: 'stock_moves', d: D.db.getFirstSync("SELECT * FROM stock_moves WHERE product_id = ? AND kind = 'mcount'", id) },
+  ].map(({ t, d }) => ({ t, d, k: String((d as { id: number }).id), ts: Date.now() }));
+  assert.deepEqual((await tr.push(changes)).rejected, []);
+  const { received_count, ...oldPhoneRow } = changes[1].d as Record<string, unknown>;
+  assert.deepEqual((await tr.push([{ ...changes[1], ts: Date.now() + 1, d: oldPhoneRow }])).rejected, []);
+  await E.pullAll(bsql, tr);
+  assert.equal(bsql.first("SELECT received_count FROM stock_moves WHERE product_id = ? AND kind = 'mcount'", id).received_count, received_count);
+
+  D.setRole('stock', 105);
+  D.saveShelfCount([{ id, qty: 0, receivedCount: 0 }], true);
+  assert.equal(D.countsSaved(day, true).get(id)!.received_count, 0, 'an explicitly recounted zero overrides the old value');
+  assert.deepEqual([board()?.checked, board()?.morningReceived, board()?.sellable], [true, 0, 0], 'show a saved zero even when all stock balances are zero');
+  D.setRole('admin');
+}
+{
+  D.setRole('admin');
+  const day = D.workDay();
+  const id = D.saveProduct({ name: 'Fresh Cream 1 L', code: 'METRO-CREAM', unit: '1 L', category: 'Dairy', price: 200, mrp: 210, stock: 0, low_at: 0 });
+  const receive = (bill_no: string, supplier: string, units: number) =>
+    D.receiveBill({ bill_no, supplier, bill_date: D.dayKey(day), total: units * 150 }, [{ productId: id, units, cost: 150 }]);
+  const board = () => D.stockPointBoard(day).rows.find((x) => x.id === id)!;
+  const stock = () => D.products().find((p) => p.id === id)!.stock;
+
+  receive('Metro/BEFORE-COUNT', 'Metro', 5);
+  assert.deepEqual([board().receivedLater, board().sellable], [0, 5], 'receipts are counted once before a morning count');
+  D.saveShelfCount([{ id, qty: 5 }], true);
+  D.db.runSync("UPDATE stock_moves SET created_at = ? WHERE product_id = ? AND kind = 'recv'", day, id);
+  D.db.runSync("UPDATE stock_moves SET created_at = ? WHERE product_id = ? AND kind = 'mcount'", day + 1, id);
+  receive('Metro/AFTER-COUNT', 'Metro', 24);
+  assert.equal(stock(), 29);
+  assert.deepEqual([board().morning, board().receivedLater, board().sellable], [5, 24, 29]);
+
+  const tagged = D.db.getFirstSync<{ at: number; reason: string }>("SELECT created_at at, reason FROM stock_moves WHERE product_id = ? AND kind = 'recv' AND created_at > ?", id, day + 1)!;
+  assert.equal(tagged.reason, 'Other supplier receipt');
+  D.db.runSync("UPDATE stock_moves SET reason = '' WHERE product_id = ? AND created_at = ? AND kind = 'recv'", id, tagged.at);
+  D.notifyChanged();
+  assert.equal(stock(), 29, 'an older receipt is recovered using the original purchase timestamp');
+  assert.deepEqual([board().morning, board().receivedLater, board().sellable], [5, 24, 29]);
+  const dairy = () => D.dairyStock(day, D.stockPointBoard(day).rows);
+  const metroCream = dairy().rows.filter((row) => row.id === id);
+  assert.deepEqual(metroCream.map((row) => row.sellable), [29], 'Metro cream in a legacy category appears under Dairy stock');
+  const packaged = dairy();
+  D.db.runSync("UPDATE products SET category = 'Dairy · Milk & cream' WHERE id = ?", id);
+  assert.deepEqual([dairy().packets, dairy().value], [packaged.packets, packaged.value], 'Metro stock already categorized as dairy is only counted once');
+}
+{
+  D.setRole('admin');
+  const day = D.workDay();
+  const id = D.saveProduct({ name: 'Final shelf count test', code: 'FSC-TEST', unit: '1', category: 'Dairy', price: 10, mrp: 10, stock: 0, low_at: 0 });
+  const board = () => D.stockPointBoard(day).rows.find((row) => row.id === id);
+  D.saveShelfCount([{ id, qty: 0 }]);
+  assert.deepEqual([board()?.finalCounted, board()?.closing], [true, 0], 'a product with a saved final zero stays visible');
+  D.saveShelfCount([{ id, qty: 7 }]);
+  D.receiveBill({ bill_no: 'Metro/FINAL-COUNT-TEST', supplier: 'Metro', bill_date: D.dayKey(day), total: 50 }, [{ productId: id, units: 5, cost: 10 }]);
+  assert.deepEqual([board()?.sellable, board()?.closing], [5, 7], 'a bill added after saving can change the calculation while closing keeps the physical count');
+  assert.equal(D.countsSaved(day).get(id)?.counted, 7);
+  assert.equal(D.stockPointBoard(day + 864e5).rows.find((row) => row.id === id)?.opening, 7);
+}
+{
+  D.setRole('admin');
+  const day = D.workDay(), rider = 9491;
+  const id = D.saveProduct({ name: 'Van load stock test', code: 'VAN-STOCK-TEST', unit: '1', category: 'Dairy', price: 10, mrp: 10, stock: 100, low_at: 0 });
+  D.saveRetailer({ name: 'Van load stock shop', code: 'VAN-STOCK-SHOP', phone: '', area: '', route: 'Van Stock Test', route_days: 127, route_seq: 1, opening_due: 0, credit_limit: 0 });
+  const shop = D.retailers().find((r) => r.code === 'VAN-STOCK-SHOP')!;
+  const product = () => D.products().find((p) => p.id === id)!;
+  const board = () => D.stockPointBoard(day).rows.find((row) => row.id === id)!;
+  const key = `p${id}`;
+  const line = { key, product_id: id, name: product().name, unit: product().unit, per_crate: 0, qty: 30 };
+  const bill = D.placeOrder(shop.id, [{ product: product(), qty: 20 }], '');
+  D.assignOrders([bill], rider, 'Van stock rider');
+  D.db.runSync('UPDATE orders SET created_at = ? WHERE id = ?', day + 1, bill);
+  D.saveShelfCount([{ id, qty: 80, receivedCount: 100 }], true);
+  assert.equal(board().sellable, 80, 'before loading, use the bill already in the morning stock');
+
+  D.giveLoad(day, rider, 'Van stock rider', [line], [], true);
+  assert.deepEqual([board().sellable, board().loadAdjustment, product().stock], [70, -10, 80], 'take off the physical 30 once while leaving book stock alone');
+  const later = D.placeOrder(shop.id, [{ product: product(), qty: 5 }], '');
+  D.assignOrders([later], rider, 'Van stock rider');
+  assert.equal(board().sellable, 70, 'bills from the same van do not deduct the packets again');
+  const billLine = D.orderLines(bill)[0];
+  D.addOrderReturn(bill, { [billLine.id]: 2 }, 'Good return', true);
+  assert.equal(board().sellable, 70, 'linked shop returns stay on the van until counted back');
+  D.returnFromVan(day, rider, 'Van stock rider', [{ key, qty: 2 }]);
+  assert.equal(board().sellable, 72);
+  D.saveVanBack(day, rider, 'Van stock rider', [{ key, good: 7, leaked: 1 }]);
+  assert.equal(board().sellable, 79, 'add only the good packets physically counted back');
+  D.saveShelfCount([{ id, qty: 78 }]);
+  assert.equal(board().closing, 78, 'the final shelf count remains the closing stock');
+}
+{
+  D.setRole('admin');
+  const day = D.workDay(), rider = 9492;
+  const pid = D.saveProduct({ name: 'Delivery add-on test', code: 'DELIVERY-ADD-ON', unit: '1', category: 'Dairy', price: 10, mrp: 15, stock: 40, low_at: 0 });
+  const curdId = D.saveProduct({ name: 'Delivery add-on curd', code: 'DELIVERY-ADD-ON-CURD', unit: '1', category: 'Dairy', price: 15, mrp: 20, stock: 10, low_at: 0 });
+  D.saveRetailer({ name: 'Delivery add-on shop', code: 'DELIVERY-ADD-ON-SHOP', phone: '', area: '', route: 'Delivery Add-on Van', route_days: 127, route_seq: 1, opening_due: 0, credit_limit: 0 });
+  const shop = D.retailers().find((row) => row.code === 'DELIVERY-ADD-ON-SHOP')!;
+  const product = D.products().find((row) => row.id === pid)!;
+  const curd = D.products().find((row) => row.id === curdId)!;
+  const requested = [{ product, qty: 8 }, { product: curd, qty: 2 }];
+  D.setRequest(shop.id, day, requested);
+  const original = D.placeOrder(shop.id, requested, '');
+  D.assignOrders([original], rider, 'Add-on rider');
+  D.giveLoad(day, rider, 'Add-on rider', [
+    { key: `p${pid}`, product_id: pid, name: product.name, unit: product.unit, per_crate: 0, qty: 10 },
+    { key: `p${curdId}`, product_id: curdId, name: curd.name, unit: curd.unit, per_crate: 0, qty: 2 },
+  ], [], true);
+  D.setRole('delivery', rider);
+  assert.equal(D.myVanExtra(day).get(`p${pid}`), 2);
+  const onVan = () => D.riderVanStock(day, rider);
+  const vanLine = () => onVan().lines.find((line) => line.key === `p${pid}`)!;
+  assert.deepEqual([onVan().total, vanLine().pending], [12, 8], 'the van still carries orders awaiting delivery');
+  assert.throws(() => D.markDelivered(original, {}, rider, null, D.UNSOLD, [{ product, qty: 3 }]), /Only 2 extra/);
+  assert.equal(D.deliveryOf(original), null, 'an excessive add-on leaves the original delivery open');
+  assert.deepEqual(D.dispatchOrders(day, rider).map((row) => row.id), [original]);
+  const line = D.orderLines(original).find((item) => item.product_id === pid)!;
+  const curdLine = D.orderLines(original).find((item) => item.product_id === curdId)!;
+  assert.throws(() => D.markDelivered(original, { [line.id]: 9 }, rider, null, D.UNSOLD, [{ product, qty: 2 }]), /kept must be/);
+  assert.deepEqual(D.dispatchOrders(day, rider).map((row) => row.id), [original], 'an invalid delivery rolls back the extra bill');
+  D.markDelivered(original, { [line.id]: 7, [curdLine.id]: 0 }, rider, null, D.UNSOLD, [{ product, qty: 2 }]);
+  const addOn = D.dispatchOrders(day, rider).find((row) => row.note === D.VAN_NOTE)!;
+  assert.equal(addOn.lines[0].qty, 2);
+  assert.ok(D.deliveryOf(original) && D.deliveryOf(addOn.id));
+  assert.equal(D.orderLines(original).find((item) => item.id === line.id)?.left, 7);
+  assert.equal(D.orderLines(original).find((item) => item.id === curdLine.id)?.left, 0, 'the full curd line can come back while adding another product');
+  assert.deepEqual([onVan().total, vanLine().good, vanLine().pending], [3, 1, 0], 'unsold packets stay on the van');
+  assert.equal(D.myVanExtra(day).get(`p${pid}`), 1, 'the refused good packet is available for another shop');
+  D.setRole('admin');
+  D.returnFromVan(day, rider, 'Add-on rider', [{ key: `p${pid}`, qty: 1 }]);
+  assert.equal(onVan().total, 2, 'a packet handed back early is removed from the van balance');
+  D.saveVanBack(day, rider, 'Add-on rider', [{ key: `p${pid}`, good: 0, leaked: 0 }]);
+  assert.deepEqual(onVan(), { lines: [], total: 0, handedBack: true });
+}
+{
+  D.setRole('admin');
+  D.setWorkDay(Date.now());
+  const pid = D.saveProduct({ name: 'Ops edit test', code: 'OPS-EDIT-TEST', unit: '1', category: 'Dairy', price: 20, mrp: 25, stock: 10, low_at: 0 });
+  const product = D.products().find((p) => p.id === pid)!;
+  const shop = D.retailers().find((r) => r.name === 'Ram Stores')!;
+  const id = D.placeOrder(shop.id, [{ product, qty: 4 }], '');
+  const at = D.order(id)!.created_at, [line] = D.orderLines(id);
+  D.setRole('ops', 9);
+  D.setEditor('Ops tester');
+  assert.equal(D.orderBlock(D.order(id)!), '');
+  const change = { at, lines: [{ itemId: line.id, qty: 3, price: 21 }] };
+  assert.throws(() => D.editOrder(id, { ...change, at: at - 60_000 }), /change the order date/);
+  D.editOrder(id, change);
+  assert.equal(D.order(id)!.total, 63);
+  assert.equal(D.products().find((p) => p.id === pid)!.stock, 7);
+  assert.equal(D.editsOf(id)[0].by_name, 'Ops tester');
+  assert.match(D.orderBlock({ ...D.order(id)!, gst_no: 'TEST/001' }), /GST invoice/);
+  // 1.46.24: ops may also change and delete a delivered bill with returns
+  const stock = () => D.products().find((p) => p.id === pid)!.stock, due = () => D.retailer(shop.id)!.due, due0 = due();
+  D.markDelivered(id, { [line.id]: 2 }, 9); // kept 2 of 3
+  assert.equal(stock(), 8);
+  assert.throws(() => D.editOrder(id, { at, lines: [{ itemId: line.id, qty: 0.5, price: 21 }] }), /already came back/);
+  D.editOrder(id, { at, lines: [{ itemId: line.id, qty: 5, price: 20 }] });
+  assert.equal(stock(), 6); // 5 billed, 1 back
+  D.syncSql.run('UPDATE orders SET created_at = ? WHERE id = ?', at - 864e5, id); // a previous day: frozen for ops
+  assert.throws(() => D.deleteOrder(id), /frozen|closed/);
+  assert.throws(() => D.editOrder(id, { at: at - 864e5, lines: change.lines }), /frozen|closed/);
+  D.syncSql.run("UPDATE orders SET created_at = ?, gst_no = 'TEST/001' WHERE id = ?", at, id);
+  assert.throws(() => D.deleteOrder(id), /GST invoice/);
+  D.syncSql.run("UPDATE orders SET gst_no = '' WHERE id = ?", id);
+  D.setRole('delivery', 6);
+  assert.throws(() => D.editOrder(id, change), /cannot do this/);
+  assert.throws(() => D.deleteOrder(id), /cannot do this/);
+  D.setRole('ops', 9);
+  D.deleteOrder(id);
+  assert.equal(D.order(id), null);
+  assert.equal(D.deliveryOf(id), null);
+  assert.equal(stock(), 10, 'stock as if the bill was never made');
+  assert.equal(due(), Math.round((due0 - 63) * 100) / 100, 'its return credit goes with it');
+}
+{
+  // 24-Dec-2026, Gold 500 ml: bills made at 05:48, morning check, then four bills deleted and three made again. The stock must not take them twice.
+  D.setRole('admin'); D.setWorkDay(Date.now());
+  const pid = D.saveProduct({ name: 'Rebill test', code: 'REBILL-TEST', unit: '500 ml', category: 'Milk', price: 34, mrp: 36, stock: 548, low_at: 0 });
+  const p = () => D.products().find((x) => x.id === pid)!, stock = () => p().stock, shop = D.retailers().find((r) => r.name === 'Ram Stores')!;
+  const board = () => D.stockPointBoard(D.workDay()).rows.find((r) => r.id === pid)!.sellable;
+  const count = () => D.syncSql.first("SELECT id, counted FROM stock_moves WHERE kind = 'mcount' AND product_id = ?", pid);
+  const bill = (qty: number, early = true) => {
+    const id = D.placeOrder(shop.id, [{ product: p(), qty }], '');
+    if (early) D.syncSql.run('UPDATE orders SET created_at = created_at - 5000 WHERE id = ?', id);
+    return id;
+  };
+  D.syncSql.run('UPDATE stock_moves SET created_at = created_at - 10000 WHERE product_id = ?', pid); // the opening stock came first
+  const [big, ...gone] = [479, 30, 4, 20, 4].map((q) => bill(q));
+  D.saveShelfCount([{ id: pid, qty: 11, receivedCount: 190 }], true);
+  assert.equal(stock(), 11);
+  D.syncSql.run('UPDATE stock_moves SET created_at = created_at - 1000 WHERE id = ?', count().id); // the check was minutes before the new bills
+  D.setRole('ops', 9);
+  for (const id of gone) D.deleteOrder(id);
+  assert.equal(stock(), 69, 'deleted bills from before the check are back in stock');
+  for (const q of [24, 4, 20]) bill(q, false);
+  const last = bill(10, false);
+  assert.equal(stock(), 11, 'made again: taken once');
+  assert.equal(board(), 11, 'the stock point table agrees');
+  D.markDelivered(last, { [D.orderLines(last)[0].id]: 5 }, 9);
+  assert.equal(stock(), 16, 'the live case: 16, not -42');
+  D.deleteOrder(last); // a bill made after the check: its packets come back once, the check is not touched
+  assert.equal(stock(), 21);
+  const [l] = D.orderLines(big), at = D.order(big)!.created_at;
+  D.editOrder(big, { at, lines: [{ itemId: l.id, qty: 470, price: l.price }] });
+  assert.equal(stock(), 30, 'an earlier bill cut by 9');
+  D.editOrder(big, { at, lines: [{ itemId: l.id, qty: 480, price: l.price }] });
+  assert.equal(stock(), 20, 'and raised by 10');
+  D.editOrder(big, { at, lines: [{ itemId: l.id, qty: 480, price: l.price + 1 }] });
+  assert.equal(stock(), 20, 'a rate change moves no stock');
+  assert.throws(() => D.editOrder(big, { at, lines: [{ itemId: l.id, qty: 501, price: l.price }] }), /Not enough stock/);
+  assert.equal(stock(), 20); assert.equal(D.orderLines(big)[0].qty, 480, 'nothing half saved');
+  // the same when a shop's order changes and its bill follows it: less, more, and nothing at all
+  {
+    const day = D.workDay();
+    D.saveRetailer({ name: 'Rebill shop', phone: '', area: '', code: '', opening_due: 0, credit_limit: 0, route: 'Rebill Van', route_days: 127, route_seq: 0 });
+    const sid = D.retailers().find((r) => r.name === 'Rebill shop')!.id;
+    const b = D.placeOrder(sid, [{ product: p(), qty: 6 }], '');
+    D.syncSql.run('UPDATE orders SET created_at = created_at - 5000 WHERE id = ?', b); // before the check, which was saved without it
+    D.syncSql.run('UPDATE stock_moves SET counted = counted - 6 WHERE id = ?', count().id);
+    const go = (qty: number) => D.setRequest(sid, day, qty ? [{ product: p(), qty }] : [], 1, !qty).kind;
+    assert.equal(go(6), 'same'); assert.equal(stock(), 14);
+    assert.equal(go(2), 'updated'); assert.equal(stock(), 18);
+    assert.equal(go(9), 'updated'); assert.equal(stock(), 11);
+    assert.equal(go(0), 'removed'); assert.equal(stock(), 20);
+  }
+  // a check typed as a plain shelf count (no received quantity) stays exactly what was counted
+  D.syncSql.run('UPDATE stock_moves SET received_count = NULL WHERE id = ?', count().id);
+  const counted = count().counted;
+  D.deleteOrder(big);
+  assert.equal(count().counted, counted); assert.equal(stock(), 20);
+}
+{ // 25-Dec-2026: a rider left with no load typed and a shop wants more than its bill
+  D.setRole('admin'); D.setWorkDay(Date.now());
+  const day = D.workDay(), pid = D.saveProduct({ name: 'No load test', code: 'NOLOAD', unit: '500 ml', category: 'Milk', price: 30, mrp: 32, stock: 40, low_at: 0 }), key = `p${pid}`;
+  const p = () => D.products().find((x) => x.id === pid)!;
+  const mk = (name: string) => { D.saveRetailer({ name, phone: '', area: '', code: '', opening_due: 0, credit_limit: 0, route: 'Noload Van', route_days: 0, route_seq: 1 }); return D.retailers().find((r) => r.name === name)!.id; };
+  const [a, b, c] = [mk('Noload A'), mk('Noload B'), mk('Noload C')];
+  D.setRouteRider('Noload Van', { id: 9020, name: 'Early rider' });
+  for (const r of [a, b, c]) D.setRequest(r, day, [{ product: p(), qty: 10 }]);
+  const [oa, ob, oc] = [a, b, c].map((r) => D.placeOrder(r, [{ product: p(), qty: 10 }], ''));
+  const van = () => D.riderVanStock(day, 9020).lines.find((l) => l.key === key), back = () => D.vanBackPlan(day, 9020)[0].lines.find((l) => l.key === key)!.expected;
+  const todo = () => D.loadsToType(day).filter((x) => x.uid === 9020).map((x) => [x.typed, x.lines[0].qty]);
+  assert.deepEqual(todo(), [], 'not left yet: the usual Load to riders step');
+  const line = (o: number) => D.orderLines(o)[0].id;
+  D.setRole('delivery', 9020);
+  D.markDelivered(oa, { [line(oa)]: 6 }, 9020, null, D.UNSOLD, []);
+  assert.deepEqual([van()!.available, back()], [4, 4], 'only what a shop gave back is extra');
+  assert.deepEqual(todo(), [[false, 30]], 'already delivering: the stock point is asked to type the load');
+  assert.throws(() => D.vanSale(b, [{ product: p(), qty: 5 }]), /Only 4 extra/);
+  D.syncSql.run('UPDATE products SET stock = 0 WHERE id = ?', pid); // the shelf shows nothing free; the packets are on the van all the same
+  D.vanSale(b, [{ product: p(), qty: 3 }]);
+  assert.deepEqual([van()!.available, van()!.good, back()], [1, 21, 1], 'a packet given to a shop cannot be given twice');
+  assert.throws(() => D.vanSale(b, [{ product: p(), qty: 2 }]), /Only 1 extra/);
+  D.setRole('stock', 9021); D.typeLoad(day, 9020, 'Early rider', [{ key, product_id: pid, name: 'x', unit: '', per_crate: 0, qty: 38 }]);
+  assert.deepEqual([van()!.available, todo()], [9, []], 'load typed (8 more than billed): the rider can give them');
+  D.setRole('delivery', 9020); D.vanSale(c, [{ product: p(), qty: 9 }]); assert.deepEqual([van()!.available, back()], [0, 0]);
+  D.setRole('admin'); void ob; void oc;
+}
+{
+  // 24-Dec-2026: new orders after the vans are done, given to anyone (Satish 9011 has no route; ops 9012). Murthy = 9010 has the route.
+  D.setRole('admin'); D.setWorkDay(Date.now());
+  const day = D.workDay(), pid = D.saveProduct({ name: 'Second trip test', code: 'TRIP2', unit: '450 g', category: 'Curd', price: 30, mrp: 32, stock: 100, low_at: 0 });
+  const p = () => D.products().find((x) => x.id === pid)!, key = `p${pid}`;
+  const mk = (name: string, route = 'Trip Van') => { D.saveRetailer({ name, phone: '', area: '', code: '', opening_due: 0, credit_limit: 0, route, route_days: 0, route_seq: 1 }); return D.retailers().find((r) => r.name === name)!.id; };
+  const [a, b, c, walk] = [mk('Trip A'), mk('Trip B'), mk('Trip C'), mk('Trip none', '')];
+  D.setRouteRider('Trip Van', { id: 9010, name: 'Route rider' });
+  const satish = { id: 9011, name: 'Spare rider' }, ops = { id: 9012, name: 'Ops person' };
+  D.setRole('ops', 9012); D.saveShelfCount([{ id: pid, qty: 100, receivedCount: 100 }], true);
+  D.syncSql.run('UPDATE stock_moves SET created_at = created_at - 1000 WHERE product_id = ?', pid);
+  D.setRequest(a, day, [{ product: p(), qty: 20 }]); D.setRequest(b, day, [{ product: p(), qty: 15 }]);
+  assert.equal(D.riderGone(a), null, 'still here: nothing to ask');
+  D.riderLeaving(day, 9010, 'Route rider', []);
+  assert.equal(D.riderGone(a)?.id, 9010, 'left: ask who delivers'); assert.equal(D.riderGone(walk), null);
+  const load = (uid: number, name: string, qty: number) => D.typeLoad(day, uid, name, [{ key, product_id: pid, name: 'x', unit: '', per_crate: 0, qty }]);
+  load(9010, 'Route rider', 35);
+  const todo = () => D.loadsToType(day).filter((x) => x.uid >= 9010 && x.uid <= 9012).map((x) => [x.uid, x.typed, x.lines[0].qty]);
+  assert.deepEqual(todo(), [], 'load typed as ordered: nothing to type');
+  const need = (uid: number) => D.loadPlan(day).find((x) => x.uid === uid)?.expected.find((l) => l.key === key)?.qty ?? 0;
+  const card = (uid: number) => D.riderBoard(day).find((x) => x.uid === uid)!, mine = (uid: number) => D.dispatchOrders(day, uid);
+  const openB = mine(9010).find((o) => o.retailer_id === b)!; D.markDelivered(mine(9010).find((o) => o.retailer_id === a)!.id, {}, 9010);
+  const n1 = D.placeOrder(c, [{ product: p(), qty: 10 }], 'before 4', undefined, false, satish), n2 = D.placeOrder(a, [{ product: p(), qty: 5 }], '', undefined, false, satish);
+  assert.deepEqual([D.order(n1)!.assigned_to, D.order(n1)!.note, D.order(n2)!.note], [9011, 'New order: before 4', 'New order']);
+  assert.deepEqual([need(9010), need(9011)], [35, 15], 'each has only its own packets');
+  assert.deepEqual(card(9010).changes, [], 'the route rider is not short'); assert.equal(card(9010).billDiffs.length, 0, 'orders and bills agree');
+  assert.deepEqual(todo(), [[9011, false, 15]], 'a new order: the stock point types its load');
+  D.riderLeaving(day, 9010, 'Route rider', []); D.assignByRoute(day);
+  assert.equal(D.order(n1)!.assigned_to, 9011, 'not given back to the route rider');
+  assert.equal(load(9011, 'Spare rider', 15).short.length, 0);
+  assert.deepEqual(card(9011).changes, []);
+  D.setRole('stock', 9013); // the stock point login too, but only with somebody chosen
+  assert.throws(() => D.placeOrder(c, [{ product: p(), qty: 1 }], ''), /cannot do this/); assert.throws(() => D.assignOrders([n1], 0, ''), /Choose who/);
+  { // 25-Dec-2026: the order first, its rider when it is loaded: meanwhile it is nobody's, and never the route rider's
+    const n0 = D.placeOrder(c, [{ product: p(), qty: 2 }], '', undefined, false, D.AT_LOADING), wait = () => D.ordersToLoad(day).filter((o) => o.id === n0).length;
+    assert.deepEqual([D.order(n0)!.assigned_to, wait(), need(9010), need(9011)], [0, 1, 35, 15], 'in nobody\'s load yet');
+    D.setRole('ops', 9012); D.riderLeaving(day, 9010, 'Route rider', []); D.assignByRoute(day); assert.equal(D.order(n0)!.assigned_to, 0); assert.deepEqual(card(9010).changes, []);
+    D.setRole('stock', 9013); D.assignOrders([n0], 9011, 'Spare rider'); assert.deepEqual([wait(), need(9011)], [0, 17]); assert.deepEqual(todo(), [[9011, true, 2]], 'now its load is typed');
+    D.setRole('ops', 9012); D.deleteOrder(n0); D.setRequest(c, day, [], D.nextOrderNo(c, day) - 1, true); D.setRole('stock', 9013);
+  }
+  assert.deepEqual(todo(), []); D.assignOrders([n1], 9010, 'Route rider'); assert.deepEqual(todo(), [[9010, true, 10]], 'a bill added to a load already typed');
+  D.assignOrders([openB.id], 9012, 'Ops person'); assert.deepEqual(todo().filter((x) => x[0] === 9012), [[9012, false, 15]], 'a bill moved to somebody with no load'); D.assignOrders([openB.id], 9010, 'Route rider');
+  D.assignOrders([n1], 9012, 'Ops person'); assert.equal(D.order(n1)!.assigned_to, 9012); D.assignOrders([n1], 9011, 'Spare rider');
+  D.deleteOrder && assert.throws(() => D.deleteOrder(n1), /cannot do this/); D.setRole('ops', 9012);
+  const w = D.placeOrder(walk, [{ product: p(), qty: 3 }], '', undefined, false, ops);
+  assert.deepEqual([D.order(w)!.counter, D.order(w)!.assigned_to], [0, 9012], 'a shop with no route can be sent to as well');
+  D.riderLeaving(day, 9011, 'Spare rider', []); assert.equal(D.order(w)!.assigned_to, 9012);
+  // a new order already typed in Today's orders is not counted twice when its bill is made
+  D.setRequest(a, day, [{ product: p(), qty: 4 }], D.nextOrderNo(a, day));
+  const n3 = D.placeOrder(a, [{ product: p(), qty: 6 }], '', undefined, false, ops);
+  assert.equal(D.billMismatches(day).filter((x) => x.name.startsWith('Trip')).length, 0, 'ordered 4, 6 sent: 2 more ordered');
+  D.markDelivered(w, {}, 9012); D.markDelivered(n3, {}, 9012);
+  D.setRole('delivery', 9011); D.markDelivered(n1, {}, 9011); D.markDelivered(n2, { [D.orderLines(n2)[0].id]: 3 }, 9011);
+  D.setRole('ops', 9012); D.markDelivered(openB.id, {}, 9010);
+  D.saveVanBack(day, 9010, 'Route rider', [{ key, good: 0, leaked: 0 }]); D.saveVanBack(day, 9011, 'Spare rider', [{ key, good: 2, leaked: 0 }]);
+  const row = D.stockPointBoard(day).rows.find((r) => r.id === pid)!;
+  assert.deepEqual([p().stock, row.sellable], [100 - 35 - 10 - 3 - 3 - 6, 43], 'stock and the stock point table agree');
+  D.setRole('admin');
+}
+{
+  // Stock history explains a morning check (24-Dec-2026, curd 450 g): on shelf 289, already billed 127, free 162. Ajay (5) loads at the godown.
+  const day = Math.floor((Date.now() + 5.5 * 3600e3) / 86400e3) * 86400e3 - 5.5 * 3600e3 - 86400e3, h = (x: number) => day + x * 3600e3, PID = 990001;
+  let sq = 0;
+  const put = (t: string, k: any, d: any) => pool.query("INSERT INTO desk_rows(t, k, d, ts, deleted, seq) VALUES ($1, $2, $3, 1, false, nextval('desk_row_seq')) ON CONFLICT (t, k) DO UPDATE SET d = EXCLUDED.d, deleted = false", [t, String(k), JSON.stringify(d)]);
+  const mv = (kind: string, qty: number, at: number, counted: number | null = null, received_count: number | null = null) => { const id = 990100 + sq++; return put('stock_moves', id, { id, product_id: PID, kind, qty, created_at: at, counted, reason: '', received_count }).then(() => id); };
+  const bill = async (rider: number, qty: number, at: number) => { const id = 990200 + sq++; await put('orders', id, { id, retailer_id: 1, created_at: at, assigned_to: rider }); await put('order_items', id, { id, order_id: id, product_id: PID, qty }); return id; };
+  const check = async () => (await api('GET', `/history/stock?product=${PID}&days=5`, undefined, tok)).entries.filter((e: any) => e.type === 'mcount').at(-1);
+  await put('products', PID, { id: PID, name: 'History curd', unit: '450 g' }); await put('settings', 'gcmmf_direct', { k: 'gcmmf_direct', v: '5' });
+  await mv('count', 154, h(-0.001), 154); await mv('recv', 288, h(5.5));
+  await bill(5, 152, h(5.8)); await bill(6, 77, h(5.8)); await bill(7, 50, h(5.8));
+  const mc = await mv('mcount', 0, h(6.3), 162, 135);
+  await bill(6, 28, h(8)); // after the check: not in it
+  let e = await check();
+  assert.deepEqual(e.morning, { opening: 154, received: 135, adj: 0, shelf: 289, billed: 127, returned: 0, other: 0, free: 162 });
+  assert.equal(e.qty, -1, '1 less than the bill'); assert.equal(e.rider, undefined);
+  await mv('adj', -4, h(5.9)); await put('returns', 990900, { id: 990900, product_id: PID, qty: 3, retailer_id: 1, restock: 1, created_at: h(6), order_id: null });
+  e = await check();
+  assert.deepEqual(e.morning, { opening: 154, received: 135, adj: -4, shelf: 285, billed: 127, returned: 3, other: 1, free: 162 }, 'what the entries do not explain is shown as other');
+  await put('stock_moves', mc, { id: mc, product_id: PID, kind: 'mcount', qty: 0, created_at: h(6.3), counted: 162, reason: '' });
+  assert.equal((await check()).morning, undefined, 'a plain shelf count has no parts');
+}
+{
+  // 25-Dec-2026: all of a milk billed, 3 fewer came: the morning check saves (stock −3 = bills to cut) and does not stop the other products
+  D.setRole('admin'); D.setWorkDay(Date.now());
+  const day = D.workDay(), mk = (name: string) => D.saveProduct({ name, code: name.replace(/ /g, ''), unit: '1 L', category: 'Milk', price: 30, mrp: 32, stock: 40, low_at: 0 });
+  const [full, okay] = [mk('Short Milk Test'), mk('Other Milk Test')], P = (id: number) => D.products().find((x) => x.id === id)!;
+  D.saveRetailer({ name: 'Short Milk Shop', phone: '', area: '', code: '', opening_due: 0, credit_limit: 0, route: 'Short Milk Van', route_days: 0, route_seq: 9 });
+  const shop = D.retailers().find((r) => r.name === 'Short Milk Shop')!.id;
+  const bill = D.placeOrder(shop, [{ product: P(full), qty: 40 }], ''); assert.equal(P(full).stock, 0);
+  D.setRole('stock', 9013);
+  D.saveShelfCount([{ id: full, qty: -3, receivedCount: 37, reason: 'Short from GCMMF' }, { id: okay, qty: 40, receivedCount: 40 }], true);
+  assert.deepEqual([P(full).stock, P(okay).stock, D.shelfCountsOn(day, true).filter((c) => c.product_id === full || c.product_id === okay).length], [-3, 40, 2]);
+  const row = D.stockPointBoard(day).rows.find((r) => r.id === full)!; assert.equal(row.sellable, -3, 'the table says the same');
+  assert.throws(() => D.saveShelfCount([{ id: full, qty: -1 }], true), /0 or more/); assert.throws(() => D.saveShelfCount([{ id: full, qty: -1 }]), /0 or more/);
+  D.setRole('ops', 9012); const [ln] = D.orderLines(bill); D.editOrder(bill, { at: D.order(bill)!.created_at, lines: [{ itemId: ln.id, qty: 38, price: ln.price }] }); assert.equal(P(full).stock, -1, 'bill cut by 2');
+  D.setRequest(shop, day, [{ product: P(full), qty: 37 }]); assert.equal(P(full).stock, 0, 'or the shop\'s order: right again');
+  D.setRole('admin');
 }
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');

@@ -129,6 +129,8 @@ function DayBody({ navigation }: any) {
           <Row k="Cash difference" v={p.cashDiff == null ? 'Not typed' : signed(p.cashDiff)} tone={tone(p.cashDiff)} />
           <Row k="Bank difference" v={p.bankDiff == null ? 'Not typed' : signed(p.bankDiff)} tone={tone(p.bankDiff)} />
           <Row k="GCMMF balance difference (credit / debit adjustments)" v={p.gcmmfDiff == null ? 'Not typed' : signed(p.gcmmfDiff)} tone={tone(p.gcmmfDiff)} />
+          {!!p.urgent && <Row k={`${p.urgent > 0 ? '− Extra paid' : '+ Saved'} on urgent stock (vs GCMMF price)`} v={inr(Math.abs(p.urgent))} tone={p.urgent > 0 ? C.red : C.green} />}
+          {p.urgentItems.map((x) => <Row key={x.name} k={`   ${x.name} · ${x.qty} pkts`} v={signed(-x.value)} small />)}
           <Row k="− Expenses" v={inr(p.expenses)} tone={p.expenses ? C.red : C.ink} onPress={() => go('Expenses')} />
           {m.expTypes.length ? m.expTypes.map((x) => <Row key={x.type} k={`   ${x.type}`} v={inr(x.amount)} small />)
             : m.expNote ? <Row k={`   ${m.expNote}`} v="" small /> : null}
@@ -147,7 +149,7 @@ function DayBody({ navigation }: any) {
           <Row k="= Total in the business" v={inr(T.total)} big />
           <Row k="Yesterday" v={inr(P.prev.total)} />
           <Row k="Change today" v={signed(P.change)} tone={P.change < 0 ? C.red : C.green} />
-          <Row k="Net profit (on the bills − expenses)" v={signed(P.net)} />
+          <Row k={`Net profit (on the bills − expenses${p.urgent ? ' − extra on urgent stock' : ''})`} v={signed(P.net)} />
           {P.topups ? <Row k="Partners' top-ups" v={signed(P.topups)} /> : null}
           <Row k="Difference (not explained)" v={P.checked ? signed(P.unexplained) : 'Type cash, bank, GCMMF for both days'} big={P.checked} tone={P.checked ? tone(P.unexplained) : C.sub} />
         </Section>
@@ -259,6 +261,8 @@ function PeriodBody({ navigation, mode, off, setOff }: { navigation: any; mode: 
           {p.stock.map((x) => <Row key={x.reason} k={`${x.value < 0 ? '−' : '+'} ${/gcmmf/i.test(x.reason) ? x.reason : `Stock ${x.qty < 0 ? 'short' : 'extra'}: ${x.reason}`} (${Math.abs(x.qty)} pkts)`} v={inr(Math.abs(x.value))} tone={x.value < 0 ? C.red : C.green} />)}
           {!p.stock.length && <Row k="Stock mismatch" v="None" />}
           <Row k="Cash, bank, GCMMF differences" v={signed(p.moneyDiff)} tone={tone(p.moneyDiff)} />
+          {!!p.urgent && <Row k={`${p.urgent > 0 ? '− Extra paid' : '+ Saved'} on urgent stock (vs GCMMF price)`} v={inr(Math.abs(p.urgent))} tone={p.urgent > 0 ? C.red : C.green} />}
+          {p.urgentItems.map((x) => <Row key={x.name} k={`   ${x.name} · ${x.qty} pkts`} v={signed(-x.value)} small />)}
           <Row k="− Expenses" v={inr(p.expenses)} tone={p.expenses ? C.red : C.ink} onPress={() => go('Expenses')} />
           {m.expTypes.map((x) => <Row key={x.type} k={`   ${x.type}`} v={`${inr(x.amount)} · ${p.expenses ? Math.round((x.amount / p.expenses) * 100) : 0}%`} small />)}
           <Row k={p.realised < 0 ? '= Realised loss' : '= Realised profit'} v={inr(Math.abs(p.realised))} big tone={p.realised < 0 ? C.red : C.green} />
@@ -272,7 +276,7 @@ function PeriodBody({ navigation, mode, off, setOff }: { navigation: any; mode: 
             <Row k="   cash · bank · GCMMF" v={`${inr(P.end.cash)} · ${inr(P.end.bank)} · ${inr(P.end.gcmmf)}`} small />
             <Row k="   shops · crates · stock" v={`${inr(P.end.dues)} · ${inr(P.end.crates)} · ${inr(P.end.stock)}`} small />
             <Row k="Change" v={signed(P.change)} tone={P.change < 0 ? C.red : C.green} />
-            <Row k="Net profit (on the bills − expenses)" v={signed(P.net)} />
+            <Row k={`Net profit (on the bills − expenses${p.urgent ? ' − extra on urgent stock' : ''})`} v={signed(P.net)} />
             {P.topups ? <Row k="Partners' top-ups" v={signed(P.topups)} /> : null}
             <Row k="Difference (not explained)" v={P.checked ? signed(P.unexplained) : 'Type cash, bank, GCMMF at both ends'} big={P.checked} tone={P.checked ? tone(P.unexplained) : C.sub} />
           </>}

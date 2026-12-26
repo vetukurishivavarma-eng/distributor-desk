@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, useData, Btn } from '../ui';
-import { inr, groupOf, packTag } from '../logic';
+import { inr, groupOf, packTag, countKey } from '../logic';
 import DateBar from './DateBar';
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -24,9 +24,10 @@ const ddmm = (k: string | null) => (k ? k.slice(8, 10) + '-' + k.slice(5, 7) : '
 export function Dashboard({ navigation }: { navigation: any }) {
   const [d] = useData(() => {
     const day = db.workDay(), stock = db.isStockUser();
-    return { day, m: db.dashMoney(day), b: db.stockPointBoard(day), pl: db.dayTally(day).pl,
+    const b = db.stockPointBoard(day);
+    return { day, m: db.dashMoney(day), b, dairy: stock ? null : db.dairyStock(day, b.rows), pl: db.dayTally(day).pl,
       // 1.41.3 (client 8-Dec-2026: "show balances in dashboard"): live balances, not only the ones typed at Close the day
-      cash: stock ? null : db.cashLedger(day), banks: stock ? [] : db.bankBalancesAsOf(day), gl: stock ? null : db.gcmmfBalanceLive(day), book: stock ? [] : db.balanceBook(day), lines: stock ? [] : db.collectedByLine(day), biz: db.isAdmin() || db.isPartner() || db.isChecker() ? db.businessAsOf(day) : null, bill: stock ? null : db.billTonight(day), badam: stock || !db.hasBadam() || !db.canSeeBadam() ? null : db.badamDash(day), adj: db.isAdmin() || db.isPartner() || db.isChecker() ? db.adjustments(day) : null, sup: stock ? null : db.suppliersOwed(day + 864e5), shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
+      cash: stock ? null : db.cashLedger(day), banks: stock ? [] : db.bankBalancesAsOf(day), gl: stock ? null : db.gcmmfBalanceLive(day), book: stock ? [] : db.balanceBook(day), lines: stock ? [] : db.collectedByLine(day).filter((line) => line.cash || line.upi), biz: db.isAdmin() || db.isPartner() || db.isChecker() ? db.businessAsOf(day) : null, bill: stock ? null : db.billTonight(day), adj: db.isAdmin() || db.isPartner() || db.isChecker() ? db.adjustments(day) : null, sup: stock ? null : db.suppliersOwed(day + 864e5), shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
   });
   const [allShops, setAllShops] = useState(false);
   const m = d.m, today = db.dayKey(d.day);
@@ -35,9 +36,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
   const moved = (bs: typeof d.banks) => { const k = bs.find((b) => b.k)?.k, v = bs.reduce((a, b) => a + b.moved, 0); return k && (v || k !== today) ? `typed ${ddmm(k)}${v ? `, ${v > 0 ? '+' : '−'}${inr(Math.abs(v))} since` : ''}` : ''; };
   const old = (k: string | null) => (k && k !== today ? `as on ${ddmm(k)}` : undefined);
   const fresh = d.b.rows.filter((x) => groupOf(x.category) === 'fresh' || x.total !== 0 || x.held !== 0);
-  // 1.46.3 (client 19-Dec-2026: "add dairy stock tile to dashboard"): packaged dairy (butter, cheese, ghee…) at the stock point
-  const dairy = d.b.rows.filter((x) => groupOf(x.category) === 'dairy' && x.sellable !== 0);
-  const dairyValue = Math.round(dairy.reduce((a, x) => a + x.sellable * (x.cost || 0), 0) * 100) / 100;
+  const dairy = d.dairy;
   const money = !db.isStockUser(); // the Uttamam stock point login sees stock only, no money (client 6-Dec-2026)
   return (
     <View style={{ gap: 10 }}>
@@ -60,23 +59,12 @@ export function Dashboard({ navigation }: { navigation: any }) {
             d.bill.morningBills ? `this morning's bill ${inr(d.bill.morning)}` : ''].filter(Boolean).join(' · ')} />}
         <Tile label="Unsold stock value" value={inr(d.b.value)} onPress={() => navigation.navigate('UnsoldStock')}
           sub={`${d.b.totals.sellable} pkts at the stock point, at landing price${d.b.totals.held ? ` · +${d.b.totals.held} leaked held` : ''}`} />
-        <Tile label="Dairy stock" value={inr(dairyValue)} onPress={() => navigation.navigate('UnsoldStock', { group: 'dairy' })}
-          sub={dairy.length ? `${dairy.length} product${dairy.length > 1 ? 's' : ''} · ${r3(dairy.reduce((a, x) => a + x.sellable, 0))} pkts, at landing price` : 'No packaged dairy in stock'} />
+        {dairy && <Tile label="Dairy stock" value={inr(dairy.value)} onPress={() => navigation.navigate('UnsoldStock', { group: 'dairy' })}
+          sub={dairy.rows.length ? `${dairy.rows.length} product${dairy.rows.length > 1 ? 's' : ''} · ${dairy.packets} pkts, at landing price` : 'No dairy in stock'} />}
         {d.sup && d.sup.list.length > 0 && <Tile label="Owed to other suppliers" value={inr(d.sup.owed)} tone={d.sup.owed > 0 ? C.red : C.ink} onPress={() => navigation.navigate('Suppliers')}
           sub={d.sup.list.filter((x) => Math.abs(x.owed) >= 1).slice(0, 3).map((x) => `${x.name.split(' ')[0]} ${inr(x.owed)}`).join(' · ') || 'all paid'} />}
         <Tile label="Crate balance" onPress={() => navigation.navigate('GcmmfAccount')} value={m.crates == null ? 'Not typed' : `${m.crates} crates`} sub={[old(m.cratesDay), m.shopCrates ? `${m.shopCrates} with shops` : ''].filter(Boolean).join(' · ') || undefined} />
       </View>}
-      {money && d.badam && (
-        <Pressable onPress={() => navigation.navigate('BadamDash')} style={[s.card, { gap: 4 }]} accessibilityRole="button">
-          <View style={s.row}><Ionicons name="nutrition-outline" size={20} color={C.blue} /><Text style={[s.h2, { flex: 1 }]}>Badam milk (Uttamam)</Text><Text style={{ color: C.blue, fontWeight: '700' }}>Open ›</Text></View>
-          <View style={[s.row, { flexWrap: 'wrap', gap: 4 }]}>
-            {([['Sold today', `${d.badam.today.bottles} btl · ${inr(d.badam.today.sales)}`], ['Profit today', inr(d.badam.today.profit)], ['Collected today', inr(d.badam.today.collected)],
-              ['On hand', `${d.badam.bottlesOnHand} btl`], ['With shops', inr(d.badam.dues)], ['Owed to Uttamam', inr(d.badam.owedUttamam)]] as [string, string][]).map(([k, v]) => (
-              <View key={k} style={{ flexBasis: '31%', flexGrow: 1 }}><Text style={[s.sub, { fontSize: 11 }]}>{k}</Text><Text style={[s.t, s.num, { fontWeight: '700', fontSize: 14 }]}>{v}</Text></View>
-            ))}
-          </View>
-        </Pressable>
-      )}
       {money && d.adj && (d.adj.count > 0 || db.isAdmin()) && <Adjustments a={d.adj} navigation={navigation} />}
       {money && d.biz && <MyMoney b={d.biz} cash={d.cash?.total ?? 0} banks={d.banks} gl={d.gl} navigation={navigation} />}
       {money && <Text style={s.sub}>Bank, typed cash and GCMMF balance come from Close the day (Enter money). Cash with people is worked out from the payments entered and the cash given (Cash in hand).</Text>}
@@ -232,19 +220,40 @@ export function Tile({ label, value, sub, tone = C.ink, onPress }: { label: stri
 }
 
 const COLS = [
-  ['opening', 'Opening'], ['morning', 'Morning count'], ['routes', '− Routes'], ['counter', '− Uttamam stock point sale'], ['returned', '+ Returned'], ['fromGcmmf', '+ From GCMMF (leaked replaced)'],
+  ['opening', 'Opening'], ['morning', 'Morning stock'], ['receivedLater', '+ Later supplier receipts'], ['routes', '− Van loads'], ['counter', '− Uttamam stock point sale'], ['returned', '+ Returned'], ['fromGcmmf', '+ From GCMMF (leaked replaced)'],
   ['sellable', '= Good stock (for sale)'], ['held', '+ Leaked held'], ['physical', '= Physical stock'], ['closing', 'Closing → next day opening'],
 ] as const;
 
 /** Every product, how its Uttamam stock point stock is made, and the closing that becomes the next day's opening. */
 export default function StockPointStock() {
-  const [d] = useData(() => { const day = db.workDay(); return { day, b: db.stockPointBoard(day) }; });
+  const [d] = useData(() => {
+    const b = db.stockPointBoard(db.workDay());
+    const finalCounts = new Map<number, string>();
+    const grouped = new Map<string, { firstId: number; total: number; rows: number }>();
+    for (const row of b.rows) {
+      if (!row.finalCounted) continue;
+      const key = countKey(row.name);
+      if (!key) {
+        finalCounts.set(row.id, `Final shelf count ${row.closing}`);
+        continue;
+      }
+      const group = grouped.get(key) ?? { firstId: row.id, total: 0, rows: 0 };
+      group.firstId = Math.min(group.firstId, row.id);
+      group.total += row.closing;
+      group.rows++;
+      grouped.set(key, group);
+    }
+    for (const { firstId, total, rows } of grouped.values()) {
+      finalCounts.set(firstId, `Final shelf count${rows > 1 ? ' (all cartons)' : ''} ${r3(total)}`);
+    }
+    return { b, finalCounts };
+  });
   const W = 74;
   return (
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <ScrollView contentContainerStyle={s.pad}>
         <DateBar />
-        <Text style={s.sub}>Good stock = morning physical count − all routes − Uttamam stock point sales + returned + good packets GCMMF gave back for leaked ones. Leaked packets held stay in the physical stock (kept apart, not for sale) until sent to GCMMF or destroyed: physical stock = good + leaked held. Closing (good packets) is the final shelf count when saved, else the good stock; it is the next day's opening.</Text>
+        <Text style={s.sub}>Good stock uses typed van loads and good packets counted back. Until a load is typed, route bills estimate what went out. The van loads column accounts for bills already deducted in the morning stock. Closing uses the saved final shelf count when available and becomes the next day's opening.</Text>
         <ScrollView horizontal>
           <View>
             <View style={[s.row, { gap: 0, borderBottomWidth: 1, borderColor: C.line, paddingBottom: 6, alignItems: 'flex-end' }]}>
@@ -253,7 +262,11 @@ export default function StockPointStock() {
             </View>
             {d.b.rows.map((x) => (
               <View key={x.id} style={[s.row, { gap: 0, paddingVertical: 6, borderBottomWidth: 1, borderColor: C.line }]}>
-                <Text style={[s.t, { width: 150, fontSize: 13 }]} numberOfLines={3}>{x.name}{packTag(x) ? ` ${packTag(x)}` : ''}</Text>
+                <View style={{ width: 150, gap: 2 }}>
+                  <Text style={[s.t, { fontSize: 13 }]} numberOfLines={3}>{x.name}{packTag(x) ? ` ${packTag(x)}` : ''}</Text>
+                  {x.morningReceived != null && <Text style={[s.sub, { fontSize: 12, color: C.green }]}>Morning received (physical) {x.morningReceived}</Text>}
+                  {d.finalCounts.has(x.id) && <Text style={[s.sub, { fontSize: 12, color: C.green }]}>{d.finalCounts.get(x.id)}</Text>}
+                </View>
                 {COLS.map(([k]) => (
                   <View key={k} style={{ width: W, alignItems: 'flex-end' }}>
                     <Text style={[s.num, { fontSize: 14, fontWeight: k === 'physical' || k === 'closing' ? '800' : '500', color: k === 'held' && x[k] ? C.red : (x[k] as number) < 0 ? C.red : C.ink }]}>{x[k]}</Text>
@@ -277,9 +290,12 @@ export default function StockPointStock() {
 
 /** Tapping "Unsold stock value" (1.44.1, client 17-Dec-2026): what the unsold stock is, product by product, biggest value first. */
 export function UnsoldStock({ navigation, route }: any) {
-  const [d] = useData(() => { const day = db.workDay(); return { b: db.stockPointBoard(day) }; });
-  const dairyOnly = route?.params?.group === 'dairy'; // the "Dairy stock" tile (1.46.3)
-  const rows = d.b.rows.filter((x) => x.sellable !== 0 && (!dairyOnly || groupOf(x.category) === 'dairy')).map((x) => ({ ...x, value: Math.round(x.sellable * x.cost * 100) / 100 }))
+  const dairyOnly = route?.params?.group === 'dairy';
+  const [d] = useData(() => {
+    const day = db.workDay(), b = db.stockPointBoard(day);
+    return { b, dairy: dairyOnly ? db.dairyStock(day, b.rows) : null };
+  }, [dairyOnly]);
+  const rows = (d.dairy?.rows ?? d.b.rows.filter((x) => x.sellable !== 0)).map((x) => ({ ...x, value: Math.round(x.sellable * x.cost * 100) / 100 }))
     .sort((a, b) => b.value - a.value);
   const noCost = rows.filter((x) => x.sellable > 0 && !x.cost).length;
   return (
@@ -287,9 +303,9 @@ export function UnsoldStock({ navigation, route }: any) {
       <ScrollView contentContainerStyle={s.pad}>
         <DateBar />
         <View style={[s.card, { gap: 2 }]}>
-          <Text style={s.label}>{dairyOnly ? 'Packaged dairy stock at the Uttamam stock point' : 'Unsold stock at the Uttamam stock point'}</Text>
-          <Text style={[s.h1, { fontSize: 26 }]}>{inr(dairyOnly ? Math.round(rows.reduce((a, x) => a + x.value, 0) * 100) / 100 : d.b.value)}</Text>
-          {dairyOnly ? <Text style={s.sub}>{r3(rows.reduce((a, x) => a + x.sellable, 0))} packets at landing price · butter, cheese, ghee and other packaged products</Text>
+          <Text style={s.label}>{dairyOnly ? 'Dairy stock at the Uttamam stock point' : 'Unsold stock at the Uttamam stock point'}</Text>
+          <Text style={[s.h1, { fontSize: 26 }]}>{inr(d.dairy?.value ?? d.b.value)}</Text>
+          {d.dairy ? <Text style={s.sub}>{d.dairy.packets} packets at landing price · includes Metro purchases</Text>
             : <Text style={s.sub}>{d.b.totals.sellable} good packets at landing price{d.b.totals.held ? ` · ${d.b.totals.held} leaked held not counted` : ''}{!d.b.checked ? ' · morning check not saved yet' : ''}</Text>}
           {noCost > 0 && <Text style={[s.sub, { color: '#8A5A0B' }]}>{noCost} product{noCost > 1 ? 's have' : ' has'} no landing price yet: counted at ₹0.</Text>}
         </View>
@@ -308,7 +324,7 @@ export function UnsoldStock({ navigation, route }: any) {
               <Text style={[s.num, { width: 64, textAlign: 'right', color: x.sellable < 0 ? C.red : C.ink }]}>{x.sellable}</Text>
               <Text style={[s.num, { width: 92, textAlign: 'right', fontWeight: '700', color: x.value < 0 ? C.red : C.ink }]}>{inr(x.value)}</Text>
             </View>
-          )) : <Text style={[s.sub, { paddingVertical: 8 }]}>{dairyOnly ? 'No packaged dairy in stock.' : 'Nothing unsold at the stock point.'}</Text>}
+          )) : <Text style={[s.sub, { paddingVertical: 8 }]}>{dairyOnly ? 'No dairy in stock.' : 'Nothing unsold at the stock point.'}</Text>}
           {rows.some((x) => x.sellable < 0) && <Text style={[s.sub, { color: C.red, marginTop: 6 }]}>Red = more went out than the app has: a bill or count is missing. It takes the value down.</Text>}
         </View>
         <Btn kind="ghost" icon="grid-outline" title="Full stock table" onPress={() => navigation.navigate('StockPointStock')} />

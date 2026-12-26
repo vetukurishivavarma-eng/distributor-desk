@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -19,10 +19,10 @@ type Plan = ReturnType<typeof db.loadPlan>[number];
  * counted at its order even if its bill was made before) shows beside each product only as a guide. Every ordered product is typed (0 if
  * none), in crates + loose packets, and saved as the load given. Packets over the orders are the extra on the van; packets short of the
  * orders are shown to ops (bills are not changed by the load). A rider loading at the GCMMF godown is typed by ops / admin from what the rider reads out.
- * The rider still checks the load on My load.
+ * The rider still checks the load on My deliveries.
  */
 export default function GiveLoad({ route }: any) {
-  const [d] = useData(() => ({ day: db.workDay(), plan: db.loadPlan(db.workDay()), board: db.riderBoard(db.workDay()), products: db.products(), ops: db.isOps() }));
+  const [d] = useData(() => ({ day: db.workDay(), plan: db.loadPlan(db.workDay()), board: db.riderBoard(db.workDay()), products: db.activeProducts(), ops: db.isOps() }));
   const [open, setOpen] = useState<number | null>(route?.params?.ret ? null : route?.params?.uid ?? null);
   // 1.46.2: packets handed back from a van (rider id being entered) and the packets typed per product
   const [ret, setRet] = useState<number | null>(route?.params?.ret ? route.params.uid : null);
@@ -51,6 +51,8 @@ export default function GiveLoad({ route }: any) {
     setAdded(typed.filter((l) => !x.expected.some((e) => e.key === l.key)));
     setOpen(x.uid); setFind('');
   };
+  // opened for one rider: a load typed before shows what was typed, so only the new packets are added
+  useEffect(() => { const x = !route?.params?.ret && d.plan.find((y) => y.uid === route?.params?.uid); if (x) start(x); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const linesOf = (x: Plan) => [...x.expected, ...added.filter((a) => !x.expected.some((e) => e.key === a.key))];
   const qtyOf = (l: db.GivenLine) => {
     const c = l.per_crate > 1 ? (cr[l.key] ?? '').trim() : '', p = (pk[l.key] ?? '').trim();
@@ -74,7 +76,7 @@ export default function GiveLoad({ route }: any) {
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <ScrollView contentContainerStyle={s.pad} keyboardShouldPersistTaps="handled">
         <DateBar />
-        <Text style={s.sub}>Count the packets going on each van and type them: full crates and loose packets. The order quantity (latest orders) is shown only as a guide. Type every product (0 if none). The rider then checks it on My load.</Text>
+        <Text style={s.sub}>Count the packets going on each van and type them: full crates and loose packets. The order quantity (latest orders) is shown only as a guide. Type every product (0 if none). The rider then checks it under Physical load given on My deliveries.</Text>
         {!d.plan.length && <Text style={s.sub}>No rider has bills or orders today.</Text>}
         {d.plan.map((x) => {
           const c = x.c, ok = c && !c.changed, mine = !x.direct || d.ops;
