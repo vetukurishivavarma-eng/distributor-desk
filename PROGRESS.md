@@ -2021,3 +2021,7 @@ Also in 167: the WhatsApp indent is in GCMMF's milk order form (`indentText`): A
 `amd_no`), then product name as in the app and the crates. No product codes, no total.
 Also in 167: a shop can pay by "UPI to other ›" = any app user (`PayChips`, one component for every payment form: shop page, counter sale,
 corrections, Cash in hand, How each shop paid). That person then holds the money until a bank entry names them. Each shop shows its totals by way.
+
+## 1.46.42 (168): the shops behind each line of Collection (26 Dec 2026)
+Client: "after tapping collection I see the shops paid by cash, UPI to BOI etc. but unable to open the shop names". Each way in Collection
+(`MoneyTrail`) opens `WayShops`: its shops for the day or since 7 Dec, and a shop opens its page. Both use `trailPays` / `trailWays`.

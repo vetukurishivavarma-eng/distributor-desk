@@ -1601,7 +1601,9 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     D.addCashMove('transfer', 'Owner Z', 'BOI', 700, '');
     near(row('Owner Z').closing, 300, 'sent on, 300 left'); near(D.moneyTrail(wd).gap, t0.gap, 'still no gap');
     D.addPayment(cs.id, 444, 'UPI', '', 'amul', 'BOI');
-    { const t = D.moneyTrail(wd); near(t.gap, t0.gap + 444, 'UPI to BOI with no bank entry is the gap'); assert.ok(t.missing.some((p) => p.amount === 444 && p.shop === 'Cash Shop')); assert.ok(t.ways.some((w) => w.label === 'UPI to Owner Z')); }
+    { const t = D.moneyTrail(wd); near(t.gap, t0.gap + 444, 'UPI to BOI with no bank entry is the gap'); assert.ok(t.missing.some((p) => p.amount === 444 && p.shop === 'Cash Shop')); assert.ok(t.ways.some((w) => w.label === 'UPI to Owner Z'));
+      const ps = D.trailPays(wd); assert.ok(ps.some((p) => p.way === 'UPI to BOI' && p.amount === 444 && p.shop === 'Cash Shop'), 'the shop behind the line'); // 1.46.42
+      for (const w of t.ways) near(ps.filter((p) => p.way === w.label).reduce((a, p) => a + p.amount, 0), w.total, `the shops of ${w.label} add up to its line`); }
     D.addTransfer(444, 'BOI', '', D.stamp(), 'BOI', 'deposit', D.SHOPS_UPI);
     { const t = D.moneyTrail(wd); near(t.gap, t0.gap, 'found in the bank'); assert.ok(!t.missing.some((p) => p.amount === 444)); near(t.held, t0.held + 300, 'and off nobody'); assert.ok(!t.everyone.includes(D.SHOPS_UPI)); }
     D.addTransfer(300, 'BOI', '', D.stamp(), 'BOI', 'deposit');

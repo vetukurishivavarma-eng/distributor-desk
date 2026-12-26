@@ -20,8 +20,8 @@ export default function MoneyTrail({ navigation }: any) {
   const ok = Math.abs(t.gap) < db.TRAIL_OK, edit = db.isOps();
   const num = (v: number, x: object = {}) => <Text style={[s.num, { width: 92, textAlign: 'right', fontSize: 14, color: C.ink }, x]}>{Math.abs(v) < 0.5 ? '—' : inr(Math.round(v))}</Text>;
   const Line = ({ name, a, b, big, tone, onPress }: { name: string; a: number; b: number; big?: boolean; tone?: string; onPress?: () => void }) => (
-    <Pressable disabled={!onPress} onPress={onPress} accessibilityRole={onPress ? 'button' : undefined} style={[s.row, { gap: 6, paddingVertical: big ? 8 : 3 }, big && { borderTopWidth: 1, borderColor: C.line }]}>
-      <Text style={{ flex: 1, fontSize: big ? 15 : 14, fontWeight: big ? '800' : '500', color: tone ?? (big ? C.ink : C.sub), paddingLeft: big ? 0 : 12 }}>{name}{onPress ? ' ›' : ''}</Text>
+    <Pressable disabled={!onPress} onPress={onPress} accessibilityRole={onPress ? 'button' : undefined} style={[s.row, { gap: 6, paddingVertical: big ? 8 : onPress ? 8 : 3 }, big && { borderTopWidth: 1, borderColor: C.line }]}>
+      <Text style={{ flex: 1, fontSize: big ? 15 : 14, fontWeight: big ? '800' : '500', color: tone ?? (big ? C.ink : onPress ? C.blue : C.sub), paddingLeft: big ? 0 : 12 }}>{name}{onPress ? ' ›' : ''}</Text>
       {num(a, { fontWeight: big ? '800' : '500', color: tone ?? C.ink })}{num(b, { fontWeight: big ? '800' : '500', color: tone ?? C.ink })}
     </Pressable>
   );
@@ -41,8 +41,9 @@ export default function MoneyTrail({ navigation }: any) {
 
         <View style={[s.card, { gap: 0 }]}>
           <View style={[s.row, { gap: 6, paddingBottom: 4 }]}><Text style={[s.label, { flex: 1 }]}> </Text><Text style={[s.label, { width: 92, textAlign: 'right' }]}>{dm(d.day)}</Text><Text style={[s.label, { width: 92, textAlign: 'right' }]}>Since {dm(db.CASH_FROM)}</Text></View>
-          <Line big name="1. Shops paid" a={t.today.paid} b={t.total.paid} />
-          {t.ways.map((w) => <Line key={w.label} name={w.label} a={w.today} b={w.total} />)}
+          <Line big name="1. Shops paid" a={t.today.paid} b={t.total.paid} onPress={() => go('WayShops')} />
+          {t.ways.map((w) => <Line key={w.label} name={w.label} a={w.today} b={w.total} onPress={() => go('WayShops', { way: w.label })} />)}
+          <Text style={[s.sub, { paddingLeft: 12, paddingBottom: 6 }]}>Tap a line to see its shops.</Text>
           <Line big name="2. Reached the bank" a={t.today.bank} b={t.total.bank} tone={C.green} onPress={edit ? () => go('BankCheck') : undefined} />
           <View style={[s.row, { gap: 6, paddingVertical: 8, borderTopWidth: 1, borderColor: C.line }]}>
             <Text style={{ flex: 1, fontSize: 15, fontWeight: '800', color: '#8A5A0B' }} onPress={edit ? () => go('CashHand') : undefined}>3. Still with people now{edit ? ' ›' : ''}</Text>{num(t.held, { fontWeight: '800', color: '#8A5A0B' })}

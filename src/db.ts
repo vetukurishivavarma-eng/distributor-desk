@@ -3133,19 +3133,25 @@ export function setDepositFrom(id: number, from: string) {
   assertOpen(t.at);
   db.runSync('UPDATE transfers SET from_acct = ? WHERE id = ?', from.trim(), id); changed();
 }
+/** Every payment from 7 December to the end of `day`, oldest first, with how it was paid (`way`): the lines of Collection and the shops behind them. */
+export type TrailPay = { id: number; at: number; amount: number; mode: string; upi_to: string; by: string; shopId: number; shop: string; route: string; way: string };
+export const trailPays = (day: number): TrailPay[] => db.getAllSync<Omit<TrailPay, 'way'>>(`SELECT p.id, p.created_at at, p.amount, p.mode, p.upi_to, p.by_name by, p.retailer_id shopId, COALESCE(r.name, '') shop, COALESCE(r.route, '') route
+    FROM payments p LEFT JOIN retailers r ON r.id = p.retailer_id WHERE p.created_at >= ? AND p.created_at < ? ORDER BY p.created_at`, CASH_FROM, day + DAY).map((p) => ({ ...p, way: p.mode === 'UPI' && !p.upi_to ? 'UPI, account not said' : payText(p) }));
+/** The ways used, in the usual order: cash, UPI to the usual person, UPI to BOI, other people, the rest. */
+export function trailWays(pays: { way: string }[]) {
+  const order = ['Cash', ...payWays().slice(1).map((w) => w.label)], at = (l: string) => { const i = order.indexOf(l); return i < 0 ? (l.startsWith('UPI') ? 5 : 9) : i; };
+  return [...new Set(pays.map((p) => p.way))].sort((a, b) => at(a) - at(b) || a.localeCompare(b));
+}
 /**
  * Everything since CASH_FROM up to the end of `day`: paid by the shops (per way) = reached the bank + still with people + gap. Cash and
  * UPI to a person are always with somebody until a bank entry takes them off, so a gap is UPI said to be paid with no bank entry for it.
  */
 export function moneyTrail(day: number, recent = 7) {
   const end = day + DAY, r2 = round2;
-  const pays = db.getAllSync<{ id: number; at: number; amount: number; mode: string; upi_to: string; by: string; shopId: number; shop: string }>(`SELECT p.id, p.created_at at, p.amount, p.mode, p.upi_to, p.by_name by,
-    p.retailer_id shopId, COALESCE(r.name, '') shop FROM payments p LEFT JOIN retailers r ON r.id = p.retailer_id WHERE p.created_at >= ? AND p.created_at < ? ORDER BY p.created_at`, CASH_FROM, end);
+  const pays = trailPays(day);
   const moves = db.getAllSync<Transfer>("SELECT * FROM transfers WHERE kind IN ('deposit', 'handover') AND at >= ? AND at < ? ORDER BY at", CASH_FROM, end), deps = moves.filter((t) => t.kind === 'deposit');
   const sum = (xs: { at: number; amount: number }[], a = CASH_FROM, b = end) => r2(xs.reduce((v, x) => v + (x.at >= a && x.at < b ? x.amount : 0), 0));
-  const label = (p: { mode: string; upi_to: string }) => (p.mode === 'UPI' && !p.upi_to ? 'UPI, account not said' : payText(p)), order = ['Cash', ...payWays().slice(1).map((w) => w.label)];
-  const at = (l: string) => { const i = order.indexOf(l); return i < 0 ? (l.startsWith('UPI') ? 5 : 9) : i; };
-  const ways = [...new Set(pays.map(label))].sort((a, b) => at(a) - at(b)).map((l) => { const xs = pays.filter((p) => label(p) === l); return { label: l, today: sum(xs, day), total: sum(xs) }; });
+  const ways = trailWays(pays).map((l) => { const xs = pays.filter((p) => p.way === l); return { label: l, today: sum(xs, day), total: sum(xs) }; });
   const ledger = cashLedger(day), held = ledger.total, gapAt = (d: number, h: number) => r2(sum(pays, CASH_FROM, d + DAY) - sum(deps, CASH_FROM, d + DAY) - h);
   const gap = gapAt(day, held), first = Math.max(CASH_FROM, day - (recent - 1) * DAY);
   const days: { day: number; paid: number; bank: number; gap: number }[] = [], before = first > CASH_FROM ? gapAt(first - DAY, cashLedger(first - DAY).total) : 0;
