@@ -30,25 +30,25 @@ export default function Retailers({ navigation }: any) {
     <SafeAreaView style={s.screen} edges={['top']}>
       <View style={[s.pad, { paddingBottom: 6 }]}>
         <View style={[s.row, { justifyContent: 'space-between' }]}>
-          <Text style={s.h1}>{who === 'counter' ? 'Counter customers' : 'Retailers'}</Text>
+          <Text style={s.h1}>{who === 'counter' ? 'Staff' : 'Retailers'}</Text>
           {db.isOps() && who === 'shops' && <Btn small kind="ghost" icon="person-add-outline" title="Add" onPress={() => setEdit({})} />}
         </View>
         {nCounter > 0 && !db.isDelivery() && <View style={[s.row, { gap: 8 }]}>
           {(['shops', 'counter'] as const).map((w) => (
             <Pressable key={w} onPress={() => { setWho(w); setArea(''); setNoLoc(false); }} accessibilityRole="tab" accessibilityState={{ selected: who === w }}
               style={{ flex: 1, paddingVertical: 8, borderRadius: 10, alignItems: 'center', backgroundColor: who === w ? C.blue : C.card, borderWidth: 1, borderColor: who === w ? C.blue : C.line }}>
-              <Text style={{ fontWeight: '700', color: who === w ? '#fff' : C.ink }}>{w === 'shops' ? `Shops (${all.length - nCounter})` : `Counter customers (${nCounter})`}</Text>
+              <Text style={{ fontWeight: '700', color: who === w ? '#fff' : C.ink }}>{w === 'shops' ? `Shops (${all.length - nCounter})` : `Staff (${nCounter})`}</Text>
             </Pressable>
           ))}
         </View>}
-        <Search value={q} onChangeText={setQ} placeholder={who === 'counter' ? 'Search customer or phone' : 'Search shop, phone or area'} />
+        <Search value={q} onChangeText={setQ} placeholder={who === 'counter' ? 'Search staff' : 'Search shop, phone or area'} />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
           {!db.isDelivery() && <Chip on={dueOnly} text="Has dues" onPress={() => setDueOnly(!dueOnly)} />}
           {missing > 0 && who === 'shops' && <Chip on={noLoc} text={`No location (${missing})`} onPress={() => setNoLoc(!noLoc)} />}
           {who === 'shops' && <Chip on={!area} text="All areas" onPress={() => setArea('')} />}
           {who === 'shops' && areas.map((a) => <Chip key={a} on={area === a} text={a} onPress={() => setArea(area === a ? '' : a)} />)}
         </ScrollView>
-        <Text style={s.sub}>{list.length} shown{db.isDelivery() ? '' : ` · ${inr(sum)} due`}{who === 'counter' ? ' · added at the Uttamam stock point sale (Change → New customer)' : ''}</Text>
+        <Text style={s.sub}>{list.length} shown{db.isDelivery() ? '' : ` · ${inr(sum)} due`}{who === 'counter' ? ' · staff, and the old walk-in counter (no new sales to it)' : ''}</Text>
       </View>
       <FlatList data={list} keyExtractor={(r) => String(r.id)} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24, gap: 8 }}
         ListEmptyComponent={<Empty icon="people-outline" title={rs.length ? 'No match' : 'No retailers yet'} hint={rs.length ? 'Try another search.' : 'Import your list from Excel, or add shops one by one.'}>

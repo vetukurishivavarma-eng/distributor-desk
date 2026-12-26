@@ -73,7 +73,7 @@ export default function StockHome({ navigation }: any) {
         {db.isWorkToday() && <Btn icon="person-add-outline" kind="ghost" title="New order (rider chosen at loading)" onPress={() => go('NewOrder', { deliver: true })} />}
         <OpenBills />
         <Step n={2} icon="storefront-outline" title="Uttamam stock point sale" done={d.st.retail.length > 0}
-          sub={d.st.retail.length ? `${d.st.retail.length} sale${d.st.retail.length === 1 ? '' : 's'} today · ₹${Math.round(d.st.sales).toLocaleString('en-IN')} · tap to sell` : 'Sell to a shop or customer from the Uttamam stock point, any time'}
+          sub={d.st.retail.length ? `${d.st.retail.length} sale${d.st.retail.length === 1 ? '' : 's'} today · ₹${Math.round(d.st.sales).toLocaleString('en-IN')} · tap to sell` : 'Sell to a retailer who comes to the Uttamam stock point, any time'}
           onPress={() => go('StockSale')} />
         <RetailSales x={d.st} navigation={navigation} />
         {d.cash != null && <Step n={2.5} label="2b" icon="cash-outline" title="Cash in hand" done={Math.abs(d.cash) < 0.005}

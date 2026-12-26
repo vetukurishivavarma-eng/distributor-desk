@@ -105,7 +105,7 @@ export default function Retailer({ navigation, route }: any) {
         </View>
 
         <View style={s.row}>
-          {db.isOps() && <Btn style={{ flex: 1 }} icon="cart-outline" title="New order" onPress={() => navigation.navigate('NewOrder', { retailerId: r.id })} />}
+          {db.isOps() && !db.isWalkIn(r) && <Btn style={{ flex: 1 }} icon="cart-outline" title="New order" onPress={() => navigation.navigate('NewOrder', { retailerId: r.id })} />}
           <Btn style={{ flex: 1 }} kind="butter" icon="cash-outline" title="Payment" onPress={() => { setAmt(r.due > 0 ? String(r.due) : ''); setPay(true); }} />
         </View>
         <View style={s.row}>

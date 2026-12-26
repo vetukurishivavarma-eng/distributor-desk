@@ -10,7 +10,7 @@ const ROLE_HELP: Record<Role, string> = {
   admin: 'Everything, including users and deleting',
   ops: 'Orders, payments, stock, bills, reports',
   delivery: 'Route, collections, returns, crates',
-  stock: 'Uttamam stock point: morning and final shelf counts, retail sales at the Uttamam stock point, mismatches to check',
+  stock: 'Uttamam stock point: morning and final shelf counts, sales to retailers at the Uttamam stock point, mismatches to check',
   checker: 'Checker: sees every mismatch (money, GCMMF, stock, vans, shops, steps) for any date. Cannot enter or change anything.',
   partner: 'Investor: sees Business as on date only (totals: invested, profit, where the money is). Cannot enter or change anything.',
 };

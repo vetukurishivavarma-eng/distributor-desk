@@ -3,22 +3,22 @@ import { Alert, FlatList, Pressable, Text, TextInput, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
-import { C, s, Btn, Field, Search, Sheet, useData } from '../ui';
+import { C, s, Btn, Search, Sheet, useData } from '../ui';
 import { inr, round2, groupOf, packTag, pname } from '../logic';
 import { Chip } from './Retailers';
 
 type Mode = 'Cash' | 'UPI' | 'Credit';
 
 /**
- * Sale at the Uttamam stock point (admin, ops and the Uttamam stock point login; client 5-Dec-2026): a shop or walk-in customer buys at the Uttamam stock point.
- * Choose the customer (the walk-in counter shop by default), type the packets, choose how it was paid, save: a counter bill (never on a
+ * Sale at the Uttamam stock point (admin, ops and the Uttamam stock point login; client 5-Dec-2026): a retailer buys at the Uttamam stock point.
+ * Wholesale only (26-Dec-2026): no walk-in and no new retail customers; the staff's own packets have their own list. Choose who buys, type the packets, choose how it was paid, save: a counter bill (never on a
  * van) plus the money received. Stock goes down at once.
  */
 export default function StockSale({ navigation }: any) {
-  const [d] = useData(() => ({ products: db.activeProducts(), shops: db.retailers(), counter: db.counterShops(), point: db.pointPerson() }));
+  const [d] = useData(() => ({ products: db.activeProducts(), ...db.stockPointBuyers(), point: db.pointPerson() }));
   const [rid, setRid] = useState<number | undefined>(undefined);
-  const shopId = rid ?? d.counter[0]?.id;
-  const shop = d.shops.find((r) => r.id === shopId);
+  const shopId = rid;
+  const shop = [...d.shops, ...d.staff].find((r) => r.id === shopId);
   const rates = useMemo(() => (shopId ? db.ratesOf(shopId) : new Map<number, number>()), [shopId]);
   const [qty, setQty] = useState<Record<number, string>>({});
   const [q, setQ] = useState('');
@@ -26,15 +26,8 @@ export default function StockSale({ navigation }: any) {
   const [paid, setPaid] = useState('');
   const [pick, setPick] = useState(false);
   const [sq, setSq] = useState('');
-  const [vanShops, setVanShops] = useState(false); // 1.43.6: counter customers and van shops are two lists
+  const [staff, setStaff] = useState(false); // retailers and staff are two lists
   const [busy, setBusy] = useState(false);
-  const [adding, setAdding] = useState(false), [nName, setNName] = useState(''), [nPhone, setNPhone] = useState('');
-  const walkIn = !!shop && db.isWalkIn(shop);
-  React.useEffect(() => { if (walkIn && mode === 'Credit') setMode('Cash'); }, [walkIn]); // eslint-disable-line react-hooks/exhaustive-deps
-  const addCustomer = () => {
-    try { const id = db.addRetailCustomer(nName, nPhone); setRid(id); setAdding(false); setPick(false); setNName(''); setNPhone(''); setSq(''); }
-    catch (e: any) { Alert.alert('Not added', e.message); }
-  };
 
   const n = (id: number) => Math.max(0, Number(qty[id]) || 0);
   const rate = (p: db.Product) => rates.get(p.id) ?? p.price;
@@ -47,8 +40,7 @@ export default function StockSale({ navigation }: any) {
   const amount = paid.trim() === '' ? total : Number(paid) || 0;
 
   const save = () => {
-    if (!shopId) return Alert.alert('Choose the customer', 'Pick the shop that is buying.');
-    if (walkIn && (mode === 'Credit' || amount < total - 0.005)) return Alert.alert('Walk-in is paid in full', 'For a due, choose the customer by name, or add them as a new customer (Change → New customer).');
+    if (!shopId) return Alert.alert('Choose the shop', 'Pick the retailer that is buying.');
     const over = chosen.find((p) => n(p.id) > p.stock + 1e-9);
     if (over) return Alert.alert('Not enough stock', `${pname(over)}: ${Math.max(0, over.stock)} in stock, this needs ${n(over.id)}.`);
     const go = () => {
@@ -56,7 +48,7 @@ export default function StockSale({ navigation }: any) {
       try {
         const r = db.stockPointSale(shopId, chosen.map((p) => ({ product: p, qty: n(p.id) })), { mode, amount: mode === 'Credit' ? 0 : amount });
         setQty({}); setPaid(''); setQ('');
-        Alert.alert('Uttamam stock point sale saved', `${shop?.name ?? 'Customer'}: ${inr(r.total)}${mode === 'Credit' ? ' on credit (added to dues)' : ` · ${mode} ${inr(amount)} received`}`);
+        Alert.alert('Uttamam stock point sale saved', `${shop?.name ?? 'Shop'}: ${inr(r.total)}${mode === 'Credit' ? ' on credit (added to dues)' : ` · ${mode} ${inr(amount)} received`}`);
       } catch (e: any) { Alert.alert('Not saved', e.message); } finally { setBusy(false); }
     };
     Alert.alert('Save this Uttamam stock point sale?', `${shop?.name}: ${chosen.length} product${chosen.length === 1 ? '' : 's'}, ${inr(total)}. ${mode === 'Credit' ? 'On credit.' : `${mode} received ${inr(amount)}.`}`,
@@ -69,14 +61,14 @@ export default function StockSale({ navigation }: any) {
       <FlatList data={list} keyExtractor={(p) => String(p.id)} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 8 }}
         ListHeaderComponent={<View style={{ gap: 10, marginBottom: 4 }}>
           <Text style={s.sub}>Sells what stays at the Uttamam stock point after the vans are loaded{d.point ? ` (${d.point.name})` : ''}; any time, vans out or not. Unsold packets coming back from the vans add to it.</Text>
-          <Text style={s.label}>Customer</Text>
+          <Text style={s.label}>Retailer</Text>
           <Pressable onPress={() => setPick(true)} style={[s.card, s.row, { paddingVertical: 10 }]} accessibilityRole="button">
             <Ionicons name="storefront-outline" size={22} color={C.blue} />
             <View style={{ flex: 1 }}>
-              <Text style={s.h2}>{shop?.name ?? 'Choose the customer'}</Text>
-              {shop ? <Text style={s.sub}>{walkIn ? 'Walk-in · paid in full (cash / UPI)' : `${shop.due > 0 ? `Due now ${inr(shop.due)}` : 'No dues'}${shop.area === db.RETAIL_AREA ? ' · retail customer' : ''}`}</Text> : null}
+              <Text style={s.h2}>{shop?.name ?? 'Choose the shop'}</Text>
+              {shop ? <Text style={s.sub}>{shop.due > 0 ? `Due now ${inr(shop.due)}` : 'No dues'}{db.isStaffBuyer(shop) ? ' · staff' : ''}</Text> : null}
             </View>
-            <Text style={{ color: C.blue, fontWeight: '700' }}>Change</Text>
+            <Text style={{ color: C.blue, fontWeight: '700' }}>{shop ? 'Change' : 'Choose'}</Text>
           </Pressable>
           <Search value={q} onChangeText={setQ} placeholder="In stock below · search any product" />
           <View style={[s.row, { paddingHorizontal: 12 }]}>
@@ -106,42 +98,32 @@ export default function StockSale({ navigation }: any) {
           <Text style={[s.h2, s.num]}>Total {inr(total)}</Text>
         </View>
         <View style={[s.row, { gap: 8 }]}>
-          {(['Cash', 'UPI', 'Credit'] as Mode[]).filter((m) => !(walkIn && m === 'Credit')).map((m) => <Chip key={m} on={mode === m && !(walkIn && m === 'Credit')} text={m === 'Credit' ? 'Credit (due)' : m} onPress={() => setMode(m)} />)}
+          {(['Cash', 'UPI', 'Credit'] as Mode[]).map((m) => <Chip key={m} on={mode === m} text={m === 'Credit' ? 'Credit (due)' : m} onPress={() => setMode(m)} />)}
           {mode !== 'Credit' && <TextInput value={paid} onChangeText={(v) => setPaid(v.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" placeholder={total ? String(total) : 'received'}
             placeholderTextColor="#8A9196" accessibilityLabel="Amount received"
             style={{ flex: 1, borderWidth: 1, borderColor: C.line, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6, fontSize: 16, color: C.ink, backgroundColor: '#fff' }} />}
         </View>
-        {mode !== 'Credit' && total > 0 && amount < total && <Text style={[s.sub, { color: walkIn ? C.red : '#8A5A0B' }]}>{walkIn ? `${inr(round2(total - amount))} short: a walk-in pays in full. For a due, choose the customer by name.` : `${inr(round2(total - amount))} stays as due on ${shop?.name ?? 'the shop'}.`}</Text>}
-        {walkIn && <Text style={s.sub}>Buying on due? Tap Change → New customer (or pick their name).</Text>}
+        {mode !== 'Credit' && total > 0 && amount < total && <Text style={[s.sub, { color: '#8A5A0B' }]}>{inr(round2(total - amount))} stays as due on {shop?.name ?? 'the shop'}.</Text>}
         <Btn icon="checkmark-circle" title="Save sale" busy={busy} disabled={!chosen.length || !shopId} onPress={save} />
       </View>
-      <Sheet visible={pick} onClose={() => { setPick(false); setAdding(false); }} title="Who is buying?">
-        {adding ? <View style={{ gap: 8 }}>
-          <Field label="Customer name" value={nName} onChangeText={setNName} placeholder="e.g. Ramana, flat 203" autoFocus />
-          <Field label="Phone (optional)" value={nPhone} onChangeText={(v) => setNPhone(v.replace(/[^0-9+ ]/g, ''))} keyboardType="phone-pad" />
-          <Text style={s.sub}>Saved as a retail customer of the Uttamam stock point: their dues show in Retailers like a shop's.</Text>
-          <Btn icon="person-add" title="Add and choose" disabled={nName.trim().length < 2} onPress={addCustomer} />
-          <Btn kind="ghost" title="Back to the list" onPress={() => setAdding(false)} />
-        </View> : <>
-        <Btn small kind="ghost" icon="person-add-outline" title="New customer" onPress={() => { setAdding(true); setNName(sq); }} />
+      <Sheet visible={pick} onClose={() => setPick(false)} title="Who is buying?">
         <View style={[s.row, { gap: 8 }]}>
-          <Chip on={!vanShops} text="Counter customers" onPress={() => setVanShops(false)} />
-          <Chip on={vanShops} text="Van shops" onPress={() => setVanShops(true)} />
+          <Chip on={!staff} text="Retailers" onPress={() => setStaff(false)} />
+          {d.staff.length > 0 && <Chip on={staff} text="Staff" onPress={() => setStaff(true)} />}
         </View>
-        <Search value={sq} onChangeText={setSq} placeholder={vanShops ? 'Search shops' : 'Search customers'} />
+        <Search value={sq} onChangeText={setSq} placeholder={staff ? 'Search staff' : 'Search shops'} />
         <FlatList style={{ maxHeight: 380 }} keyboardShouldPersistTaps="handled"
-          data={(vanShops ? d.shops.filter((r) => !d.counter.some((c) => c.id === r.id)) : d.counter).filter((r) => !sl || `${r.name} ${r.area} ${r.code} ${r.phone}`.toLowerCase().includes(sl))}
+          data={(staff ? d.staff : d.shops).filter((r) => !sl || `${r.name} ${r.area} ${r.code} ${r.phone}`.toLowerCase().includes(sl))}
           keyExtractor={(r) => String(r.id)}
           renderItem={({ item: r }) => (
             <Pressable onPress={() => { setRid(r.id); setPick(false); setSq(''); }} style={[s.row, { paddingVertical: 10, borderBottomWidth: 1, borderColor: C.line }]}>
               <View style={{ flex: 1 }}>
                 <Text style={s.t}>{r.name}</Text>
-                <Text style={s.sub}>{db.isWalkIn(r) ? 'Walk-in (paid in full)' : r.area === db.RETAIL_AREA ? 'Retail customer' : d.counter.some((c) => c.id === r.id) ? 'Counter' : r.route || r.area}{r.due > 0 ? ` · due ${inr(r.due)}` : ''}</Text>
+                <Text style={s.sub}>{staff ? 'Staff' : r.route || 'Collects at the stock point'}{r.due > 0 ? ` · due ${inr(r.due)}` : ''}</Text>
               </View>
               {r.id === shopId && <Ionicons name="checkmark-circle" size={22} color={C.green} />}
             </Pressable>
           )} />
-        </>}
       </Sheet>
     </SafeAreaView>
   );

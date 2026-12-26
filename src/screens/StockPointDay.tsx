@@ -9,7 +9,7 @@ import { Section, Row } from './DayClose';
 
 const time = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
 
-/** The Uttamam stock point's own day: its stock (in, to vans, back, sold here, closing) and its retail sales. Stock login, ops and admin. */
+/** The Uttamam stock point's own day: its stock (in, to vans, back, sold here, closing) and its sales. Stock login, ops and admin. */
 export default function StockPointDay({ navigation }: any) {
   const [d] = useData(() => { const day = db.workDay(); return { day, x: db.stockPointStatement(day), held: db.leakedList(day), back: db.gcmmfBack(day, day + 86400e3) }; });
   const held = Math.round(d.held.reduce((a, x) => a + x.held, 0) * 1000) / 1000;
@@ -26,7 +26,7 @@ export default function StockPointDay({ navigation }: any) {
           {Math.abs(g.adjusted - d.back) > 1e-9 ? <Row k={g.adjusted - d.back < 0 ? '− Corrections (admin)' : '+ Corrections (admin)'} v={`${Math.round(Math.abs(g.adjusted - d.back) * 1000) / 1000}`} /> : null}
           <Row k="− Given to vans (shop bills)" v={`${x.toVans}`} tone={C.red} />
           <Row k="+ Back from vans / returns (good)" v={`${g.back}`} tone={C.green} />
-          <Row k="− Sold here (retail)" v={`${x.retailQty}`} tone={C.red} />
+          <Row k="− Sold here" v={`${x.retailQty}`} tone={C.red} />
           {g.damaged ? <Row k="− Damaged" v={`${g.damaged}`} tone={C.red} /> : null}
           {g.counted ? <Row k={g.counted < 0 ? '− Closing count: short' : '+ Closing count: extra'} v={`${Math.abs(g.counted)}`} tone={g.counted < 0 ? C.red : C.green} /> : null}
           <Row k="= Closing stock" v={`${g.closing}`} big />
@@ -43,10 +43,10 @@ export default function StockPointDay({ navigation }: any) {
   );
 }
 
-/** Retail sales made at the Uttamam stock point on the working date (also on the Uttamam stock point login's Home). */
+/** Sales made at the Uttamam stock point on the working date (also on the Uttamam stock point login's Home). */
 export function RetailSales({ x, navigation }: { x: ReturnType<typeof db.stockPointStatement>; navigation: any }) {
   return (
-    <Section icon="storefront-outline" title="Retail sales here">
+    <Section icon="storefront-outline" title="Sold at the stock point">
       <Row k={`${x.retail.length} sale${x.retail.length === 1 ? '' : 's'}`} v={inr(x.sales)} big />
       <Row k="Cash received" v={inr(x.cash)} tone={C.green} />
       <Row k="UPI received" v={inr(x.upi)} tone={C.green} />

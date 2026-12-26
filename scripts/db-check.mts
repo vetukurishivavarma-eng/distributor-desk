@@ -700,26 +700,19 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   assert.equal(D.retailers().find((x) => x.id === sh.id)!.due, Math.round((due0 + 1.5) * 100) / 100, 'paid sales add nothing to dues; credit and part-paid do');
   assert.throws(() => D.stockPointSale(sh.id, [], { mode: 'Cash', amount: 0 }), /at least one/);
   D.setRole('delivery', 9); assert.throws(() => D.stockPointSale(sh.id, [{ product: prod(), qty: 1 }], { mode: 'Cash', amount: 1 }), /cannot do this/);
-  // 1.43.5 named retail customers at the counter: the stock login adds one; dues go on them; the walk-in pays in full
+  // 26-Dec-2026: the stock point is wholesale: retailers and the staff list only, nothing to the old walk-in, its past stays
   {
-    D.setRole('ops', 9); D.saveRetailer({ name: 'Uttamam counter sale TEST', phone: '', area: '', code: '', opening_due: 0, credit_limit: 0, route: '', route_days: 127, route_seq: 0 });
-    const w = D.retailers().find((x) => x.name === 'Uttamam counter sale TEST')!;
+    D.setRole('ops', 9); const mk = (name: string, area: string, route = '') => { D.saveRetailer({ name, phone: '', area, code: '', opening_due: 0, credit_limit: 0, route, route_days: 127, route_seq: 0 }); return D.retailers().find((x) => x.name === name)!; };
+    const w = mk('Counter sale TEST', ''), c = mk('Staff member TEST', D.RETAIL_AREA), v = mk('Zz van shop TEST', '', 'Test Van'), h = mk('Zz collects TEST', '');
+    D.placeOrder(w.id, [{ product: prod(), qty: 1 }], 'an old walk-in bill'); const due = D.retailers().find((x) => x.id === w.id)!.due;
     D.setRole('stock', 9);
-    assert.ok(D.isWalkIn(w) && D.counterShops()[0] && D.isWalkIn(D.counterShops()[0]), 'walk-in first among the counter customers');
-    assert.throws(() => D.stockPointSale(w.id, [{ product: prod(), qty: 1 }], { mode: 'Credit', amount: 0 }), /walk-in sale is paid in full/);
-    assert.throws(() => D.stockPointSale(w.id, [{ product: prod(), qty: 2 }], { mode: 'Cash', amount: 1 }), /walk-in sale is paid in full/);
-    D.stockPointSale(w.id, [{ product: prod(), qty: 1 }], { mode: 'Cash', amount: 1 });
-    const id = D.addRetailCustomer('  Ramana   flat 203 ', '98480 12345');
-    const c = D.retailers().find((x) => x.id === id)!;
-    assert.deepEqual([c.name, c.route, c.area, c.credit_limit], ['Ramana flat 203', '', D.RETAIL_AREA, 0], 'a retail customer of the stock point');
-    assert.ok(D.counterShops().some((x) => x.id === id), 'served at the counter');
-    assert.throws(() => D.addRetailCustomer('ramana FLAT 203'), /already in the list/);
-    assert.throws(() => D.addRetailCustomer('Walk-in'), /walk-in counter/);
-    D.stockPointSale(id, [{ product: prod(), qty: 2 }], { mode: 'Credit', amount: 0 });
-    assert.equal(D.retailers().find((x) => x.id === id)!.due, 2, 'the due goes on the named customer');
-    assert.ok(D.isRetailCustomer(c) && D.isRetailCustomer(w) && !D.isRetailCustomer(D.retailers().find((x) => x.route && x.route !== 'Stock point')!), 'counter customers apart from the shops (1.43.6)');
-    D.setRole('delivery', 9); assert.throws(() => D.addRetailCustomer('Someone'), /cannot do this/);
-    D.setRole('stock', 9);
+    const b = D.stockPointBuyers(), at = (id: number) => b.shops.findIndex((x) => x.id === id);
+    assert.ok(![...b.shops, ...b.staff].some((x) => D.isWalkIn(x)), 'no walk-in to choose');
+    assert.ok(at(h.id) >= 0 && at(h.id) < at(v.id) && at(c.id) < 0 && b.staff.some((x) => x.id === c.id), 'who collects here first; staff apart');
+    assert.throws(() => D.stockPointSale(w.id, [{ product: prod(), qty: 1 }], { mode: 'Cash', amount: 1 }), /only to retailers/);
+    assert.equal(D.retailers().find((x) => x.id === w.id)!.due, due, 'its old bill and due stay');
+    D.stockPointSale(c.id, [{ product: prod(), qty: 2 }], { mode: 'Credit', amount: 0 });
+    assert.equal(D.retailers().find((x) => x.id === c.id)!.due, 2, 'a staff packet goes on their own due');
   }
   // 1.27.0 the stock point's own day: given to vans vs sold here (retail), the retail money
   D.setRole('stock', 9);
@@ -1029,7 +1022,8 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   const day = D.workDay(), tmr = day + 864e5;
   const pid = D.saveProduct({ name: 'Order milk 24x500 ml Pouch', code: 'ORDCP01', unit: '500 ml', category: 'Milk', price: 1, mrp: 1, stock: 100, low_at: 0 });
   const P = () => D.products().find((x) => x.id === pid)!;
-  const shop = D.retailers()[2];
+  D.saveRetailer({ name: 'Two orders TEST', phone: '', area: '', code: '', opening_due: 0, credit_limit: 0, route: 'Two orders Van', route_days: 127, route_seq: 1 }); // its own shop: other checks bill the shops above
+  const shop = D.retailers().find((r) => r.name === 'Two orders TEST')!;
   D.setRequest(shop.id, tmr, [{ product: P(), qty: 10 }]);                       // last night: order 1 for tomorrow
   assert.equal(D.nextOrderNo(shop.id, tmr), 2);
   D.setRequest(shop.id, tmr, [{ product: P(), qty: 3 }], D.nextOrderNo(shop.id, tmr)); // a new order on the day
@@ -1660,7 +1654,7 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal(D.ordersOf(sh.id).find((o) => o.line === 'badam')!.total, 100, 'existing Badam bill is unchanged');
   assert.ok(!D.billMismatches(wd).some((x) => x.rid === sh.id), 'retired products do not show false bill mismatches');
   // stock point sale of both: two counter bills, the money split by bill
-  const pt = D.counterShops()[0] ?? sh;
+  const pt = D.stockPointBuyers().shops[0] ?? sh;
   const sp = D.stockPointSale(pt.id, [{ product: T, qty: 1 }, { product: B, qty: 1 }], { mode: 'Cash', amount: 1000 });
   assert.ok(sp.id);
   // 1.43.8: the Badam milk dashboard (bottles, sales, profit, collected, dues, stock, owed to Uttamam)

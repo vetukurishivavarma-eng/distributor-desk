@@ -210,6 +210,7 @@ async function checkLinked(c, me, t, k, d) {
       }
       return { ...d, qty: 0 };
     }
+    // 26-Dec-2026: the app no longer makes these (the stock point is wholesale); still taken from a phone not updated yet, so its sale is not lost
     // a retail customer named at the counter (1.43.5, client 10-Dec-2026: "retail customer names for sale in the retail shop so that dues
     // for a specific person can be added"): only a NEW customer of the stock point (no route, no credit limit, no location)
     if (t === 'retailers') {

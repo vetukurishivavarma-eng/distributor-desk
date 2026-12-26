@@ -1737,30 +1737,16 @@ export function stockPointStatement(day: number) {
 /** Van bills before today's morning check: a warning only, never a block (client 5-Dec-2026: "tallying should not block any process"). */
 export const morningCheckPending = () => isWorkToday() && db.getFirstSync<{ n: number }>("SELECT COUNT(*) n FROM stock_moves WHERE kind = 'mcount' AND created_at >= ?", today0())!.n === 0;
 export const MORNING_WARN = 'The morning stock check is not saved yet. Bills made now use the stock the app expects, not the counted shelf. Count the shelf first if you can.';
-/** Shops served at the stock point (no van route, e.g. the walk-in counter shop): the default customer of a stock point sale; walk-in first. */
-export const counterShops = () => retailers().filter((r) => pointOf(r.route) === MAIN_POINT).sort((a, b) => Number(isWalkIn(b)) - Number(isWalkIn(a)) || a.name.localeCompare(b.name));
-/** The nameless walk-in customer of the counter ("Uttamam counter sale"): sold for cash / UPI only, never on due. */
+/** The nameless walk-in customer of the old counter: its past bills stay, nothing new is sold to it (26-Dec-2026: the stock point is wholesale). */
 export const isWalkIn = (r: { name: string }) => /counter sale|walk.?in/i.test(r.name);
 export const RETAIL_AREA = 'Retail customer';
-/** A named counter customer (1.43.5): kept apart from the shops (client 10-Dec-2026: "retailers should not be added with retail customers"). */
-export const isRetailCustomer = (r: { area: string; name: string }) => r.area === RETAIL_AREA || isWalkIn(r); // the walk-in counter goes with them
-/**
- * A retail customer of the Uttamam stock point (1.43.5, client 10-Dec-2026: "retail customer names to be inserted for sale in the retail
- * shop so that if any dues for a specific person can be added, or keep others as walk-in"): a customer with no route, served at the
- * counter, with their own dues. The stock point login may add one (not change it).
- */
-export function addRetailCustomer(name: string, phone = '') {
-  need('stock');
-  const n = name.trim().replace(/\s+/g, ' ');
-  if (n.length < 2) throw new Error('Type the customer\'s name.');
-  if (isWalkIn({ name: n })) throw new Error('That name is the walk-in counter. Type the customer\'s own name.');
-  const same = db.getFirstSync<{ id: number; route: string }>('SELECT id, route FROM retailers WHERE LOWER(name) = LOWER(?)', n);
-  if (same) throw new Error(`${n} is already in the list${pointOf(same.route) === MAIN_POINT ? '' : ' (as a van shop)'}: pick it from the list.`);
-  const id = newId();
-  db.runSync('INSERT INTO retailers(id, name, phone, area, code, opening_due, credit_limit, route, route_days, route_seq, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-    id, n, phone.replace(/[^0-9+ ]/g, '').trim(), RETAIL_AREA, '', 0, 0, '', 127, 0, Date.now());
-  changed();
-  return id;
+/** Named people at the stock point (1.43.5), kept apart from the shops: in practice the staff, who take a packet on their own due. */
+export const isRetailCustomer = (r: { area: string; name: string }) => r.area === RETAIL_AREA || isWalkIn(r); // the old walk-in counter goes with them
+export const isStaffBuyer = (r: { area: string; name: string }) => isRetailCustomer(r) && !isWalkIn(r);
+/** Who can buy at the stock point: retailers (those with no van route, who collect here, first) and the staff list; never a walk-in. */
+export function stockPointBuyers() {
+  const here = (r: RetailerRow) => Number(pointOf(r.route) === MAIN_POINT), all = retailers();
+  return { shops: all.filter((r) => !isRetailCustomer(r)).sort((a, b) => here(b) - here(a) || a.name.localeCompare(b.name)), staff: all.filter(isStaffBuyer).sort((a, b) => a.name.localeCompare(b.name)) };
 }
 /**
  * Sale at the stock point (admin, ops, stock login; client 5-Dec-2026): a counter bill (never on a van) and, unless on credit, the
@@ -1772,10 +1758,7 @@ export function stockPointSale(retailerId: number, lines: BillLine[], pay: { mod
   if (lines.some((l) => !(l.qty > 0))) throw new Error('Quantities must be more than 0.');
   if (pay.mode !== 'Credit' && !(pay.amount >= 0)) throw new Error('Amount received must be 0 or more.');
   const who = retailer(retailerId);
-  if (who && isWalkIn(who)) {
-    const total = round2(lines.reduce((a, l) => a + l.qty * (ratesOf(retailerId).get(l.product.id) ?? l.product.price), 0));
-    if (pay.mode === 'Credit' || pay.amount < total - 0.005) throw new Error('A walk-in sale is paid in full. For a due, choose the customer by name (or add them as a new customer).');
-  }
+  if (who && isWalkIn(who)) throw new Error('The Uttamam stock point sells only to retailers. Choose the shop.');
   const now = stamp();
   assertOpen(now);
   let id = 0;
