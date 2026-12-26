@@ -48,6 +48,7 @@ export function Collect({ navigation, route }: any) {
           <Chip on={!way} text="All" onPress={() => setWay('')} />
           {d.list.ways.map((w) => <Chip key={w.label} on={way === w.label} text={`${w.label} ${inr(w.amount)}`} onPress={() => setWay(way === w.label ? '' : w.label)} />)}
         </View>}
+        {db.canMarkPays() && <Btn kind="ghost" icon="checkbox-outline" title="How each shop paid (mark cash / UPI)" onPress={() => navigation.navigate('MarkPayments')} />}
         {whole && <Search value={q} onChangeText={setQ} placeholder="Search shop, area, route or phone" />}
         {!d.list.shops.length ? (
           <View style={[s.card, { gap: 6 }]}>

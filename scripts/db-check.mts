@@ -1585,6 +1585,17 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     const me = () => D.paymentsToMark().find((x) => x.id === cs.id)!, get = (a: number) => D.paymentsOf(cs.id).find((p) => p.amount === a)!, ids = () => me().open.map((p) => p.id), Z = { label: 'UPI to Owner Z', mode: 'UPI', to: 'Owner Z' };
     assert.ok(ids().includes(get(61).id) && ids().includes(get(64).id) && !ids().includes(get(62).id) && !ids().includes(get(63).id));
     assert.throws(() => D.markPayments(ids(), Z), /frozen|closed/); assert.equal(get(61).upi_to, '', 'one frozen day in it: none are changed');
+    { // 1.46.42 the admin lets ops / one delivery login mark earlier days: how it was paid only
+      const B = { label: '', mode: 'UPI', to: 'BOI' }, C1 = { label: '', mode: 'Cash', to: '' };
+      assert.throws(() => D.setMarkAllowed('ops', true)); D.setRole('admin', 1); D.setMarkAllowed('ops', true); D.setRole('ops', 9);
+      D.markPayments([get(64).id], B); assert.equal(get(64).upi_to, 'BOI'); assert.throws(() => D.deletePayment(get(64).id), /frozen|closed/, 'still frozen for the rest');
+      D.setRole('delivery', 91); assert.throws(() => D.markPayments([get(64).id], Z), /cannot do this/); assert.ok(!D.canMarkPays());
+      D.setRole('admin', 1); D.setMarkAllowed('ops', false); D.setMarkAllowed(91, true); D.setRole('delivery', 91); D.setEditor('Coll Q'); assert.ok(D.canMarkPays());
+      D.markPayments([get(64).id], C1); D.markPayments([get(64).id], B); D.addPayment(cs.id, 65, 'Cash', ''); D.addPayment(cs.id, 66, 'UPI', '', 'amul', 'Coll Q');
+      for (const n of [65, 66]) assert.throws(() => D.markPayments([get(n).id], B), /counted with you/, 'not off their own name');
+      D.setRole('delivery', 92); assert.throws(() => D.markPayments([get(64).id], Z)); D.setEditor(''); D.setRole('admin', 1); D.setMarkAllowed(91, false); for (const n of [65, 66]) D.deletePayment(get(n).id); D.setRole('ops', 9);
+      assert.throws(() => D.markPayments([get(64).id], Z), /frozen|closed/, 'off again');
+    }
     const was = get(500)?.upi_to; D.setRole('admin', 1); D.markPayments([get(61).id, get(64).id], Z);
     assert.deepEqual([get(61).upi_to, get(64).upi_to, get(62).upi_to, get(63).mode, get(500)?.upi_to], ['Owner Z', 'Owner Z', 'BOI', 'Cash', was]);
     assert.ok(me().how.some((h) => h.label === 'UPI to Owner Z' && h.amount === 125), 'the total to any other person is shown'); assert.ok(D.cashPeople().includes('Owner Z'), 'who then holds that money');

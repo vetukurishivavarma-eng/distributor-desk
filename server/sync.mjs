@@ -284,6 +284,17 @@ async function checkLinked(c, me, t, k, d) {
     if (!p || !(Math.abs(Number(d.price) - want) < 0.005)) return 'The rate must be the shop\'s rate.';
     return Number(d.qty) > 0 ? d : 'Quantity must be more than 0.';
   }
+  // a delivery login adds payments; it changes a saved one only when the admin allowed it, and only how it was paid (1.46.42)
+  if (me.role === 'delivery' && t === 'payments') {
+    const cur = await live(c, t, k);
+    if (!cur) return d;
+    const mode = d.mode ?? cur.mode, to = mode === 'UPI' ? d.upi_to ?? cur.upi_to ?? '' : '';
+    if (Number(d.amount) !== Number(cur.amount) || String(d.retailer_id) !== String(cur.retailer_id) || Number(d.created_at) !== Number(cur.created_at)) return 'A delivery login cannot change a saved payment.';
+    if (mode === cur.mode && to === (cur.upi_to ?? '')) return cur; // the same payment sent again
+    if ((await live(c, 'settings', `mark_old:${me.id}`))?.v !== '1' || !['Cash', 'UPI'].includes(mode) || !['Cash', 'UPI'].includes(cur.mode)) return 'Your login cannot change how a payment was made.';
+    if (cur.mode === 'Cash' ? cur.by_name === me.name : cur.upi_to === me.name) return 'This money is counted with you. Ask ops or admin to change it.';
+    return { ...cur, mode, upi_to: to };
+  }
   if (me.role === 'delivery' && t === 'days') {
     // load received (1.37.6): a delivery login writes only its own load check
     return new RegExp(`^load \\d{4}-\\d{2}-\\d{2} ${me.id}$`).test(String(k)) && d.k === k ? { ...d, by_name: String(d.by_name ?? '').slice(0, 60) } : 'A delivery login can only confirm its own load.';

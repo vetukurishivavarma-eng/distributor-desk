@@ -73,8 +73,8 @@ assert.equal((await call('GET', '/auth/me', null, D)).s, 401);
   const pushed = await call('POST', '/sync/push', { changes: [{ t: 'payments', k: '777', ts: Date.now(), d: { id: 777, retailer_id: 1, amount: 99, mode: 'Cash', note: '', created_at: Date.now() } }] }, V);
   assert.equal(pushed.s, 200);
   { // 1.46.39: where a UPI payment went survives a change from an older app that does not know the column
-    const row = (d) => call('POST', '/sync/push', { changes: [{ t: 'payments', k: '778', ts: Date.now() + (d.n ?? 0), d: { id: 778, retailer_id: 1, amount: 5, mode: 'UPI', note: '', created_at: Date.now(), ...d } }] }, V);
-    await row({ upi_to: 'BOI' }); await row({ amount: 6, n: 5 });
+    const at = Date.now(), row = (d, tok = V) => call('POST', '/sync/push', { changes: [{ t: 'payments', k: '778', ts: Date.now() + (d.n ?? 0), d: { id: 778, retailer_id: 1, amount: 5, mode: 'UPI', note: '', created_at: at, ...d } }] }, tok);
+    await row({ upi_to: 'BOI' }); assert.equal((await row({ amount: 6, n: 5 })).j.rejected.length, 1, 'a delivery login cannot change a saved amount'); await row({ amount: 6, n: 6 }, A);
     const r = (await pool.query("SELECT d FROM desk_rows WHERE t = 'payments' AND k = '778'")).rows[0].d; assert.deepEqual([r.amount, r.upi_to], [6, 'BOI']);
   }
   const before = (await pool.query("SELECT d, by_user FROM desk_rows WHERE t = 'payments' AND k = '777'")).rows[0];

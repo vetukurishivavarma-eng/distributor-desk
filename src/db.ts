@@ -1957,16 +1957,25 @@ export function paymentsToMark(): MarkShop[] {
   const t = (x: MarkShop) => x.open.reduce((a, p) => a + p.amount, 0);
   return [...m.values()].sort((a, b) => t(b) - t(a) || a.name.localeCompare(b.name));
 }
-/** Say how several payments were paid: all or none (a frozen day in it: nobody but the admin). */
+/** Who may say how a payment of an earlier day was made, given by the admin (26-Dec-2026: "for old data I can make done through ops",
+ *  "give the same to [the collector]"): 'ops' = every ops login, or one delivery login's id. Never the amount, shop or date. */
+export const markAllowed = (who: 'ops' | number) => db.getFirstSync<{ v: string }>('SELECT v FROM settings WHERE k = ?', `mark_old:${who}`)?.v === '1';
+export function setMarkAllowed(who: 'ops' | number, on: boolean) { need('admin'); db.runSync('INSERT OR REPLACE INTO settings(k, v) VALUES (?, ?)', `mark_old:${who}`, on ? '1' : '0'); changed(); }
+export const canMarkOld = () => isAdmin() || (isOps() ? markAllowed('ops') : isDelivery() && markAllowed(me));
+/** May open "How each shop paid": ops (today's payments always), and a delivery login the admin allowed. */
+export const canMarkPays = () => isOps() || canMarkOld();
+/** Say how several payments were paid: all or none (a frozen day in it: the admin, or ops when the admin allowed it). */
 export function markPayments(ids: number[], w: PayWay) {
-  need('ops');
+  if (!canMarkPays()) need('ops');
   if (w.mode !== 'Cash' && w.mode !== 'UPI') throw new Error('Cash or UPI.');
-  const to = w.mode === 'UPI' ? w.to : '', todo: number[] = [];
+  const to = w.mode === 'UPI' ? w.to : '', todo: number[] = [], old = canMarkOld();
   for (const id of ids) { // everything is checked before anything is changed
-    const p = db.getFirstSync<{ created_at: number; mode: string; upi_to: string }>('SELECT created_at, mode, upi_to FROM payments WHERE id = ?', id);
+    const p = db.getFirstSync<{ created_at: number; mode: string; upi_to: string; by_name: string }>('SELECT created_at, mode, upi_to, by_name FROM payments WHERE id = ?', id);
     if (!p) throw new Error('Payment not found.');
-    assertOpen(p.created_at); // a closed or earlier day: admin only
-    if (p.mode !== w.mode || p.upi_to !== to) todo.push(id);
+    if (p.mode === w.mode && p.upi_to === to) continue;
+    if (!(old && p.created_at >= MARK_FROM && (p.mode === 'Cash' || p.mode === 'UPI'))) assertOpen(p.created_at); // a closed or earlier day
+    if (isDelivery() && (p.mode === 'Cash' ? p.by_name === editor : p.upi_to === editor)) throw new Error('This money is counted with you. Ask ops or admin to change it.'); // nobody takes money off their own name
+    todo.push(id);
   }
   if (!todo.length) return;
   db.withTransactionSync(() => { for (const id of todo) db.runSync('UPDATE payments SET mode = ?, upi_to = ? WHERE id = ?', w.mode, to, id); });

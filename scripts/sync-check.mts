@@ -224,6 +224,17 @@ assert.equal(new Set([A.id(), B.id(), D.id(), N.id()]).size, 4);
   assert.deepEqual(cashRows.map((r: any) => [r.d.by_name, r.d.to_acct, r.d.amount]), [['cashrider', 'opsy', 35], ['cashrider', 'BOI', 25], ['cashrider', 'Central Bank', 20]]);
   await push([handover, bankCash, bankUpi, { t: 'payments', k: String(cashPayment) }, { t: 'settings', k: cashKey }]
     .map(({ t, k }) => ({ t, k, ts: cashAt + 1, d: null })), admin);
+  { // 1.46.42: a delivery login says how a saved payment was made only when the admin allowed it; nothing else of it
+    const u = await api('POST', '/users', { username: 'marker', password: 'secret1', role: 'delivery' }, admin), tok = await login('marker');
+    const at = Date.now(), old = D.id(), own = D.id(), key = `mark_old:${u.id}`, row = (id: number, x: object, ts: number) => ({ t: 'payments', k: String(id), ts, d: { id, retailer_id: R, amount: 70, created_at: at - 9 * 864e5, mode: 'UPI', note: '', upi_to: '', ...x } });
+    const bad = async (c: any, m: string) => assert.equal((await push([c], tok)).rejected.length, 1, m), good = async (c: any) => assert.deepEqual((await push([c], tok)).rejected, []);
+    assert.deepEqual((await push([row(old, {}, at)], admin)).rejected, []); await good(row(own, { mode: 'Cash' }, at)); await good(row(own, { mode: 'Cash' }, at)); // a retry
+    await bad(row(old, { upi_to: 'BOI' }, at + 1), 'not allowed yet'); await bad({ t: 'settings', k: key, ts: at, d: { k: key, v: '1' } }, 'cannot allow itself');
+    await push([{ t: 'settings', k: key, ts: at, d: { k: key, v: '1' } }], admin); await good(row(old, { upi_to: 'BOI', note: 'x' }, at + 2));
+    const got = (await all('&v=10')).find((r: any) => r.t === 'payments' && r.k === String(old)).d; assert.deepEqual([got.upi_to, got.note, got.by_name === u.name], ['BOI', '', false], 'only how it was paid');
+    await bad(row(old, { amount: 7 }, at + 3), 'never the amount'); await bad(row(own, { upi_to: 'BOI' }, at + 3), 'not off its own name');
+    await push([{ t: 'payments', k: String(old) }, { t: 'payments', k: String(own) }, { t: 'settings', k: key }].map((x) => ({ ...x, ts: at + 9, d: null })), admin);
+  }
   { // 25-Dec-2026: the stock point login sees and gives its own cash, only with the admin's tick
     const u = await api('POST', '/users', { username: 'cashstock', password: 'secret1', role: 'stock' }, admin), tok = await login('cashstock');
     const at = Date.now(), key = `cash_handover:${u.id}`, pay = D.id();
