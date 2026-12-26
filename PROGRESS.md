@@ -1979,3 +1979,10 @@ Fresh Cream 1 L, ₹5,700.13) was read as 24 × pack of 24 = 576 packets at ₹9
   unit, or a rate close to the MRP mean one packet each. PROMPT_OTHER says the same and "never multiply the quantity yourself".
 - db.receiveBill: another supplier's bill number already received under any supplier name is refused ("already in stock"); a short
   number (< 6 characters) must also have the same total. check.mjs: PCS / blank unit / rate≈MRP → 1, a real box stays; db-check: re-receive refused.
+
+## Server: GCMMF bill quantity repaired from amount / rate (built, not released; server only, app stays 1.46.12)
+Client 26-Dec: "How gold 1 litre is 75 crates" → "Wrongly reading 1 litre crates" (scan of bill 1166106439, 25-12-2026: Amul Gold
+12x1 L FCLCP02 35 CRT × 794.04 = 27,791.40; the faint 3 was read as 75).
+- parse.parseRows: a line whose qty × rate ≠ amount, where amount / rate is a whole number, takes that number as the quantity (the
+  quantity is the misread figure: rate and amount agree). The bill then still has to prove: lines = net and cases = the printed
+  "No. of Cases" (104 here, 144 with the misread). check.mjs: this bill's nine lines with 75 → 35 and proved.

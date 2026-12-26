@@ -155,6 +155,12 @@ export function parseRows(text) {
     const hsn = left.match(/\b0\d{5}\b/)?.[0] ?? '';
     const name = left.replace(/\b0\d{5}\b/, '').replace(code, '').replace(/^[\s\-|]+|[\s\-|]+$/g, '').replace(/\s*-\s*-\s*/g, ' - ').trim();
     const it = { hsn, code, name, mrp: n(mrp), units_per_case: n(upc), qty: n(qty), qty_unit: unit.toUpperCase(), rate: n(rate), amount: n(amount), tax: n(tax) || 0 };
+    // 26-Dec-2026: bill 1166106439, Gold 12x1 L "35 CRT" (faint 3) read as 75: rate and amount agree on 35 (27,791.40 / 794.04),
+    // so a quantity that breaks qty x rate = amount, where amount / rate is a whole number, is the misread figure
+    if (!near(it.qty * it.rate, it.amount, 0.03 + it.qty * 0.006) && it.rate > 0) {
+      const q = Math.round(it.amount / it.rate);
+      if (q > 0 && near(q * it.rate, it.amount, 0.03 + q * 0.006)) { it.repaired = `quantity ${it.qty} read, ${q} from amount / rate`; it.qty = q; }
+    }
     if (!near(it.qty * it.rate, it.amount, 0.03 + it.qty * 0.006)) problems.push(`${code}: ${it.qty} x ${it.rate} != ${it.amount}`);
     else if (it.tax && ![0.05, 0.12, 0.18].some((g) => near(it.tax, it.amount * g, Math.max(0.05, it.amount * 0.002)))) problems.push(`${code}: GST ${it.tax} is not 5/12/18% of ${it.amount}`);
     if (!costOk(it)) problems.push(`${code}: cost per packet ${(it.rate / (it.units_per_case || 1)).toFixed(2)} vs MRP ${it.mrp} is not plausible`);
