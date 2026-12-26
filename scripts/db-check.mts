@@ -1579,6 +1579,16 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     D.addTransfer(tot0 + 5000, 'BOI', 'older cash too', D.stamp(), 'Collection', 'deposit');
     assert.ok(D.cashLedger(wd).people.every((x) => x.closing > -0.01), 'nobody goes below 0'); assert.ok(Math.abs(D.cashLedger(wd).total) < 0.01);
     assert.ok(D.cashLedger(wd).fromCollections >= tot0 + 5300); }
+  { // 1.46.41 mark how a shop paid, all its UPI at once; cash and what is marked already stay
+    const base = D.workDay(); D.addPayment(cs.id, 61, 'UPI', ''); D.addPayment(cs.id, 62, 'UPI', '', 'amul', 'BOI'); D.addPayment(cs.id, 63, 'Cash', '');
+    D.setRole('admin', 1); D.setWorkDay(base - 3 * 864e5); D.addPayment(cs.id, 64, 'UPI', ''); D.setWorkDay(base); D.setRole('ops', 9);
+    const me = () => D.paymentsToMark().find((x) => x.id === cs.id)!, get = (a: number) => D.paymentsOf(cs.id).find((p) => p.amount === a)!, ids = () => me().open.map((p) => p.id), Z = { label: 'UPI to Owner Z', mode: 'UPI', to: 'Owner Z' };
+    assert.ok(ids().includes(get(61).id) && ids().includes(get(64).id) && !ids().includes(get(62).id) && !ids().includes(get(63).id));
+    assert.throws(() => D.markPayments(ids(), Z), /frozen|closed/); assert.equal(get(61).upi_to, '', 'one frozen day in it: none are changed');
+    const was = get(500)?.upi_to; D.setRole('admin', 1); D.markPayments([get(61).id, get(64).id], Z);
+    assert.deepEqual([get(61).upi_to, get(64).upi_to, get(62).upi_to, get(63).mode, get(500)?.upi_to], ['Owner Z', 'Owner Z', 'BOI', 'Cash', was]);
+    for (const a of [61, 62, 63, 64]) D.deletePayment(get(a).id); D.setRole('ops', 9);
+  }
   { // 1.46.39 the money trail: shops paid = in the bank + with people + gap
     for (const t of D.allTransfers().filter((t) => t.from_acct === 'Collection' && t.at >= D.CASH_FROM)) D.deleteTransfer(t.id);
     const t0 = D.moneyTrail(wd), near = (a: number, b: number, m: string) => assert.ok(Math.abs(a - b) < 0.01, `${m}: ${a} is not ${b}`);

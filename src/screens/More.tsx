@@ -78,6 +78,7 @@ export default function More({ navigation }: any) {
           <Btn kind="ghost" icon="map-outline" title="Collection routes (morning / evening shops per collector)" onPress={() => navigation.navigate('CollectRoutes')} />
           <Btn kind="ghost" icon="phone-portrait-outline" title="PhonePe shops (who has stopped paying)" onPress={() => navigation.navigate('PhonePe')} />
           <Btn kind="ghost" icon="business-outline" title="Other suppliers (bills not from GCMMF, what we owe)" onPress={() => navigation.navigate('Suppliers')} />
+          <Btn kind="ghost" icon="checkbox-outline" title="How each shop paid (cash / UPI account, from 1 Dec)" onPress={() => navigation.navigate('MarkPayments')} />
           <Btn kind="ghost" icon="cash-outline" title="Cash in hand (deposit / hand over)" onPress={() => navigation.navigate('CashHand')} />
           <Btn kind="ghost" icon="swap-horizontal-outline" title="Collections vs bank transfers" onPress={() => navigation.navigate('BankCheck')} />
           <Btn kind="ghost" icon="scale-outline" title="Balances: BOI, Central Bank, GCMMF (expected vs statement)" onPress={() => navigation.navigate('Balances')} />

@@ -1939,15 +1939,34 @@ export function deletePayment(id: number) {
   db.runSync('DELETE FROM payments WHERE id = ?', id); changed();
 }
 /** 1.41.0 (client 7-Dec-2026: "22 payments received by Prasad might be cash or UPI"): ops switch a payment between Cash and UPI on an open day. */
-export function setPaymentMode(id: number, mode: 'Cash' | 'UPI', upiTo = '') {
+export const setPaymentMode = (id: number, mode: 'Cash' | 'UPI', upiTo = '') => markPayments([id], { label: '', mode, to: upiTo });
+/** 1.46.41: every payment since 1 December by shop; `open` = its UPI payments with no account said. Most to mark first. */
+export const MARK_FROM = new Date(2026, 11, 1).getTime();
+export type MarkShop = { id: number; name: string; route: string; pays: { id: number; at: number; amount: number; mode: string; upi_to: string }[]; open: { id: number; amount: number }[] };
+export function paymentsToMark(): MarkShop[] {
+  const m = new Map<number, MarkShop>();
+  for (const p of db.getAllSync<{ id: number; at: number; amount: number; mode: string; upi_to: string; rid: number; name: string; route: string }>(`SELECT p.id, p.created_at at, p.amount, p.mode, p.upi_to, r.id rid, r.name, r.route
+      FROM payments p JOIN retailers r ON r.id = p.retailer_id WHERE p.created_at >= ? ORDER BY p.created_at DESC`, MARK_FROM)) {
+    const x = m.get(p.rid) ?? { id: p.rid, name: p.name, route: p.route || MAIN_POINT, pays: [], open: [] }; m.set(p.rid, x);
+    x.pays.push(p); if (p.mode === 'UPI' && !p.upi_to) x.open.push(p);
+  }
+  const t = (x: MarkShop) => x.open.reduce((a, p) => a + p.amount, 0);
+  return [...m.values()].sort((a, b) => t(b) - t(a) || a.name.localeCompare(b.name));
+}
+/** Say how several payments were paid: all or none (a frozen day in it: nobody but the admin). */
+export function markPayments(ids: number[], w: PayWay) {
   need('ops');
-  if (mode !== 'Cash' && mode !== 'UPI') throw new Error('Cash or UPI.');
-  const p = db.getFirstSync<{ created_at: number; mode: string; upi_to: string }>('SELECT created_at, mode, upi_to FROM payments WHERE id = ?', id);
-  if (!p) throw new Error('Payment not found.');
-  assertOpen(p.created_at); // a closed day: admin corrects it (Corrections)
-  const to = mode === 'UPI' ? upiTo : '';
-  if (p.mode === mode && p.upi_to === to) return;
-  db.runSync('UPDATE payments SET mode = ?, upi_to = ? WHERE id = ?', mode, to, id); changed();
+  if (w.mode !== 'Cash' && w.mode !== 'UPI') throw new Error('Cash or UPI.');
+  const to = w.mode === 'UPI' ? w.to : '', todo: number[] = [];
+  for (const id of ids) { // everything is checked before anything is changed
+    const p = db.getFirstSync<{ created_at: number; mode: string; upi_to: string }>('SELECT created_at, mode, upi_to FROM payments WHERE id = ?', id);
+    if (!p) throw new Error('Payment not found.');
+    assertOpen(p.created_at); // a closed or earlier day: admin only
+    if (p.mode !== w.mode || p.upi_to !== to) todo.push(id);
+  }
+  if (!todo.length) return;
+  db.withTransactionSync(() => { for (const id of todo) db.runSync('UPDATE payments SET mode = ?, upi_to = ? WHERE id = ?', w.mode, to, id); });
+  changed();
 }
 /** A day's payments (Cash / UPI to check), newest first, with the shop and who entered it. */
 export const paymentsOn = (day: number) => db.getAllSync<{ id: number; amount: number; mode: string; upi_to: string; at: number; by: string; note: string; shop: string; route: string }>(

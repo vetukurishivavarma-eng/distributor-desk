@@ -881,6 +881,7 @@ function leakLog(from, to) {
 var standingOf = (rid) => db.getAllSync("SELECT product_id, qty FROM standing WHERE retailer_id = ?", rid);
 var cratesBetween = (from, to) => db.getFirstSync("SELECT COALESCE(SUM(given),0) given, COALESCE(SUM(taken),0) taken FROM crates WHERE created_at >= ? AND created_at < ?", from, to);
 var payText = (p) => p.mode === "UPI" && p.upi_to ? `UPI to ${p.upi_to}` : p.mode;
+var MARK_FROM = new Date(2026, 11, 1).getTime();
 function orderLines(orderId) {
   return db.getAllSync(`SELECT i.*, COALESCE((SELECT SUM(r.qty) FROM returns r WHERE r.item_id = i.id), 0) returned
     FROM order_items i WHERE i.order_id = ? ORDER BY i.id`, orderId).map((l) => ({ ...l, left: round2(l.qty - l.returned) }));

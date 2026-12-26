@@ -77,8 +77,8 @@ export default function MoneyTrail({ navigation }: any) {
 
         {t.unsaid.count > 0 && <View style={[s.card, { gap: 6 }]}>
           <Text style={s.h2}>UPI with no account ({t.unsaid.count})</Text>
-          <Text style={s.sub}>{inr(Math.round(t.unsaid.amount))} in the last 7 days was entered only as “UPI”. Say which account each went to, so it can be followed. For another day, change the date at the top first.</Text>
-          {edit && <Btn kind="ghost" icon="create-outline" title="Choose the account (this day's payments)" onPress={() => go('CashHand', { pays: true })} />}
+          <Text style={s.sub}>{inr(Math.round(t.unsaid.amount))} in the last 7 days was entered only as “UPI”. Say which account each went to, so it can be followed.</Text>
+          {edit && <Btn kind="ghost" icon="create-outline" title="Choose the account, shop by shop" onPress={() => go('MarkPayments')} />}
         </View>}
 
         {t.unnamed.length > 0 && <View style={[s.card, { gap: 0 }]}>

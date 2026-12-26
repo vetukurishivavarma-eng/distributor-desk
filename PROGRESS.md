@@ -2012,3 +2012,8 @@ Client: while typing tomorrow's order, show tomorrow's indent and let it be rais
 - `NewOrder` for a coming day shows all orders against the indent, counting what is being typed. `indentMoney`: GCMMF + BOI + with people
   against the expected bill; dues apart; a warning while the money trail has a gap.
 - `markIndentSent` / `indentSent`: a `days` row "indent sent <date>" when it is opened in WhatsApp, so a later change shows.
+
+## 1.46.41 (167): mark how each shop paid, shop by shop, from 1 December (26 Dec 2026)
+Client: "I need to update from 1st to till date", "mark all the entries". `MarkPayments` (More, and Collection → Choose the account):
+one tap marks all of a shop's UPI payments with no account; open the shop to change any single payment (cash too).
+`markPayments` checks every payment first, then saves all in one transaction (`changed()` must stay outside a transaction).
