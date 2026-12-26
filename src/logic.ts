@@ -621,6 +621,21 @@ export function billCheck(b: CheckBill, picks: (CheckProduct | null | 'new')[], 
   if (totalOk === false) add(-1, `lines add up to ${n2(sum + tax)}, the bill total is ${n2(b.total)}`);
   return { issues, lines: b.items.length, packets, crates: crt, cratesOk, sum: round2(sum + tax), totalOk };
 }
+/**
+ * What "Add to stock" is about to do, one row per product (26-Dec-2026: "while adding to stock show what we are adding"): two bill lines
+ * into one product are one row, a new product starts at 0. Rows that add nothing are left out (see `skipped`).
+ */
+export function stockPlan(rows: { product: { id: number; name: string; stock: number } | null; newName?: string; line: string; units: number }[]) {
+  const m = new Map<string, { key: string; name: string; isNew: boolean; before: number; add: number; after: number; from: string[] }>(), skipped: string[] = [];
+  rows.forEach((r, i) => {
+    if (!(r.units > 0) || (!r.product && !r.newName)) { skipped.push(r.line); return; }
+    const key = r.product ? `p${r.product.id}` : `n${i}`, before = r.product?.stock ?? 0;
+    const x = m.get(key) ?? { key, name: r.product?.name ?? r.newName!, isNew: !r.product, before, add: 0, after: before, from: [] };
+    x.add = round2(x.add + r.units); x.after = round2(before + x.add); x.from.push(r.line); m.set(key, x);
+  });
+  const items = [...m.values()];
+  return { items, skipped, packets: round2(items.reduce((a, x) => a + x.add, 0)) };
+}
 /** A bill already in stock: packets on the bill against the packets the app added, per product. Only the differences. */
 export function billVsStock(b: CheckBill, received: { product_id: number; name: string; qty: number }[], products: CheckProduct[]) {
   const m = new Map<number, { name: string; bill: number; stock: number }>(), at = (id: number, name: string) => { const x = m.get(id) ?? { name, bill: 0, stock: 0 }; m.set(id, x); return x; };

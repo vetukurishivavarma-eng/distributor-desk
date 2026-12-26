@@ -254,6 +254,12 @@ console.log('day-book + sales report checks passed');
   assert.deepEqual(o(B[0]), []); assert.deepEqual(o('new').length, 1); assert.deepEqual(o(B[1]), ['pack on the bill 500g, product 10g', 'price 283.33 a packet, last time 599']);
   const M = { id: 7, code: 'BMKCP01', name: 'Amul Spiced Buttermilk 60x200 MI Pouch', unit: '200 ml' };
   assert.deepEqual(billCheck({ items: [{ ...l('BMKCP01', M.name, 1, 60, 600, 0) }], total: 600 }, [M], [M], 1).issues, [], 'the very same name: no alarm every day');
+  { // what "Add to stock" will do, shown before saving
+    const { stockPlan } = await import('../src/logic.ts'), A = { id: 1, name: 'Butter 500 g', stock: 5 };
+    const r = stockPlan([{ product: A, line: '1', units: 60 }, { product: A, line: '2', units: 10 }, { product: null, newName: 'New', line: '3', units: 4 }, { product: null, line: '4', units: 9 }, { product: A, line: '5', units: 0 }]);
+    assert.deepEqual(r.items.map((x) => [x.name, x.isNew, x.before, x.add, x.after]), [['Butter 500 g', false, 5, 70, 75], ['New', true, 0, 4, 4]], 'two lines, one product: one row');
+    assert.deepEqual([r.skipped, r.packets], [['4', '5'], 74]);
+  }
   console.log('scanned bill checks passed');
 }
 {

@@ -4,7 +4,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import { s, C, Btn, Empty, Pill, Sheet, Search, ask, useData } from '../ui';
-import { billCheck, billVsStock, isGcmmfLine, inr, matchLine, billUnits, productFromLine, landingCost, packTag, pname } from '../logic';
+import { billCheck, billVsStock, isGcmmfLine, inr, matchLine, billUnits, productFromLine, landingCost, packTag, pname, stockPlan } from '../logic';
 import { Bill, Invoice, billFile, bills, deleteBill, retryBill, session, uploadBill } from '../cloud';
 import * as db from '../db';
 import { openPdf, pdfTab, readBase64 } from '../files';
@@ -207,9 +207,10 @@ type Pick = number | 'new' | null; // product id, create a new product, or skip
 
 /**
  * Review before stock goes in: each bill line -> existing product (matched by code / name + pack size) or a new product, packets =
- * cases x units per case. Each line has a "Received as billed" tick: untick it when the item or quantity that came is not what the
- * bill says, then set what really came (another product and/or another quantity, 0 = not received). Items that came but are not on
- * the bill can be added too. Only what really came goes into stock.
+ * cases x units per case. Every line shows the product it goes into and its packets, both open to change (0 = not received). When the
+ * product is changed the user says why: the app picked wrong (the bill's price and name belong to the new choice), or another item came
+ * than billed (they do not). Items that came but are not on the bill can be added too. Then a last list shows each product's stock
+ * before and after; only its button saves (26-Dec-2026: "show what we are adding and also give modification").
  */
 function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; onDone: () => void }) {
   const products = useMemo(db.products, []);
@@ -218,7 +219,8 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
   // the indent sent to GCMMF for this bill's supply date: each line is checked against it (to keep bill and indent close)
   const indent = useMemo(() => (other ? new Map<number, number>() : db.indentOf(db.workDay())), [inv]); // the indent of the day it is added (= the day distributed), not the printed date
   const [pick, setPick] = useState<Pick[]>(matched);
-  const [same, setSame] = useState<boolean[]>(() => inv.items.map(() => true));
+  const [cameOther, setCameOther] = useState<boolean[]>(() => inv.items.map(() => false)); // another item came than the bill says
+  const [review, setReview] = useState(false);
   const [got, setGot] = useState<string[]>(() => inv.items.map((it) => String(billUnits(it))));
   const [extra, setExtra] = useState<{ id: number; qty: string }[]>([]);
   // crate figures printed on the bill (read by the server; check them against the paper)
@@ -229,13 +231,14 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
   const [q, setQ] = useState('');
   const setAt = (i: number | 'extra', v: Pick) => {
     if (i === 'extra') { if (typeof v === 'number') setExtra((x) => [...x.filter((e) => e.id !== v), { id: v, qty: '' }]); }
-    else setPick((x) => x.map((p, j) => j === i ? v : p));
+    else { setPick((x) => x.map((p, j) => j === i ? v : p)); if (v === matched[i] || typeof v !== 'number') setCameOther((x) => x.map((c, j) => j === i ? false : c)); }
     setChoosing(null); setQ('');
   };
-  const unitsAt = (i: number) => (same[i] ? billUnits(inv.items[i]) : Math.max(0, Number(got[i]) || 0));
+  const unitsAt = (i: number) => Math.max(0, Number(got[i]) || 0);
+  const same = inv.items.map((it, i) => !cameOther[i] && Math.abs(unitsAt(i) - billUnits(it)) < 0.001); // received as billed
   const created = pick.filter((p, i) => p === 'new' && unitsAt(i) > 0).length;
   const changed = same.filter((x) => !x).length + extra.filter((e) => Number(e.qty) > 0).length;
-  const own = useMemo(() => new Map(other ? matched.filter((p): p is number => typeof p === 'number').map((id) => [id, db.ownCost(id)]) : []), [matched]); // eslint-disable-line react-hooks/exhaustive-deps
+  const own = useMemo(() => new Map(other ? pick.filter((p): p is number => typeof p === 'number').map((id) => [id, db.ownCost(id)]) : []), [pick]); // eslint-disable-line react-hooks/exhaustive-deps
   const nameOf = (id: number) => { const p = products.find((x) => x.id === id); return p ? `${pname(p)}` : '?'; };
 
   // 26-Dec-2026: the scanned figures checked by the app; whatever does not agree must be looked at on the paper before adding
@@ -243,17 +246,21 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
   const key = check.issues.map((x) => `${x.line}${x.text}`).join('|');
   const [seen, setSeen] = useState('');
   const blocked = check.issues.length > 0 && seen !== key;
+  const plan = stockPlan([
+    ...inv.items.map((it, i) => { const p = typeof pick[i] === 'number' ? products.find((x) => x.id === pick[i]) : undefined;
+      return { product: p ? { id: p.id, name: pname(p), stock: p.stock } : null, newName: pick[i] === 'new' ? it.name : undefined, line: `${i + 1}. ${it.name}`, units: unitsAt(i) }; }),
+    ...extra.filter((e) => Number(e.qty) > 0).map((e) => ({ product: { id: e.id, name: nameOf(e.id), stock: products.find((x) => x.id === e.id)?.stock ?? 0 }, line: 'not on the bill', units: Number(e.qty) })),
+  ]);
   const save = () => {
     if (blocked) return;
     try {
       const lines = inv.items.flatMap((it, i) => {
         if (pick[i] == null || !(unitsAt(i) > 0)) return [];
-        const swapped = pick[i] !== matched[i]; // another product came: the bill's landing price is not for it
         return [{
           productId: pick[i] === 'new' ? null : pick[i] as number,
           newProduct: pick[i] === 'new' ? productFromLine(it) : undefined,
           units: unitsAt(i),
-          cost: swapped && pick[i] !== 'new' ? undefined : landingCost(it), // the bill sets the product's landing price
+          cost: cameOther[i] ? undefined : landingCost(it), // the bill sets the product's landing price, unless another item came than billed
           // received as billed: the product takes the bill's exact name (not when a different item came)
           billName: same[i] && !other ? it.name : undefined, billCode: same[i] && !other ? it.code : undefined, // another supplier's wording never renames a product
           // the bill's HSN and GST % (5 / 12 / 18 / 40 or 0): used on GST tax invoices to shops (1.44.0)
@@ -279,7 +286,7 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
     const t = q.trim().toLowerCase();
     const shown = products.filter((p) => !t || `${pname(p)} ${p.code}`.toLowerCase().includes(t)).slice(0, 40);
     return (
-      <Sheet visible onClose={() => setChoosing(null)} title={it ? 'Which product came?' : 'Item received (not on the bill)'}>
+      <Sheet visible onClose={() => setChoosing(null)} title={it ? 'Which product does this go into?' : 'Item received (not on the bill)'}>
         {it && <Text style={s.sub}>Bill says: {it.code} · {it.name}</Text>}
         <Search value={q} onChangeText={setQ} placeholder="Search your products" />
         <ScrollView style={{ maxHeight: 340 }} keyboardShouldPersistTaps="handled">
@@ -300,6 +307,34 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
   }
 
   const qtyBox = { width: 72, textAlign: 'center', fontSize: 17, fontWeight: '800', color: C.ink, paddingVertical: 5, borderWidth: 1.5, borderRadius: 9, borderColor: C.butter, backgroundColor: '#fff' } as const;
+  const day = new Date(db.workDay()).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  if (review) return (
+    <Sheet visible onClose={() => setReview(false)} title="This will be added to stock">
+      <Text style={s.sub}>Bill {inv.bill_no} · {plan.items.length} product{plan.items.length === 1 ? '' : 's'} · {plan.packets} packets · on {day}</Text>
+      <View style={[s.row, { borderBottomWidth: 1, borderColor: C.line, paddingBottom: 4 }]}>
+        <Text style={[s.label, { flex: 1 }]}>Product</Text>
+        {['Now', 'Adding', 'After'].map((h) => <Text key={h} style={[s.label, { width: 62, textAlign: 'right' }]}>{h}</Text>)}
+      </View>
+      <ScrollView style={{ maxHeight: 420 }}>
+        {plan.items.map((x) => (
+          <View key={x.key} style={[s.row, { paddingVertical: 9, borderBottomWidth: 1, borderColor: C.line }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={[s.t, { fontSize: 15, fontWeight: '700' }]}>{x.name}</Text>
+              {x.isNew ? <Text style={[s.sub, { color: C.blue }]}>New product</Text> : <Text style={s.sub}>Bill: {x.from.join(' + ')}</Text>}
+            </View>
+            <Text style={[s.t, s.num, { width: 62, textAlign: 'right' }]}>{x.before}</Text>
+            <Text style={[s.t, s.num, { width: 62, textAlign: 'right', color: C.green, fontWeight: '800' }]}>+{x.add}</Text>
+            <Text style={[s.t, s.num, { width: 62, textAlign: 'right', fontWeight: '800' }]}>{x.after}</Text>
+          </View>
+        ))}
+        {plan.skipped.length > 0 && <Text style={{ color: C.red, fontWeight: '700', paddingTop: 10 }}>Not added: {plan.skipped.join(', ')}</Text>}
+      </ScrollView>
+      <View style={s.row}>
+        <Btn kind="ghost" icon="create-outline" title="Change" style={{ flex: 1 }} onPress={() => setReview(false)} />
+        <Btn icon="checkmark" title="Yes, add" style={{ flex: 1 }} disabled={blocked || !plan.items.length} onPress={save} />
+      </View>
+    </Sheet>
+  );
   return (
     <Sheet visible onClose={onClose} title={`Add bill ${inv.bill_no} to stock`}>
       <View style={{ backgroundColor: check.issues.length ? C.redSoft : C.greenSoft, borderRadius: 10, padding: 10, gap: 4 }}>
@@ -311,14 +346,14 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
           <Text style={[s.t, { flex: 1, fontWeight: '700' }]}>I checked the paper: the products and packets below are right</Text>
         </Pressable>}
       </View>
-      <Text style={s.sub}>Check what came against the bill. Untick a line if a different item or quantity came, then set what really came.</Text>
+      <Text style={s.sub}>Each line shows the product it goes into. Wrong product: tap Change. Different quantity: type what came (0 = did not come).</Text>
       <ScrollView style={{ maxHeight: 440 }} keyboardShouldPersistTaps="handled">
         {inv.items.map((it, i) => {
           const p = typeof pick[i] === 'number' ? products.find((x) => x.id === pick[i]) : undefined;
           const np = pick[i] === 'new' ? productFromLine(it) : undefined;
           const ok = same[i];
           return (
-            <View key={i} style={{ paddingVertical: 9, borderBottomWidth: 1, borderColor: C.line, gap: 4, backgroundColor: ok ? 'transparent' : C.butterSoft }}>
+            <View key={i} style={{ paddingVertical: 9, borderBottomWidth: 1, borderColor: C.line, gap: 4, backgroundColor: ok && pick[i] === matched[i] ? 'transparent' : C.butterSoft }}>
               <View style={[s.row, { justifyContent: 'space-between' }]}>
                 <Text style={[s.t, { flex: 1, fontSize: 14 }, check.issues.some((x) => x.line === i) && { color: C.red, fontWeight: '700' }]}>{i + 1}. {it.name}</Text>
                 <Text style={[s.sub, s.num]}>bill: {billUnits(it)} pkts</Text>
@@ -327,30 +362,35 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
                 const want = indent.get(pick[i] as number) ?? 0, got = unitsAt(i);
                 return <Text style={[s.sub, s.num, want !== got && { color: C.red, fontWeight: '700' }]}>{want ? `indent ${want} pkts` : 'not in the indent'}{want !== got ? ` · ${got - want > 0 ? '+' : ''}${Math.round((got - want) * 1000) / 1000} vs indent` : ' ✓'}</Text>;
               })()}
-              <Pressable onPress={() => setChoosing(i)} hitSlop={4}>
-                <Text style={{ fontSize: 13, color: p ? C.green : np ? C.blue : C.red }}>
-                  {p ? `→ ${pname(p)}` : np ? `→ new: ${np.category}, ${np.unit || 'unit'}, cost ${inr(np.price)}` : '→ skipped'} <Text style={{ color: C.blue }}>change ›</Text>
-                  <Text style={s.sub}>  ({it.qty} × {it.units_per_case || 1}{landingCost(it) ? ` · landing ${inr(landingCost(it))}/pkt` : ''})</Text>
-                </Text>
-              </Pressable>
-              {p && pick[i] === matched[i] && landingCost(it) > 0 && (() => { // urgent stock from another distributor: what it costs above GCMMF, and a warning when it is above the rate to shops
+              <View style={s.row}>
+                <Pressable onPress={() => setChoosing(i)} accessibilityRole="button" accessibilityLabel={`Change product for ${it.name}`}
+                  style={[s.row, { flex: 1, borderWidth: 1.5, borderColor: p ? C.line : np ? C.blue : C.red, borderRadius: 10, padding: 9, backgroundColor: '#fff' }]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.label}>Goes into</Text>
+                    <Text style={[s.t, { fontSize: 15, fontWeight: '700', color: p ? C.ink : np ? C.blue : C.red }]}>{p ? pname(p) : np ? `New product: ${np.category}, ${np.unit || 'unit'}` : 'Skipped: not added'}</Text>
+                    {p && <Text style={[s.sub, s.num]}>stock {p.stock} → {Math.round((p.stock + unitsAt(i)) * 1000) / 1000}</Text>}
+                  </View>
+                  <Text style={{ color: C.blue, fontWeight: '700' }}>Change</Text>
+                </Pressable>
+                {pick[i] != null && <View style={{ alignItems: 'center' }}>
+                  <Text style={s.label}>Packets</Text>
+                  <TextInput value={got[i]} onChangeText={(v) => setGot((x) => x.map((g, j) => (j === i ? v.replace(/[^0-9.]/g, '') : g)))} keyboardType="decimal-pad" selectTextOnFocus
+                    accessibilityLabel={`Packets received for ${it.name}`} style={qtyBox} />
+                </View>}
+              </View>
+              <Text style={[s.sub, s.num]}>{it.qty} × {it.units_per_case || 1}{landingCost(it) ? ` · landing ${inr(landingCost(it))}/pkt` : ''}</Text>
+              {p && pick[i] !== matched[i] && <View style={[s.row, { flexWrap: 'wrap', gap: 6 }]}>
+                <Chip on={!cameOther[i]} text="App picked the wrong product" onPress={() => setCameOther((x) => x.map((c, j) => (j === i ? false : c)))} />
+                <Chip on={cameOther[i]} text="A different item came" onPress={() => setCameOther((x) => x.map((c, j) => (j === i ? true : c)))} />
+              </View>}
+              {pick[i] != null && Math.abs(unitsAt(i) - billUnits(it)) > 0.001 && <Text style={{ color: '#8A5A0B', fontWeight: '700', fontSize: 13 }}>Bill says {billUnits(it)}, adding {unitsAt(i)}</Text>}
+              {p && !cameOther[i] && landingCost(it) > 0 && (() => { // urgent stock from another distributor: what it costs above GCMMF, and a warning when it is above the rate to shops
                 const c = landingCost(it), o = own.get(p.id), up = o != null ? Math.round((c - o) * 100) / 100 : 0;
                 return <>
                   {!!up && <Text style={[s.sub, s.num]}>{inr(Math.abs(up))} a packet {up > 0 ? 'above' : 'below'} your GCMMF cost {inr(o!)}: shown as {up > 0 ? 'extra paid' : 'saved'} on urgent stock.</Text>}
                   {p.price > 0 && c > p.price && <Text style={[s.sub, s.num, { color: C.red, fontWeight: '700' }]}>Costs more than your rate to shops ({inr(p.price)}): selling at that rate loses {inr(Math.round((c - p.price) * 100) / 100)} a packet.</Text>}
                 </>;
               })()}
-              <Pressable onPress={() => setSame((x) => x.map((v, j) => (j === i ? !v : v)))} style={s.row} accessibilityRole="checkbox" accessibilityState={{ checked: ok }}>
-                <Ionicons name={ok ? 'checkbox' : 'square-outline'} size={24} color={ok ? C.green : '#8A5A0B'} />
-                <Text style={[s.t, { flex: 1, fontSize: 15, fontWeight: ok ? '400' : '700', color: ok ? C.ink : '#8A5A0B' }]}>{ok ? 'Received as billed (same item & qty)' : 'Not as billed: what came?'}</Text>
-              </Pressable>
-              {!ok && (
-                <View style={[s.row, { paddingLeft: 32 }]}>
-                  <Text style={[s.sub, { flex: 1 }]}>Packets received of {p ? `${pname(p)}` : np ? 'the new product' : 'this line'} (0 = none came). Wrong item? Tap "change" above.</Text>
-                  <TextInput value={got[i]} onChangeText={(v) => setGot((x) => x.map((g, j) => (j === i ? v.replace(/[^0-9.]/g, '') : g)))} keyboardType="decimal-pad" selectTextOnFocus
-                    accessibilityLabel={`Packets received for ${it.name}`} style={qtyBox} />
-                </View>
-              )}
             </View>
           );
         })}
@@ -387,7 +427,7 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
       })()}
       {changed > 0 && <Text style={{ color: '#8A5A0B', fontWeight: '700' }}>{changed} line{changed === 1 ? '' : 's'} not as billed: stock will follow what really came.</Text>}
       <Text style={[s.sub, { color: C.blue, fontWeight: '700' }]}>Adds to stock on {new Date(db.workDay()).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'short' })} (today's working date). The date printed on the bill does not matter.</Text>
-      <Btn icon="checkmark" title={`Add to stock · ${new Date(db.workDay()).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`} disabled={blocked} onPress={save} />
+      <Btn icon="checkmark" title={`See what will be added · ${plan.packets} packets`} disabled={blocked || !plan.items.length} onPress={() => setReview(true)} />
     </Sheet>
   );
 }
