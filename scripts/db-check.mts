@@ -714,6 +714,12 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
     D.stockPointSale(c.id, [{ product: prod(), qty: 2 }], { mode: 'Credit', amount: 0 });
     assert.equal(D.retailers().find((x) => x.id === c.id)!.due, 2, 'a staff packet goes on their own due');
   }
+  { // 26-Dec-2026: the shop linked to the Uttamam Retail app: admin only, never a staff name
+    D.setRole('ops', 9); assert.throws(() => D.setRetailShop(sh.id), /Admin only/);
+    D.setRole('admin', 9); D.setRetailShop(sh.id); assert.equal(D.retailShop(), sh.id);
+    assert.throws(() => D.setRetailShop(D.stockPointBuyers().staff[0].id), /not a staff name/);
+    D.setRetailShop(0); assert.equal(D.retailShop(), 0); D.setRole('stock', 9);
+  }
   // 1.27.0 the stock point's own day: given to vans vs sold here (retail), the retail money
   D.setRole('stock', 9);
   const sp = D.stockPointStatement(D.workDay());

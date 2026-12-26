@@ -90,7 +90,7 @@ export function setBiz(b: Biz) {
 // The role comes from the server login (cloud.ts sets it). admin = everything; ops = daily work (orders, catalog, stock, bills,
 // reports); delivery = route, collect payments, returns, crates; stock = the stock point's shelf counts (physical vs system) only.
 // This replaces the old local admin PIN.
-export type Role = 'admin' | 'ops' | 'delivery' | 'stock' | 'partner' | 'checker';
+export type Role = 'admin' | 'ops' | 'delivery' | 'stock' | 'partner' | 'checker' | 'retail';
 let role: Role | null = null;
 let receiveBills = false;
 let me = 0; // the logged-in user's id (a delivery login sees only the orders given to it)
@@ -2967,6 +2967,16 @@ export const CASH_FROM = new Date(2026, 11, 7).getTime();
 export const CASH_OFFICE = 'Office';
 export const CASH_HOW = { deposit: 'Cash deposit', transfer: 'Bank transfer' } as const;
 const cashPermissionKey = (uid: number) => `cash_handover:${uid}`;
+/** The shop linked to the Uttamam Retail app (26-Dec-2026): bills made for it show there, at the rate on the bill. 0 = none. */
+export const retailShop = () => Number(/^(\d+)@/.exec(db.getFirstSync<{ v: string }>("SELECT v FROM settings WHERE k = 'retail_shop'")?.v ?? '')?.[1] ?? 0);
+export function setRetailShop(rid: number) {
+  need('admin');
+  const r = rid ? retailer(rid) : null;
+  if (rid && (!r || isRetailCustomer(r))) throw new Error('Choose a shop, not a staff name.');
+  if (rid) db.runSync("INSERT OR REPLACE INTO settings(k, v) VALUES ('retail_shop', ?)", `${rid}@${Date.now()}`); // its bills count from today
+  else db.runSync("DELETE FROM settings WHERE k = 'retail_shop'");
+  changed();
+}
 export const cashHandoverEnabled = (uid: number) => db.getFirstSync<{ v: string }>('SELECT v FROM settings WHERE k = ?', cashPermissionKey(uid))?.v === '1';
 /** A rider or the stock point login (25-Dec-2026) with the admin's tick: sees and records its own cash only. */
 export const canRecordOwnCash = () => (isDelivery() || isStockUser()) && cashHandoverEnabled(me);

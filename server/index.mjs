@@ -13,6 +13,7 @@ import * as route from './route.mjs';
 import * as admin from './admin.mjs';
 import * as aichat from './chat.mjs';
 import * as migrate from './migrate.mjs';
+import { initRetail, retailSync } from './retail.mjs';
 import { stockHistory } from './history.mjs';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
@@ -46,6 +47,7 @@ await sync.initSync(pool);
 await track.initTrack(pool);
 await bankmail.initBankMail(pool);
 await admin.initAdmin(pool);
+await initRetail(pool);
 // The admin web page (backups, publish a new app version). Static files; every action on it needs an admin login.
 const PAGE = { '/admin': ['text/html; charset=utf-8', readFileSync(new URL('./public/admin.html', import.meta.url))],
   '/admin.js': ['text/javascript; charset=utf-8', readFileSync(new URL('./public/admin.js', import.meta.url))] };
@@ -319,7 +321,7 @@ const httpErr = (status, message) => Object.assign(new Error(message), { status 
 const okPublish = (k) => { const P = process.env.PUBLISH_KEY; return !!P && P.length >= 32 && typeof k === 'string' && k.length === P.length && timingSafeEqual(Buffer.from(k), Buffer.from(P)); };
 const okKey = (k) => !!APP_KEY && typeof k === 'string' && k.length === APP_KEY.length && timingSafeEqual(Buffer.from(k), Buffer.from(APP_KEY));
 // Who may call what. The old access key still opens the two update routes (so 1.3.x phones can fetch the login version).
-const ACCESS = { backup: ['admin'], bills: ['admin', 'ops'], users: ['admin'], staff: ['admin', 'ops'], deliverers: ['admin', 'ops', 'stock'], admin: ['admin'], app: ['admin', 'ops', 'delivery', 'stock', 'partner', 'checker'], history: ['admin', 'ops', 'stock'], ai: ['admin'] }; // /sync/*: any role, checked per table
+const ACCESS = { backup: ['admin'], bills: ['admin', 'ops'], users: ['admin'], staff: ['admin', 'ops'], deliverers: ['admin', 'ops', 'stock'], admin: ['admin'], app: ['admin', 'ops', 'delivery', 'stock', 'partner', 'checker', 'retail'], history: ['admin', 'ops', 'stock'], ai: ['admin'] }; // /sync/*: any role, checked per table
 const area = (path) => path === '/users/deliverers' ? 'deliverers' : path === '/users/delivery' || path === '/users/staff' || path === '/track/latest' || path === '/track/today' ? 'staff' : path.startsWith('/bills') || path.startsWith('/bank/') ? 'bills' : path.startsWith('/backup') ? 'backup' : path.startsWith('/users') ? 'users' : path.startsWith('/admin/') ? 'admin' : path.startsWith('/history/') ? 'history' : path.startsWith('/ai/') ? 'ai' : 'app';
 
 async function body(req, limit) {
@@ -360,14 +362,15 @@ const routes = {
 // ---- the website: the same app built for the browser (scripts/build-web.sh -> server/web), served at /web ----
 // SQLite runs in the browser (WebAssembly + SharedArrayBuffer), which needs a cross-origin isolated page: COOP + COEP headers.
 const WEB_DIR = new URL('./web/', import.meta.url).pathname;
+const RETAIL_DIR = new URL('./retail-web/', import.meta.url).pathname; // the Uttamam Retail app (scripts/build-retail-web.sh), at /retail
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.wasm': 'application/wasm', '.json': 'application/json',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.ttf': 'font/ttf', '.woff': 'font/woff', '.woff2': 'font/woff2', '.css': 'text/css' };
-function serveWeb(path, res) {
-  const rel = normalize(decodeURIComponent(path.slice('/web'.length) || '/')).replace(/^([/\\])+/, '');
-  let file = join(WEB_DIR, rel);
-  if (!file.startsWith(WEB_DIR)) return res.writeHead(404).end();
+function serveWeb(path, res, dir = WEB_DIR, at = '/web') {
+  const rel = normalize(decodeURIComponent(path.slice(at.length) || '/')).replace(/^([/\\])+/, '');
+  let file = join(dir, rel);
+  if (!file.startsWith(dir)) return res.writeHead(404).end();
   const asset = rel !== '' && existsSync(file) && statSync(file).isFile();
-  if (!asset) file = join(WEB_DIR, 'index.html'); // app routes all load the app
+  if (!asset) file = join(dir, 'index.html'); // app routes all load the app
   if (!existsSync(file)) return res.writeHead(404, { 'content-type': 'text/plain' }).end('Website not built yet');
   res.writeHead(200, {
     'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
@@ -389,11 +392,12 @@ const server = http.createServer(async (req, res) => {
   try {
     admin.maybeDailyBackup(pool);
     if ((req.method === 'GET' || req.method === 'HEAD') && (path === '/web' || path.startsWith('/web/'))) return serveWeb(path, res);
+    if ((req.method === 'GET' || req.method === 'HEAD') && (path === '/retail' || path.startsWith('/retail/'))) return serveWeb(path, res, RETAIL_DIR, '/retail');
     if (req.method === 'GET' && PAGE[path]) {
       return res.writeHead(200, { 'content-type': PAGE[path][0], 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer',
         'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'" }).end(PAGE[path][1]);
     }
-    const known = fn || del || retry || crates || billFile || (req.method === 'GET' && (path === '/app/apk' || path === '/cash/recipients')) || path.startsWith('/auth/') || path.startsWith('/users') || path.startsWith('/sync/') || path.startsWith('/admin/') || path.startsWith('/track') || path === '/route/trip' || path.startsWith('/bank/') || path === '/history/stock' || path === '/ai/ask';
+    const known = fn || del || retry || crates || billFile || (req.method === 'GET' && (path === '/app/apk' || path === '/cash/recipients')) || path.startsWith('/auth/') || path.startsWith('/users') || path.startsWith('/sync/') || path.startsWith('/admin/') || path.startsWith('/track') || path === '/route/trip' || path.startsWith('/bank/') || path === '/history/stock' || path === '/ai/ask' || path === '/retail-api/sync';
     if (!known) throw httpErr(404, 'Not found');
     const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress).split(',')[0].trim();
     const authBody = async () => await body(req, 20e3);
@@ -408,6 +412,7 @@ const server = http.createServer(async (req, res) => {
       if (!me && !legacy) throw httpErr(401, 'Please log in.');
       // a login with "can upload GCMMF bills" (admin switch): upload a bill and see the list, nothing else in /bills
       const billUploader = (me?.can_bills || (me?.role === 'stock' && me.can_receive_bills)) && ((req.method === 'POST' && path === '/bills') || (req.method === 'GET' && path === '/bills') || billFile);
+      if (path === '/retail-api/sync' ? !['retail', 'admin', 'ops'].includes(me?.role) : me?.role === 'retail' && !['/auth/me', '/auth/logout'].includes(path)) throw httpErr(403, 'Your role cannot do this.');
       if (me && !ACCESS[area(path)].includes(me.role) && !billUploader) throw httpErr(403, 'Your role cannot do this.');
     }
     if (path === '/auth/me') return json(res, 200, me);
@@ -419,6 +424,7 @@ const server = http.createServer(async (req, res) => {
       const { rows } = await pool.query('SELECT DISTINCT name FROM desk_users WHERE active AND deleted_at IS NULL AND name <> $1 ORDER BY name', [me.name]);
       return json(res, 200, rows.map((u) => u.name));
     }
+    if (path === '/retail-api/sync' && req.method === 'POST') return json(res, 200, await retailSync(pool, me, await body(req, 5e6)));
     if (path === '/auth/logout' && req.method === 'POST') { await auth.logout(pool, req.headers.authorization); return json(res, 200, { ok: true }); }
     // bank alert emails (Collections vs bank): ops/admin
     if (path === '/bank/mail' && req.method === 'GET') return json(res, 200, await bankmail.pending(pool, { force: new URL(req.url, 'http://x').searchParams.get('check') === '1' }));

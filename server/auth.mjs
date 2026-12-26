@@ -2,7 +2,7 @@
 // (only their sha256 is stored). The first account ever created becomes admin; after that, only an admin adds users.
 import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
 
-export const ROLES = ['admin', 'ops', 'delivery', 'stock', 'partner', 'checker']; // checker (1.42.0): sees the Checks, reads only // partner = investor: looks at Business as on date only (1.27.0)
+export const ROLES = ['admin', 'ops', 'delivery', 'stock', 'partner', 'checker', 'retail']; // retail (26-Dec-2026): the Uttamam Retail shop app only, nothing in Distributor Desk // checker (1.42.0): sees the Checks, reads only // partner = investor: looks at Business as on date only (1.27.0)
 const SESSION_DAYS = 90;
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
@@ -23,14 +23,14 @@ function validate({ username, password, name, role }, needPassword = true) {
   const u = cleanUser(username);
   if (!/^[a-z0-9._-]{3,30}$/.test(u)) throw httpErr(400, 'Username: 3 to 30 letters, digits, dot, dash or underscore.');
   if (needPassword && (typeof password !== 'string' || password.length < 6)) throw httpErr(400, 'Password must be at least 6 characters.');
-  if (role !== undefined && !ROLES.includes(role)) throw httpErr(400, 'Role must be admin, ops, delivery, stock, partner or checker.');
+  if (role !== undefined && !ROLES.includes(role)) throw httpErr(400, 'Role must be admin, ops, delivery, stock, partner, checker or retail.');
   return { username: u, name: String(name ?? '').trim().slice(0, 60) || u };
 }
 
 export async function initAuth(pool) {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS desk_users(id SERIAL PRIMARY KEY, username TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
-      role TEXT NOT NULL CHECK (role IN ('admin','ops','delivery','stock','partner','checker')), pass TEXT NOT NULL, active BOOLEAN NOT NULL DEFAULT true,
+      role TEXT NOT NULL CHECK (role IN ('admin','ops','delivery','stock','partner','checker','retail')), pass TEXT NOT NULL, active BOOLEAN NOT NULL DEFAULT true,
       at TIMESTAMPTZ NOT NULL DEFAULT now());
     CREATE TABLE IF NOT EXISTS desk_sessions(token TEXT PRIMARY KEY, user_id INT NOT NULL REFERENCES desk_users(id) ON DELETE CASCADE,
       at TIMESTAMPTZ NOT NULL DEFAULT now(), expires TIMESTAMPTZ NOT NULL);`);
@@ -41,7 +41,7 @@ export async function initAuth(pool) {
   await pool.query('ALTER TABLE desk_users ADD COLUMN IF NOT EXISTS can_receive_bills BOOLEAN NOT NULL DEFAULT false');
   // the stock point login (1.23.0): widen the role check on an existing table
   await pool.query(`ALTER TABLE desk_users DROP CONSTRAINT IF EXISTS desk_users_role_check;
-    ALTER TABLE desk_users ADD CONSTRAINT desk_users_role_check CHECK (role IN ('admin','ops','delivery','stock','partner','checker'))`);
+    ALTER TABLE desk_users ADD CONSTRAINT desk_users_role_check CHECK (role IN ('admin','ops','delivery','stock','partner','checker','retail'))`);
 }
 
 // Slow down password guessing: 8 wrong tries per username+address per 15 minutes.
@@ -88,6 +88,9 @@ export async function login(pool, b, ip) {
   const ok = checkPassword(String(b?.password ?? ''), r?.pass ?? 'scrypt$00$00');
   if (!r || !ok || !r.active) { throttle(key, true); throw httpErr(401, 'Wrong username or password.'); }
   fails.delete(key);
+  // the shop's login opens only the shop app; the shop app takes the shop's login and those who run it
+  if (r.role === 'retail' && b?.app !== 'uttamam-retail') throw httpErr(403, 'This login is for the Uttamam Retail app.');
+  if (b?.app === 'uttamam-retail' && !['retail', 'admin', 'ops'].includes(r.role)) throw httpErr(403, 'This login is not for the Uttamam Retail app. Ask your admin.');
   return newSession(pool, r);
 }
 
@@ -130,7 +133,7 @@ export async function updateUser(pool, id, b, me) {
   const { rows } = await pool.query('SELECT id, role, active FROM desk_users WHERE id = $1 AND deleted_at IS NULL', [id]);
   if (!rows[0]) throw httpErr(404, 'No such user');
   const role = b.role ?? rows[0].role, active = b.active ?? rows[0].active;
-  if (!ROLES.includes(role)) throw httpErr(400, 'Role must be admin, ops, delivery, stock, partner or checker.');
+  if (!ROLES.includes(role)) throw httpErr(400, 'Role must be admin, ops, delivery, stock, partner, checker or retail.');
   if (b.password !== undefined && (typeof b.password !== 'string' || b.password.length < 6)) throw httpErr(400, 'Password must be at least 6 characters.');
   if ((role !== 'admin' || !active) && rows[0].role === 'admin' && rows[0].active) {
     const n = (await pool.query("SELECT count(*)::int n FROM desk_users WHERE role = 'admin' AND active AND id <> $1", [id])).rows[0].n;

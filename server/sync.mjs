@@ -59,6 +59,8 @@ export function wait(since, ms = 25_000) {
     waiters.add(done);
   });
 }
+/** The newest change in Distributor Desk (kept in memory). */
+export const headSeq = () => head;
 export const waiting = () => waiters.size;
 
 /** A new phone install gets its own number: row ids it creates are n * 1e9 + counter, so ids never collide between phones. */

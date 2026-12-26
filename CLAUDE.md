@@ -19,7 +19,7 @@ Android app + website + server for a dairy (GCMMF / Amul) distributor. Start her
 - Stock shown while billing is what is free: received less billed. A shelf count is what is physically there. Free stock may go below 0 only when fewer packets came than were billed.
 - The morning check saves opening + received, less the bills already made; later bills come off as usual.
 - Cost: only GCMMF bills change a product's landing price. Urgent stock from another distributor keeps it; the difference is `stock_moves.extra` and shows as "Extra paid on urgent stock". A product GCMMF never sent uses that supplier's price.
-- Uttamam stock point is wholesale: only retailers get products from it (no walk-in sales; staff take their own packets from a separate "Staff" list, on their due). Uttamam retail is a separate shop with its own website.
+- Uttamam stock point is wholesale: only retailers get products from it (no walk-in sales; staff take their own packets from a separate "Staff" list, on their due). Uttamam Retail is a separate shop with its own app (`apps/uttamam-retail`, also at `/retail` on the server): an admin links the shop under Retailers, its bills show there at the retailer rate, and the shop takes them into its own stock.
 - A scanned bill is checked by `billCheck` / `billVsStock` (`logic.ts`): anything that does not agree must be confirmed on the paper before it goes into stock.
 - Quantities are typed in boxes: no + / − buttons.
 
@@ -27,7 +27,8 @@ Android app + website + server for a dairy (GCMMF / Amul) distributor. Start her
 - `src/db.ts` all data rules (stock, bills, loads, profit); `src/logic.ts` pure helpers (bill lines, names, reports); `src/schema.ts` tables and added columns; `src/screens/` screens; `src/cloud.ts` server calls.
 - `src/syncengine.ts`, `server/sync.mjs`: sync and what each role may write. The server checks every rule again: a change in `db.ts` for a role usually needs one there too.
 - A new column: `schema.ts` (SPECS, TABLES_SQL, ADDED_COLUMNS) and `NEW_FIELDS` in `server/sync.mjs`, so an older phone cannot wipe it.
-- `server/askcore.mjs` (Ask chatbot) and `server/web` (website) are built files: never edit them.
+- `apps/uttamam-retail`, `server/retail.mjs`: the shop app and its server part (role `retail`, table `desk_retail`); read its README first. After a change there: `sh scripts/build-retail-web.sh`.
+- `server/askcore.mjs` (Ask chatbot), `server/web` and `server/retail-web` (websites) are built files: never edit them.
 - Phones run SQLite, the website sql.js, the server Postgres (`desk_rows` holds each row as JSON).
 
 ## Tests
