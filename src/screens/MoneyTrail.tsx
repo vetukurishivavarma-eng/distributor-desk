@@ -70,6 +70,7 @@ export default function MoneyTrail({ navigation }: any) {
         {t.missing.length > 0 && <View style={[s.card, { gap: 0 }]}>
           <Text style={s.h2}>UPI to BOI, not seen in the bank ({t.missing.length})</Text>
           <Text style={s.sub}>Look for these in the BOI statement, or ask the shop for the UPI screenshot.</Text>
+          {t.loose > 0 && <Text style={[s.sub, { color: '#8A5A0B' }]}>{inr(Math.round(t.loose))} came into the bank as a total for several shops, but equals no day's total here. Check these shops in the PhonePe Business payment list.</Text>}
           {miss.map((p) => <Pressable key={p.id} onPress={() => go('Retailer', { id: p.shopId })} accessibilityRole="button" style={[s.row, { paddingVertical: 8, borderTopWidth: 1, borderColor: C.line }]}>
             <View style={{ flex: 1 }}><Text style={[s.t, { fontSize: 15 }]} numberOfLines={1}>{p.shop}</Text><Text style={s.sub}>{dm(p.at)}{p.by ? ` · entered by ${p.by}` : ''}</Text></View>
             <Text style={[s.num, { fontWeight: '800', color: C.red }]}>{inr(p.amount)}</Text></Pressable>)}

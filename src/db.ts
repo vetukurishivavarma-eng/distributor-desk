@@ -3162,18 +3162,32 @@ export function moneyTrail(day: number, recent = 7) {
     days.unshift({ day: d, paid: sum(pays, d, d + DAY), bank: sum(deps, d, d + DAY), gap: r2(g - last) }); last = g;
   }
   // a UPI payment to BOI should be one bank entry of the same amount, from the day before (typed late) to 3 days after
-  const free = new Set(deps.filter((t) => t.from_acct === 'Collection' || t.from_acct === SHOPS_UPI)), missing: typeof pays = [];
-  for (const p of pays) if (p.mode === 'UPI' && p.upi_to === 'BOI') {
+  const free = new Set(deps.filter((t) => t.from_acct === 'Collection' || t.from_acct === SHOPS_UPI)), joined = new Set<Transfer>();
+  let left = pays.filter((p) => p.mode === 'UPI' && p.upi_to === 'BOI');
+  // PhonePe Business sends the shops' money as one total (26-Dec-2026): a bank entry equal to all of a day's UPI to BOI, or of 2-3 days together
+  const byTotal = () => {
+    const ds = [...new Set(left.map((p) => dayStart(p.at)))];
+    for (let n = 1; n <= 3; n++) for (let i = 0; i + n <= ds.length; i++) {
+      const xs = left.filter((p) => dayStart(p.at) >= ds[i] && dayStart(p.at) <= ds[i + n - 1]), v = r2(xs.reduce((a, p) => a + p.amount, 0)), end = ds[i + n - 1];
+      if (xs.length < 2 || end - ds[i] > 3 * DAY) continue;
+      const hit = [...free].find((t) => Math.abs(t.amount - v) < 0.01 && t.at >= end && t.at < end + 4 * DAY);
+      if (hit) { free.delete(hit); if (hit.from_acct !== SHOPS_UPI) joined.add(hit); left = left.filter((p) => !xs.includes(p)); }
+    }
+  };
+  byTotal();
+  left = left.filter((p) => {
     const hit = [...free].filter((t) => Math.abs(t.amount - p.amount) < 0.01 && t.at >= dayStart(p.at) - DAY && t.at < dayStart(p.at) + 4 * DAY).sort((a, b) => Math.abs(a.at - p.at) - Math.abs(b.at - p.at))[0];
-    if (hit) free.delete(hit); else missing.push(p);
-  }
+    if (hit) free.delete(hit); return !hit;
+  });
+  byTotal(); // some shops paid BOI one by one, the rest came as a total
+  const missing = left, loose = left.length ? sum([...free].filter((t) => t.from_acct === SHOPS_UPI && t.at >= dayStart(left[0].at))) : 0; // combined money that equals no day's total
   const near = (a: number, b: number) => Math.abs(a - b) < 1, unnamed: TrailDeposit[] = [];
-  for (const t of deps) if (t.from_acct === 'Collection' && free.has(t) && t.at >= first) { // the likely sender: given that very amount just before, or holding exactly that
+  for (const t of deps) if (t.from_acct === 'Collection' && (free.has(t) || joined.has(t)) && t.at >= first) { // the likely sender: given that very amount just before, or holding exactly that
     const h = moves.filter((m) => m.kind === 'handover' && near(m.amount, t.amount) && m.at < t.at + DAY && m.at > t.at - 3 * DAY).pop(), p = ledger.people.find((x) => near(x.closing, t.amount));
-    unnamed.unshift({ id: t.id, at: t.at, amount: t.amount, bank: t.to_acct, maybe: h?.to_acct ?? p?.name ?? '', why: h ? `got ${rsText(h.amount)} from ${h.from_acct}` : p ? 'holds this amount' : '' });
+    unnamed.unshift({ id: t.id, at: t.at, amount: t.amount, bank: t.to_acct, maybe: joined.has(t) ? SHOPS_UPI : h?.to_acct ?? p?.name ?? '', why: joined.has(t) ? 'equals the shops\' UPI to BOI' : h ? `got ${rsText(h.amount)} from ${h.from_acct}` : p ? 'holds this amount' : '' });
   }
   const un = pays.filter((p) => p.mode === 'UPI' && !p.upi_to && p.at >= first);
-  return { gap, gapSince, held, ways, days, unnamed, missing: missing.reverse(), everyone: ledger.everyone, unsaid: { count: un.length, amount: sum(un) },
+  return { gap, gapSince, held, ways, days, unnamed, missing: missing.reverse(), loose, everyone: ledger.everyone, unsaid: { count: un.length, amount: sum(un) },
     today: { paid: sum(pays, day), bank: sum(deps, day) }, total: { paid: sum(pays), bank: sum(deps) },
     people: ledger.people.filter((p) => Math.abs(p.closing) >= 1).map((p) => ({ name: p.name, amount: p.closing, old: r2(Math.max(0, Math.min(p.closing, p.opening - p.gave - p.banked))) })).sort((a, b) => b.amount - a.amount) };
 }

@@ -1607,6 +1607,15 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     D.addTransfer(444, 'BOI', '', D.stamp(), 'BOI', 'deposit', D.SHOPS_UPI);
     { const t = D.moneyTrail(wd); near(t.gap, t0.gap, 'found in the bank'); assert.ok(!t.missing.some((p) => p.amount === 444)); near(t.held, t0.held + 300, 'and off nobody'); assert.ok(!t.everyone.includes(D.SHOPS_UPI)); }
     D.addTransfer(300, 'BOI', '', D.stamp(), 'BOI', 'deposit');
+    { // 1.46.42 PhonePe Business: one bank credit for several shops' UPI to BOI
+      const boi = D.paymentsOn(wd).filter((p) => p.upi_to === 'BOI').map((p) => p.id), left = () => D.moneyTrail(wd).missing.filter((p) => [511, 522].includes(p.amount)).length, old = D.allTransfers().map((x: any) => x.id);
+      D.addPayment(cs.id, 511, 'UPI', '', 'amul', 'BOI'); D.addPayment(cs.id, 522, 'UPI', '', 'amul', 'BOI'); assert.equal(left(), 2, 'not in the bank yet');
+      D.addTransfer(1000, 'BOI', '', D.stamp(), 'BOI', 'deposit', D.SHOPS_UPI); assert.equal(left(), 2); assert.equal(D.moneyTrail(wd).loose, 1000, 'a total that does not agree is said, not guessed');
+      const drop = () => { for (const x of D.allTransfers()) if (!old.includes(x.id)) D.deleteTransfer(x.id); };
+      D.setRole('admin', 1); drop(); D.addTransfer(1033, 'BOI', '', D.stamp(), 'BOI', 'deposit', D.SHOPS_UPI); assert.equal(left(), 0, 'one total covers both shops');
+      drop(); D.addTransfer(1033, 'BOI', '', D.stamp(), 'BOI', 'deposit'); assert.equal(left(), 0); assert.equal(D.moneyTrail(wd).unnamed.find((x) => x.amount === 1033)?.maybe, D.SHOPS_UPI, 'still asks who sent it, with the likely answer');
+      drop(); for (const p of D.paymentsOn(wd)) if (p.upi_to === 'BOI' && !boi.includes(p.id)) D.deletePayment(p.id); D.setRole('ops', 9);
+    }
     const dep = D.moneyTrail(wd).unnamed.find((x) => x.amount === 300)!; assert.ok(dep, 'a bank entry with no sender is listed');
     D.setDepositFrom(dep.id, 'Owner Z'); near(row('Owner Z').closing, 0, 'named: it comes off that person'); near(D.moneyTrail(wd).gap, t0.gap, 'nothing lost');
     assert.ok(!D.moneyTrail(wd).unnamed.some((x) => x.id === dep.id));

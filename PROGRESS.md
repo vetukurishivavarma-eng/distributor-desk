@@ -2025,3 +2025,5 @@ corrections, Cash in hand, How each shop paid). That person then holds the money
 ## 1.46.42 (168): the shops behind each line of Collection (26 Dec 2026)
 Client: "after tapping collection I see the shops paid by cash, UPI to BOI etc. but unable to open the shop names". Each way in Collection
 (`MoneyTrail`) opens `WayShops`: its shops for the day or since 7 Dec, and a shop opens its page. Both use `trailPays` / `trailWays`.
+PhonePe Business QR (shops pay BOI through it) sends one total for several shops: `moneyTrail` first looks for a bank entry equal to a day's
+(or 2-3 days') UPI to BOI, then shop by shop. A total that agrees with nothing is said (`loose`), not guessed.
