@@ -1830,7 +1830,8 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   { // 1.46.46: collection against the bill; an uploaded bill is not taken off twice
     const c = D.billCover(day), im = D.indentMoney(next), r2 = (n: number) => Math.round(n * 100) / 100;
     assert.equal(c.diff, r2(D.dashMoney(day).collected - c.bill), 'short / excess = collected less the bill');
-    if (im.have != null) assert.equal(c.left, r2(im.have - (b.bills ? 0 : c.bill)));
+    assert.equal(c.bill, r2(b.goods + b.crates * D.crateRate()), 'crates × deposit are in the bill');
+    if (im.have != null) assert.equal(c.left, r2(im.have - (b.bills ? b.deposit : c.bill)));
     const sid = D.retailers()[0].id; D.addPayment(sid, 70, 'Cash', 'cover check');
     assert.equal(D.billCover(day).diff, r2(c.diff + 70), 'a payment closes the shortage');
     D.syncSql.run("DELETE FROM payments WHERE note = 'cover check'");

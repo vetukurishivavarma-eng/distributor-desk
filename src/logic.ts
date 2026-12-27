@@ -1042,6 +1042,10 @@ export function dayCrates(bills: { bill_no: string; crates_sent: number | null; 
   const pick = [...last.values()].sort((x, y) => y.at - x.at || y.closing - x.closing)[0];
   return { sent: sentBills.length ? sentBills.reduce((a, b) => a + b.crates_sent!, 0) : null, closing: pick ? pick.closing : null };
 }
+/** Comes in a GCMMF crate (deposit): fresh products packed more than one to a crate; paneer cartons and loose 5 / 10 kg buckets do not.
+ * Checked 27-Dec-2026: the last 10 GCMMF bills give exactly the "Crate in Current Invoice" of the paper. */
+export const inCrate = (p: { name: string; per_crate: number; category?: string | null }) => p.per_crate > 1 && !/carton/i.test(p.name) && groupOf(p.category ?? '') === 'fresh';
+export const crateCount = (list: { name: string; per_crate: number; category?: string | null; qty: number }[]) => list.reduce((a, p) => a + (inCrate(p) && p.qty > 0 ? Math.ceil(p.qty / p.per_crate - 1e-9) : 0), 0);
 export const CRATE_RATE = 150; // ₹ deposit per crate (settings 'crate_rate' overrides)
 export type CrateDayIn = { k: string; sent: number | null; closing: number | null };
 export type CrateDay = CrateDayIn & { prev: number | null; credited: number | null; zero: boolean };

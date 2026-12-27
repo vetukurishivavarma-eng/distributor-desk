@@ -3,7 +3,7 @@ import { Alert, FlatList, Keyboard, Linking, Platform, Share, Text, TextInput, V
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, Btn, Pill, Search, useData, useTyping } from '../ui';
-import { indentSums, indentText, dayStart, DAY, groupOf, packTag } from '../logic';
+import { indentSums, crateCount, indentText, dayStart, DAY, groupOf, packTag } from '../logic';
 import { DeliveryDay, dayLabel } from './OrderDay';
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -24,7 +24,7 @@ export default function Indent({ route, navigation }: any) {
 }
 export function IndentBody({ day, navigation, top }: { day: number; navigation: any; top?: React.ReactElement }) {
   const money = !db.isStockUser(); // the stock point login sees no money
-  const [d] = useData(() => ({ rows: db.indentPlan(day), sent: db.indentSent(day), cash: db.isOps() && day > dayStart(Date.now()) ? db.indentMoney(day) : null, last: db.lastIndent(day), biz: db.getBiz(), cost: new Map(db.products().map((p) => [p.id, p.cost ?? 0])) }), [day]);
+  const [d] = useData(() => ({ rows: db.indentPlan(day), sent: db.indentSent(day), cash: db.isOps() && day > dayStart(Date.now()) ? db.indentMoney(day) : null, last: db.lastIndent(day), biz: db.getBiz(), rate: db.crateRate(), cost: new Map(db.products().map((p) => [p.id, p.cost ?? 0])) }), [day]);
   const [qty, setQty] = useState<Record<number, string>>({});
   const [q, setQ] = useState('');
   const typing = useTyping(), box = useRef<FlatList<db.PlanRow>>(null), at = useRef(-1);
@@ -51,7 +51,8 @@ export function IndentBody({ day, navigation, top }: { day: number; navigation: 
   const chosen = d.rows.filter((r) => n(r.id) > 0);
   const totalCrates = r3(chosen.reduce((a, r) => a + (r.per_crate > 0 ? c(r.id) : 0), 0));
   const amt = (id: number) => n(id) * (d.cost.get(id) ?? 0);
-  const total = chosen.reduce((a, r) => a + amt(r.id), 0);
+  const deposit = crateCount(chosen.map((r) => ({ ...r, qty: n(r.id) }))) * d.rate; // GCMMF charges ₹150 a crate with the bill
+  const total = chosen.reduce((a, r) => a + amt(r.id), 0) + deposit;
   const off = d.rows.filter((r) => r.ordered != null && billed && r3(r.received - r.ordered) !== 0);
 
   const sums = indentSums(d.rows.map((r) => ({ ...r, indent: n(r.id) }))), short = new Map(billed ? [] : sums.short.map((x) => [x.id, x.packets]));
@@ -122,7 +123,7 @@ export function IndentBody({ day, navigation, top }: { day: number; navigation: 
         <View style={s.row}>
           <View style={{ flex: 1 }}>
             <Text style={[s.t, { fontWeight: '800' }]}>{totalCrates} crates{total && money ? ` · Bill ≈ ${rs(total)}` : ''}</Text>
-            <Text style={s.sub}>{chosen.length} product{chosen.length === 1 ? '' : 's'} · shops ordered {sums.orders} crates</Text>
+            <Text style={s.sub}>{chosen.length} product{chosen.length === 1 ? '' : 's'} · shops ordered {sums.orders} crates{deposit && money ? ` · bill includes crates ${rs(deposit)}` : ''}</Text>
             {!saved || dirty ? <Pill tone="butter" text="Not saved" /> : d.sent ? <Pill tone={d.sent.changed ? 'red' : 'green'} text={d.sent.changed ? 'Changed after sending: send again' : `Sent on WhatsApp ${new Date(d.sent.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}`} /> : <Pill tone="green" text="Saved, not sent yet" />}
           </View>
           {db.isOps() && <Btn icon="checkmark-circle" title="Save indent" disabled={!chosen.length && !saved} onPress={() => save()} />}

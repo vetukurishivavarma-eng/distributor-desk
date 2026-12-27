@@ -3,7 +3,7 @@ import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION,
 import type { Sql } from './syncengine';
 import { indentQty, profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct, pname } from './logic';
 import { lineOf, lineKey, LINES, isGcmmfLine, countKey, type BizLine } from './logic';
-import { setMoneyHidden, hasCode, isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, splitDues, splitModes, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart, loads, creditOver } from './logic';
+import { setMoneyHidden, hasCode, isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, crateCount, splitDues, splitModes, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart, loads, creditOver } from './logic';
 import { gstinOk, taxOf, gstInvoice, finYear, GST_STATES, groupOf } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
@@ -2803,8 +2803,11 @@ export function billTonight(day: number) {
   const ask: [number, number][] = bills.length ? [] : indented ? [...indent] : indentPlan(next).filter((r) => r.suggest > 0).map((r) => [r.id, r.suggest]);
   const line = (id: number, qty: number) => { const p = prod.get(id), rate = p?.cost ?? 0; return { id, name: p?.name ?? '?', unit: p?.unit ?? '', per: p?.per_crate ?? 0, qty, rate, amount: round2(qty * rate) }; };
   const sum = (x: Iterable<[number, number]>) => { let v = 0; for (const [id, q] of x) v += q * (prod.get(id)?.cost ?? 0); return round2(v); };
-  const morning = purchasesOn(day);
-  return { amount: round2(bills.reduce((a, x) => a + (x.total ?? 0), 0)), bills: bills.length, estimate: sum(indent), indented, orders: bills.length || indented ? 0 : sum(ask),
+  const morning = purchasesOn(day), rate = crateRate(), all = (x: [number, number][]) => crateCount(x.map(([id, qty]) => ({ name: '', per_crate: 0, ...prod.get(id), qty })));
+  // crates × deposit are charged with the bill, but not printed in its total (client 27-Dec-2026)
+  const crates = bills.length ? bills.reduce((a, b) => a + (b.crates_sent ?? all((purchaseLines(b.id!)?.lines ?? []).map((l) => [l.product_id, l.qty]))), 0) : all(ask);
+  const goods = bills.length ? round2(bills.reduce((a, x) => a + (x.total ?? 0), 0)) : sum(ask);
+  return { crates, rate, deposit: round2(crates * rate), goods, total: round2(goods + crates * rate), amount: round2(bills.reduce((a, x) => a + (x.total ?? 0), 0)), bills: bills.length, estimate: sum(indent), indented, orders: bills.length || indented ? 0 : sum(ask),
     uncosted: ask.filter(([id]) => !((prod.get(id)?.cost ?? 0) > 0)).length, paid: sentToGcmmf(day), list: bills.map((b) => ({ no: b.bill_no, total: b.total ?? 0 })),
     lines: ask.filter(([, q]) => q > 0).map(([id, q]) => line(id, q)).sort((a, b) => b.amount - a.amount),
     supply: dayKey(next), morning: round2(morning.reduce((a, x) => a + (x.total ?? 0), 0)), morningBills: morning.length };
@@ -2812,10 +2815,11 @@ export function billTonight(day: number) {
 /** Tonight's bill against the money (27-Dec-2026, client: "after bill I can understand the collection amount and shortages or excess"): today's
  * collection less the bill, and what is left of all the money. An uploaded bill is already in the GCMMF balance: not taken off twice. */
 export function billCover(day: number) {
-  const b = billTonight(day), bill = b.bills ? b.amount : b.indented ? b.estimate : b.orders, collected = dashMoney(day).collected, m = indentMoney(day + DAY);
+  const b = billTonight(day), bill = b.total, collected = dashMoney(day).collected, m = indentMoney(day + DAY);
   const last = db.getFirstSync<{ t: number | null }>("SELECT MAX(at) t FROM transfers WHERE to_acct = 'GCMMF' AND kind != 'deposit' AND at < ?", day + DAY)?.t ?? null;
   const gcmmf = m.gcmmf == null ? null : round2(m.gcmmf + (b.bills ? b.amount : 0)); // before tonight's bill
-  return { b, bill, collected: round2(collected), diff: round2(collected - bill), bank: m.bank, people: round2(m.people), gcmmf, last,
+  const back = crateAccount().days.filter((x) => x.k <= dayKey(day + DAY) && x.credited != null && x.closing != null).pop();
+  return { b, bill, back: back ? { k: back.k, crates: back.credited!, amount: round2(back.credited! * b.rate) } : null, collected: round2(collected), diff: round2(collected - bill), bank: m.bank, people: round2(m.people), gcmmf, last,
     left: gcmmf == null || m.bank == null ? null : round2(gcmmf + m.bank + m.people - bill) };
 }
 /** Fill in a received bill's crate figures (read from the bill file later). Only empty figures are filled; typed day totals still win. */

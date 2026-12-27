@@ -20,6 +20,11 @@ export default function BillTonight({ navigation }: any) {
         <Text style={s.sub}>For {ddmm(b.supply)} supply</Text>
         <Text style={{ fontSize: 30, fontWeight: '900', color: b.bills ? C.ink : '#8A5A0B' }}>{total > 0 ? `${b.bills ? '' : '≈ '}${b.bills ? inr(total) : rs(total)}` : 'No orders yet'}</Text>
         <Text style={s.t}>{b.bills ? 'From the GCMMF bill uploaded.' : b.indented ? 'Expected: saved indent at your last GCMMF prices. The bill is not uploaded yet.' : total > 0 ? "Expected: from the shops' orders so far. The indent is not saved yet." : 'Shows once orders or the indent are saved.'}</Text>
+        {total > 0 && <>
+          <Line t="Products" v={rs(b.goods)} />
+          <Line t={`Crates ${b.crates} × ₹${b.rate}`} v={rs(b.deposit)} />
+        </>}
+        {total > 0 && d.back && d.back.crates > 0 && <Text style={s.sub}>GCMMF credits the crates you give back: {d.back.crates} crates, {rs(d.back.amount)} on the {ddmm(d.back.k)} bill. That credit is not taken off here.</Text>}
         {b.uncosted > 0 && <Text style={[s.sub, { color: C.red }]}>{b.uncosted} product{b.uncosted > 1 ? 's have' : ' has'} no GCMMF price yet: not in this total.</Text>}
       </View>
       {total > 0 && <View style={[s.card, { gap: 6 }]}>

@@ -2,7 +2,11 @@
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 import { createHash } from 'node:crypto';
-import { parseProducts, parseRetailers, diffProducts, normalizePhone, due, ageingDays, orderText, mapHeaders, num, deleteBlock, sha256, isPin, stockDay, noMoves, type StockMoves, creditOver, onDay, daysText, routeToday, linesFrom, EVERY_DAY, DAY, upiLink, isVpa, reminderText, ageBuckets, splitModes, dayBookText, periodRange } from '../src/logic.ts';
+import { crateCount, parseProducts, parseRetailers, diffProducts, normalizePhone, due, ageingDays, orderText, mapHeaders, num, deleteBlock, sha256, isPin, stockDay, noMoves, type StockMoves, creditOver, onDay, daysText, routeToday, linesFrom, EVERY_DAY, DAY, upiLink, isVpa, reminderText, ageBuckets, splitModes, dayBookText, periodRange } from '../src/logic.ts';
+{ // 1.46.46: crates GCMMF charges a deposit for: no paneer cartons, no loose 5 / 10 kg buckets; part of a crate = 1
+  const w = [{ name: 'Test Milk 24x500 ml Pouch', per_crate: 24, qty: 48 }, { name: 'Paneer 15x200 gm Carton', per_crate: 15, qty: 30 }, { name: 'Dahi 10 Kg Bucket', per_crate: 1, qty: 4 }, { name: 'Dahi Bucket 6x1 Kg Crate', per_crate: 6, qty: 7 }];
+  const got = crateCount(w); if (got !== 4) throw new Error('crateCount: expected 4, got ' + got);
+}
 
 // Price list with a title row above the header, the way GCMMF sheets often come.
 const grid = [

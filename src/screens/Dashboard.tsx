@@ -46,10 +46,10 @@ export function Dashboard({ navigation }: { navigation: any }) {
         <Tile label="Sales" value={inr(m.sales)} onPress={() => navigation.navigate('Reports', { tab: 'Sales' })} />
         <Tile label="Collection" value={inr(m.collected)} tone={C.green} onPress={() => navigation.navigate('MoneyTrail')} sub={d.trail == null ? undefined : Math.abs(d.trail) < db.TRAIL_OK ? 'all accounted for ✓' : `gap ${inr(Math.abs(Math.round(d.trail)))}: tap to see`} />
         {/* 27-Dec-2026 (client: "a dashboard tile for the expected GCMMF bill for payment"): up beside Collection; pressing it opens the bill, not the typing page */}
-        {d.bill && (() => { const b = d.bill, v = b.bills ? b.amount : b.indented ? b.estimate : b.orders; return (
+        {d.bill && (() => { const b = d.bill, v = b.total; return (
           <Tile label={b.bills ? 'GCMMF bill tonight' : 'GCMMF bill tonight (expected)'} onPress={() => navigation.navigate('BillTonight')}
             value={v > 0 ? `${b.bills ? '' : '≈ '}${inr(b.bills ? v : Math.round(v))}` : 'No orders yet'} tone={b.bills ? C.ink : '#8A5A0B'}
-            sub={[`for ${ddmm(b.supply)} supply`, b.bills ? `${b.bills} bill${b.bills > 1 ? 's' : ''} uploaded` : b.indented ? 'from the indent' : v > 0 ? "from the shops' orders, indent not saved" : '',
+            sub={[`for ${ddmm(b.supply)} supply`, v > 0 ? `with ${b.crates} crates × ₹${b.rate}` : '', b.bills ? `${b.bills} bill${b.bills > 1 ? 's' : ''} uploaded` : b.indented ? 'from the indent' : v > 0 ? "from the shops' orders, indent not saved" : '',
               v > 0 ? `collected ${inr(Math.round(m.collected))}: ${m.collected < v ? 'short' : 'excess'} ${inr(Math.abs(Math.round(m.collected - v)))}` : '', b.paid > 0 ? `paid GCMMF this day ${inr(b.paid)}` : ''].filter(Boolean).join(' · ')} />); })()}
         <Tile label="Pending · old" value={inr(m.pendingOld)} tone={m.pendingOld > 0 ? '#8A5A0B' : C.ink} onPress={() => navigation.navigate('Dues', { tab: 'prev' })} />
         <Tile label="Pending · today" value={inr(m.pendingToday)} tone={m.pendingToday > 0 ? '#8A5A0B' : C.ink} onPress={() => navigation.navigate('Dues', { tab: 'today' })} />
