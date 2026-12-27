@@ -2798,12 +2798,25 @@ export const gcmmfBilledOn = (day: number) => round2(purchasesOn(day + DAY).redu
  * and this morning's bill (received today).
  */
 export function billTonight(day: number) {
-  const next = day + DAY, bills = purchasesOn(next), cost = new Map(products().map((p) => [p.id, p.cost ?? 0]));
-  let est = 0, uncosted = 0;
-  for (const [id, q] of indentOf(next)) { const c = cost.get(id) ?? 0; if (c > 0) est += q * c; else uncosted++; }
+  const next = day + DAY, bills = purchasesOn(next), prod = new Map(products().map((p) => [p.id, p])), indent = indentOf(next), indented = indent.size > 0;
+  // 1.46.46: no indent saved yet: what the shops' orders for that day would come to (suggested crates)
+  const ask: [number, number][] = bills.length ? [] : indented ? [...indent] : indentPlan(next).filter((r) => r.suggest > 0).map((r) => [r.id, r.suggest]);
+  const line = (id: number, qty: number) => { const p = prod.get(id), rate = p?.cost ?? 0; return { id, name: p?.name ?? '?', unit: p?.unit ?? '', per: p?.per_crate ?? 0, qty, rate, amount: round2(qty * rate) }; };
+  const sum = (x: Iterable<[number, number]>) => { let v = 0; for (const [id, q] of x) v += q * (prod.get(id)?.cost ?? 0); return round2(v); };
   const morning = purchasesOn(day);
-  return { amount: round2(bills.reduce((a, x) => a + (x.total ?? 0), 0)), bills: bills.length, estimate: round2(est), indented: indentOf(next).size > 0, uncosted,
+  return { amount: round2(bills.reduce((a, x) => a + (x.total ?? 0), 0)), bills: bills.length, estimate: sum(indent), indented, orders: bills.length || indented ? 0 : sum(ask),
+    uncosted: ask.filter(([id]) => !((prod.get(id)?.cost ?? 0) > 0)).length, paid: sentToGcmmf(day), list: bills.map((b) => ({ no: b.bill_no, total: b.total ?? 0 })),
+    lines: ask.filter(([, q]) => q > 0).map(([id, q]) => line(id, q)).sort((a, b) => b.amount - a.amount),
     supply: dayKey(next), morning: round2(morning.reduce((a, x) => a + (x.total ?? 0), 0)), morningBills: morning.length };
+}
+/** Tonight's bill against the money (27-Dec-2026, client: "after bill I can understand the collection amount and shortages or excess"): today's
+ * collection less the bill, and what is left of all the money. An uploaded bill is already in the GCMMF balance: not taken off twice. */
+export function billCover(day: number) {
+  const b = billTonight(day), bill = b.bills ? b.amount : b.indented ? b.estimate : b.orders, collected = dashMoney(day).collected, m = indentMoney(day + DAY);
+  const last = db.getFirstSync<{ t: number | null }>("SELECT MAX(at) t FROM transfers WHERE to_acct = 'GCMMF' AND kind != 'deposit' AND at < ?", day + DAY)?.t ?? null;
+  const gcmmf = m.gcmmf == null ? null : round2(m.gcmmf + (b.bills ? b.amount : 0)); // before tonight's bill
+  return { b, bill, collected: round2(collected), diff: round2(collected - bill), bank: m.bank, people: round2(m.people), gcmmf, last,
+    left: gcmmf == null || m.bank == null ? null : round2(gcmmf + m.bank + m.people - bill) };
 }
 /** Fill in a received bill's crate figures (read from the bill file later). Only empty figures are filled; typed day totals still win. */
 export function setPurchaseCrates(billNo: string, sent: number | null, closing: number | null) {

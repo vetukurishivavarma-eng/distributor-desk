@@ -833,6 +833,12 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
     assert.deepEqual([at().requested, at().free, at().suggest], [32, 4, 48], "today's order still to bill is not free");
     D.setRequest(sC.id, today, []); D.setRequest(sC.id, tmr, []); D.setRole('admin'); D.deleteRetailer(sC.id); D.setRole('ops');
     st(0); assert.equal(D.indentPlan(today).find((r) => r.id === P)!.suggest, 0, 'no suggestion once the day has come');
+    { // 1.46.46: no indent, no bill yet: the dashboard's expected GCMMF bill comes from the shops' orders
+      const c = new Map(D.products().map((p) => [p.id, p.cost ?? 0])), b = D.billTonight(today);
+      const want = D.indentPlan(tmr).reduce((n, r) => n + r.suggest * (c.get(r.id) ?? 0), 0);
+      assert.equal(b.orders, b.bills || b.indented ? 0 : Math.round(want * 100) / 100, 'expected bill from the orders'); assert.equal(b.paid, D.sentToGcmmf(today));
+      if (b.orders) assert.ok(Math.abs(b.lines.reduce((n, l) => n + l.amount, 0) - b.orders) < 0.5, 'the lines add up to the bill');
+    }
     const sum = (more?: Map<number, number>) => L.indentSums(D.indentPlan(tmr).filter((r) => r.id === P), more);
     assert.deepEqual([sum().orders, sum().indent, sum().short], [1.3, 2, []]);
     assert.deepEqual(sum(new Map([[P, 20]])).short, [{ id: P, packets: 4 }], 'what is being typed counts');
@@ -1819,6 +1825,16 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.saveIndent(next, [{ id: p.id, qty: 10 }]);
   const b = D.billTonight(day);
   assert.equal(b.indented, true); assert.equal(b.supply, D.dayKey(next));
+  assert.equal(b.orders, 0, 'an indent is saved: it is used, not the orders');
+  if (!b.bills) assert.deepEqual(b.lines.map((l) => [l.id, l.qty]), [[p.id, 10]], 'pressing the tile shows the indent lines');
+  { // 1.46.46: collection against the bill; an uploaded bill is not taken off twice
+    const c = D.billCover(day), im = D.indentMoney(next), r2 = (n: number) => Math.round(n * 100) / 100;
+    assert.equal(c.diff, r2(D.dashMoney(day).collected - c.bill), 'short / excess = collected less the bill');
+    if (im.have != null) assert.equal(c.left, r2(im.have - (b.bills ? 0 : c.bill)));
+    const sid = D.retailers()[0].id; D.addPayment(sid, 70, 'Cash', 'cover check');
+    assert.equal(D.billCover(day).diff, r2(c.diff + 70), 'a payment closes the shortage');
+    D.syncSql.run("DELETE FROM payments WHERE note = 'cover check'");
+  }
   if (!before.bills) assert.equal(b.estimate, Math.round(10 * p.cost! * 100) / 100, 'indent × landing price');
   assert.equal(b.amount, D.gcmmfBilledOn(day), 'uploaded bills = what the GCMMF balance counts');
   const m = D.dayTally(day).money;

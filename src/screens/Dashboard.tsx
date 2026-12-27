@@ -45,6 +45,12 @@ export function Dashboard({ navigation }: { navigation: any }) {
         <Tile label="Realised profit today" value={inr(d.pl.realised)} tone={d.pl.realised < 0 ? C.red : C.green} onPress={() => navigation.navigate('ProfitHow')} />
         <Tile label="Sales" value={inr(m.sales)} onPress={() => navigation.navigate('Reports', { tab: 'Sales' })} />
         <Tile label="Collection" value={inr(m.collected)} tone={C.green} onPress={() => navigation.navigate('MoneyTrail')} sub={d.trail == null ? undefined : Math.abs(d.trail) < db.TRAIL_OK ? 'all accounted for ✓' : `gap ${inr(Math.abs(Math.round(d.trail)))}: tap to see`} />
+        {/* 27-Dec-2026 (client: "a dashboard tile for the expected GCMMF bill for payment"): up beside Collection; pressing it opens the bill, not the typing page */}
+        {d.bill && (() => { const b = d.bill, v = b.bills ? b.amount : b.indented ? b.estimate : b.orders; return (
+          <Tile label={b.bills ? 'GCMMF bill tonight' : 'GCMMF bill tonight (expected)'} onPress={() => navigation.navigate('BillTonight')}
+            value={v > 0 ? `${b.bills ? '' : '≈ '}${inr(b.bills ? v : Math.round(v))}` : 'No orders yet'} tone={b.bills ? C.ink : '#8A5A0B'}
+            sub={[`for ${ddmm(b.supply)} supply`, b.bills ? `${b.bills} bill${b.bills > 1 ? 's' : ''} uploaded` : b.indented ? 'from the indent' : v > 0 ? "from the shops' orders, indent not saved" : '',
+              v > 0 ? `collected ${inr(Math.round(m.collected))}: ${m.collected < v ? 'short' : 'excess'} ${inr(Math.abs(Math.round(m.collected - v)))}` : '', b.paid > 0 ? `paid GCMMF this day ${inr(b.paid)}` : ''].filter(Boolean).join(' · ')} />); })()}
         <Tile label="Pending · old" value={inr(m.pendingOld)} tone={m.pendingOld > 0 ? '#8A5A0B' : C.ink} onPress={() => navigation.navigate('Dues', { tab: 'prev' })} />
         <Tile label="Pending · today" value={inr(m.pendingToday)} tone={m.pendingToday > 0 ? '#8A5A0B' : C.ink} onPress={() => navigation.navigate('Dues', { tab: 'today' })} />
         {d.book.filter((x) => x.acct !== 'GCMMF').map((x) => <BookTile key={x.acct} x={x} label={`${x.acct} balance`} onPress={() => navigation.navigate('Balances', { acct: x.acct })} />)}
@@ -53,10 +59,6 @@ export function Dashboard({ navigation }: { navigation: any }) {
         <Tile label="Cash in hand (typed)" value={bal(m.cash, m.cashDay)} sub={old(m.cashDay)} onPress={() => navigation.navigate('DayClose')} />
         {d.book.filter((x) => x.acct === 'GCMMF').map((x) => <BookTile key={x.acct} x={x} label="GCMMF balance" onPress={() => navigation.navigate('Balances', { acct: x.acct })}
           extra={x.expected != null && x.expected < 0 ? `${inr(-x.expected)} still to pay for bills` : undefined} />)}
-        {d.bill && <Tile label="GCMMF bill tonight" onPress={() => navigation.navigate(d.bill?.bills ? 'GcmmfAccount' : 'Indent')}
-          value={d.bill.bills ? inr(d.bill.amount) : d.bill.indented ? `≈ ${inr(d.bill.estimate)}` : 'No indent yet'} tone={d.bill.bills ? C.ink : '#8A5A0B'}
-          sub={[`for ${ddmm(d.bill.supply)} supply`, d.bill.bills ? `${d.bill.bills} bill${d.bill.bills > 1 ? 's' : ''} uploaded` : d.bill.indented ? 'estimate from the indent, bill not uploaded yet' : '',
-            d.bill.morningBills ? `this morning's bill ${inr(d.bill.morning)}` : ''].filter(Boolean).join(' · ')} />}
         <Tile label="Unsold stock value" value={inr(d.b.value)} onPress={() => navigation.navigate('UnsoldStock')}
           sub={`${d.b.totals.sellable} pkts at the stock point, at landing price${d.b.totals.held ? ` · +${d.b.totals.held} leaked held` : ''}`} />
         {dairy && <Tile label="Dairy stock" value={inr(dairy.value)} onPress={() => navigation.navigate('UnsoldStock', { group: 'dairy' })}

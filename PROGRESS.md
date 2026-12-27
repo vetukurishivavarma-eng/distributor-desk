@@ -2047,3 +2047,8 @@ GCMMF -> godown rider -> stock point -> riders, per product. Also one line in Ch
 ## 1.46.45 (build 171, 27-Dec-2026): GCMMF indent can be typed on a phone
 With the keyboard up, the date, tabs and total box left no height for the products. `useTyping` (ui.tsx): they hide while typing, one line stays (crates, Done
 typing) and the row being typed is scrolled into view.
+
+## 1.46.46 (build 172, 27-Dec-2026): dashboard tile "GCMMF bill tonight (expected)"
+Moved up beside Collection; pressing it opens `BillTonight.tsx` (the bill line by line), not the indent typing page. Uploaded bill, else the indent at landing prices, else the shops' orders (`billTonight().orders`).
+`billCover`: the day's collection less the bill = short / excess (also on the tile), and BOI + with people + GCMMF balance less the bill (says the last GCMMF
+payment entered: that second figure is wrong while payments are missing).
