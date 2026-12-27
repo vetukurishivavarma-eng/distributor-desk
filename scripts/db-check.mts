@@ -2558,6 +2558,24 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.setRequest(shop, day, [{ product: P(full), qty: 37 }]); assert.equal(P(full).stock, 0, 'or the shop\'s order: right again');
   D.setRole('admin');
 }
+{
+  // 27-Dec-2026: realised profit high in the morning, low in the evening. (1) a guess from the orders never takes more than the bill leaves;
+  // (2) packets the morning check finds over the bill wait for that product's final count
+  assert.equal(D.godownTook(588, 588, 492, 24), 468, 'ordered 588, billed 492, 24 on the shelf: 468, nothing extra');
+  assert.equal(D.godownTook(300, 300, 492, 200), 300, 'less than the bill: as ordered (8 more on the shelf still shows)');
+  assert.equal(D.godownTook(588, 0, 492, 24), 588, 'typed or counted at the godown: as it is');
+  assert.equal(D.godownTook(500, 100, 492, 24), 468, 'two riders: only the guessed part is cut');
+  assert.equal(D.godownTook(20, 20, 0, 0), 20, 'no bill yet');
+  D.setRole('admin'); D.setWorkDay(Date.now());
+  const day = D.workDay(), id = D.saveProduct({ name: 'Wait Milk Test', code: 'WMT', unit: '1 L', category: 'Milk', price: 30, mrp: 32, cost: 25, stock: 40, low_at: 0 });
+  const pl = () => D.dayTally(day).pl, a = pl(), near = (x: number, y: number, m: string) => assert.ok(Math.abs(x - y) < 0.01, `${m}: ${x} / ${y}`);
+  D.saveShelfCount([{ id, qty: 50, receivedCount: 10, reason: 'Extra from GCMMF' }], true);
+  const b = pl(); near(b.realised, a.realised, 'morning extra is not profit yet'); near(b.stockWait.value - a.stockWait.value, 250, 'shown as waiting');
+  const less = D.saveProduct({ name: 'Wait Milk Less', code: 'WML', unit: '1 L', category: 'Milk', price: 30, mrp: 32, cost: 25, stock: 40, low_at: 0 });
+  D.saveShelfCount([{ id: less, qty: 38, receivedCount: 0, reason: 'Short from GCMMF' }], true); near(pl().realised, a.realised - 50, 'a shortage counts at once');
+  D.saveShelfCount([{ id, qty: 47 }]);
+  const c = pl(); near(c.realised - a.realised, 125, 'after the final count: +10 -3 at 25, less the shortage'); near(c.stockWait.value, a.stockWait.value, 'nothing waits');
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);

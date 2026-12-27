@@ -978,6 +978,12 @@ function urgentExtra(from, to) {
     GROUP BY p.id ORDER BY value DESC`, from, to);
   return { total: round2(items.reduce((a, x) => a + x.value, 0)), items };
 }
+var shelfCountsOn = (day, morning = false) => db.getAllSync(
+  `SELECT product_id, SUM(qty) diff, MAX(created_at) at FROM stock_moves WHERE kind = ? AND created_at >= ? AND created_at < ? GROUP BY product_id`,
+  morning ? "mcount" : "count",
+  day,
+  day + DAY
+);
 var stockMismatch = (day) => db.getAllSync(
   `SELECT m.id, m.product_id, p.name, p.unit, m.kind, m.qty diff, m.counted, m.reason, m.created_at at FROM stock_moves m JOIN products p ON p.id = m.product_id
    WHERE m.kind IN ('count', 'mcount') AND m.created_at >= ? AND m.created_at < ? AND ROUND(m.qty, 3) <> 0 ORDER BY m.created_at DESC, p.name`,
@@ -1458,7 +1464,12 @@ function dayTally(day, lite = false) {
   const cost = new Map(products().map((p) => [p.id, p.cost ?? 0]));
   const all = stockMismatch(day).map((x) => ({ ...x, value: round2(x.diff * (cost.get(x.product_id) ?? 0)) }));
   const isG = (x) => x.kind === "mcount" && /gcmmf/i.test(x.reason);
-  const mis = all, gm = all.filter(isG);
+  const canCount = Date.now() < to + 6 * 36e5, finals = new Set(canCount ? shelfCountsOn(day, false).map((c) => c.product_id) : []);
+  const upBy = /* @__PURE__ */ new Map();
+  for (const x of all) if (x.kind === "mcount") upBy.set(x.product_id, round2((upBy.get(x.product_id) ?? 0) + x.diff));
+  const waits = (x) => canCount && x.kind === "mcount" && !finals.has(x.product_id) && (upBy.get(x.product_id) ?? 0) > 0;
+  const held = all.filter(waits), stockWait = { qty: sum(held.map((x) => x.diff)), value: sum(held.map((x) => x.value)) };
+  const mis = all.filter((x) => !waits(x)), gm = all.filter(isG);
   const gcmmfSettle = {
     extra: sum(gm.filter((x) => x.diff > 0).map((x) => x.value)),
     short: sum(gm.filter((x) => x.diff < 0).map((x) => -x.value)),
@@ -1514,6 +1525,7 @@ function dayTally(day, lite = false) {
     stock: [...byReason].map(([reason, v]) => ({ reason, ...v })),
     stockItems: items.map(({ name, unit, kind, diff: diff2, value, reason }) => ({ name, unit, kind, diff: diff2, value, reason })),
     stockLoss,
+    stockWait,
     gcmmfSettle,
     cashDiff: money.diff.cash,
     bankDiff: money.diff.bank,
@@ -1618,6 +1630,7 @@ function periodTally(from, to) {
     uncollected: sum((t) => t.pl.uncollected),
     stock: merge((t) => t.pl.stock, (x) => x.reason, (x) => [x.qty, x.value]).map(([reason, [qty, value]]) => ({ reason, qty, value })),
     stockLoss: sum((t) => t.pl.stockLoss),
+    stockWait: { qty: sum((t) => t.pl.stockWait.qty), value: sum((t) => t.pl.stockWait.value) },
     moneyDiff: sum((t) => t.pl.moneyDiff),
     expenses: sum((t) => t.pl.expenses),
     urgent: sum((t) => t.pl.urgent),

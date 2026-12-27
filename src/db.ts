@@ -1598,17 +1598,29 @@ export function setDirectRider(uid: number, on: boolean) {
  * ops tapped "is leaving", else its bills + the orders of its routes not billed yet. With where each rider's number came from (for the morning check).
  */
 export function directLoads(day: number) {
-  const ids = directRiders(), total = new Map<number, number>();
+  // guess = the part nobody typed or counted: taken from the orders / bills, which can be more than GCMMF sent (see godownTook)
+  const ids = directRiders(), total = new Map<number, number>(), guess = new Map<number, number>();
   const riders = loadPlan(day).filter((x) => ids.has(x.uid)).map((x) => {
     // the load ops typed (what GCMMF put on the van) unless the rider counted it differently after; else the rider's count, even if the
     // bills changed after it (orders changed after leaving do not change what GCMMF put on the van)
     const typed = !!x.given?.typed, riderAfter = !!(x.c && x.c.lines.length && (!typed || (!x.c.changed && x.c.at >= x.given!.at)));
     const counted = riderAfter;
     const lines = counted ? x.c!.lines.map((l) => ({ key: l.key, qty: l.got })) : (x.given ? x.given.lines : x.expected).map((l) => ({ key: l.key, qty: l.qty }));
-    for (const l of lines) { const pid = l.key.startsWith('p') ? Number(l.key.slice(1)) : NaN; if (pid > 0 && l.qty > 0) total.set(pid, round3((total.get(pid) ?? 0) + l.qty)); }
+    for (const l of lines) { const pid = l.key.startsWith('p') ? Number(l.key.slice(1)) : NaN; if (!(pid > 0 && l.qty > 0)) continue;
+      total.set(pid, round3((total.get(pid) ?? 0) + l.qty)); if (!counted && !typed) guess.set(pid, round3((guess.get(pid) ?? 0) + l.qty)); }
     return { uid: x.uid, name: x.name, from: counted ? 'counted' as const : typed ? 'typed' as const : x.given ? 'loaded' as const : x.from, packets: round3(lines.reduce((a, l) => a + l.qty, 0)) };
   });
-  return { total, riders };
+  return { total, guess, riders };
+}
+/**
+ * What the godown riders took of a product, seen from the shelf. 27-Dec-2026: the rider's shops had ordered 588 and GCMMF billed 492, so with
+ * 24 on the shelf the morning check saved 120 packets that never came, and the realised profit opened thousands too high. A guess from
+ * the orders never takes more than the bill leaves after the shelf; a load typed or counted at the godown is used as it is.
+ */
+export function godownTook(total: number, guess: number, bill: number, shelf: number) {
+  if (!(bill > 0) || total <= bill) return total;
+  const sure = total - guess;
+  return round3(sure + Math.min(guess, Math.max(0, bill - sure - shelf)));
 }
 
 // ---- packing per auto (client 6-Dec-2026) ----
@@ -3682,7 +3694,15 @@ export function dayTally(day: number, lite = false) {
   const all = stockMismatch(day).map((x) => ({ ...x, value: round2(x.diff * (cost.get(x.product_id) ?? 0)) }));
   // the GCMMF van sent more / less than its bill: profit / loss of THAT day (client 6-Dec-2026); a later adjustment by GCMMF shows on its own day
   const isG = (x: { kind: string; reason: string }) => x.kind === 'mcount' && /gcmmf/i.test(x.reason);
-  const mis = all, gm = all.filter(isG);
+  // 27-Dec-2026 (client: "realised profit is showing more in the morning and less in the evening"): packets the morning check found over
+  // the bill were profit at once, and the final count took them off again at night. They wait for that product's final count; a day whose
+  // time to count is over (06:00 next morning) keeps them.
+  const canCount = Date.now() < to + 6 * 3600e3, finals = new Set(canCount ? shelfCountsOn(day, false).map((c) => c.product_id) : []);
+  const upBy = new Map<number, number>();
+  for (const x of all) if (x.kind === 'mcount') upBy.set(x.product_id, round2((upBy.get(x.product_id) ?? 0) + x.diff));
+  const waits = (x: { product_id: number; kind: string }) => canCount && x.kind === 'mcount' && !finals.has(x.product_id) && (upBy.get(x.product_id) ?? 0) > 0;
+  const held = all.filter(waits), stockWait = { qty: sum(held.map((x) => x.diff)), value: sum(held.map((x) => x.value)) };
+  const mis = all.filter((x) => !waits(x)), gm = all.filter(isG);
   const gcmmfSettle = { extra: sum(gm.filter((x) => x.diff > 0).map((x) => x.value)), short: sum(gm.filter((x) => x.diff < 0).map((x) => -x.value)),
     extraQty: sum(gm.filter((x) => x.diff > 0).map((x) => x.diff)), shortQty: sum(gm.filter((x) => x.diff < 0).map((x) => -x.diff)) };
   // one line per product and count (morning check / closing count): a product counted again the same day (a typing mistake put
@@ -3714,7 +3734,7 @@ export function dayTally(day: number, lite = false) {
   const pl = { sales: pr.sales, cost: pr.cost, gross: pr.gross, returnsLoss: pr.returnsLoss, damageLoss: pr.damageLoss, book: lb.book, sold: pr.profit, margin: pr.margin,
     landed: { sales: lb.sales, cost: lb.cost, uncosted: lb.uncosted }, unsold: -lb.unsold, unsoldQty: lb.unsoldQty, unsoldItems: lb.items, rates,
     collected: cp.profit, collectedPaid: cp.paid, collectedShops: cp.shops, uncollected,
-    uncosted: pr.uncosted, stock: [...byReason].map(([reason, v]) => ({ reason, ...v })), stockItems: items.map(({ name, unit, kind, diff, value, reason }) => ({ name, unit, kind, diff, value, reason })), stockLoss, gcmmfSettle, cashDiff: money.diff.cash, bankDiff: money.diff.bank, gcmmfDiff: money.diff.gcmmf,
+    uncosted: pr.uncosted, stock: [...byReason].map(([reason, v]) => ({ reason, ...v })), stockItems: items.map(({ name, unit, kind, diff, value, reason }) => ({ name, unit, kind, diff, value, reason })), stockLoss, stockWait, gcmmfSettle, cashDiff: money.diff.cash, bankDiff: money.diff.bank, gcmmfDiff: money.diff.gcmmf,
     moneyDiff, expenses, urgent: urg.total, urgentItems: urg.items, realised };
   // 9: the business: invested, profit, where the money is
   const biz = lite ? null : businessAsOf(day);
@@ -3805,7 +3825,7 @@ export function periodTally(from: number, to: number) {
     unsold: sum((t) => t.pl.unsold), unsoldQty: sum((t) => t.pl.unsoldQty), rates: sum((t) => t.pl.rates),
     collected: sum((t) => t.pl.collected), collectedPaid: sum((t) => t.pl.collectedPaid), uncollected: sum((t) => t.pl.uncollected),
     stock: merge((t) => t.pl.stock, (x) => x.reason, (x) => [x.qty, x.value]).map(([reason, [qty, value]]) => ({ reason, qty, value })),
-    stockLoss: sum((t) => t.pl.stockLoss), moneyDiff: sum((t) => t.pl.moneyDiff), expenses: sum((t) => t.pl.expenses), urgent: sum((t) => t.pl.urgent),
+    stockLoss: sum((t) => t.pl.stockLoss), stockWait: { qty: sum((t) => t.pl.stockWait.qty), value: sum((t) => t.pl.stockWait.value) }, moneyDiff: sum((t) => t.pl.moneyDiff), expenses: sum((t) => t.pl.expenses), urgent: sum((t) => t.pl.urgent),
     urgentItems: merge((t) => t.pl.urgentItems, (x) => x.name, (x) => [x.qty, x.value]).map(([name, [qty, value]]) => ({ name, qty, value })), realised: sum((t) => t.pl.realised) };
   const start = days.length ? dayPosition(days[0].day).prev : null, endPos = days.length ? dayPosition(last) : null;
   const top = db.getFirstSync<{ t: number }>('SELECT COALESCE(SUM(amount), 0) t FROM topups WHERE at >= ? AND at < ?', dayStart(from), last + DAY)!.t;

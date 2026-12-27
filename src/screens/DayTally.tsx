@@ -126,6 +126,7 @@ function DayBody({ navigation }: any) {
             {p.stockItems.filter((i) => i.reason === x.reason).map((i) => <Row key={i.name + i.kind} k={`   ${i.name} ${i.diff > 0 ? '+' : '−'}${Math.abs(i.diff)} · ${i.kind === 'mcount' ? 'morning check' : 'closing count'}`} v={inr(Math.abs(i.value))} small />)}
           </React.Fragment>)}
           {!p.stock.length && <Row k="Stock mismatch" v="None" />}
+          {p.stockWait.qty > 0 && <Row k={`Waits for night count: +${p.stockWait.qty} pkts`} v={signed(p.stockWait.value)} />}
           <Row k="Cash difference" v={p.cashDiff == null ? 'Not typed' : signed(p.cashDiff)} tone={tone(p.cashDiff)} />
           <Row k="Bank difference" v={p.bankDiff == null ? 'Not typed' : signed(p.bankDiff)} tone={tone(p.bankDiff)} />
           <Row k="GCMMF balance difference (credit / debit adjustments)" v={p.gcmmfDiff == null ? 'Not typed' : signed(p.gcmmfDiff)} tone={tone(p.gcmmfDiff)} />
@@ -260,6 +261,7 @@ function PeriodBody({ navigation, mode, off, setOff }: { navigation: any; mode: 
           <Row k={`${p.uncollected <= 0 ? '− Not collected yet' : '+ Collected from earlier bills'} (${inr(p.collectedPaid)} collected)`} v={inr(Math.abs(p.uncollected))} tone={p.uncollected < 0 ? C.red : C.ink} />
           {p.stock.map((x) => <Row key={x.reason} k={`${x.value < 0 ? '−' : '+'} ${/gcmmf/i.test(x.reason) ? x.reason : `Stock ${x.qty < 0 ? 'short' : 'extra'}: ${x.reason}`} (${Math.abs(x.qty)} pkts)`} v={inr(Math.abs(x.value))} tone={x.value < 0 ? C.red : C.green} />)}
           {!p.stock.length && <Row k="Stock mismatch" v="None" />}
+          {p.stockWait.qty > 0 && <Row k={`Waits for night count: +${p.stockWait.qty} pkts`} v={signed(p.stockWait.value)} />}
           <Row k="Cash, bank, GCMMF differences" v={signed(p.moneyDiff)} tone={tone(p.moneyDiff)} />
           {!!p.urgent && <Row k={`${p.urgent > 0 ? '− Extra paid' : '+ Saved'} on urgent stock (vs GCMMF price)`} v={inr(Math.abs(p.urgent))} tone={p.urgent > 0 ? C.red : C.green} />}
           {p.urgentItems.map((x) => <Row key={x.name} k={`   ${x.name} · ${x.qty} pkts`} v={signed(-x.value)} small />)}

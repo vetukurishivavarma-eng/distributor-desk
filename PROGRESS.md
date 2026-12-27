@@ -2031,3 +2031,8 @@ Admin allows Ops or one delivery login (`mark_old:<ops|uid>`, on How each shop p
 delivery login never for money counted with itself. The server checks the same.
 GCMMF paid from a person's account while net banking is down: Cash in hand → "Paid GCMMF from own account" (`addCashMove('gcmmf')`: kind out, from_acct = the
 person). It comes off that person, counts as paid to GCMMF, no bank balance moves, and Collection shows it on its own line.
+
+## 1.46.43 (build 169, 27-Dec-2026): realised profit no longer high in the morning and low at night
+Cause: the morning check added what the godown rider's shops had ordered, even above the GCMMF bill, so packets that never came were saved as "Extra from
+GCMMF" (stock and profit); the final count took them off at night. `godownTook`: a guess from orders / bills never exceeds what the bill leaves after the
+shelf (`directLoads().guess`). `dayTally().pl.stockWait`: packets over the bill in the morning wait for that product's final count (until 06:00 next day).

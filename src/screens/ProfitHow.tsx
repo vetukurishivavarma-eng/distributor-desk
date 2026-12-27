@@ -43,6 +43,7 @@ export default function ProfitHow({ navigation }: any) {
         <Total text="Profit on money collected" v={pl.collected} />
         <Step n={nx()} text="Stock differences" sub={pl.stock.length ? 'packets counted more (+) or less (−) than the app, at landing price' : 'shelf counts matched the app'} v={sign(pl.stockLoss)} tone={pl.stockLoss < 0 ? C.red : undefined} />
         {pl.stock.map((x) => <Small key={x.reason} text={`${x.reason}: ${x.qty > 0 ? '+' : ''}${x.qty} pkts`} v={sign(x.value)} />)}
+        {pl.stockWait.qty > 0 && <Small text={`Waits for night count: +${pl.stockWait.qty} pkts`} v={sign(pl.stockWait.value)} />}
         <Step n={nx()} text="Money differences" sub={moneyOk ? 'cash, bank and GCMMF typed vs what the entries say' : 'not checked: cash, bank and GCMMF must be typed at Close the day, this day and the day before'} v={sign(pl.moneyDiff)} tone={pl.moneyDiff < 0 ? C.red : undefined} />
         {pl.cashDiff != null && Math.abs(pl.cashDiff) >= 0.01 && <Small text="Cash" v={sign(pl.cashDiff)} />}
         {pl.bankDiff != null && Math.abs(pl.bankDiff) >= 0.01 && <Small text="Bank" v={sign(pl.bankDiff)} />}
