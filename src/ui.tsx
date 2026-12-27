@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, TextInputProps, View, ViewStyle, ActivityIndicator, Modal, KeyboardAvoidingView, Alert, Platform, useWindowDimensions } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, TextInputProps, View, ViewStyle, ActivityIndicator, Modal, KeyboardAvoidingView, Keyboard, Alert, Platform, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
@@ -150,3 +150,10 @@ export function Stat({ label, value, tone = C.ink, icon }: { label: string; valu
 export const ask = (title: string, msg: string, ok: string) => new Promise<boolean>((res) =>
   Alert.alert(title, msg, [{ text: 'Cancel', style: 'cancel', onPress: () => res(false) }, { text: ok, onPress: () => res(true) }],
     { cancelable: true, onDismiss: () => res(false) }));
+
+/** The keyboard is up (website: hardly any height left): a screen with a list hides its fixed parts then, or no row is left to type in. */
+export function useTyping() {
+  const [up, setUp] = React.useState(false), { height } = useWindowDimensions();
+  React.useEffect(() => { const a = Keyboard.addListener('keyboardDidShow', () => setUp(true)), b = Keyboard.addListener('keyboardDidHide', () => setUp(false)); return () => { a.remove(); b.remove(); }; }, []);
+  return Platform.OS === 'web' ? height < 560 : up;
+}

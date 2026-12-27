@@ -3,7 +3,7 @@ import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
-import { C, s, Btn, useData } from '../ui';
+import { C, s, Btn, useData, useTyping } from '../ui';
 import { DAY, dayStart, onDay } from '../logic';
 import { Chip } from './Retailers';
 import { DeliveryDay, dayLabel } from './OrderDay';
@@ -44,7 +44,7 @@ export default function Requests({ navigation, route }: any) {
   const [d] = useData(() => ({ rows: db.requestShops(day), conf: db.ordersConfirmed(day), mm: db.billMismatches(day), shops: db.retailers() }), [day]);
   const [tab, setTab] = useState<'orders' | 'indent'>(route.params?.tab === 'indent' ? 'indent' : 'orders'), [seen, setSeen] = useState(tab === 'indent');
   const first = d.rows.filter((r) => r.n === 1), extra = d.rows.filter((r) => r.n > 1);
-  const ops = db.isOps();
+  const ops = db.isOps(), typing = useTyping();
   // 1.41.2 (client 8-Dec-2026: "why is Falloda not showing in orders but showing in retailers"): a route shop due that day with no
   // typed order, no earlier order to carry and no standing order (billed straight once, never ordered) was left out. List it here.
   const listed = new Set(first.map((r) => r.id));
@@ -67,7 +67,7 @@ export default function Requests({ navigation, route }: any) {
   );
   return (
     <SafeAreaView style={s.screen} edges={['bottom']}>
-      <View style={{ paddingHorizontal: 16, paddingTop: 12, gap: 8 }}>
+      <View style={{ paddingHorizontal: 16, paddingTop: 12, gap: 8, display: typing && tab === 'indent' ? 'none' : 'flex' }}>
         <DeliveryDay day={day} setDay={setDay} />
         <View style={[s.row, { gap: 8 }]}>
           <Chip on={tab === 'orders'} text="1. Shops' orders" onPress={() => setTab('orders')} />

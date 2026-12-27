@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, FlatList, Linking, Platform, Share, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, FlatList, Keyboard, Linking, Platform, Share, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
-import { C, s, Btn, Pill, Search, useData } from '../ui';
+import { C, s, Btn, Pill, Search, useData, useTyping } from '../ui';
 import { indentSums, indentText, dayStart, DAY, groupOf, packTag } from '../logic';
 import { DeliveryDay, dayLabel } from './OrderDay';
 
@@ -27,6 +27,15 @@ export function IndentBody({ day, navigation, top }: { day: number; navigation: 
   const [d] = useData(() => ({ rows: db.indentPlan(day), sent: db.indentSent(day), cash: db.isOps() && day > dayStart(Date.now()) ? db.indentMoney(day) : null, last: db.lastIndent(day), biz: db.getBiz(), cost: new Map(db.products().map((p) => [p.id, p.cost ?? 0])) }), [day]);
   const [qty, setQty] = useState<Record<number, string>>({});
   const [q, setQ] = useState('');
+  const typing = useTyping(), box = useRef<FlatList<db.PlanRow>>(null), at = useRef(-1);
+  // 27-Dec-2026: with the keyboard up the total box took the whole list's place and nothing could be typed
+  const show = () => { if (at.current >= 0) box.current?.scrollToIndex({ index: at.current, viewPosition: 0.3, animated: false }); };
+  const boxes = useRef(new Map<number, TextInput>());
+  const next = (i: number) => { // Next on the keyboard: the next product's box
+    const r = list[i + 1]; if (!r) return Keyboard.dismiss();
+    at.current = i + 1; show(); setTimeout(() => boxes.current.get(r.id)?.focus(), 120);
+  };
+  useEffect(() => { if (!typing) { at.current = -1; return; } const t = setTimeout(show, 80); return () => clearTimeout(t); }, [typing]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { // start from the saved indent for that day
     setQty(Object.fromEntries(d.rows.filter((r) => r.ordered != null).map((r) => [r.id, String(r3(r.ordered! / per(r)))])));
   }, [day, d.rows.filter((r) => r.ordered != null).map((r) => `${r.id}:${r.ordered}`).join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -65,7 +74,7 @@ export function IndentBody({ day, navigation, top }: { day: number; navigation: 
 
   return (
     <View style={{ flex: 1 }}>
-      <FlatList data={list} keyExtractor={(r) => String(r.id)} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 8 }}
+      <FlatList ref={box} data={list} onScrollToIndexFailed={() => {}} keyExtractor={(r) => String(r.id)} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 8 }}
         ListHeaderComponent={<View style={{ gap: 10, marginBottom: 4 }}>
           {top}
           {!short.size && <Text style={s.sub}>Type the crates, save, then send on WhatsApp. Shops' orders are not changed here.</Text>}
@@ -88,7 +97,7 @@ export function IndentBody({ day, navigation, top }: { day: number; navigation: 
           </View>
         </View>}
         ListEmptyComponent={<Text style={s.sub}>{ql ? 'No product matches.' : 'No products yet: import the product list first.'}</Text>}
-        renderItem={({ item: r }) => {
+        renderItem={({ item: r, index }) => {
           const diff = r.ordered != null && billed ? r3(r.received - r.ordered) : 0;
           return (
             <View style={[s.card, s.row, { paddingVertical: 10, borderColor: diff ? C.red : C.line, backgroundColor: diff ? C.redSoft : C.card }]}>
@@ -99,14 +108,17 @@ export function IndentBody({ day, navigation, top }: { day: number; navigation: 
                 {short.has(r.id) && <Text onPress={() => navigation.navigate('ProductOrders', { day, id: r.id })} suppressHighlighting accessibilityRole="button" style={{ fontSize: 14, fontWeight: '800', color: C.red, paddingVertical: 4 }}>{cr(r, short.get(r.id)!)} {r.per_crate ? 'crates' : 'packets'} short: which shops? ›</Text>}
                 {billed && (r.received > 0 || r.ordered != null) && <Text style={[s.sub, diff ? { color: C.red, fontWeight: '700' } : null]}>Bill: {r3(r.received / per(r))} cr{r.ordered != null ? (diff ? ` (${diff > 0 ? '+' : ''}${r3(diff / per(r))} cr vs indent ${r3(r.ordered / per(r))})` : ' ✓ as indented') : ''}</Text>}
               </View>
-              <TextInput value={qty[r.id] ?? ''} onChangeText={(v) => setQty((m) => ({ ...m, [r.id]: v.replace(/[^0-9.]/g, '') }))} keyboardType="decimal-pad"
+              <TextInput ref={(x) => { if (x) boxes.current.set(r.id, x); else boxes.current.delete(r.id); }} returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => next(index)} value={qty[r.id] ?? ''} onFocus={() => { at.current = index; if (typing) setTimeout(show, 80); }} onChangeText={(v) => setQty((m) => ({ ...m, [r.id]: v.replace(/[^0-9.]/g, '') }))} keyboardType="decimal-pad"
                 placeholder="—" placeholderTextColor="#B8BEC1" selectTextOnFocus editable={db.isOps()} accessibilityLabel={`${r.per_crate ? 'Crates' : 'Packets'} to order: ${r.name}`}
                 style={{ width: 76, textAlign: 'center', fontSize: 18, fontWeight: '800', color: C.ink, paddingVertical: 6, borderWidth: 1.5, borderRadius: 10,
                   borderColor: n(r.id) ? C.butter : C.line, backgroundColor: n(r.id) ? C.butterSoft : '#fff' }} />
             </View>
           );
         }} />
-      <View style={{ backgroundColor: C.card, borderTopWidth: 1, borderColor: C.line, padding: 14, gap: 8 }}>
+      {typing ? <View style={[s.row, { backgroundColor: C.card, borderTopWidth: 1, borderColor: C.line, paddingHorizontal: 14, paddingVertical: 6 }]}>
+        <Text style={[s.t, { flex: 1, fontWeight: '800' }]}>{totalCrates} crates</Text>
+        <Btn small icon="checkmark" title="Done typing" onPress={() => Keyboard.dismiss()} />
+      </View> : <View style={{ backgroundColor: C.card, borderTopWidth: 1, borderColor: C.line, padding: 14, gap: 8 }}>
         <View style={s.row}>
           <View style={{ flex: 1 }}>
             <Text style={[s.t, { fontWeight: '800' }]}>{totalCrates} crates{total && money ? ` · Bill ≈ ${rs(total)}` : ''}</Text>
@@ -123,7 +135,7 @@ export function IndentBody({ day, navigation, top }: { day: number; navigation: 
           </>}
         </View>}
         <Btn kind="wa" icon="logo-whatsapp" title="Send indent on WhatsApp" disabled={!chosen.length} onPress={send} />
-      </View>
+      </View>}
     </View>
   );
 }

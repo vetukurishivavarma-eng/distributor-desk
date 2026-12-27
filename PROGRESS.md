@@ -2043,3 +2043,7 @@ that really came (0 if none). About half a crate or more over must be answered b
 Same build: under the bill the box asks "Short from GCMMF" too. Saved in days row "gcmmf <date> 0" (`saveGcmmfSent`: x extra/short, g rider's orders at the first
 check, t taken). Orders of his shops after that check come from the stock point (`directLoads` keeps to g). `shortTrail(day)` + ShortTrail.tsx "Who is short":
 GCMMF -> godown rider -> stock point -> riders, per product. Also one line in Checks.
+
+## 1.46.45 (build 171, 27-Dec-2026): GCMMF indent can be typed on a phone
+With the keyboard up, the date, tabs and total box left no height for the products. `useTyping` (ui.tsx): they hide while typing, one line stays (crates, Done
+typing) and the row being typed is scrolled into view.
