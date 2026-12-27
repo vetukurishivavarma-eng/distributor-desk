@@ -1615,10 +1615,11 @@ export function directLoads(day: number) {
 /**
  * What the godown riders took of a product, seen from the shelf. 27-Dec-2026: the rider's shops had ordered 588 and GCMMF billed 492, so with
  * 24 on the shelf the morning check saved 120 packets that never came, and the realised profit opened thousands too high. A guess from
- * the orders never takes more than the bill leaves after the shelf; a load typed or counted at the godown is used as it is.
+ * the orders never takes more than the bill leaves after the shelf (also when the orders are below the bill: 160 ordered, 39 on the shelf,
+ * bill 180 made 19 extra; the order was cut later); a load typed or counted at the godown is used as it is.
  */
 export function godownTook(total: number, guess: number, bill: number, shelf: number) {
-  if (!(bill > 0) || total <= bill) return total;
+  if (!(bill > 0) || !(guess > 0)) return total;
   const sure = total - guess;
   return round3(sure + Math.min(guess, Math.max(0, bill - sure - shelf)));
 }

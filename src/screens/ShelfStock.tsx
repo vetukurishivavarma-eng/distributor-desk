@@ -159,7 +159,7 @@ export default function ShelfStock({ route }: any) {
       // 1.46.3 (client 19-Dec-2026, "correct the morning check and add the warning"): the morning check typed the FULL bill, Ajay's
       // 1,809 packets included, although he takes them at the GCMMF godown: each showed as "Extra from GCMMF" (+₹65,083 profit).
       // A product received at least the whole bill while a godown rider took some of it is not saved: those packets are not here.
-      const theirs = entered.filter((x) => dirOf(x.p.id) > 0 && x.diff > 0 && x.diff >= dirOf(x.p.id) - 1e-9);
+      const theirs = entered.filter((x) => dirOf(x.p.id) > 0 && x.qty >= billOf(x.p.id) - 1e-9);
       if (theirs.length) {
         const who = d.godown.map((g: { name: string }) => g.name).join(', ') || 'the godown rider';
         const pk = r3(theirs.reduce((a, x) => a + dirOf(x.p.id), 0));
@@ -169,7 +169,7 @@ export default function ShelfStock({ route }: any) {
           `If ${who}'s packets really came here today, ask ops to switch off "loads at GCMMF godown" for ${who} first.`,
           [{ text: 'Cancel', style: 'cancel', onPress: () => res(false) }, { text: `Take ${who}'s packets off`, onPress: () => res(true) }], { cancelable: true, onDismiss: () => res(false) }));
         if (off) {
-          const parts = theirs.map((x) => ({ id: x.p.id, ...split(r3(x.qty - dirOf(x.p.id)), x.p.per_crate > 1 ? x.p.per_crate : 0) }));
+          const parts = theirs.map((x) => ({ id: x.p.id, ...split(Math.max(0, r3(x.qty - dirOf(x.p.id))), x.p.per_crate > 1 ? x.p.per_crate : 0) }));
           setTyped((m) => ({ ...m, ...Object.fromEntries(parts.map((x) => [x.id, String(x.loose)])) }));
           setCrt((m) => ({ ...m, ...Object.fromEntries(parts.map((x) => [x.id, x.crates ? String(x.crates) : ''])) }));
           Alert.alert('Taken off', `${pk} packets taken off ${theirs.length} product${theirs.length > 1 ? 's' : ''}. Check the numbers, then tap Save again.`);
@@ -179,9 +179,11 @@ export default function ShelfStock({ route }: any) {
       const no = entered.filter((x) => x.diff < 0 && !reasonOf(x.p.id, x.diff));
       if (no.length) return Alert.alert('Reason needed', `Received less than the bill: choose why for ${no.map((x) => x.p.name).slice(0, 3).join(', ')}${no.length > 3 ? '…' : ''}.`);
       const over = entered.filter((x) => x.stock < 0), overText = over.map((x) => `${x.p.name} ${r3(-x.stock)}`).join(', ');
+      const cut = entered.filter((x) => tookOf(x.p.id, x.qty) < dirOf(x.p.id) - 1e-9);
       const m = `${entered.length} product${entered.length === 1 ? '' : 's'} received.` +
         (short ? `\nLess than the bill: ${-short} packets${shortValue && !db.isStockUser() ? ` (${inr(-shortValue)})` : ''}.` : '') + (extra ? `\nMore than the bill: ${extra} packets.` : '') +
-        (!short && !extra ? '\nEverything as on the bill.' : '') + (over.length ? `\n\nBilled more than there is: ${overText}. Reduce a shop's order or bill for these.` : '') + '\n\nMorning stock = opening + received.';
+        (!short && !extra ? '\nEverything as on the bill.' : '') + (over.length ? `\n\nBilled more than there is: ${overText}. Reduce a shop's order or bill for these.` : '') +
+        (cut.length ? `\n\nGodown riders' orders are more than the bill leaves, so the bill is used: ${cut.slice(0, 3).map((x) => x.p.name).join(', ')}${cut.length > 3 ? ` and ${cut.length - 3} more` : ''}. If GCMMF really sent more, the night count adds it.` : '') + '\n\nMorning stock = opening + received.';
       if (!(await ask('Save morning stock?', m, 'Save'))) return;
       try {
         db.saveShelfCount(entered.map((x) => ({ id: x.p.id, qty: x.stock, receivedCount: x.qty, reason: reasonOf(x.p.id, x.diff) })), true);

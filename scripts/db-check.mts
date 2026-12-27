@@ -2562,7 +2562,8 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   // 27-Dec-2026: realised profit high in the morning, low in the evening. (1) a guess from the orders never takes more than the bill leaves;
   // (2) packets the morning check finds over the bill wait for that product's final count
   assert.equal(D.godownTook(588, 588, 492, 24), 468, 'ordered 588, billed 492, 24 on the shelf: 468, nothing extra');
-  assert.equal(D.godownTook(300, 300, 492, 200), 300, 'less than the bill: as ordered (8 more on the shelf still shows)');
+  assert.equal(D.godownTook(160, 160, 180, 39), 141, 'ordered 160, billed 180, 39 on the shelf: 141, nothing extra');
+  assert.equal(D.godownTook(120, 120, 180, 39), 120, 'less than the bill leaves: as ordered, the shortage shows');
   assert.equal(D.godownTook(588, 0, 492, 24), 588, 'typed or counted at the godown: as it is');
   assert.equal(D.godownTook(500, 100, 492, 24), 468, 'two riders: only the guessed part is cut');
   assert.equal(D.godownTook(20, 20, 0, 0), 20, 'no bill yet');
