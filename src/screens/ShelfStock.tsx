@@ -89,6 +89,7 @@ export default function ShelfStock({ route }: any) {
   const [q, setQ] = useState('');
   const [typed, setTyped] = useState<Record<number, string>>({}); // loose packets
   const [crt, setCrt] = useState<Record<number, string>>({}); // full crates
+  const [xtra, setXtra] = useState<Record<number, { c?: string; p?: string }>>({}); // morning: extra crates / packets GCMMF really sent
   const [why, setWhy] = useState<Record<number, string>>({}); // short rows: Leak / Not traceable
   const [from, setFrom] = useState<{ file: string; n: number; unmatched: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -113,13 +114,22 @@ export default function ShelfStock({ route }: any) {
   const billOf = (id: number) => d.parts?.get(id)?.recv || 0;
   // packets the godown riders took at GCMMF (on the bill, not on this shelf): received = shelf + these
   const dirOf = (id: number) => (morning ? d.dir.get(id) ?? 0 : 0);
-  // the same seen from the shelf: a guess from the orders never makes more than the bill
-  const tookOf = (id: number, shelf: number) => db.godownTook(dirOf(id), d.guess.get(id) ?? 0, billOf(id), shelf);
+  // 27-Dec-2026: extra crates that really came are typed (stock = opening + bill + extra - sales, as the client works it out by hand);
+  // the rider's orders cannot tell them from a mistake. Not typed: what was saved for it before.
+  const extraOf = (id: number) => {
+    const x = xtra[id], per = d.ps.find((p) => p.id === id)?.per_crate ?? 0;
+    return x && ((x.c ?? '') !== '' || (x.p ?? '') !== '') ? r3((Number(x.c) || 0) * per + (Number(x.p) || 0)) : null;
+  };
+  const extraNow = (id: number) => extraOf(id) ?? Math.max(0, d.saved.get(id)?.diff ?? 0);
+  // the same seen from the shelf: a guess from the orders never makes more than the bill and the extra typed
+  const tookOf = (id: number, shelf: number) => db.godownTook(dirOf(id), d.guess.get(id) ?? 0, billOf(id) ? billOf(id) + extraNow(id) : 0, shelf);
+  // packets the shelf and the rider's orders come to over the bill, when part of it is only a guess
+  const overOf = (id: number, shelf: number) => ((d.guess.get(id) ?? 0) > 0 && billOf(id) > 0 ? Math.max(0, r3(shelf + dirOf(id) - billOf(id))) : 0);
   const entered = useMemo(() => d.ps.flatMap((p) => {
     const qty = countOf(p);
     if (qty == null) return [];
     return morning ? [{ p, qty, diff: r3(qty + tookOf(p.id, qty) - billOf(p.id)), stock: r3(morningStock(p, qty + tookOf(p.id, qty)) - billedOut(p.id)) }] : [{ p, qty, diff: r3(qty - p.stock), stock: qty }];
-  }), [d.ps, typed, crt]); // eslint-disable-line react-hooks/exhaustive-deps
+  }), [d.ps, typed, crt, xtra]); // eslint-disable-line react-hooks/exhaustive-deps
   const reasonsFor = (diff: number) => (diff < 0 ? (morning ? [...db.SHORT_REASONS, 'Short from GCMMF'] : [...db.SHORT_REASONS]) : morning ? ['Extra from GCMMF', db.LEAK_RETURN] : []);
   const reasonOf = (id: number, diff: number) => why[id] || (morning ? (diff > 0 ? 'Extra from GCMMF' : '') : diff < 0 ? 'Not traceable' : '');
   const short = r3(entered.reduce((a, x) => a + Math.min(x.diff, 0), 0));
@@ -179,15 +189,18 @@ export default function ShelfStock({ route }: any) {
       const no = entered.filter((x) => x.diff < 0 && !reasonOf(x.p.id, x.diff));
       if (no.length) return Alert.alert('Reason needed', `Received less than the bill: choose why for ${no.map((x) => x.p.name).slice(0, 3).join(', ')}${no.length > 3 ? '…' : ''}.`);
       const over = entered.filter((x) => x.stock < 0), overText = over.map((x) => `${x.p.name} ${r3(-x.stock)}`).join(', ');
+      // about a crate over the bill: a crate more from GCMMF, or the rider's orders are wrong. Only the person at the van knows.
+      const say = entered.filter((x) => extraOf(x.p.id) == null && !d.saved.has(x.p.id) && overOf(x.p.id, x.qty) > 0 && overOf(x.p.id, x.qty) >= (x.p.per_crate || 0) / 2);
+      if (say.length) return Alert.alert('Did GCMMF send extra?', `${say.slice(0, 5).map((x) => `${x.p.name}: ${overOf(x.p.id, x.qty)} over the bill`).join('\n')}${say.length > 5 ? `\nand ${say.length - 5} more` : ''}\n\nIn the yellow box of each, type the extra crates that really came. Type 0 if none came.`);
       const cut = entered.filter((x) => tookOf(x.p.id, x.qty) < dirOf(x.p.id) - 1e-9);
       const m = `${entered.length} product${entered.length === 1 ? '' : 's'} received.` +
         (short ? `\nLess than the bill: ${-short} packets${shortValue && !db.isStockUser() ? ` (${inr(-shortValue)})` : ''}.` : '') + (extra ? `\nMore than the bill: ${extra} packets.` : '') +
         (!short && !extra ? '\nEverything as on the bill.' : '') + (over.length ? `\n\nBilled more than there is: ${overText}. Reduce a shop's order or bill for these.` : '') +
-        (cut.length ? `\n\nGodown riders' orders are more than the bill leaves, so the bill is used: ${cut.slice(0, 3).map((x) => x.p.name).join(', ')}${cut.length > 3 ? ` and ${cut.length - 3} more` : ''}. If GCMMF really sent more, the night count adds it.` : '') + '\n\nMorning stock = opening + received.';
+        (cut.length ? `\n\nGodown riders' orders are more than GCMMF sent, so the bill (and the extra typed) is used: ${cut.slice(0, 3).map((x) => x.p.name).join(', ')}${cut.length > 3 ? ` and ${cut.length - 3} more` : ''}.` : '') + '\n\nMorning stock = opening + received.';
       if (!(await ask('Save morning stock?', m, 'Save'))) return;
       try {
         db.saveShelfCount(entered.map((x) => ({ id: x.p.id, qty: x.stock, receivedCount: x.qty, reason: reasonOf(x.p.id, x.diff) })), true);
-        setTyped({}); setCrt({}); setWhy({}); setFrom(null);
+        setTyped({}); setCrt({}); setWhy({}); setXtra({}); setFrom(null);
         Alert.alert('Morning stock saved', over.length ? `Tell ops: more packets are billed than there are: ${overText}. Reduce a shop's order or bill before the vans leave.` : 'Morning stock = opening + received. Next: sales.');
       } catch (e: any) { Alert.alert('Not saved', e.message); }
       return;
@@ -276,7 +289,7 @@ export default function ShelfStock({ route }: any) {
         ListEmptyComponent={<Text style={s.sub}>No products here.</Text>}
         renderItem={({ item: p }) => {
           const qty = countOf(p), has = qty != null;
-          const ordered = dirOf(p.id), dir = morning ? tookOf(p.id, qty ?? d.saved.get(p.id)?.received_count ?? 0) : 0;
+          const ordered = dirOf(p.id), dir = morning ? tookOf(p.id, qty ?? d.saved.get(p.id)?.received_count ?? 0) : 0, over = has && morning ? overOf(p.id, qty) : 0;
           const diff = has ? (morning ? r3(qty + dir - billOf(p.id)) : r3(qty - p.stock)) : 0;
           const op = d.parts?.get(p.id)?.opening ?? 0;
           const c = d.counted.get(p.id), per = p.per_crate > 1 ? p.per_crate : 0;
@@ -299,7 +312,6 @@ export default function ShelfStock({ route }: any) {
                   {!morning && c ? <Text style={s.sub}>{c.diff ? `${countWord} ${d.today ? 'today' : 'that day'}: app was ${c.diff > 0 ? `${c.diff} short of` : `${-c.diff} over`} the shelf, corrected` : `${countWord} ${d.today ? 'today' : 'that day'}: matched ✓`}</Text> : null}
                   {(d.held.get(p.id) ?? 0) > 0 && <Text style={[s.sub, { color: C.red }]}>+ {d.held.get(p.id)} leaked held (kept apart: do not count here)</Text>}
                   {morning && <Text style={s.sub}>Opening <Text style={{ fontWeight: '700', color: C.ink }}>{op}</Text>{has ? <> · on shelf <Text style={{ fontWeight: '800', color: C.ink }}>{morningStock(p, qty)}</Text>{dir ? ` · godown riders ${dir}` : ''}{billedOut(p.id) ? ` · today's bills ${billedOut(p.id)} · left ${r3(morningStock(p, qty + dir) - billedOut(p.id))}` : ''}</> : d.mc.has(p.id) ? `${dir ? ` · godown riders ${dir}` : ''}${billedOut(p.id) ? ` · today's bills ${billedOut(p.id)} · left ${p.stock}` : ''}` : ''}</Text>}
-                  {morning && ordered > dir && <Text style={[s.sub, { color: '#8A5A0B' }]}>Godown riders' shops ordered {ordered}, more than the bill leaves: {dir} used</Text>}
                 </View>
                 {morning && (
                   <View style={{ width: 62, alignItems: 'center' }} accessibilityLabel={`GCMMF bill: ${inBill} packets`}>
@@ -324,6 +336,16 @@ export default function ShelfStock({ route }: any) {
                   {has && per > 0 && <Text style={[s.sub, { textAlign: 'right', fontSize: 12 }]}>= {qty} pkts</Text>}
                 </View>
               </View>
+              {has && morning && (over > 0 || extraNow(p.id) > 0) && <View style={{ backgroundColor: C.butterSoft, borderRadius: 10, padding: 8, gap: 6 }}>
+                <Text style={[s.sub, { color: '#8A5A0B' }]}>{over > 0 ? `Here ${qty} + godown riders' orders ${ordered} = ${r3(qty + ordered)}: ${over} over the bill. ` : ''}Extra GCMMF really sent (0 if none):</Text>
+                <View style={[s.row, { gap: 6, alignItems: 'center' }]}>
+                  {(per > 0 ? (['c', 'p'] as const) : (['p'] as const)).map((f) => <View key={f} style={[s.row, { gap: 4, alignItems: 'center' }]}>
+                    <TextInput value={xtra[p.id]?.[f] ?? ''} placeholder={extraOf(p.id) == null && extraNow(p.id) ? String(f === 'c' ? split(extraNow(p.id), per).crates : split(extraNow(p.id), per).loose) : ''} placeholderTextColor={C.green}
+                      keyboardType="number-pad" selectTextOnFocus accessibilityLabel={`Extra ${f === 'c' ? 'crates' : 'packets'}: ${p.name}`} onChangeText={(v) => setXtra((m) => ({ ...m, [p.id]: { ...m[p.id], [f]: v.replace(/[^0-9]/g, '') } }))}
+                      style={[box, { width: 53, borderColor: C.butter, backgroundColor: '#fff' }]} />
+                    <Text style={s.sub}>{f === 'c' ? 'crates' : 'packets'}</Text></View>)}
+                </View>
+              </View>}
               {has && <View style={[s.row, { gap: 6, flexWrap: 'wrap' }]}>
                 <Pill tone={diff < 0 ? 'red' : diff > 0 ? 'butter' : 'green'} text={morning ? (diff < 0 ? `${-diff} less than bill` : diff > 0 ? `${diff} more than bill` : 'As on bill ✓') : diff < 0 ? `${-diff} short` : diff > 0 ? `${diff} extra` : 'Matches'} />
                 {diff !== 0 && !morning && <Text style={[s.sub, { fontSize: 12 }]}>app {p.stock}</Text>}

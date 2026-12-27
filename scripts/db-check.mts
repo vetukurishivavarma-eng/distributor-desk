@@ -2563,6 +2563,7 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   // (2) packets the morning check finds over the bill wait for that product's final count
   assert.equal(D.godownTook(588, 588, 492, 24), 468, 'ordered 588, billed 492, 24 on the shelf: 468, nothing extra');
   assert.equal(D.godownTook(160, 160, 180, 39), 141, 'ordered 160, billed 180, 39 on the shelf: 141, nothing extra');
+  assert.equal(83 + 210 + D.godownTook(197, 197, 360 + 24, 210) - 347, 120, 'one extra crate typed: opening + bill + extra - sales');
   assert.equal(D.godownTook(120, 120, 180, 39), 120, 'less than the bill leaves: as ordered, the shortage shows');
   assert.equal(D.godownTook(588, 0, 492, 24), 588, 'typed or counted at the godown: as it is');
   assert.equal(D.godownTook(500, 100, 492, 24), 468, 'two riders: only the guessed part is cut');

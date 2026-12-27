@@ -2036,3 +2036,7 @@ person). It comes off that person, counts as paid to GCMMF, no bank balance move
 Cause: the morning check added what the godown rider's shops had ordered, even above the GCMMF bill, so packets that never came were saved as "Extra from
 GCMMF" (stock and profit); the final count took them off at night. `godownTook`: a guess from orders / bills never exceeds what the bill leaves after the
 shelf (`directLoads().guess`). `dayTally().pl.stockWait`: packets over the bill in the morning wait for that product's final count (until 06:00 next day).
+
+## 1.46.44 (build 170, 27-Dec-2026): morning check asks for the extra crates GCMMF really sent
+Capping at the bill (1.46.43) hid real extra crates. When shelf + godown rider's orders are over the bill, the row shows a yellow box: extra crates / packets
+that really came (0 if none). About half a crate or more over must be answered before saving. Stock = opening + bill + extra - sales.
