@@ -57,6 +57,7 @@ import ShopLocations from './src/screens/ShopLocations';
 import ProductOrders from './src/screens/ProductOrders';
 import GiveLoad from './src/screens/GiveLoad';
 import VanBack from './src/screens/VanBack';
+import ShortTrail from './src/screens/ShortTrail';
 import CashHand from './src/screens/CashHand';
 import MoneyTrail from './src/screens/MoneyTrail';
 import MarkPayments from './src/screens/MarkPayments';
@@ -150,6 +151,7 @@ export default function App() {
           <Stack.Screen name="MarkPayments" component={MarkPayments} options={{ title: 'How each shop paid' }} />
           <Stack.Screen name="MoneyTrail" component={MoneyTrail} options={{ title: 'Collection: where the money is' }} />
           <Stack.Screen name="CashHand" component={CashHand} options={{ title: 'Cash in hand' }} />
+          <Stack.Screen name="ShortTrail" component={ShortTrail} options={{ title: 'Who is short' }} />
           <Stack.Screen name="VanBack" component={VanBack} options={{ title: 'After delivery: vans back' }} />
           <Stack.Screen name="Ask" component={Ask} options={{ title: 'Ask about the business' }} />
           <Stack.Screen name="Checks" component={Checks} options={{ title: 'Checks (mismatches)' }} />

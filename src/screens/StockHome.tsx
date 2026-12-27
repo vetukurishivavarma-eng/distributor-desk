@@ -87,6 +87,7 @@ export default function StockHome({ navigation }: any) {
         <Step n={4} icon="file-tray-full-outline" title="Final stock on shelf" done={d.counts.length > 0}
           sub={d.counts.length ? `${d.counts.length} counted${fOff ? ` · ${fOff} did not match` : ' · all match'}` : 'After the vans are back: count the shelf'}
           onPress={() => go('ShelfStock')} />
+        <Btn kind="ghost" icon="search-outline" title="Who is short: riders and stock point" onPress={() => go('ShortTrail')} />
         <Step n={5} icon="water-outline" title="Leaked packets held" done={d.board.totals.held === 0}
           sub={d.board.totals.held ? `${d.board.totals.held} kept apart (not for sale) · in the physical stock until sent to GCMMF or destroyed` : 'None held · leaked packets from shops or the shelf show here'}
           onPress={() => go('LeakedStock')} />

@@ -137,6 +137,7 @@ export default function Home({ navigation }: any) {
             <Step n={4.5} label="4b" icon="bus-outline" title="After delivery: vans back" done={d.back.length > 0 && d.back.every((x) => !!x.saved)}
               sub={d.back.length ? `${d.back.filter((x) => x.saved).length} of ${d.back.length} vans counted${d.back.some((x) => x.saved && (x.missing || x.leaked)) ? ` · ${Math.round(d.back.reduce((a, x) => a + x.missing, 0) * 1000) / 1000} missing, ${Math.round(d.back.reduce((a, x) => a + x.leaked, 0) * 1000) / 1000} leaked` : ' · nothing missing'}` : 'Count what comes back on each van: shows leaks and missing packets by rider'}
               onPress={() => go('VanBack')} />
+            <Btn small kind="ghost" icon="search-outline" title="Who is short: riders and stock point" onPress={() => go('ShortTrail')} />
             <OrdersToLoad navigation={navigation} />
             <Btn small kind="ghost" icon="person-add-outline" title="New order after the vans left" onPress={() => go('NewOrder', { deliver: true })} />
             <Step n={5} icon="cart-outline" title="Sales" done={T.orders > 0 && T.delivered === T.orders}

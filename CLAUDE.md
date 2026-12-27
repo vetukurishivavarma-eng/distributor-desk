@@ -13,6 +13,7 @@ Android app + website + server for a dairy (GCMMF / Amul) distributor. Start her
 ## How the business works
 - Roles: `admin`; `ops` (office); `delivery` (riders); `stock` (stock point login: counts, loads the riders, new orders for today); `partner` and `checker` (read only).
 - Day: orders the night before -> GCMMF bill added to stock -> morning stock check -> each rider's load is typed by the stock point -> deliveries -> returns, van back -> final count -> close the day.
+- The whole GCMMF load (bill ± extra / short crates) comes on the godown rider's van: he delivers his shops, then gives the stock point the rest, which loads the other riders. Shortages are checked at each hand-over (`shortTrail`).
 - Bills are normally made from the orders when a rider's load is saved. A shop's rider comes from its route. A shop with no van route collects at the stock point.
 - New orders after the vans left: saved with nobody chosen, wait under "Orders to load"; the rider (or ops, or anyone who delivers) is chosen when it is loaded.
 - One rider's round can be mornings only: don't suggest an evening round.

@@ -2040,3 +2040,6 @@ shelf (`directLoads().guess`). `dayTally().pl.stockWait`: packets over the bill 
 ## 1.46.44 (build 170, 27-Dec-2026): morning check asks for the extra crates GCMMF really sent
 Capping at the bill (1.46.43) hid real extra crates. When shelf + godown rider's orders are over the bill, the row shows a yellow box: extra crates / packets
 that really came (0 if none). About half a crate or more over must be answered before saving. Stock = opening + bill + extra - sales.
+Same build: under the bill the box asks "Short from GCMMF" too. Saved in days row "gcmmf <date> 0" (`saveGcmmfSent`: x extra/short, g rider's orders at the first
+check, t taken). Orders of his shops after that check come from the stock point (`directLoads` keeps to g). `shortTrail(day)` + ShortTrail.tsx "Who is short":
+GCMMF -> godown rider -> stock point -> riders, per product. Also one line in Checks.

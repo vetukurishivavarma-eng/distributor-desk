@@ -2578,6 +2578,37 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.saveShelfCount([{ id, qty: 47 }]);
   const c = pl(); near(c.realised - a.realised, 125, 'after the final count: +10 -3 at 25, less the shortage'); near(c.stockWait.value, a.stockWait.value, 'nothing waits');
 }
+{
+  // 27-Dec-2026 (client): the whole GCMMF load is on the godown rider's van; he gives the stock point the rest, which loads the others. Who is short?
+  D.setRole('admin'); D.setWorkDay(Date.now());
+  const day = D.workDay(), id = D.saveProduct({ name: 'Trail Gold', code: 'TRG', unit: '500 ml', category: 'Milk', price: 34, mrp: 35, cost: 33, stock: 1, low_at: 0 });
+  const P = () => D.products().find((p) => p.id === id)!;
+  const mk = (name: string, route: string) => { D.saveRetailer({ name, phone: '', area: '', code: '', opening_due: 0, credit_limit: 0, route, route_days: 127, route_seq: 1 }); return D.retailers().find((r) => r.name === name)!.id; };
+  const far = mk('Trail Far Shop', 'Trail Godown Van'), near = mk('Trail Near Shop', 'Trail Auto');
+  D.setRouteRider('Trail Godown Van', { id: 8701, name: 'Trail Godown' }); D.setRouteRider('Trail Auto', { id: 8702, name: 'Trail Auto Rider' }); D.setDirectRider(8701, true);
+  D.receiveBill({ bill_no: 'TRG-1', supplier: 'GCMMF', bill_date: D.dayKey(day), total: 1 }, [{ productId: id, units: 528 }]);
+  const want = new Map<number, number>(), bill = (shop: number, uid: number, name: string, qty: number) => { want.set(shop, (want.get(shop) ?? 0) + qty); D.syncSql.run('DELETE FROM requests WHERE retailer_id = ?', shop); D.syncSql.run('INSERT INTO requests(k, retailer_id, product_id, qty, updated_at, by_name) VALUES (?,?,?,?,?,?)', D.dayKey(day), shop, id, want.get(shop)!, Date.now(), 'x'); const o = D.placeOrder(shop, [{ product: P(), qty }], ''); D.syncSql.run('UPDATE orders SET assigned_to = ?, assigned_name = ? WHERE id = ?', uid, name, o); return o; };
+  bill(far, 8701, 'Trail Godown', 343);
+  const g = D.directLoads(day); assert.equal(g.total.get(id), 343);
+  const took = D.godownTook(343, 343, 528 + 24, 207); assert.equal(took, 343);
+  D.setRole('stock', 9013);
+  D.saveShelfCount([{ id, qty: 1 + 207 + took - 343, receivedCount: 207, reason: 'Extra from GCMMF' }], true);
+  D.saveGcmmfSent(day, [{ id, x: 24, g: 343, t: took }]);
+  D.typeLoad(day, 8702, 'Trail Auto Rider', [{ key: `p${id}`, product_id: id, name: P().name, unit: P().unit, per_crate: 0, qty: 95 }]);
+  D.setRole('admin');
+  for (const o of D.dispatchOrders(day, 8702).filter((x) => x.retailer_id === near)) D.deleteOrder(o.id);
+  bill(near, 8702, 'Trail Auto Rider', 92); D.setRole('stock', 9013);
+  const row = () => D.shortTrail(day).rows.find((r) => r.id === id)!, by = (k: string) => row().steps.find((x) => x.kind === k)!.short;
+  assert.deepEqual([by('godown'), by('rider'), by('shelf')], [2, null, null], 'sent 552 - shops 343 - given 207 = 2 short; the rest not counted yet');
+  D.saveVanBack(day, 8702, 'Trail Auto Rider', [{ key: `p${id}`, good: 2, leaked: 0 }]); assert.equal(by('rider'), 1, 'loaded 95, shops 92, back 2');
+  D.setRole('admin'); bill(far, 8701, 'Trail Godown', 11); // a later order of his shop comes from the stock point
+  assert.equal(D.directLoads(day).total.get(id), 343, 'not on the godown van'); assert.equal(by('godown'), 2);
+  const should = 1 + 207 - 95 + 2 - 11; assert.ok(row().steps.find((x) => x.kind === 'shelf')!.text.includes(`Should be ${should}`), row().steps.map((x) => x.text).join(' | '));
+  D.saveShelfCount([{ id, qty: should - 1 }]); assert.equal(by('shelf'), 1, 'stock point 1 short');
+  assert.ok(D.checks(day).some((c) => c.title === 'Who is short' && c.ok === false));
+  D.saveGcmmfSent(day, [{ id, x: -24, g: 999, t: took }]); assert.equal(D.gcmmfSent(day).get(id)!.g, 343, 'the first check\'s orders are kept'); assert.equal(by('godown'), -46);
+  D.setRole('delivery', 8702); assert.throws(() => D.saveGcmmfSent(day, []), /cannot do this/); D.setRole('admin'); D.setDirectRider(8701, false);
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);
