@@ -1831,7 +1831,13 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     const c = D.billCover(day), im = D.indentMoney(next), r2 = (n: number) => Math.round(n * 100) / 100;
     assert.equal(c.diff, r2(D.dashMoney(day).collected - c.bill), 'short / excess = collected less the bill');
     assert.equal(c.bill, r2(b.goods + b.crates * D.crateRate()), 'crates × deposit are in the bill');
-    if (im.have != null) assert.equal(c.left, r2(im.have - (b.bills ? b.deposit : c.bill)));
+    if (im.have != null && b.avail == null) assert.equal(c.left, r2(im.have - (b.bills ? b.deposit : c.bill)));
+    const g0 = D.syncSql.all('SELECT * FROM gcmmf WHERE k = ?', D.dayKey(day)) as any[]; // 1.46.48: GCMMF's balance typed today comes off the bill, uploaded or not
+    D.syncSql.run('DELETE FROM gcmmf WHERE k = ?', D.dayKey(day)); assert.equal(D.billTonight(day).pay, null, 'no balance typed today: nothing guessed');
+    D.saveStatement('GCMMF', day, 25.5); const t = D.billCover(day);
+    assert.equal(t.b.pay, r2(c.bill - 25.5 - t.b.paid)); assert.equal(t.gcmmf, r2(25.5 + t.b.paid));
+    D.syncSql.run('DELETE FROM gcmmf WHERE k = ?', D.dayKey(day));
+    for (const r of g0) D.syncSql.run(`INSERT INTO gcmmf(${Object.keys(r).join(',')}) VALUES (${Object.keys(r).map(() => '?').join(',')})`, ...Object.values(r) as any[]);
     const sid = D.retailers()[0].id; D.addPayment(sid, 70, 'Cash', 'cover check');
     assert.equal(D.billCover(day).diff, r2(c.diff + 70), 'a payment closes the shortage');
     D.syncSql.run("DELETE FROM payments WHERE note = 'cover check'");
