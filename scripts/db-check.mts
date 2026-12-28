@@ -2040,6 +2040,10 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     D.setRole('admin', 1); D.setBiz({ ...D.getBiz(), upi_person: 'Owner X' }); D.setRole('delivery', 8611);
     assert.deepEqual(D.payWays().map((w) => w.label), ['Cash', 'UPI to Owner X', 'UPI to BOI']);
     D.addPayment(idA, 50, 'UPI', '', 'amul', 'BOI'); D.addPayment(idA, 20, 'UPI', '', 'amul', 'Owner X'); D.addPayment(idA, 5, 'Cash', '', 'amul', 'BOI');
+    assert.deepEqual(D.collectList(8611, 'all', day).shops.map((x) => x.id), [idB, idA], '1.46.47: a rider sees only its own shops');
+    const may = D.riderShops(day)!; assert.ok(may.has(idA) && may.has(idB) && may.size < D.retailers().length, 'the shop list too');
+    assert.throws(() => D.setCollectsAll(8611, true), /Admin only/, 'a rider cannot open all shops for itself');
+    D.setRole('ops', 9); assert.throws(() => D.setCollectsAll(8611, true)); D.setRole('admin', 1); D.setCollectsAll(8611, true); D.setRole('delivery', 8611); assert.equal(D.riderShops(day), null);
     const every = D.collectList(8611, 'all', day), A = every.shops.find((x) => x.id === idA)!, how = (x = A) => x.how.map((w) => `${w.label} ${w.amount}`);
     assert.equal(every.shops.length, D.retailers().filter((r) => !D.isRetailCustomer(r)).length, 'all shops, not only the round');
     assert.deepEqual(how(), ['Cash 205', 'UPI to BOI 50', 'UPI to Owner X 20']); assert.equal(A.paid, 275);
@@ -2054,6 +2058,7 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     D.setRole('ops', 9); for (const p of D.paymentsOf(idA).filter((p) => p.amount !== 200)) D.deletePayment(p.id);
   }
   D.setRole('ops', 9); D.setEditor('Ops');
+  assert.equal(D.collectList(8611, 'all', day).shops.length, D.retailers().filter((r) => !D.isRetailCustomer(r)).length, 'ops see every shop');
   D.setCollectRoute(8611, '', 'am', []); D.setCollectRoute(8611, '', 'pm', []);
   assert.ok(!D.collectRoutes().some((c) => c.uid === 8611), 'emptied: gone');
   D.setRole('delivery', 8611); assert.equal(LC.inr(120), '₹ —', 'no round: no amounts again'); D.setRole('ops', 9);

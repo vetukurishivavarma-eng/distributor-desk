@@ -2053,3 +2053,7 @@ Moved up beside Collection; pressing it opens `BillTonight.tsx` (the bill line b
 `billCover`: the day's collection less the bill = short / excess (also on the tile), and BOI + with people + GCMMF balance less the bill (says the last GCMMF
 payment entered: that second figure is wrong while payments are missing). Crates × deposit are added to the bill here and on the indent (`crateCount`:
 no cartons, no loose buckets); GCMMF's credit for returned crates is shown, not taken off.
+
+## 1.46.47 (build 173, 28-Dec-2026): a rider sees only its own shops' collection
+Build 165 opened "All shops" for every rider with a round. Now: the rounds allotted to it; every shop only with the admin's tick on the user ("Sees all shops'
+collection", setting `collect_all:<user id>`). The Retailers list of a rider who sees amounts: allotted + own van route + today's orders (`riderShops`).

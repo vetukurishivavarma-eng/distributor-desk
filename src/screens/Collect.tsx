@@ -18,11 +18,12 @@ const SLOTS: { k: db.CollectSlot; label: string }[] = [{ k: 'am', label: 'Mornin
 export function Collect({ navigation, route }: any) {
   const uid: number = route?.params?.uid ?? db.myId() ?? 0; // ops / admin open a collector's round from Collection routes
   // 1.46.39 (client 26-Dec-2026: "show all the retailers list … a column to identify how retailer transferred"): opens on every shop
+  // 1.46.47: a rider's "every shop" = the shops allotted to it, unless the admin ticked it for all shops (db.collectsAll)
   const [slot, setSlot] = useState<db.CollectSlot | 'all'>(route?.params?.slot ?? 'all');
   const [q, setQ] = useState(''), [way, setWay] = useState('');
   const [d] = useData(() => {
     const day = db.workDay(), cr = db.collectRoute(uid);
-    return { day, cr, list: db.collectList(uid, slot, day), mine: uid === db.myId() ? db.collectedBy(db.editorName(), day) : null };
+    return { day, cr, every: db.isDelivery() && !db.collectsAll(db.myId()) ? 'All my shops' : 'All shops', list: db.collectList(uid, slot, day), mine: uid === db.myId() ? db.collectedBy(db.editorName(), day) : null };
   }, [slot, uid]);
   const [all, setAll] = useState(false);
   const ql = q.trim().toLowerCase(), whole = slot === 'all';
@@ -33,11 +34,11 @@ export function Collect({ navigation, route }: any) {
       <ScrollView contentContainerStyle={s.pad}>
         <DateBar />
         <View style={[s.row, { gap: 8, flexWrap: 'wrap' }]}>
-          <Chip on={whole} text="All shops" onPress={() => pickSlot('all')} />
+          <Chip on={whole} text={d.every} onPress={() => pickSlot('all')} />
           {SLOTS.map((x) => <Chip key={x.k} on={slot === x.k} text={`${x.label} (${d.cr[x.k].length})`} onPress={() => pickSlot(x.k)} />)}
         </View>
         <View style={[s.card, { gap: 4 }]}>
-          <Text style={s.label}>{whole ? 'All shops' : `${uid === db.myId() ? 'My collection' : `${d.cr.name || 'Collector'}'s collection`} · ${slot === 'am' ? 'morning' : 'evening'}`}</Text>
+          <Text style={s.label}>{whole ? d.every : `${uid === db.myId() ? 'My collection' : `${d.cr.name || 'Collector'}'s collection`} · ${slot === 'am' ? 'morning' : 'evening'}`}</Text>
           <View style={[s.row, { justifyContent: 'space-between' }]}>
             <View><Text style={s.sub}>To collect</Text><Text style={[s.h1, { fontSize: 24, color: d.list.due ? '#8A5A0B' : C.ink }]}>{inr(d.list.due)}</Text></View>
             <View style={{ alignItems: 'flex-end' }}><Text style={s.sub}>Paid today</Text><Text style={[s.h1, { fontSize: 24, color: C.green }]}>{inr(d.list.paid)}</Text></View>

@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { Btn, Field, Pill, Sheet, C, s } from '../ui';
 import { AppUser, Role, addUser, deleteUser, session, updateUser, users } from '../cloud';
-import { cashHandoverEnabled, setCashHandoverEnabled } from '../db';
+import { cashHandoverEnabled, setCashHandoverEnabled, collectsAll, setCollectsAll } from '../db';
 
 const ROLE_HELP: Record<Role, string> = {
   admin: 'Everything, including users and deleting',
@@ -20,7 +20,7 @@ export default function Users() {
   const [list, setList] = useState<AppUser[]>([]);
   const [busy, setBusy] = useState(false);
   const [sheet, setSheet] = useState<null | 'new' | AppUser>(null);
-  const [canRecordCash, setCanRecordCash] = useState(false);
+  const [canRecordCash, setCanRecordCash] = useState(false), [seesAll, setSeesAll] = useState(false);
   const [f, setF] = useState({ name: '', username: '', password: '', role: 'ops' as Role, can_bills: false, can_receive_bills: false });
   const me = session()?.user;
 
@@ -32,7 +32,7 @@ export default function Users() {
 
   const open = (u: 'new' | AppUser) => {
     setF(u === 'new' ? { name: '', username: '', password: '', role: 'ops', can_bills: false, can_receive_bills: false } : { name: u.name, username: u.username, password: '', role: u.role, can_bills: !!u.can_bills, can_receive_bills: !!u.can_receive_bills });
-    setCanRecordCash(u !== 'new' && cashHandoverEnabled(u.id));
+    setCanRecordCash(u !== 'new' && cashHandoverEnabled(u.id)); setSeesAll(u !== 'new' && collectsAll(u.id));
     setSheet(u);
   };
   const save = async () => {
@@ -40,6 +40,8 @@ export default function Users() {
       const user = sheet === 'new' ? await addUser(f) : sheet && await updateUser(sheet.id, { name: f.name, role: f.role, can_bills: f.can_bills, can_receive_bills: f.role === 'stock' && f.can_receive_bills, ...(f.password ? { password: f.password } : {}) });
       const enabled = (f.role === 'delivery' || f.role === 'stock') && canRecordCash;
       if (user && cashHandoverEnabled(user.id) !== enabled) setCashHandoverEnabled(user.id, enabled);
+      const every = f.role === 'delivery' && seesAll;
+      if (user && collectsAll(user.id) !== every) setCollectsAll(user.id, every);
       setSheet(null); load();
     } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
@@ -98,6 +100,15 @@ export default function Users() {
             <View style={{ flex: 1 }}>
               <Text style={s.t}>Can record own cash handovers</Text>
               <Text style={s.sub}>Sees own cash in hand (nobody else's). Record cash handed to a user or deposited in the bank by cash or UPI.</Text>
+            </View>
+          </Pressable>
+        )}
+        {f.role === 'delivery' && (
+          <Pressable onPress={() => setSeesAll(!seesAll)} accessibilityRole="checkbox" accessibilityState={{ checked: seesAll }} style={[s.row, { paddingVertical: 6 }]}>
+            <Ionicons name={seesAll ? 'checkbox' : 'square-outline'} size={24} color={C.blue} />
+            <View style={{ flex: 1 }}>
+              <Text style={s.t}>Sees all shops' collection</Text>
+              <Text style={s.sub}>Off: only the shops allotted on Collection routes. On: every shop.</Text>
             </View>
           </Pressable>
         )}

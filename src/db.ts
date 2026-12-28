@@ -1564,6 +1564,20 @@ const parseCollect = (uid: number, v: string | undefined): CollectRoute => {
 export const collectRoute = (uid: number) => parseCollect(uid, db.getFirstSync<{ v: string }>('SELECT v FROM settings WHERE k = ?', collectKey(uid))?.v);
 /** A delivery login with a collection round sees amounts (it collects money); other riders never do. */
 export function hasCollectRound(uid: number) { try { const c = collectRoute(uid); return c.am.length + c.pm.length > 0; } catch { return false; } }
+/** 1.46.47 (client 28-Dec-2026: "only one user to see all collections"): a rider sees the shops allotted to it; every shop only with the admin's tick. */
+const collectAllKey = (uid: number) => `collect_all:${uid}`;
+export const collectsAll = (uid: number) => db.getFirstSync<{ v: string }>('SELECT v FROM settings WHERE k = ?', collectAllKey(uid))?.v === '1';
+export function setCollectsAll(uid: number, on: boolean) {
+  need('admin');
+  db.runSync('INSERT OR REPLACE INTO settings(k, v) VALUES (?, ?)', collectAllKey(uid), on ? '1' : '0');
+  changed();
+}
+/** The shops a rider who sees amounts may open from Retailers: allotted to it, on its van route, on its orders of the day. null = every shop. */
+export function riderShops(day: number): Set<number> | null {
+  if (!isDelivery() || !hasCollectRound(me) || collectsAll(me)) return null;
+  const c = collectRoute(me), routes = new Set(routeRiders().filter((r) => r.who?.id === me).map((r) => r.route));
+  return new Set([...c.am, ...c.pm, ...myShops(day), ...retailers().filter((r) => routes.has(r.route)).map((r) => r.id)]);
+}
 /** Every collector with shops allotted. */
 export const collectRoutes = (): CollectRoute[] => db.getAllSync<{ k: string; v: string }>("SELECT k, v FROM settings WHERE k LIKE 'collect:%' ORDER BY k")
   .map((r) => parseCollect(Number(r.k.slice(8)), r.v)).filter((c) => c.uid > 0 && (c.am.length || c.pm.length));
@@ -1579,8 +1593,9 @@ export function setCollectRoute(uid: number, name: string, slot: CollectSlot, sh
 /** Morning round till 2 pm, evening after. */
 export const collectSlotNow = (at = Date.now()): CollectSlot => (new Date(at).getHours() < 14 ? 'am' : 'pm');
 /** One collector's round on `day`: each shop with what it owes (older dues / this day's bills) and what was paid that day, by anyone. */
-export function collectList(uid: number, slot: CollectSlot | 'all', day: number) { // 'all' (1.46.39): every shop, by name
-  const every = retailers(), ids = slot === 'all' ? every.filter((r) => !isRetailCustomer(r)).map((r) => r.id) : collectRoute(uid)[slot];
+export function collectList(uid: number, slot: CollectSlot | 'all', day: number) { // 'all' (1.46.39): every shop, by name; a rider without the tick: its own rounds together
+  const every = retailers(), own = collectRoute(uid);
+  const ids = slot !== 'all' ? own[slot] : isDelivery() && !collectsAll(me) ? [...new Set([...own.am, ...own.pm])] : every.filter((r) => !isRetailCustomer(r)).map((r) => r.id);
   // how each shop paid: this day's payments per way, and the last one before
   const ways = new Map<number, { label: string; amount: number }[]>(), totals = new Map<string, number>();
   for (const w of db.getAllSync<{ id: number; mode: string; upi_to: string; v: number }>(`SELECT retailer_id id, mode, upi_to, SUM(amount) v FROM payments WHERE created_at >= ? AND created_at < ?

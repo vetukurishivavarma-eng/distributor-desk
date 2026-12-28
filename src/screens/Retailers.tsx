@@ -9,7 +9,7 @@ import { inr, normalizePhone, WEEKDAYS, EVERY_DAY } from '../logic';
 export default function Retailers({ navigation }: any) {
   // 1.43.6 (client 10-Dec-2026: "retailers should not be added with retail customers (counter sale)"): shops and counter customers apart
   const [who, setWho] = useState<'shops' | 'counter'>('shops');
-  const [{ all, split }] = useData(() => ({ all: db.retailers(), split: db.isDelivery() ? new Map<number, { prev: number; today: number }>() : db.dueSplitMap(db.workDay()) }));
+  const [{ all, split }] = useData(() => ({ all: ((mine) => db.retailers().filter((r) => !mine || mine.has(r.id)))(db.riderShops(db.workDay())), split: db.isDelivery() ? new Map<number, { prev: number; today: number }>() : db.dueSplitMap(db.workDay()) }));
   const rs = useMemo(() => all.filter((r) => db.isRetailCustomer(r) === (who === 'counter')), [all, who]);
   const nCounter = all.filter(db.isRetailCustomer).length;
   const [q, setQ] = useState('');
