@@ -1031,6 +1031,8 @@ export function billDateKey(billDate: string): string | null {
  * taken once: per series (first 4 digits) the latest bill number, then of those the bill added last (created_at), else the larger.
  * (Adding the closing balances doubled it: client 5-Dec-2026 "should be taken once like 348".)
  */
+/** 1.46.49 (client: "mention time and date for balances"): "28-12, 9:34 pm". */
+export const whenText = (ms: number) => { const t = new Date(ms), h = t.getHours(), p = (n: number) => String(n).padStart(2, '0'); return `${p(t.getDate())}-${p(t.getMonth() + 1)}, ${h % 12 || 12}:${p(t.getMinutes())} ${h < 12 ? 'am' : 'pm'}`; };
 /** 1.46.49: is a GCMMF bill the milk one or the curd one? By most of its lines (curd, dahi, buttermilk, lassi = curd). */
 export const billKind = (names: string[]): BillKind => (names.filter((n) => /curd|dahi|butter\s*milk|chaas|lassi/i.test(n)).length * 2 > names.length ? 'curd' : 'milk');
 export type BillKind = 'milk' | 'curd';

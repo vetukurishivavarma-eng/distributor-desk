@@ -2074,3 +2074,4 @@ balance after the bill. The bill can only be scanned the next morning: at night 
 usually both come; with one in, no balance and no "to pay", but "Only 1 bill is in". Last night's bill not in stock yet: the opening says so.
 Typed balance: never replaced; shown beside the worked-out one with the difference and what it looks like (`balanceGapWhy`: crates, a bill, else an entry missing), 10 days in GCMMF account.
 Saving a different one asks first (`confirmGcmmfBalance`, 3 screens). GCMMF's Available Amt at night can be before all crates of the bill are added: do not take it as final.
+Dates and times on every balance (client): as on (last sync), opening / closing night, last payment, bill scanned, typed when and by whom; banks and people: last entry (`lastMoneyAt`, `whenText`).

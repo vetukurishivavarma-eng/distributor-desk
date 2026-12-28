@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 import { createHash } from 'node:crypto';
-import { billKind, billsToCome, balanceGapWhy } from '../src/logic.ts';
+import { whenText, billKind, billsToCome, balanceGapWhy } from '../src/logic.ts';
 import { crateCount, parseProducts, parseRetailers, diffProducts, normalizePhone, due, ageingDays, orderText, mapHeaders, num, deleteBlock, sha256, isPin, stockDay, noMoves, type StockMoves, creditOver, onDay, daysText, routeToday, linesFrom, EVERY_DAY, DAY, upiLink, isVpa, reminderText, ageBuckets, splitModes, dayBookText, periodRange } from '../src/logic.ts';
 { // 1.46.46: crates GCMMF charges a deposit for: no paneer cartons, no loose 5 / 10 kg buckets; part of a crate = 1
   const w = [{ name: 'Test Milk 24x500 ml Pouch', per_crate: 24, qty: 48 }, { name: 'Paneer 15x200 gm Carton', per_crate: 15, qty: 30 }, { name: 'Dahi 10 Kg Bucket', per_crate: 1, qty: 4 }, { name: 'Dahi Bucket 6x1 Kg Crate', per_crate: 6, qty: 7 }];
@@ -811,6 +811,7 @@ Gold 500ml.     2 crt
   assert.equal(same.changed.length, 1, 'the milk & curd list still updates it');
   console.log('paneer group checks passed');
 }
+{ assert.equal(whenText(new Date(2026, 11, 28, 21, 4).getTime()), '28-12, 9:04 pm'); assert.equal(whenText(new Date(2026, 11, 28, 0, 5).getTime()), '28-12, 12:05 am'); }
 { // 1.46.49: which GCMMF bill is still to come, and what a wrong typed balance looks like
   assert.equal(billKind(['Amul Gold 500 ml', 'Amul Taaza', 'Fresh Paneer']), 'milk'); assert.equal(billKind(['Masti Dahi Pouch', 'Curd 450 g', 'Butter Milk']), 'curd');
   const both: ('milk' | 'curd')[][] = [['milk', 'curd'], ['curd', 'milk'], ['milk', 'curd'], ['milk']];

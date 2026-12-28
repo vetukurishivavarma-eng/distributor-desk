@@ -2865,7 +2865,11 @@ export function gcmmfDay(day: number) {
   const late = open && open.from !== dayKey(day - DAY) ? (purchasesOn(day).length ? billsToCome(usualBills(day - DAY), purchasesOn(day).map((x) => stockedKind(x.created_at))) : usualBills(day - DAY).length >= 3 ? ['milk', 'curd'] as BillKind[] : []) : [];
   const closing = open && b.bills && !b.toCome.length && b.exact && !late.length ? round2(open.left + b.paid + crates - b.goods + adj) : null;
   const diff = typed != null && closing != null ? round2(typed - closing) : null;
-  return { k: dayKey(day), opening: open?.left ?? null, from: open?.from ?? null, late, paid: b.paid, bills: b.bills, goods: b.goods, list: b.list, toCome: b.toCome,
+  const row = gcmmfRow(day), at = (sql: string, a: number) => db.getFirstSync<{ t: number | null }>(sql, a, a + DAY)?.t ?? null;
+  // when each figure is from: last payment, bill added to stock, balance typed (and by whom)
+  const when = { paid: at("SELECT MAX(at) t FROM transfers WHERE to_acct = 'GCMMF' AND kind != 'deposit' AND at >= ? AND at < ?", day), bill: purchasesOn(day + DAY).reduce<number | null>((a, x) => Math.max(a ?? 0, x.created_at), null),
+    typed: typed != null ? row!.updated_at : null, by: row?.by_name ?? '' };
+  return { k: dayKey(day), when, opening: open?.left ?? null, from: open?.from ?? null, late, paid: b.paid, bills: b.bills, goods: b.goods, list: b.list, toCome: b.toCome,
     // the bill is scanned the next morning (client 28-Dec-2026): until then, what the balance should be after the expected bill
     expected: !b.bills && !late.length && b.pay != null ? round2(adj - b.pay) : null,
     cratesKnown: b.exact, sent: b.crates, empties: b.empties, rate: b.rate, crates, adj, closing, typed, diff, why: diff != null && Math.abs(diff) >= 1 ? balanceGapWhy(diff, b.rate, b.list) : '' };
@@ -3091,6 +3095,13 @@ export function balanceBook(day: number): BookLine[] {
   });
 }
 
+/** When the money in one bank account, or with people (''), last changed up to the end of `day`: shown beside the balance. */
+export function lastMoneyAt(acct: string, day: number): number | null {
+  const end = dayStart(day) + DAY, one = (sql: string, ...a: (string | number)[]) => db.getFirstSync<{ t: number | null }>(sql, ...a)?.t ?? 0;
+  const t = acct ? Math.max(one('SELECT MAX(at) t FROM transfers WHERE at < ? AND (to_acct = ? OR from_acct = ?)', end, acct, acct), one('SELECT MAX(at) t FROM expenses WHERE at < ? AND paid_from = ?', end, acct))
+    : Math.max(one("SELECT MAX(created_at) t FROM payments WHERE created_at < ? AND (LOWER(mode) LIKE '%cash%' OR (mode = 'UPI' AND upi_to NOT IN ('', 'BOI')))", end), one("SELECT MAX(at) t FROM transfers WHERE at < ? AND kind IN ('deposit', 'handover')", end));
+  return t || null;
+}
 /** Crates with shops at a moment: given out less taken back, all shops. */
 export const cratesWithShops = (at: number) => db.getFirstSync<{ n: number }>('SELECT COALESCE(SUM(given - taken), 0) n FROM crates WHERE created_at < ?', at)!.n;
 

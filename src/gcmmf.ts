@@ -8,5 +8,5 @@ export async function confirmGcmmfBalance(day: number, v: number | null) {
   if (v == null || v === db.gcmmfRow(day)?.balance) return true;
   const g = db.gcmmfTypedGap(day, v);
   if (!g) return true;
-  return ask('Check the GCMMF balance', `Typed: ${inr(v)}\nWorked out by the app: ${inr(g.worked)}\nDifference: ${g.diff > 0 ? '+' : '−'}${inr(Math.abs(g.diff))}\n\nLooks like ${g.why}.\n\nThe typed figure is used from this day on. Save it only if it is the Available Amt in the GCMMF app after tonight's bill.`, 'Save the typed figure');
+  return ask('Check the GCMMF balance', `Date: ${new Date(day).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}, night\nTyped: ${inr(v)}\nWorked out by the app: ${inr(g.worked)}\nDifference: ${g.diff > 0 ? '+' : '−'}${inr(Math.abs(g.diff))}\n\nLooks like ${g.why}.\n\nThe typed figure is used from this day on. Save it only if it is the Available Amt in the GCMMF app after tonight's bill.`, 'Save the typed figure');
 }

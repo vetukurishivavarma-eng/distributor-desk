@@ -1871,6 +1871,7 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     bill(next, 'curd', 2000, 30, 310); D.notifyChanged(); g = D.gcmmfDay(day);
     assert.deepEqual([g.toCome, g.crates, g.closing], [[], -1500, 1500], '4,000 + 9,000 − 10,000 − 10 crates more × 150');
     assert.equal(g.closing, D.gcmmfLeft(day)!.left, 'the same as the next opening');
+    assert.deepEqual([g.when.paid, D.dayKey(g.when.bill!), g.when.typed], [day + 36e5, D.dayKey(next), null], 'when each figure is from'); assert.ok(D.lastMoneyAt('BOI', day)! >= day + 36e5);
     assert.equal(D.gcmmfTypedGap(day, 1500.4), null); assert.deepEqual([D.gcmmfTypedGap(day, 2100)!.diff, /4 crates/.test(D.gcmmfTypedGap(day, 2100)!.why)], [600, true]);
     typed(day, 3500); g = D.gcmmfDay(day); assert.deepEqual([g.typed, g.closing, g.diff, /same as bill/.test(g.why)], [3500, 1500, 2000, true], 'typed and worked out both stay visible');
     D.syncSql.run('DELETE FROM gcmmf WHERE k IN (?, ?)', D.dayKey(day), D.dayKey(day - D1)); typed(day - 3 * D1, 50000);

@@ -5,10 +5,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import * as cloud from '../cloud';
 import { C, s, Btn, Field, useData } from '../ui';
-import { inr, dayCrates } from '../logic';
+import { whenText, inr, dayCrates } from '../logic';
 import DateBar from './DateBar';
 import PurchaseEdit from './PurchaseEdit';
-import { GcmmfDay } from './GcmmfDay';
+import { GcmmfDay, asOn } from './GcmmfDay';
 import { confirmGcmmfBalance } from '../gcmmf';
 
 const dmy = (k: string) => k.split('-').reverse().join('-');
@@ -82,7 +82,7 @@ export default function GcmmfAccount({ navigation }: any) {
         <DateBar />
 
         <View style={[s.card, { gap: 8 }]}>
-          <View style={s.row}><Ionicons name="business-outline" size={20} color={C.blue} /><Text style={s.h2}>GCMMF balance as on {dmy(d.k)}</Text></View>
+          <View style={s.row}><Ionicons name="business-outline" size={20} color={C.blue} /><Text style={s.h2}>GCMMF balance as on {asOn(d.k)}</Text></View>
           <GcmmfDay g={d.g} />
           <Text style={s.sub}>To type below: Available Amt in the GCMMF app after tonight's bill, before the empty crates of the next morning are credited. The app works it out from the bills and payments each night: type it only to correct.{d.prevBal && d.prevBal.k !== d.k ? ` Last entered: ${inr(d.prevBal.balance)} on ${dmy(d.prevBal.k)}.` : ''}</Text>
           {d.sent > 0 && <Text style={s.sub}>Transferred to GCMMF this day (Collections vs bank): {inr(d.sent)}</Text>}
@@ -92,6 +92,7 @@ export default function GcmmfAccount({ navigation }: any) {
 
         {d.past.length > 0 && <View style={[s.card, { gap: 4 }]}>
           <Text style={s.h2}>Worked out and typed, day by day</Text>
+          <Text style={s.sub}>Each date = that night, after the bill.</Text>
           <View style={[s.row, { justifyContent: 'space-between' }]}>{['Date', 'Worked out', 'Typed', 'Different'].map((h) => <Text key={h} style={[s.label, { flex: h === 'Date' ? 0.6 : 1, textAlign: h === 'Date' ? 'left' : 'right' }]}>{h}</Text>)}</View>
           {d.past.map((x) => { const off = x.diff != null && Math.abs(x.diff) >= 1; return (
             <View key={x.k} style={{ borderTopWidth: 1, borderColor: C.line, paddingVertical: 3 }}>
@@ -100,7 +101,7 @@ export default function GcmmfAccount({ navigation }: any) {
                 {[x.closing == null ? '—' : inr(x.closing), x.typed == null ? '—' : inr(x.typed), x.diff == null ? '—' : off ? `${x.diff > 0 ? '+' : '−'}${inr(Math.abs(x.diff))}` : '✓'].map((v, i) => (
                   <Text key={i} style={[s.t, s.num, { flex: 1, fontSize: 13, textAlign: 'right' }, i === 2 && { fontWeight: '700', color: off ? C.red : C.green }]}>{v}</Text>))}
               </View>
-              {off && <Text style={[s.sub, { color: C.red }]}>Looks like {x.why}.</Text>}
+              {off && <Text style={[s.sub, { color: C.red }]}>Typed {whenText(x.when.typed!)}{x.when.by ? ` by ${x.when.by}` : ''}. Looks like {x.why}.</Text>}
             </View>); })}
           <Text style={s.sub}>A typed balance is used from its day on. If it was a mistake, choose that date above and type the right one.</Text>
           <Btn small kind="ghost" icon="scale-outline" title="Record a GCMMF charge or credit note" onPress={() => navigation.navigate('Balances', { acct: 'GCMMF' })} />

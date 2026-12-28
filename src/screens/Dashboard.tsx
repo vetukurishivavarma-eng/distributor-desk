@@ -4,9 +4,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, useData, Btn } from '../ui';
-import { inr, groupOf, packTag, countKey } from '../logic';
+import { whenText, inr, groupOf, packTag, countKey } from '../logic';
 import DateBar from './DateBar';
-import { GcmmfDay } from './GcmmfDay';
+import { GcmmfDay, asOn } from './GcmmfDay';
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 /** 40 packets with 12 a crate -> "3 cr + 4"; nothing to say for loose items. */
@@ -28,7 +28,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
     const b = db.stockPointBoard(day);
     return { day, m: db.dashMoney(day), b, dairy: stock ? null : db.dairyStock(day, b.rows), pl: db.dayTally(day).pl,
       // 1.41.3 (client 8-Dec-2026: "show balances in dashboard"): live balances, not only the ones typed at Close the day
-      trail: stock ? null : db.moneyTrail(day, 1).gap, cash: stock ? null : db.cashLedger(day), banks: stock ? [] : db.bankBalancesAsOf(day), gl: stock ? null : db.gcmmfBalanceLive(day), book: stock ? [] : db.balanceBook(day), gday: stock ? null : db.gcmmfDay(day), lines: stock ? [] : db.collectedByLine(day).filter((line) => line.cash || line.upi), biz: db.isAdmin() || db.isPartner() || db.isChecker() ? db.businessAsOf(day) : null, bill: stock ? null : db.billTonight(day), adj: db.isAdmin() || db.isPartner() || db.isChecker() ? db.adjustments(day) : null, sup: stock ? null : db.suppliersOwed(day + 864e5), shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
+      trail: stock ? null : db.moneyTrail(day, 1).gap, cash: stock ? null : db.cashLedger(day), banks: stock ? [] : db.bankBalancesAsOf(day), gl: stock ? null : db.gcmmfBalanceLive(day), book: stock ? [] : db.balanceBook(day), at: stock ? null : { BOI: db.lastMoneyAt('BOI', day), 'Central Bank': db.lastMoneyAt('Central Bank', day), people: db.lastMoneyAt('', day) } as Record<string, number | null>, gday: stock ? null : db.gcmmfDay(day), lines: stock ? [] : db.collectedByLine(day).filter((line) => line.cash || line.upi), biz: db.isAdmin() || db.isPartner() || db.isChecker() ? db.businessAsOf(day) : null, bill: stock ? null : db.billTonight(day), adj: db.isAdmin() || db.isPartner() || db.isChecker() ? db.adjustments(day) : null, sup: stock ? null : db.suppliersOwed(day + 864e5), shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
   });
   const [allShops, setAllShops] = useState(false);
   const m = d.m, today = db.dayKey(d.day);
@@ -54,9 +54,9 @@ export function Dashboard({ navigation }: { navigation: any }) {
               v > 0 ? `collected ${inr(Math.round(m.collected))}: ${m.collected < v ? 'short' : 'excess'} ${inr(Math.abs(Math.round(m.collected - v)))}` : '', b.paid > 0 ? `paid GCMMF this day ${inr(b.paid)}` : '', b.pay != null ? (b.pay > 0 ? `to pay ${inr(Math.round(b.pay))} after GCMMF balance and empties` : 'paid ✓') : b.missing > 0 ? 'GCMMF payments not entered: tap' : ''].filter(Boolean).join(' · ')} />); })()}
         <Tile label="Pending · old" value={inr(m.pendingOld)} tone={m.pendingOld > 0 ? '#8A5A0B' : C.ink} onPress={() => navigation.navigate('Dues', { tab: 'prev' })} />
         <Tile label="Pending · today" value={inr(m.pendingToday)} tone={m.pendingToday > 0 ? '#8A5A0B' : C.ink} onPress={() => navigation.navigate('Dues', { tab: 'today' })} />
-        {d.book.filter((x) => x.acct !== 'GCMMF').map((x) => <BookTile key={x.acct} x={x} label={`${x.acct} balance`} onPress={() => navigation.navigate('Balances', { acct: x.acct })} />)}
+        {d.book.filter((x) => x.acct !== 'GCMMF').map((x) => <BookTile key={x.acct} x={x} label={`${x.acct} balance`} at={d.at?.[x.acct]} onPress={() => navigation.navigate('Balances', { acct: x.acct })} />)}
         <Tile label="Money with people (now)" value={inr(d.cash?.total ?? 0)} tone={C.ink} onPress={() => navigation.navigate('CashHand')}
-          sub={d.cash?.people.filter((p) => Math.abs(p.closing) >= 1).map((p) => `${p.name.split(' ')[0]} ${inr(p.closing)}`).join(' · ') || 'Nobody holds cash'} />
+          sub={[d.at?.people ? `last entry ${whenText(d.at.people)}` : '', d.cash?.people.filter((p) => Math.abs(p.closing) >= 1).map((p) => `${p.name.split(' ')[0]} ${inr(p.closing)}`).join(' · ') || 'Nobody holds cash'].filter(Boolean).join('\n')} />
         <Tile label="Cash in hand (typed)" value={bal(m.cash, m.cashDay)} sub={old(m.cashDay)} onPress={() => navigation.navigate('DayClose')} />
         {d.gday && <GcmmfTile g={d.gday} onPress={() => navigation.navigate('GcmmfAccount')} />}
         <Tile label="Unsold stock value" value={inr(d.b.value)} onPress={() => navigation.navigate('UnsoldStock')}
@@ -132,7 +132,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
 function GcmmfTile({ g, onPress }: { g: ReturnType<typeof db.gcmmfDay>; onPress: () => void }) {
   return (
     <Pressable onPress={onPress} style={[s.card, { flexBasis: '100%', gap: 3, paddingVertical: 10 }]} accessibilityRole="button">
-      <View style={s.row}><Text style={[s.label, { fontSize: 12, flex: 1 }]}>GCMMF balance</Text><Text style={{ color: C.blue, fontWeight: '700', fontSize: 12 }}>Open ›</Text></View>
+      <View style={s.row}><Text style={[s.label, { fontSize: 12, flex: 1 }]}>GCMMF balance · as on {asOn(g.k)}</Text><Text style={{ color: C.blue, fontWeight: '700', fontSize: 12 }}>Open ›</Text></View>
       <GcmmfDay g={g} />
     </Pressable>
   );
@@ -142,9 +142,9 @@ function GcmmfTile({ g, onPress }: { g: ReturnType<typeof db.gcmmfDay>; onPress:
  * 1.45.0 (client 17-Dec-2026: "keep bank balance and GCMMF balances as expected… keep BOI and Central Bank separate in dashboard"): one
  * account's expected balance (start statement + every entry since), with the last statement typed and the difference on that date.
  */
-function BookTile({ x, label, onPress, extra }: { x: db.BookLine; label: string; onPress: () => void; extra?: string }) {
+function BookTile({ x, label, onPress, at }: { x: db.BookLine; label: string; onPress: () => void; at?: number | null }) {
   const off = x.diff != null && Math.abs(x.diff) >= 1;
-  const sub = [extra, x.statement ? `statement ${ddmm(x.statement.k)} ${inr(x.statement.amount)}` : 'no statement typed',
+  const sub = [at ? `last entry ${whenText(at)}` : '', x.statement ? `statement ${ddmm(x.statement.k)} ${inr(x.statement.amount)}` : 'no statement typed',
     x.diff == null ? '' : off ? `differs ${x.diff > 0 ? '+' : '−'}${inr(Math.abs(x.diff))}: record it` : 'matches ✓'].filter(Boolean).join(' · ');
   return <Tile label={`${label} (expected)`} value={x.expected == null ? 'Not typed' : inr(x.expected)} tone={off ? C.red : (x.expected ?? 0) < 0 ? '#8A5A0B' : C.ink} sub={sub} onPress={onPress} />;
 }
