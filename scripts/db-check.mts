@@ -2063,6 +2063,13 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     D.setRole('stock', 8612); D.setEditor('Point P'); assert.deepEqual(D.cashWithRiders(day), [], 'not without the tick');
     D.setRole('admin', 1); D.setCollectsAll(8612, true); D.setRole('ops', 9); D.setEditor('Ops');
     const t0 = D.allTransfers().length; D.addCashMove('handover', 'Collector', 'Point P', 150, '');
+    { // cash given to somebody who sends it to the bank by UPI: one entry, off the giver, the note says whose UPI
+      D.setRole('admin', 1); D.setCashHandoverEnabled(8612, true); D.setRole('stock', 8612); D.setEditor('Point P');
+      const has = () => D.cashLedger(day).people.find((p) => p.name === 'Point P')!.closing, h0 = has(); D.addCashMove('transfer', 'Point P', 'BOI', 40, 'UPI by Someone');
+      const t = D.allTransfers().find((x) => x.from_acct === 'Point P')!; assert.equal(t.note, 'Bank transfer · UPI by Someone'); assert.equal(Math.round((h0 - has()) * 100), 4000);
+      assert.throws(() => D.addCashMove('deposit', 'Collector', 'BOI', 10), /own collections/, 'only its own cash');
+      D.syncSql.run('DELETE FROM transfers WHERE id = ?', t.id);
+    }
     D.setRole('stock', 8612); D.setEditor('Point P');
     assert.deepEqual(D.cashWithRiders(day).find((r) => r.name === 'Collector'), { name: 'Collector', holds: 50, gave: 150 });
     D.setRole('ops', 9); D.setEditor('Ops'); D.deleteTransfer(D.allTransfers().find((t) => t.from_acct === 'Collector' && t.to_acct === 'Point P')!.id); assert.equal(D.allTransfers().length, t0);

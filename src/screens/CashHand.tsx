@@ -49,6 +49,7 @@ export default function CashHand({ route }: any) {
   const [to, setTo] = useState('');
   const [amt, setAmt] = useState('');
   const [note, setNote] = useState('');
+  const [via, setVia] = useState(''); // UPI to bank: whose UPI sent it ('' = the giver's own)
   const [recipients, setRecipients] = useState<string[]>([]);
   const names = d.everyone;
   const lines = LINES.filter((l) => l.k !== 'upi' || d.people.some((p) => p.upi)); // only when someone got UPI in their own account
@@ -58,13 +59,14 @@ export default function CashHand({ route }: any) {
   const loadRecipients = () => cashRecipients().then(setRecipients).catch((e: Error) => Alert.alert('Could not load users', e.message));
   useEffect(() => { if (d.own) loadRecipients(); else if (d.ops) cashRecipients().then(setRecipients).catch(() => {}); }, [d.own, d.ops]);
   const all = [...new Set([...names, ...(d.ops ? [...recipients, session()?.user.name ?? ''] : [])])].filter((n) => n && n !== db.CASH_OFFICE); // ops: every active user can be given money
+  const upiNames = (d.own ? recipients : all).filter((n) => n !== giver);
   const pickFrom = (n: string) => { setFrom(n); const h = held(n); setAmt(h > 0 ? String(h) : ''); if (to === n) setTo(''); };
   const save = async () => {
     const a = Number(amt);
     if (d.ops && a > held(giver) + 0.004 && !(await ask('More than in hand', `${giver} has ${inr(held(giver))} in hand. Save ${inr(a)} anyway?`, 'Save'))) return;
     try {
-      db.addCashMove(how, giver, to, a, note);
-      setAmt(''); setNote(''); setTo('');
+      db.addCashMove(how, giver, to, a, [how === 'transfer' && via.trim() && via.trim() !== giver ? `UPI by ${via.trim()}` : '', note.trim()].filter(Boolean).join(' · '));
+      setAmt(''); setNote(''); setTo(''); setVia('');
     } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
   const del = async (t: db.Transfer) => {
@@ -120,6 +122,16 @@ export default function CashHand({ route }: any) {
             {how !== 'gcmmf' && <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>
               {(how === 'handover' ? (d.own ? recipients : [...all.filter((n) => n !== from), ...(names.includes(db.CASH_OFFICE) || from === db.CASH_OFFICE ? [] : [db.CASH_OFFICE])]) : [...db.BANKS]).map((n) => <Chip key={n} on={to === n} text={n} onPress={() => setTo(n)} />)}
             </View>}
+            {how === 'transfer' && !!giver && <>
+              <Text style={s.label}>Sent from whose UPI</Text>
+              <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>
+                <Chip on={!via || via === giver} text={d.own ? 'My UPI' : giver} onPress={() => setVia('')} />
+                {upiNames.map((n) => <Chip key={n} on={via === n} text={n} onPress={() => setVia(n)} />)}
+              </View>
+              <TextInput value={upiNames.includes(via) || via === giver ? '' : via} onChangeText={setVia} placeholder="Someone else: type the name"
+                style={{ fontSize: 15, color: C.ink, borderWidth: 1, borderColor: C.line, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8 }} />
+              {!!via.trim() && via.trim() !== giver && <Text style={s.sub}>{d.own ? 'You gave' : `${giver} gave`} the cash and {via.trim()} sent it to the bank. It comes off {d.own ? 'your cash' : `${giver}'s cash`}. Do not enter a handover for it as well.</Text>}
+            </>}
             {how === 'handover' && !!d.own && !recipients.length && <Btn kind="ghost" title="Reload users" onPress={loadRecipients} />}
             {how === 'handover' && d.ops && <TextInput value={all.includes(to) || to === db.CASH_OFFICE ? '' : to} onChangeText={setTo} placeholder="Someone else: type the name (e.g. Mallina prasad)"
               style={{ fontSize: 15, color: C.ink, borderWidth: 1, borderColor: C.line, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8 }} />}
