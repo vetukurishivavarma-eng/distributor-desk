@@ -7,6 +7,7 @@ import { C, s, Btn, Field, Sheet, useData, Grid } from '../ui';
 import { DAY, inr, MAIN_POINT, round2, splitModes } from '../logic';
 import DateBar from './DateBar';
 import FinalCountGap from './FinalCountGap';
+import { confirmGcmmfBalance } from '../gcmmf';
 
 /** Everything that matters for closing one day, computed live from that day's entries. */
 function daySummary(day: number) {
@@ -176,9 +177,10 @@ function EnterMoney({ day, row, onClose }: { day: number; row: db.GcmmfRow | nul
   const [bk, setBk] = useState<Record<string, string>>(Object.fromEntries(banks.map((b) => [b.bank, b.k === today && b.typed != null ? String(b.typed) : ''])));
   const num = (t: string) => (t.trim() === '' ? null : Number(t.replace(/,/g, '')));
   const clean = (v: string) => v.replace(/[^0-9.,-]/g, '');
-  const save = () => {
+  const save = async () => {
     const x = { cash: num(cash), balance: num(bal) }, perBank = Object.fromEntries(Object.entries(bk).map(([k, v]) => [k, num(v)]));
     if ([...Object.values(x), ...Object.values(perBank)].some((v) => v != null && !Number.isFinite(v))) return Alert.alert('Check the numbers', 'Only numbers, please.');
+    if (!(await confirmGcmmfBalance(day, x.balance))) return;
     try { db.saveGcmmf(day, x); db.saveBankBalances(day, perBank); onClose(); } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
   return (
@@ -190,7 +192,7 @@ function EnterMoney({ day, row, onClose }: { day: number; row: db.GcmmfRow | nul
           placeholder={b.k ? `last ${inr(b.typed ?? 0)} on ${b.k.slice(8, 10)}-${b.k.slice(5, 7)}` : 'from the bank app / passbook'} />
       ))}
       <Text style={s.sub}>Bank total: {inr(banks.reduce((a, b) => a + (bk[b.bank]?.trim() ? Number(bk[b.bank].replace(/,/g, '')) || 0 : b.typed ?? 0), 0))}</Text>
-      <Field label="GCMMF balance (₹)" value={bal} onChangeText={(v) => setBal(clean(v))} keyboardType="numbers-and-punctuation" placeholder="from GCMMF statement; minus if we owe" />
+      <Field label="GCMMF balance (₹)" value={bal} onChangeText={(v) => setBal(clean(v))} keyboardType="numbers-and-punctuation" placeholder="Available Amt in the GCMMF app after tonight's bill" />
       <Text style={s.sub}>Leave cash, bank or GCMMF empty if you do not know it: the last figure typed is used. Expenses are added by type on the Expenses screen.</Text>
       </ScrollView>
       <Btn icon="checkmark-circle" title="Save" onPress={save} />

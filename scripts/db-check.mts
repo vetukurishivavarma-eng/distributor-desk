@@ -1854,6 +1854,32 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   }
   if (!before.bills) assert.equal(b.estimate, Math.round(10 * p.cost! * 100) / 100, 'indent × landing price');
   assert.equal(b.amount, D.gcmmfBilledOn(day), 'uploaded bills = what the GCMMF balance counts');
+  if (!b.bills) { // 1.46.49: the balance step by step; only one of the two bills in; typed against worked out
+    const keep = ['gcmmf', 'purchases', 'stock_moves', 'transfers'].map((t) => [t, D.syncSql.all(`SELECT * FROM ${t}`)] as const), r2 = (n: number) => Math.round(n * 100) / 100, D1 = 864e5;
+    D.syncSql.run('DELETE FROM purchases'); D.syncSql.run('DELETE FROM gcmmf'); D.syncSql.run("DELETE FROM transfers WHERE to_acct = 'GCMMF'");
+    const mk = (name: string) => D.saveProduct({ name, code: '', unit: '500 ml', category: 'Milk', price: 30, mrp: 32, stock: 0, low_at: 0, cost: 27 }), milk = mk('Tile Gold 500 ml Pouch'), curd = mk('Tile Masti Dahi Pouch');
+    let n = 992000; const bill = (at: number, kind: 'milk' | 'curd', total: number, sent: number, closing: number) => { n++; const t = at + 6 * 36e5 + n - 992000;
+      D.syncSql.run("INSERT INTO purchases(id, bill_no, supplier, bill_date, total, units, created_at, crates_sent, crate_closing) VALUES (?, ?, 'GCMMF (Amul)', '', ?, 10, ?, ?, ?)", n, `${kind === 'milk' ? 1166 : 1167}${n}`, total, t, sent, closing);
+      D.syncSql.run("INSERT INTO stock_moves(id, product_id, qty, kind, reason, created_at) VALUES (?, ?, 10, 'recv', '', ?)", n, kind === 'milk' ? milk : curd, t); };
+    for (let i = 3; i >= 0; i--) { bill(day - i * D1, 'milk', 8000, 100, 300); bill(day - i * D1, 'curd', 2000, 30, 300); }
+    const typed = (d: number, v: number) => { D.syncSql.run('INSERT OR REPLACE INTO gcmmf(k, balance, updated_at, by_name, exp_note) VALUES (?, ?, 1, ?, ?)', D.dayKey(d), v, 'x', ''); D.notifyChanged(); };
+    typed(day - D1, 4000); D.syncSql.run("INSERT INTO transfers(id, at, amount, to_acct, note, by_name, from_acct, kind) VALUES (992900, ?, 9000, 'GCMMF', '', 'x', 'BOI', 'out')", day + 36e5); D.notifyChanged();
+    let g = D.gcmmfDay(day); assert.deepEqual([g.opening, g.paid, g.bills, g.closing, g.late], [4000, 9000, 0, null, []], 'evening: the opening and what is paid, no balance after a bill that is not in');
+    assert.equal(g.expected, r2(-D.billTonight(day).pay!), 'and what is expected to be left');
+    bill(next, 'milk', 8000, 100, 310); D.notifyChanged(); g = D.gcmmfDay(day);
+    assert.deepEqual([g.toCome, g.closing, D.billTonight(day).pay], [['curd'], null, null], 'only the milk bill: no balance and no amount to pay yet');
+    bill(next, 'curd', 2000, 30, 310); D.notifyChanged(); g = D.gcmmfDay(day);
+    assert.deepEqual([g.toCome, g.crates, g.closing], [[], -1500, 1500], '4,000 + 9,000 − 10,000 − 10 crates more × 150');
+    assert.equal(g.closing, D.gcmmfLeft(day)!.left, 'the same as the next opening');
+    assert.equal(D.gcmmfTypedGap(day, 1500.4), null); assert.deepEqual([D.gcmmfTypedGap(day, 2100)!.diff, /4 crates/.test(D.gcmmfTypedGap(day, 2100)!.why)], [600, true]);
+    typed(day, 3500); g = D.gcmmfDay(day); assert.deepEqual([g.typed, g.closing, g.diff, /same as bill/.test(g.why)], [3500, 1500, 2000, true], 'typed and worked out both stay visible');
+    D.syncSql.run('DELETE FROM gcmmf WHERE k IN (?, ?)', D.dayKey(day), D.dayKey(day - D1)); typed(day - 3 * D1, 50000);
+    D.syncSql.run("DELETE FROM purchases WHERE total = 2000 AND created_at >= ? AND created_at < ?", day, day + D1); D.notifyChanged();
+    g = D.gcmmfDay(day); assert.deepEqual([g.late, g.closing], [['curd'], null], "last night's curd bill is not added: the opening is not final");
+    D.deleteProduct?.(milk); D.deleteProduct?.(curd);
+    for (const [t, rows] of keep) { D.syncSql.run(`DELETE FROM ${t}`); for (const r of rows as any[]) D.syncSql.run(`INSERT INTO ${t}(${Object.keys(r).join(',')}) VALUES (${Object.keys(r).map(() => '?').join(',')})`, ...Object.values(r) as any[]); }
+    D.notifyChanged();
+  }
   const m = D.dayTally(day).money;
   assert.equal(m.billPending, !b.bills, 'indent for tomorrow and no bill yet: the GCMMF check waits');
   if (!b.bills) assert.equal(m.diff.gcmmf, null, 'no −bill counted as money short');

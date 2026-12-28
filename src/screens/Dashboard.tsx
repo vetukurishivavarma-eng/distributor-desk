@@ -6,6 +6,7 @@ import * as db from '../db';
 import { C, s, useData, Btn } from '../ui';
 import { inr, groupOf, packTag, countKey } from '../logic';
 import DateBar from './DateBar';
+import { GcmmfDay } from './GcmmfDay';
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 /** 40 packets with 12 a crate -> "3 cr + 4"; nothing to say for loose items. */
@@ -27,7 +28,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
     const b = db.stockPointBoard(day);
     return { day, m: db.dashMoney(day), b, dairy: stock ? null : db.dairyStock(day, b.rows), pl: db.dayTally(day).pl,
       // 1.41.3 (client 8-Dec-2026: "show balances in dashboard"): live balances, not only the ones typed at Close the day
-      trail: stock ? null : db.moneyTrail(day, 1).gap, cash: stock ? null : db.cashLedger(day), banks: stock ? [] : db.bankBalancesAsOf(day), gl: stock ? null : db.gcmmfBalanceLive(day), book: stock ? [] : db.balanceBook(day), lines: stock ? [] : db.collectedByLine(day).filter((line) => line.cash || line.upi), biz: db.isAdmin() || db.isPartner() || db.isChecker() ? db.businessAsOf(day) : null, bill: stock ? null : db.billTonight(day), adj: db.isAdmin() || db.isPartner() || db.isChecker() ? db.adjustments(day) : null, sup: stock ? null : db.suppliersOwed(day + 864e5), shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
+      trail: stock ? null : db.moneyTrail(day, 1).gap, cash: stock ? null : db.cashLedger(day), banks: stock ? [] : db.bankBalancesAsOf(day), gl: stock ? null : db.gcmmfBalanceLive(day), book: stock ? [] : db.balanceBook(day), gday: stock ? null : db.gcmmfDay(day), lines: stock ? [] : db.collectedByLine(day).filter((line) => line.cash || line.upi), biz: db.isAdmin() || db.isPartner() || db.isChecker() ? db.businessAsOf(day) : null, bill: stock ? null : db.billTonight(day), adj: db.isAdmin() || db.isPartner() || db.isChecker() ? db.adjustments(day) : null, sup: stock ? null : db.suppliersOwed(day + 864e5), shops: stock ? [] : db.retailers().filter((r) => Math.abs(r.due) >= 1).sort((a, b) => b.due - a.due) };
   });
   const [allShops, setAllShops] = useState(false);
   const m = d.m, today = db.dayKey(d.day);
@@ -49,7 +50,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
         {d.bill && (() => { const b = d.bill, v = b.total; return (
           <Tile label={b.bills ? 'GCMMF bill tonight' : 'GCMMF bill tonight (expected)'} onPress={() => navigation.navigate('BillTonight')}
             value={v > 0 ? `${b.bills ? '' : '≈ '}${inr(b.bills ? v : Math.round(v))}` : 'No orders yet'} tone={b.bills ? C.ink : '#8A5A0B'}
-            sub={[`for ${ddmm(b.supply)} supply`, v > 0 ? `with ${b.crates} crates × ₹${b.rate}` : '', b.bills ? `${b.bills} bill${b.bills > 1 ? 's' : ''} uploaded` : b.indented ? 'from the indent' : v > 0 ? "from the shops' orders, indent not saved" : '',
+            sub={[`for ${ddmm(b.supply)} supply`, v > 0 ? `with ${b.crates} crates × ₹${b.rate}` : '', b.bills ? `${b.toCome.length ? 'only ' : ''}${b.bills} bill${b.bills > 1 ? 's' : ''} in${b.toCome.length ? `, ${b.toCome.join(' and ')} bill to come` : ''}` : b.indented ? 'from the indent' : v > 0 ? "from the shops' orders, indent not saved" : '',
               v > 0 ? `collected ${inr(Math.round(m.collected))}: ${m.collected < v ? 'short' : 'excess'} ${inr(Math.abs(Math.round(m.collected - v)))}` : '', b.paid > 0 ? `paid GCMMF this day ${inr(b.paid)}` : '', b.pay != null ? (b.pay > 0 ? `to pay ${inr(Math.round(b.pay))} after GCMMF balance and empties` : 'paid ✓') : b.missing > 0 ? 'GCMMF payments not entered: tap' : ''].filter(Boolean).join(' · ')} />); })()}
         <Tile label="Pending · old" value={inr(m.pendingOld)} tone={m.pendingOld > 0 ? '#8A5A0B' : C.ink} onPress={() => navigation.navigate('Dues', { tab: 'prev' })} />
         <Tile label="Pending · today" value={inr(m.pendingToday)} tone={m.pendingToday > 0 ? '#8A5A0B' : C.ink} onPress={() => navigation.navigate('Dues', { tab: 'today' })} />
@@ -57,8 +58,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
         <Tile label="Money with people (now)" value={inr(d.cash?.total ?? 0)} tone={C.ink} onPress={() => navigation.navigate('CashHand')}
           sub={d.cash?.people.filter((p) => Math.abs(p.closing) >= 1).map((p) => `${p.name.split(' ')[0]} ${inr(p.closing)}`).join(' · ') || 'Nobody holds cash'} />
         <Tile label="Cash in hand (typed)" value={bal(m.cash, m.cashDay)} sub={old(m.cashDay)} onPress={() => navigation.navigate('DayClose')} />
-        {d.book.filter((x) => x.acct === 'GCMMF').map((x) => <BookTile key={x.acct} x={x} label="GCMMF balance" onPress={() => navigation.navigate('Balances', { acct: x.acct })}
-          extra={x.expected != null && x.expected < 0 ? `${inr(-x.expected)} still to pay for bills` : undefined} />)}
+        {d.gday && <GcmmfTile g={d.gday} onPress={() => navigation.navigate('GcmmfAccount')} />}
         <Tile label="Unsold stock value" value={inr(d.b.value)} onPress={() => navigation.navigate('UnsoldStock')}
           sub={`${d.b.totals.sellable} pkts at the stock point, at landing price${d.b.totals.held ? ` · +${d.b.totals.held} leaked held` : ''}`} />
         {dairy && <Tile label="Dairy stock" value={inr(dairy.value)} onPress={() => navigation.navigate('UnsoldStock', { group: 'dairy' })}
@@ -125,6 +125,16 @@ export function Dashboard({ navigation }: { navigation: any }) {
         </Pressable>
       </View>
     </View>
+  );
+}
+
+/** 1.46.49 (client 28-Dec-2026): the GCMMF balance step by step, so money paid is not read as money left before tonight's bill is in. */
+function GcmmfTile({ g, onPress }: { g: ReturnType<typeof db.gcmmfDay>; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} style={[s.card, { flexBasis: '100%', gap: 3, paddingVertical: 10 }]} accessibilityRole="button">
+      <View style={s.row}><Text style={[s.label, { fontSize: 12, flex: 1 }]}>GCMMF balance</Text><Text style={{ color: C.blue, fontWeight: '700', fontSize: 12 }}>Open ›</Text></View>
+      <GcmmfDay g={g} />
+    </Pressable>
   );
 }
 

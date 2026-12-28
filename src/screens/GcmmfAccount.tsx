@@ -8,6 +8,8 @@ import { C, s, Btn, Field, useData } from '../ui';
 import { inr, dayCrates } from '../logic';
 import DateBar from './DateBar';
 import PurchaseEdit from './PurchaseEdit';
+import { GcmmfDay } from './GcmmfDay';
+import { confirmGcmmfBalance } from '../gcmmf';
 
 const dmy = (k: string) => k.split('-').reverse().join('-');
 const num = (t: string) => (t.trim() === '' ? null : Number(t));
@@ -21,7 +23,8 @@ export default function GcmmfAccount({ navigation }: any) {
   const [d] = useData(() => {
     const day = db.workDay(), k = db.dayKey(day);
     const acc = db.crateAccount();
-    return { day, k, row: db.gcmmfRow(day), sent: db.sentToGcmmf(day), bills: db.purchasesOn(day), prevBal: db.gcmmfBalanceAsOf(day - 1), acc,
+    const from = db.daysBefore(day, 9), past = Array.from({ length: 10 }, (_, i) => db.gcmmfDay(from + i * 864e5)).filter((x) => x.closing != null || x.typed != null).reverse();
+    return { day, k, g: past.find((x) => x.k === k) ?? db.gcmmfDay(day), past, row: db.gcmmfRow(day), sent: db.sentToGcmmf(day), bills: db.purchasesOn(day), prevBal: db.gcmmfBalanceAsOf(day - 1), acc,
       today: acc.days.find((x) => x.k === k) ?? null, rate: db.crateRate() };
   });
   const [bal, setBal] = useState(''), [sent, setSent] = useState(''), [close, setClose] = useState(''), [cash, setCash] = useState('');
@@ -62,10 +65,11 @@ export default function GcmmfAccount({ navigation }: any) {
       setFetchMsg(still ? `${still} bill${still === 1 ? '' : 's'} still without crate figures (not readable on the scan): type them below from the paper.` : 'Crate figures filled in from the bills.');
     } catch (e: any) { setFetchMsg(`Could not fetch: ${e.message}`); } finally { setFetching(''); }
   };
-  const save = () => {
+  const save = async () => {
     try {
       const x = { balance: num(bal), crates_sent: num(sent), crate_closing: num(close), cash: num(cash) };
       if ([x.balance, x.crates_sent, x.crate_closing, x.cash].some((v) => v != null && !Number.isFinite(v))) return Alert.alert('Check the numbers', 'Only numbers, please.');
+      if (!(await confirmGcmmfBalance(d.day, x.balance))) return;
       db.saveGcmmf(d.day, x);
       Alert.alert('Saved', `GCMMF account for ${dmy(d.k)} saved.`);
     } catch (e: any) { Alert.alert('Not saved', e.message); }
@@ -79,11 +83,28 @@ export default function GcmmfAccount({ navigation }: any) {
 
         <View style={[s.card, { gap: 8 }]}>
           <View style={s.row}><Ionicons name="business-outline" size={20} color={C.blue} /><Text style={s.h2}>GCMMF balance as on {dmy(d.k)}</Text></View>
-          <Text style={s.sub}>Available Amt in the GCMMF app after tonight's bill, before the empty crates of the next morning are credited. The app works it out from the bills and payments each night: type it only to correct.{d.prevBal && d.prevBal.k !== d.k ? ` Last entered: ${inr(d.prevBal.balance)} on ${dmy(d.prevBal.k)}.` : ''}</Text>
+          <GcmmfDay g={d.g} />
+          <Text style={s.sub}>To type below: Available Amt in the GCMMF app after tonight's bill, before the empty crates of the next morning are credited. The app works it out from the bills and payments each night: type it only to correct.{d.prevBal && d.prevBal.k !== d.k ? ` Last entered: ${inr(d.prevBal.balance)} on ${dmy(d.prevBal.k)}.` : ''}</Text>
           {d.sent > 0 && <Text style={s.sub}>Transferred to GCMMF this day (Collections vs bank): {inr(d.sent)}</Text>}
           <Field label="GCMMF balance (₹)" value={bal} onChangeText={(v) => setBal(v.replace(/[^0-9.-]/g, ''))} keyboardType="numbers-and-punctuation" placeholder="e.g. 125000" editable={db.isOps()} />
           <Field label="Cash in hand at day end (₹)" value={cash} onChangeText={(v) => setCash(v.replace(/[^0-9.-]/g, ''))} keyboardType="numbers-and-punctuation" placeholder="counted cash with the business" editable={db.isOps()} />
         </View>
+
+        {d.past.length > 0 && <View style={[s.card, { gap: 4 }]}>
+          <Text style={s.h2}>Worked out and typed, day by day</Text>
+          <View style={[s.row, { justifyContent: 'space-between' }]}>{['Date', 'Worked out', 'Typed', 'Different'].map((h) => <Text key={h} style={[s.label, { flex: h === 'Date' ? 0.6 : 1, textAlign: h === 'Date' ? 'left' : 'right' }]}>{h}</Text>)}</View>
+          {d.past.map((x) => { const off = x.diff != null && Math.abs(x.diff) >= 1; return (
+            <View key={x.k} style={{ borderTopWidth: 1, borderColor: C.line, paddingVertical: 3 }}>
+              <View style={[s.row, { justifyContent: 'space-between' }]}>
+                <Text style={[s.t, { flex: 0.6, fontSize: 13 }]}>{dmy(x.k).slice(0, 5)}</Text>
+                {[x.closing == null ? '—' : inr(x.closing), x.typed == null ? '—' : inr(x.typed), x.diff == null ? '—' : off ? `${x.diff > 0 ? '+' : '−'}${inr(Math.abs(x.diff))}` : '✓'].map((v, i) => (
+                  <Text key={i} style={[s.t, s.num, { flex: 1, fontSize: 13, textAlign: 'right' }, i === 2 && { fontWeight: '700', color: off ? C.red : C.green }]}>{v}</Text>))}
+              </View>
+              {off && <Text style={[s.sub, { color: C.red }]}>Looks like {x.why}.</Text>}
+            </View>); })}
+          <Text style={s.sub}>A typed balance is used from its day on. If it was a mistake, choose that date above and type the right one.</Text>
+          <Btn small kind="ghost" icon="scale-outline" title="Record a GCMMF charge or credit note" onPress={() => navigation.navigate('Balances', { acct: 'GCMMF' })} />
+        </View>}
 
         <View style={[s.card, { gap: 6 }]}>
           <View style={s.row}><Ionicons name="file-tray-stacked-outline" size={20} color={C.blue} /><Text style={s.h2}>Crates with GCMMF</Text></View>

@@ -19,7 +19,8 @@ export default function BillTonight({ navigation }: any) {
       <View style={[s.card, { gap: 6 }]}>
         <Text style={s.sub}>For {ddmm(b.supply)} supply</Text>
         <Text style={{ fontSize: 30, fontWeight: '900', color: b.bills ? C.ink : '#8A5A0B' }}>{total > 0 ? `${b.bills ? '' : '≈ '}${b.bills ? inr(total) : rs(total)}` : 'No orders yet'}</Text>
-        <Text style={s.t}>{b.bills ? 'From the GCMMF bill uploaded.' : b.indented ? 'Expected: saved indent at your last GCMMF prices. The bill is not uploaded yet.' : total > 0 ? "Expected: from the shops' orders so far. The indent is not saved yet." : 'Shows once orders or the indent are saved.'}</Text>
+        <Text style={s.t}>{b.bills ? 'From the GCMMF bill uploaded.' : b.indented ? 'Expected: saved indent at your last GCMMF prices. Final when the bill is scanned in the morning.' : total > 0 ? "Expected: from the shops' orders so far. The indent is not saved yet." : 'Shows once orders or the indent are saved.'}</Text>
+        {b.toCome.length > 0 && <Text style={[s.t, { color: C.red, fontWeight: '700' }]}>Only {b.bills} bill is in. The {b.toCome.join(' and ')} bill is not added yet: scan it too. What is left to pay shows after that.</Text>}
         {total > 0 && <>
           <Line t="Products" v={rs(b.goods)} />
           <Line t={`Crates ${b.crates} × ₹${b.rate}`} v={rs(b.deposit)} />

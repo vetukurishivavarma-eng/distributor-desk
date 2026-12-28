@@ -1031,6 +1031,20 @@ export function billDateKey(billDate: string): string | null {
  * taken once: per series (first 4 digits) the latest bill number, then of those the bill added last (created_at), else the larger.
  * (Adding the closing balances doubled it: client 5-Dec-2026 "should be taken once like 348".)
  */
+/** 1.46.49: is a GCMMF bill the milk one or the curd one? By most of its lines (curd, dahi, buttermilk, lassi = curd). */
+export const billKind = (names: string[]): BillKind => (names.filter((n) => /curd|dahi|butter\s*milk|chaas|lassi/i.test(n)).length * 2 > names.length ? 'curd' : 'milk');
+export type BillKind = 'milk' | 'curd';
+/** Bills still to come this evening: the kinds that came on at least 3 of the last days with bills (and on more than half of them), less what is there. */
+export function billsToCome(past: BillKind[][], now: BillKind[]): BillKind[] {
+  return (['milk', 'curd'] as const).filter((k) => { const n = past.filter((d) => d.includes(k)).length; return n >= 3 && n * 2 > past.length && !now.includes(k); });
+}
+/** What a difference between the balance typed and the balance worked out looks like (typed − worked out). */
+export function balanceGapWhy(diff: number, rate: number, bills: { no: string; total: number }[]): string {
+  const b = bills.find((x) => Math.abs(Math.abs(diff) - x.total) < 1), n = Math.round(Math.abs(diff) / rate);
+  if (b) return `same as bill ${b.no}: it was not in the figure typed, or is here twice`;
+  if (n > 0 && Math.abs(Math.abs(diff) - n * rate) < 1) return `${n} crates × ₹${rate}: ${diff > 0 ? 'typed after the empties were credited, or before GCMMF added all the crates of the bill' : 'more crates with GCMMF than the bill says'}`;
+  return 'a payment, bill or credit note that is not in the app, or a typing mistake';
+}
 export function dayCrates(bills: { bill_no: string; crates_sent: number | null; crate_closing: number | null; created_at?: number }[]) {
   const sentBills = bills.filter((b) => b.crates_sent != null);
   const last = new Map<string, { no: string; closing: number; at: number }>();

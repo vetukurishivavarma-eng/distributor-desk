@@ -4,6 +4,7 @@ import type { Sql } from './syncengine';
 import { indentQty, profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct, pname } from './logic';
 import { lineOf, lineKey, LINES, isGcmmfLine, countKey, type BizLine } from './logic';
 import { setMoneyHidden, hasCode, isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, crateCount, splitDues, splitModes, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart, loads, creditOver } from './logic';
+import { billKind, billsToCome, balanceGapWhy, type BillKind } from './logic';
 import { gstinOk, taxOf, gstInvoice, finYear, GST_STATES, groupOf } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
@@ -2802,6 +2803,8 @@ export function deleteCount(moveId: number) {
   db.runSync("DELETE FROM stock_moves WHERE id = ? AND kind IN ('count', 'mcount', 'adj')", moveId);
   changed();
 }
+/** The start of the day `n` days before `day` (for lists of days). */
+export const daysBefore = (day: number, n: number) => dayStart(day - n * DAY);
 export const purchasesOn = (day: number) => allPurchases().filter((p) => supplyKey(p) === dayKey(day));
 /**
  * What GCMMF debits on `day` (client 9-Dec-2026: "the GCMMF bill shown here is already paid yesterday; today evening the bill will be
@@ -2809,6 +2812,13 @@ export const purchasesOn = (day: number) => allPurchases().filter((p) => supplyK
  * this day's GCMMF balance, though it is scanned into the app the next morning.
  */
 export const gcmmfBilledOn = (day: number) => round2(purchasesOn(day + DAY).reduce((a, x) => a + (x.total ?? 0), 0));
+const stockedKind = (at: number) => billKind(db.getAllSync<{ name: string }>("SELECT p.name FROM stock_moves m JOIN products p ON p.id = m.product_id WHERE m.kind = 'recv' AND m.created_at = ?", at).map((r) => r.name));
+/** Which bills (milk, curd) came on each of the last days with GCMMF bills, up to the ones received on `day`. */
+function usualBills(day: number): BillKind[][] {
+  const by = new Map<string, BillKind[]>();
+  for (const p of allPurchases()) if (p.created_at >= day - 6 * DAY && p.created_at < day + DAY) { const k = dayKey(p.created_at); by.set(k, [...(by.get(k) ?? []), stockedKind(p.created_at)]); }
+  return [...by.values()];
+}
 /** Money left with GCMMF after the bill made on the evening of `day` (1.46.48, client: "find the crate balance and remaining balance from the bill"):
  * the bill prints the crates but no money balance, so: the last balance typed + paid - bills - (crates held now - then) × deposit. */
 export function gcmmfLeft(day: number) {
@@ -2836,11 +2846,36 @@ export function billTonight(day: number) {
   // empty crates GCMMF credited since the last bill: exact from this bill's closing crate balance; before the bill, as many as the last time
   const lastBack = crateAccount().days.filter((x) => x.k <= dayKey(day) && x.credited != null).pop()?.credited ?? 0;
   const exact = closing != null && g?.crates != null, empties = exact ? g!.crates! + crates - closing! : lastBack, credit = round2(empties * rate);
+  const toCome = bills.length ? billsToCome(usualBills(day), bills.map((b) => stockedKind(b.created_at))) : []; // 1.46.49: only one of the two bills is in
   const missing = g && g.left < -1 ? round2(-g.left) : 0; // GCMMF gives nothing unpaid: below zero = payments not entered here
-  return { crates, rate, deposit: round2(crates * rate), goods, total, last: g?.left ?? null, empties, credit, exact, missing, pay: !g || missing || !(total > 0) ? null : round2(total - credit - g.left - paidNow), amount: round2(bills.reduce((a, x) => a + (x.total ?? 0), 0)), bills: bills.length, estimate: sum(indent), indented, orders: bills.length || indented ? 0 : sum(ask),
+  return { crates, rate, deposit: round2(crates * rate), goods, total, last: g?.left ?? null, empties, credit, exact, missing, toCome, pay: !g || missing || toCome.length || !(total > 0) ? null : round2(total - credit - g.left - paidNow), amount: round2(bills.reduce((a, x) => a + (x.total ?? 0), 0)), bills: bills.length, estimate: sum(indent), indented, orders: bills.length || indented ? 0 : sum(ask),
     uncosted: ask.filter(([id]) => !((prod.get(id)?.cost ?? 0) > 0)).length, paid: paidNow, list: bills.map((b) => ({ no: b.bill_no, total: b.total ?? 0 })),
     lines: ask.filter(([, q]) => q > 0).map(([id, q]) => line(id, q)).sort((a, b) => b.amount - a.amount),
     supply: dayKey(next), morning: round2(morning.reduce((a, x) => a + (x.total ?? 0), 0)), morningBills: morning.length };
+}
+/**
+ * The GCMMF balance of one day, step by step (1.46.49, client 28-Dec-2026: "why will the balance be 1,13,121? what about today's opening"):
+ * opening (after last night's bill) + paid + crates back less crates sent − tonight's bill = balance after the bill. closing = null while a
+ * bill or its crate figure is still to come. typed = the balance typed for this day, diff = typed − worked out ("typed might be different").
+ */
+export function gcmmfDay(day: number) {
+  const b = billTonight(day), adj = bookMoves('GCMMF', day, day + DAY).adj, open = gcmmfLeft(day - DAY);
+  const crates = round2(b.credit - b.deposit), typed = gcmmfRow(day)?.balance ?? null;
+  // an opening worked out over a night whose bill was not added to stock yet is too high
+  const late = open && open.from !== dayKey(day - DAY) ? (purchasesOn(day).length ? billsToCome(usualBills(day - DAY), purchasesOn(day).map((x) => stockedKind(x.created_at))) : usualBills(day - DAY).length >= 3 ? ['milk', 'curd'] as BillKind[] : []) : [];
+  const closing = open && b.bills && !b.toCome.length && b.exact && !late.length ? round2(open.left + b.paid + crates - b.goods + adj) : null;
+  const diff = typed != null && closing != null ? round2(typed - closing) : null;
+  return { k: dayKey(day), opening: open?.left ?? null, from: open?.from ?? null, late, paid: b.paid, bills: b.bills, goods: b.goods, list: b.list, toCome: b.toCome,
+    // the bill is scanned the next morning (client 28-Dec-2026): until then, what the balance should be after the expected bill
+    expected: !b.bills && !late.length && b.pay != null ? round2(adj - b.pay) : null,
+    cratesKnown: b.exact, sent: b.crates, empties: b.empties, rate: b.rate, crates, adj, closing, typed, diff, why: diff != null && Math.abs(diff) >= 1 ? balanceGapWhy(diff, b.rate, b.list) : '' };
+}
+/** Before a typed GCMMF balance is saved: what to look at if it is not what the app works out for that day (null = agrees, or nothing to compare with). */
+export function gcmmfTypedGap(day: number, v: number) {
+  const g = gcmmfDay(day);
+  if (g.closing == null || Math.abs(v - g.closing) < 1) return null;
+  const diff = round2(v - g.closing);
+  return { worked: g.closing, diff, why: balanceGapWhy(diff, g.rate, g.list) };
 }
 /** Tonight's bill against the money (27-Dec-2026, client: "after bill I can understand the collection amount and shortages or excess"): today's
  * collection less the bill, and what is left of all the money. An uploaded bill is already in the GCMMF balance: not taken off twice. */

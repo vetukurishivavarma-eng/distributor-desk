@@ -2067,3 +2067,10 @@ counts it and taps Accept; then the packets are in the shop's own stock. And bac
 GCMMF bill tonight, "To pay GCMMF tonight": the bill prints the crates (sent, closing) but "Customer Closing Balance" 0.00, so the money is worked out (`gcmmfLeft`): last typed balance
 + paid - bills - change in crates held × ₹150 (agreed to the paisa with GCMMF's "Available Amt" on 9, 10, 11 Dec). Typed balance of day D = after D's evening bill, before the next
 morning's empties are credited. Below zero = GCMMF payments not entered. Empties credited: exact from the bill's closing crates; before the bill, as many as the last time.
+
+## 1.46.49 (build 175, 28-Dec-2026): GCMMF balance step by step, one bill missing, typed against worked out
+The tile showed opening + paid (no bill yet) as the balance: read as money left. Now `gcmmfDay(day)` / `GcmmfDay.tsx` (dashboard and GCMMF account): opening after last night's bill, paid, bill, crates,
+balance after the bill. The bill can only be scanned the next morning: at night "Expected after the bill" (orders / indent), final with the scan. `billsToCome`: milk and curd bills
+usually both come; with one in, no balance and no "to pay", but "Only 1 bill is in". Last night's bill not in stock yet: the opening says so.
+Typed balance: never replaced; shown beside the worked-out one with the difference and what it looks like (`balanceGapWhy`: crates, a bill, else an entry missing), 10 days in GCMMF account.
+Saving a different one asks first (`confirmGcmmfBalance`, 3 screens). GCMMF's Available Amt at night can be before all crates of the bill are added: do not take it as final.

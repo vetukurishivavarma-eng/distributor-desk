@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 import { createHash } from 'node:crypto';
+import { billKind, billsToCome, balanceGapWhy } from '../src/logic.ts';
 import { crateCount, parseProducts, parseRetailers, diffProducts, normalizePhone, due, ageingDays, orderText, mapHeaders, num, deleteBlock, sha256, isPin, stockDay, noMoves, type StockMoves, creditOver, onDay, daysText, routeToday, linesFrom, EVERY_DAY, DAY, upiLink, isVpa, reminderText, ageBuckets, splitModes, dayBookText, periodRange } from '../src/logic.ts';
 { // 1.46.46: crates GCMMF charges a deposit for: no paneer cartons, no loose 5 / 10 kg buckets; part of a crate = 1
   const w = [{ name: 'Test Milk 24x500 ml Pouch', per_crate: 24, qty: 48 }, { name: 'Paneer 15x200 gm Carton', per_crate: 15, qty: 30 }, { name: 'Dahi 10 Kg Bucket', per_crate: 1, qty: 4 }, { name: 'Dahi Bucket 6x1 Kg Crate', per_crate: 6, qty: 7 }];
@@ -809,4 +810,10 @@ Gold 500ml.     2 crt
   const same = diffProducts(ex, [{ code: 'PANCP01', name: 'Amul Fresh Paneer 15x200 gm Carton', category: 'Paneer', unit: '', price: 99, mrp: 105, stock: null }]);
   assert.equal(same.changed.length, 1, 'the milk & curd list still updates it');
   console.log('paneer group checks passed');
+}
+{ // 1.46.49: which GCMMF bill is still to come, and what a wrong typed balance looks like
+  assert.equal(billKind(['Amul Gold 500 ml', 'Amul Taaza', 'Fresh Paneer']), 'milk'); assert.equal(billKind(['Masti Dahi Pouch', 'Curd 450 g', 'Butter Milk']), 'curd');
+  const both: ('milk' | 'curd')[][] = [['milk', 'curd'], ['curd', 'milk'], ['milk', 'curd'], ['milk']];
+  assert.deepEqual(billsToCome(both, ['milk']), ['curd']); assert.deepEqual(billsToCome(both, ['milk', 'curd']), []); assert.deepEqual(billsToCome([['milk'], ['milk'], ['milk', 'curd']], ['milk']), [], 'curd does not come every day');
+  assert.match(balanceGapWhy(19200, 150, []), /128 crates.*before GCMMF added/); assert.match(balanceGapWhy(-2000, 150, [{ no: 'A1', total: 2000 }]), /bill A1/); assert.match(balanceGapWhy(77.5, 150, []), /typing mistake/);
 }

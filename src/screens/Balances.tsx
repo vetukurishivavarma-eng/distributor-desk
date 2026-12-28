@@ -6,6 +6,7 @@ import { inr } from '../logic';
 import DateBar from './DateBar';
 import { Chip } from './Retailers';
 import { Section, Row } from './DayClose';
+import { confirmGcmmfBalance } from '../gcmmf';
 
 /**
  * 1.45.0 (client 17-Dec-2026): BOI, Central Bank and GCMMF, each EXPECTED (start statement + every entry the app knows) against the
@@ -33,9 +34,10 @@ function Account({ b, day, adj, ops, open, onOpen, reload }: { b: db.BookLine; d
   const [stmt, setStmt] = useState(''), [amt, setAmt] = useState(''), [sign, setSign] = useState<1 | -1>(-1), [reason, setReason] = useState(''), [note, setNote] = useState('');
   const k = db.dayKey(day), typedToday = b.statement?.k === k;
   const off = b.diff != null && Math.abs(b.diff) >= 1;
-  const saveStmt = () => {
+  const saveStmt = async () => {
     const v = Number(stmt.replace(/,/g, ''));
     if (!stmt.trim() || !Number.isFinite(v)) return Alert.alert('Type the balance', 'The balance on the statement at the end of this day (minus if overdrawn / we owe GCMMF).');
+    if (b.acct === 'GCMMF' && !(await confirmGcmmfBalance(day, v))) return;
     try { db.saveStatement(b.acct, day, v); setStmt(''); reload(); } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
   const startHere = () => Alert.alert(`Start ${b.acct} from ${ddmmyy(k)}?`, 'Expected starts again from the statement typed on this day. Entries and differences before it are no longer counted.', [
