@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { acceptBill, after, billShort, closeDay, count, dayKey, draftIssues, drafts, giveBack, initialRetail, ownProduct, paise, receive, receiveBill, reopen, sale, saleTotal, summary, trim, withList, type DeskBill, type Item, type ReadBill, type Retail } from './retail.ts';
+import { acceptBill, after, billShort, cancelBack, closeDay, count, dayKey, draftIssues, drafts, giveBack, initialRetail, ownProduct, paise, receive, receiveBill, reopen, sale, saleTotal, sendBack, summary, trim, withList, type DeskBill, type Item, type ReadBill, type Retail } from './retail.ts';
 
 const at = Date.parse('2026-12-22T05:30:00Z'), later = at + 864e5;
 const milk: Item = { pid: 'd1', name: 'Test milk', code: 'T1', group: 'Milk', mrp: 2850, rate: 2425 }, ice: Item = { pid: 'd2', name: 'Test ice cream', code: 'T2', group: 'Ice cream', mrp: 5000, rate: 4000 };
@@ -75,6 +75,15 @@ test('a bill from Distributor Desk: accepted once, never more than billed, fewer
   const y = see(after(s, [acceptBill(s, at, b, { d1: '18', d2: '0' })])); assert.deepEqual([of(y).stock, of(y, 'd2').stock], [18, 0]); assert.equal(billShort(b, { d1: '18', d2: '0' }), 8);
   assert.throws(() => acceptBill(s, at, b, { d1: '21' }), /the bill says 20/); assert.throws(() => acceptBill(s, at, b, { d1: '' }), /whole quantity/); assert.throws(() => acceptBill(s, at, b, { d1: '0', d2: '0' }), /Nothing came/);
   assert.throws(() => acceptBill(after(s, [closeDay(s, at, '0', '0')]), at, b, {}), /closed/);
+});
+test('packets sent back: off the shelf at once; what the stock point did not count is the shop\'s again', () => {
+  const s = ready(), b = sendBack(s, at, { d1: '6' }, 'Returned good'), x = see(after(s, [b])); assert.equal(of(x).stock, 4); assert.equal(x.sent[0].got, undefined);
+  assert.throws(() => sendBack(x, at, { d1: '5' }, 'Leaked'), /Only 4 in stock/); assert.throws(() => sendBack(x, at, { d1: '' }, 'Leaked'), /Type the packets/);
+  const t = { id: 't', at, type: 'taken' as const, ref: b.id, got: { d1: 5 } }, y = see(after(x, [t])); assert.equal(of(y).stock, 5); assert.equal(of(see(after(y, [{ ...t, id: 't2' }]))).stock, 5, 'once');
+  assert.throws(() => cancelBack(y, at, b.id), /already accepted/); assert.equal(of(see(after(x, [cancelBack(x, at, b.id)]))).stock, 10);
+  assert.equal(trim(x, at + 70 * 864e5).sent.length, 1, 'waiting ones are kept'); assert.equal(trim(y, at + 70 * 864e5).sent.length, 0);
+  const own = after(s, [ownProduct(s, at, { name: 'Local kulfi', code: '', group: '', mrp: '20', rate: '15' })]), k = own.products.find((p) => p.pid.startsWith('own-'))!;
+  assert.throws(() => sendBack(own, at, { [k.pid]: '1' }, 'Leaked'), /did not come from the stock point/);
 });
 test('money and days', () => {
   assert.throws(() => paise('10.123')); assert.equal(paise('12.09'), 1209);

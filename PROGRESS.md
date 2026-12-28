@@ -2062,4 +2062,5 @@ Cash in hand, "UPI to bank": "Sent from whose UPI" (any user or a typed name), k
 
 ## Uttamam Retail 0.4.0 (28-Dec-2026): Accept a Distributor Desk bill
 Both businesses sit in one shop, so stock moves by a bill: a stock point sale to the shop "Uttamam Retail" shows in the shop app (`fromDesk`) until the counter
-counts it and taps Accept; then the packets are in the shop's own stock. Nothing goes back. No change in the Distributor Desk app itself.
+counts it and taps Accept; then the packets are in the shop's own stock. And back (Distributor Desk 1.46.48, build 174): Stock > Send back in the shop app -> card "Return from Uttamam Retail" on the home of the stock point, ops and admin
+-> counted and accepted -> ordinary shop return linked to the shop's newest bill lines. Good packets go into stock, leaked ones to "Leaked packets held".

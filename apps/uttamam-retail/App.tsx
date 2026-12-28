@@ -4,8 +4,8 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { acceptBill, billShort, closeDay, closedOn, count, dayKey, draftIssues, drafts, giveBack, isOwn, ownProduct, paise, receive, receiveBill, reopen, returnedQty, sale as makeSale, saleTotal, summary,
-  type DeskBill, type Draft, type DraftRow, type Op, type Payment, type Product, type Retail, type Sale } from './retail';
+import { WHYS, acceptBill, billShort, cancelBack, closeDay, closedOn, count, dayKey, draftIssues, drafts, giveBack, isOwn, ownProduct, paise, receive, receiveBill, reopen, returnedQty, sale as makeSale, sendBack, saleTotal, summary,
+  type DeskBill, type Draft, type DraftRow, type Op, type Payment, type Product, type Retail, type Sale, type Why } from './retail';
 import { expo } from './app.json';
 import { add, clearProblem, current, readBill, signIn, signOut, subscribe, sync, type View as Shop } from './sync';
 import { bytesToB64 } from '../../src/logic';
@@ -150,6 +150,7 @@ function Login() {
 
 /** Milk first, then curd and paneer, ice cream, the rest by name. */
 const rank = (g: string) => { const i = ['milk', 'curd & buttermilk', 'paneer', 'ice cream'].indexOf(g.toLowerCase()); return i < 0 ? 9 : i; };
+const WHY_TEXT: Record<Why, string> = { 'Returned good': 'Good packets', Leaked: 'Leaked', 'Spoiled / expired': 'Spoiled / expired' };
 const LIMIT = 60; // the list has over 1,400 products: show the first ones, search finds the rest
 
 function RetailApp({ shop }: { shop: Shop }) {
@@ -162,7 +163,8 @@ function RetailApp({ shop }: { shop: Shop }) {
   const [payment, setPayment] = useState<Payment>('Cash');
   const [reference, setReference] = useState('');
   const [group, setGroup] = useState('');
-  const [mode, setMode] = useState<'shelf' | 'receive' | 'count'>('shelf');
+  const [mode, setMode] = useState<'shelf' | 'receive' | 'count' | 'back'>('shelf');
+  const [away, setAway] = useState<Record<string, string>>({}), [why, setWhy] = useState<Why>('Returned good');
   const [came, setCame] = useState<Record<string, string>>({}), [shelf, setShelf] = useState<Record<string, string>>({});
   const [edit, setEdit] = useState<{ pid?: string; name: string; code: string; group: string; mrp: string; rate: string } | null>(null);
   const [bills, setBills] = useState<Draft[]>([]), [reading, setReading] = useState(''), [newFor, setNewFor] = useState<number | null>(null);
@@ -180,10 +182,10 @@ function RetailApp({ shop }: { shop: Shop }) {
   /** No search typed: the `usual` ones only. */
   const find = (usual: (p: Product) => boolean) => products.filter((p) => (!group || p.group === group) && (q ? has(p, q) : usual(p)));
   const forSale = find((p) => p.stock > 0 || !!cart[p.pid]);
-  const forStock = find((p) => (mode === 'receive' ? !!group || p.stock !== 0 || rank(p.group) < 3 || !!came[p.pid] : p.stock !== 0 || !!shelf[p.pid]));
+  const forStock = find((p) => (mode === 'receive' ? !!group || p.stock !== 0 || rank(p.group) < 3 || !!came[p.pid] : mode === 'back' ? !isOwn(p) && (p.stock > 0 || !!away[p.pid]) : p.stock !== 0 || !!shelf[p.pid]));
   const cartRows = products.filter((p) => Number(cart[p.pid]) > 0);
   const total = cartRows.reduce((t, p) => t + p.mrp * Number(cart[p.pid]), 0);
-  const cameRows = products.filter((p) => Number(came[p.pid]) > 0), shelfRows = products.filter((p) => (shelf[p.pid] ?? '').trim() !== '');
+  const cameRows = products.filter((p) => Number(came[p.pid]) > 0), awayRows = products.filter((p) => Number(away[p.pid]) > 0), shelfRows = products.filter((p) => (shelf[p.pid] ?? '').trim() !== '');
   const sales = [...state.sales].reverse();
 
   /** Check the entry, save it on this phone, send it. A double tap is one entry. */
@@ -276,7 +278,7 @@ function RetailApp({ shop }: { shop: Shop }) {
         {screen === 'Stock' && <>
           <Text style={s.heading}>Stock</Text>
           <View style={s.actions}>
-            {([['shelf', 'In the shop', 'cube-outline'], ['receive', 'Receive', 'download-outline'], ['count', 'Count', 'clipboard-outline']] as const).map(([m, text, icon]) =>
+            {([['shelf', 'In the shop', 'cube-outline'], ['receive', 'Receive', 'download-outline'], ['count', 'Count', 'clipboard-outline'], ['back', 'Send back', 'arrow-undo-outline']] as const).map(([m, text, icon]) =>
               <Button key={m} text={text} icon={icon} secondary={mode !== m} onPress={() => { setMode(m); setNotice(null); setQuery(''); setGroup(''); setEdit(null); setNewFor(null); }} />)}
           </View>
           {mode === 'receive' && !bills.length && shop.desk.map((b) => <DeskBillCard key={`${b.id} ${b.total}`} b={b} locked={locked}
@@ -297,6 +299,7 @@ function RetailApp({ shop }: { shop: Shop }) {
             onDrop={() => { setBills((b) => b.slice(1)); setNotice({ text: 'Not added.' }); }} />}
           {!(mode === 'receive' && bills.length) && <View style={s.panel}>
             {mode === 'receive' && <Text style={s.muted}>No bill? Type the packets that came to the shop, then save once.</Text>}
+            {mode === 'back' && <Text style={s.muted}>Products going back to the stock point: type the packets. They leave the shop's stock now; the stock point counts and accepts them.</Text>}
             {mode === 'count' && <Text style={s.muted}>Type what is on the shelf. Products left empty do not change.</Text>}
             <Field label="Find by name or code" value={query} onChangeText={setQuery} placeholder={`Search all ${products.length} products`} />
             <Groups all={groups} on={group} pick={setGroup} />
@@ -309,6 +312,7 @@ function RetailApp({ shop }: { shop: Shop }) {
                 {isOwn(p) && <Button text="Edit" secondary disabled={locked} onPress={() => { setNotice(null); setEdit({ pid: p.pid, name: p.name, code: p.code, group: p.group, mrp: priceInput(p.mrp), rate: priceInput(p.rate) }); }} />}
                 <Text style={[s.amount, p.stock < 0 && { color: color.rust }]}>{p.stock}</Text>
               </> : mode === 'receive' ? <Qty label={`Came: ${p.name}`} value={came[p.pid] ?? ''} disabled={locked} onChangeText={(v) => setCame((c) => ({ ...c, [p.pid]: v }))} />
+                : mode === 'back' ? <Qty label={`Going back: ${p.name}`} value={away[p.pid] ?? ''} disabled={locked || isOwn(p)} onChangeText={(v) => setAway((c) => ({ ...c, [p.pid]: v }))} />
                 : <Qty label={`Counted: ${p.name}`} value={shelf[p.pid] ?? ''} disabled={locked} onChangeText={(v) => setShelf((c) => ({ ...c, [p.pid]: v }))} />}
             </View>)}
             {!forStock.length && <Empty icon="cube-outline" title={q ? 'No matching products' : 'Nothing in stock'} detail={q ? 'Not in Distributor Desk either? Add it below.' : 'Tap Receive to enter what came to the shop.'} />}
@@ -319,6 +323,22 @@ function RetailApp({ shop }: { shop: Shop }) {
             {cameRows.map((p) => <View key={p.pid} style={s.productRow}><Text style={s.mainText}>{p.name}</Text><Text style={s.amount}>{came[p.pid]}</Text></View>)}
             <View style={s.spread}><Text style={s.muted}>At the rates shown</Text><Text style={s.amount}>{money(cameRows.reduce((t, p) => t + p.rate * Number(came[p.pid]), 0))}</Text></View>
             <Button text="Add to stock" icon="checkmark" disabled={locked} onPress={() => { if (commit((st, at) => receive(st, at, came), 'Added to stock.')) { setCame({}); setQuery(''); } }} />
+          </View>}
+          {mode === 'back' && awayRows.length > 0 && <View style={s.panel}>
+            <Text style={s.title}>Going back to the stock point</Text>
+            {awayRows.map((p) => <View key={p.pid} style={s.productRow}><Text style={s.mainText}>{p.name}</Text><Text style={s.amount}>{away[p.pid]}</Text></View>)}
+            <Text style={s.label}>Why?</Text>
+            <View style={s.actions}>{WHYS.map((w) => <Button key={w} text={WHY_TEXT[w]} secondary={why !== w} onPress={() => setWhy(w)} />)}</View>
+            <Button text="Send to the stock point" icon="arrow-undo-outline" disabled={locked} onPress={() => { if (commit((st, at) => sendBack(st, at, away, why), 'Sent. The stock point will count and accept it.')) { setAway({}); setQuery(''); setWhy('Returned good'); } }} />
+          </View>}
+          {mode === 'back' && state.sent.length > 0 && <View style={s.panel}>
+            <Text style={s.title}>Sent back</Text>
+            {[...state.sent].reverse().slice(0, 10).map((x) => { const less = x.got && !x.cancel ? x.lines.filter((l) => (x.got![l.pid] ?? 0) < l.qty) : []; return <View key={x.id} style={s.billLine}>
+              <Text style={s.productName}>{x.lines.map((l) => `${l.name} × ${l.qty}`).join(', ')}</Text>
+              <Text style={s.muted}>{when(x.at)} · {WHY_TEXT[x.why]} · {x.cancel ? 'cancelled' : x.got ? 'accepted by the stock point' : 'waiting for the stock point'}</Text>
+              {less.map((l) => <Text key={l.pid} style={{ color: color.rust, fontWeight: '700' }}>{l.name}: the stock point counted {x.got![l.pid] ?? 0} of {l.qty}. The other {l.qty - (x.got![l.pid] ?? 0)} are back in this shop's stock: check the shelf.</Text>)}
+              {!x.got && <Button text="Cancel this return" secondary disabled={locked} onPress={() => { commit((st, at) => cancelBack(st, at, x.id), 'Cancelled. The packets are in this shop\'s stock again.'); }} />}
+            </View>; })}
           </View>}
           {mode === 'count' && shelfRows.length > 0 && <View style={s.panel}>
             <Text style={s.title}>Counted</Text>

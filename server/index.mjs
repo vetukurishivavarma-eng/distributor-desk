@@ -13,7 +13,7 @@ import * as route from './route.mjs';
 import * as admin from './admin.mjs';
 import * as aichat from './chat.mjs';
 import * as migrate from './migrate.mjs';
-import { initRetail, retailBill, retailSync } from './retail.mjs';
+import { initRetail, retailBill, retailSync, shopReturns, acceptReturn } from './retail.mjs';
 import { stockHistory } from './history.mjs';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
@@ -321,8 +321,8 @@ const httpErr = (status, message) => Object.assign(new Error(message), { status 
 const okPublish = (k) => { const P = process.env.PUBLISH_KEY; return !!P && P.length >= 32 && typeof k === 'string' && k.length === P.length && timingSafeEqual(Buffer.from(k), Buffer.from(P)); };
 const okKey = (k) => !!APP_KEY && typeof k === 'string' && k.length === APP_KEY.length && timingSafeEqual(Buffer.from(k), Buffer.from(APP_KEY));
 // Who may call what. The old access key still opens the two update routes (so 1.3.x phones can fetch the login version).
-const ACCESS = { backup: ['admin'], bills: ['admin', 'ops'], users: ['admin'], staff: ['admin', 'ops'], deliverers: ['admin', 'ops', 'stock'], admin: ['admin'], app: ['admin', 'ops', 'delivery', 'stock', 'partner', 'checker', 'retail'], history: ['admin', 'ops', 'stock'], ai: ['admin'] }; // /sync/*: any role, checked per table
-const area = (path) => path === '/users/deliverers' ? 'deliverers' : path === '/users/delivery' || path === '/users/staff' || path === '/track/latest' || path === '/track/today' ? 'staff' : path.startsWith('/bills') || path.startsWith('/bank/') ? 'bills' : path.startsWith('/backup') ? 'backup' : path.startsWith('/users') ? 'users' : path.startsWith('/admin/') ? 'admin' : path.startsWith('/history/') ? 'history' : path.startsWith('/ai/') ? 'ai' : 'app';
+const ACCESS = { backup: ['admin'], bills: ['admin', 'ops'], users: ['admin'], staff: ['admin', 'ops'], deliverers: ['admin', 'ops', 'stock'], admin: ['admin'], app: ['admin', 'ops', 'delivery', 'stock', 'partner', 'checker', 'retail'], history: ['admin', 'ops', 'stock'], ai: ['admin'], back: ['admin', 'ops', 'stock'] }; // /sync/*: any role, checked per table
+const area = (path) => path === '/shop-returns' ? 'back' : path === '/users/deliverers' ? 'deliverers' : path === '/users/delivery' || path === '/users/staff' || path === '/track/latest' || path === '/track/today' ? 'staff' : path.startsWith('/bills') || path.startsWith('/bank/') ? 'bills' : path.startsWith('/backup') ? 'backup' : path.startsWith('/users') ? 'users' : path.startsWith('/admin/') ? 'admin' : path.startsWith('/history/') ? 'history' : path.startsWith('/ai/') ? 'ai' : 'app';
 
 async function body(req, limit) {
   const chunks = []; let n = 0;
@@ -397,7 +397,7 @@ const server = http.createServer(async (req, res) => {
       return res.writeHead(200, { 'content-type': PAGE[path][0], 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer',
         'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'" }).end(PAGE[path][1]);
     }
-    const known = fn || del || retry || crates || billFile || (req.method === 'GET' && (path === '/app/apk' || path === '/cash/recipients')) || path.startsWith('/auth/') || path.startsWith('/users') || path.startsWith('/sync/') || path.startsWith('/admin/') || path.startsWith('/track') || path === '/route/trip' || path.startsWith('/bank/') || path === '/history/stock' || path === '/ai/ask' || path.startsWith('/retail-api/');
+    const known = fn || del || retry || crates || billFile || (req.method === 'GET' && (path === '/app/apk' || path === '/cash/recipients')) || path.startsWith('/auth/') || path.startsWith('/users') || path.startsWith('/sync/') || path.startsWith('/admin/') || path.startsWith('/track') || path === '/route/trip' || path.startsWith('/bank/') || path === '/history/stock' || path === '/ai/ask' || path === '/shop-returns' || path.startsWith('/retail-api/');
     if (!known) throw httpErr(404, 'Not found');
     const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress).split(',')[0].trim();
     const authBody = async () => await body(req, 20e3);
@@ -424,6 +424,8 @@ const server = http.createServer(async (req, res) => {
       const { rows } = await pool.query('SELECT DISTINCT name FROM desk_users WHERE active AND deleted_at IS NULL AND name <> $1 ORDER BY name', [me.name]);
       return json(res, 200, rows.map((u) => u.name));
     }
+    if (path === '/shop-returns' && req.method === 'GET') return json(res, 200, await shopReturns(pool));
+    if (path === '/shop-returns' && req.method === 'POST') return json(res, 200, await acceptReturn(pool, me, await body(req, 1e6)));
     if (path === '/retail-api/sync' && req.method === 'POST') return json(res, 200, await retailSync(pool, me, await body(req, 5e6)));
     if (path === '/retail-api/bill' && req.method === 'POST') return json(res, 200, await retailBill(me, await body(req, 17e6), readOtherBill));
     if (path === '/auth/logout' && req.method === 'POST') { await auth.logout(pool, req.headers.authorization); return json(res, 200, { ok: true }); }

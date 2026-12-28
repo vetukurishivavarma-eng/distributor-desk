@@ -14,15 +14,20 @@ export type Op = Base & (
   | ({ type: 'product' } & Item) // a product of the shop's own, new or changed
   | { type: 'count'; lines: (Item & { was: number; counted: number })[] }
   | { type: 'close'; day: string; opening: number; counted: number; expected: number }
-  | { type: 'reopen'; day: string });
+  | { type: 'reopen'; day: string }
+  | { type: 'sendback'; why: Why; lines: (Item & { qty: number })[] } // packets sent back to the stock point: off the shelf at once
+  | { type: 'taken'; ref: string; got: Record<string, number>; cancel?: boolean }); // what the stock point counted (written by the server), or the shop cancelled it: the rest is the shop's again
 type OpOf<T extends Op['type']> = Extract<Op, { type: T }>;
 export type Product = Item & { stock: number };
 export type Sale = { id: string; no: number; day: string; at: number; payment: Payment; reference: string; lines: SaleLine[] };
 export type Return = { saleId: string; day: string; pid: string; qty: number; restock: boolean };
+export const WHYS = ['Returned good', 'Leaked', 'Spoiled / expired'] as const;
+export type Why = typeof WHYS[number];
+export type Sent = { id: string; at: number; day: string; why: Why; lines: (Item & { qty: number })[]; got?: Record<string, number>; cancel?: boolean };
 export type Close = { day: string; opening: number; counted: number; expected: number; at: number };
-export type Retail = { nextNo: number; products: Product[]; sales: Sale[]; bills: { supplier: string; no: string; total: number; day: string; at: number }[]; names: Record<string, string>; returns: Return[]; closes: Close[] };
+export type Retail = { nextNo: number; products: Product[]; sales: Sale[]; bills: { supplier: string; no: string; total: number; day: string; at: number }[]; names: Record<string, string>; returns: Return[]; closes: Close[]; sent: Sent[] };
 
-export const initialRetail = (): Retail => ({ nextNo: 1, products: [], sales: [], bills: [], names: {}, returns: [], closes: [] });
+export const initialRetail = (): Retail => ({ nextNo: 1, products: [], sales: [], bills: [], names: {}, returns: [], closes: [], sent: [] });
 export const newId = () => `${Date.now().toString(36)}-${[0, 1, 2].map(() => Math.random().toString(36).slice(2, 10)).join('')}`;
 // India has one time zone and no summer time: worked out by hand, so it never depends on the phone's setting
 export const dayKey = (at = Date.now()) => new Date(at + 5.5 * 3600e3).toISOString().slice(0, 10);
@@ -64,6 +69,11 @@ function step(s: Retail, op: Op) {
     const x = p(op.pid); if (x && op.restock) x.stock += op.qty;
   } else if (op.type === 'count') for (const l of op.lines) put(l).stock += l.counted - l.was; // the difference: a sale on another phone meanwhile still counts
   else if (op.type === 'close') { if (!s.closes.some((c) => c.day === op.day)) s.closes.push({ day: op.day, opening: op.opening, counted: op.counted, expected: op.expected, at: op.at }); }
+  else if (op.type === 'sendback') { for (const l of op.lines) put(l).stock -= l.qty; s.sent.push({ id: op.id, at: op.at, day, why: op.why, lines: op.lines }); }
+  else if (op.type === 'taken') {
+    const x = s.sent.find((y) => y.id === op.ref && !y.got);
+    if (x) { x.got = op.got; x.cancel = op.cancel; for (const l of x.lines) put(l).stock += l.qty - (op.got[l.pid] ?? 0); }
+  }
   else if (op.type === 'reopen') s.closes = s.closes.filter((c) => c.day !== op.day);
 }
 /** The shop after these entries (the given state is not changed). */
@@ -76,7 +86,7 @@ export function after(state: Retail, ops: Op[]): Retail {
 /** What a phone keeps: two months of bills (the server keeps everything). */
 export function trim(s: Retail, at = Date.now()): Retail {
   const from = dayKey(at - 62 * 864e5);
-  return { ...s, sales: s.sales.filter((x) => x.day >= from), bills: s.bills.filter((x) => x.day >= from), returns: s.returns.filter((x) => x.day >= from), closes: s.closes.filter((x) => x.day >= from) };
+  return { ...s, sales: s.sales.filter((x) => x.day >= from), bills: s.bills.filter((x) => x.day >= from), returns: s.returns.filter((x) => x.day >= from), closes: s.closes.filter((x) => x.day >= from), sent: s.sent.filter((x) => !x.got || x.day >= from) };
 }
 
 /** The shop with Distributor Desk's list on top: names, MRP and rates as they are there now, stock and own products from the shop. */
@@ -119,6 +129,23 @@ export function receive(s: Retail, at: number, got: Record<string, string>): OpO
   const lines = typed(got).filter(([, v]) => Number(v) !== 0).map(([pid, v]) => ({ ...itemOf(product(s, pid)), qty: packets(v) }));
   if (!lines.length) throw new Error('Type the packets that came first.');
   return { ...base(at), type: 'receive', lines };
+}
+/** Packets of Distributor Desk's list sent back to the stock point. They wait there until it counts and accepts them. */
+export function sendBack(s: Retail, at: number, back: Record<string, string>, why: Why): OpOf<'sendback'> {
+  open(s, at);
+  const lines = typed(back).filter(([, v]) => Number(v) !== 0).map(([pid, v]) => {
+    const p = product(s, pid), qty = packets(v);
+    if (isOwn(p)) throw new Error(`${p.name} did not come from the stock point.`);
+    if (qty > p.stock) throw new Error(`Only ${Math.max(0, p.stock)} in stock: ${p.name}.`);
+    return { ...itemOf(p), qty };
+  });
+  if (!lines.length) throw new Error('Type the packets going back first.');
+  return { ...base(at), type: 'sendback', why, lines };
+}
+export function cancelBack(s: Retail, at: number, id: string): OpOf<'taken'> {
+  open(s, at);
+  if (!s.sent.some((x) => x.id === id && !x.got)) throw new Error('The stock point already accepted this return.');
+  return { ...base(at), type: 'taken', ref: id, got: {}, cancel: true };
 }
 /** The shelf counted: only the products typed change. */
 export function count(s: Retail, at: number, shelf: Record<string, string>): OpOf<'count'> {

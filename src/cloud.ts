@@ -124,6 +124,10 @@ export type AskStep = { tool: string; args: string; rows?: number; error?: strin
 export const aiAsk = (question: string, history: { q: string; a: string }[]) =>
   call<{ answer: string; steps: AskStep[]; model?: string; asOf: number; at: number }>('POST', '/ai/ask', { question, history });
 export const staff = () => call<(Rider & { role: string })[]>('GET', '/users/staff');
+/** Packets the Uttamam Retail app sent back, not accepted yet. */
+export type ShopReturn = { id: string; at: number; by: string; why: string; lines: { pid: string; name: string; qty: number }[] };
+export const shopReturns = () => call<ShopReturn[]>('GET', '/shop-returns');
+export const acceptShopReturn = (id: string, got: Record<string, number>) => call<{ packets: number; value: number }>('POST', '/shop-returns', { id, got });
 export const cashRecipients = () => call<string[]>('GET', '/cash/recipients');
 export type RiderSpot = { user_id: number; name: string; at: number; lat: number; lng: number; acc: number | null; today: number };
 export const riderSpots = () => call<RiderSpot[]>('GET', '/track/latest');

@@ -62,6 +62,22 @@ const two = await Promise.all(['k4', 'k5'].map((i) => sync(0, [take(i, '60', 484
 await push(order(60, 6, 459), line(602, 60, 6)); assert.deepEqual((await desk()).map((b) => b.id), ['61', '62'], 'accepted: not shown again, even when changed later');
 assert.equal(await bad(op('k6', { type: 'receive', lines: [{ ...milk, qty: 10 }], bill: { supplier: 'S', no: '61', total: 25500 } })), ''); assert.deepEqual((await desk()).map((b) => b.id), ['62'], 'added from its PDF: not waiting any more');
 await push({ ...order(62, 6, 51), d: null }); assert.deepEqual(await desk(), [], 'deleted there: gone here'); assert.match(await bad(take('k7', '62', 5100, 2)), /cancelled/);
+// packets sent back: wait for the stock point, then a shop return at the rate of the shop's own bills (newest first), once
+const S = (await login('shelf')).j.token, waits = async (t = S) => (await call('GET', '/shop-returns', undefined, t)).j, back = (id, qty, why = 'Returned good') => op(id, { type: 'sendback', why, lines: [{ ...milk, qty }] });
+const rowsOf = async (t) => (await pool.query("SELECT d FROM desk_rows WHERE t = $1 AND NOT deleted AND k::numeric >= 8e15 ORDER BY k", [t])).rows.map((x) => x.d);
+for (const t of [R, D]) assert.equal((await call('GET', '/shop-returns', undefined, t)).s, 403);
+await push({ ...order(61, 6, 275), d: { ...order(61, 6, 275).d, created_at: now + 1000 } }, line(611, 61, 10, 27.5)); // bill 60: 18 at 25.5; bill 61, newer: 10 at 27.5
+assert.match(await bad(back('z0', 29)), /only 28 were billed/); assert.match(await bad({ ...back('z0', 1), why: 'Other' }), /could not be read/);
+assert.equal(await bad(back('z1', 14)), ''); assert.match(await bad(back('z2', 15)), /only 14 were billed/, 'what is waiting counts');
+assert.deepEqual((await waits()).map((x) => [x.id, x.why, x.lines]), [['z1', 'Returned good', [{ pid: 'd1', name: 'Test milk', qty: 14 }]]]);
+const acc = (id, got, t = S) => call('POST', '/shop-returns', { id, got }, t);
+assert.equal((await acc('z1', { d1: 12 }, R)).s, 403); assert.equal((await acc('z1', { d1: 15 })).s, 400); assert.equal((await acc('z1', {})).s, 400); assert.equal((await rowsOf('returns')).length, 0, 'nothing half done');
+assert.deepEqual((await Promise.all([acc('z1', { d1: 12 }), acc('z1', { d1: 12 })])).map((x) => x.s).sort(), [200, 409], 'two phones: once');
+assert.deepEqual((await rowsOf('returns')).map((x) => [x.retailer_id, x.product_id, x.qty, x.price, x.restock, x.order_id, x.item_id]), [[6, 1, 10, 27.5, 1, 61, 611], [6, 1, 2, 25.5, 1, 60, 601]]);
+assert.deepEqual((await sync(0, [])).j.ops.filter((o) => o.type === 'taken').map((o) => [o.ref, o.got]), [['z1', { d1: 12 }]]); assert.deepEqual(await waits(), []);
+assert.match(await bad(op('z3', { type: 'taken', ref: 'z1', got: {}, cancel: true })), /already accepted/); assert.match(await bad(op('z4', { type: 'taken', ref: 'z1', got: { d1: 5 } })), /could not be read/, 'a phone cannot say what was taken');
+assert.equal(await bad(back('z5', 3, 'Leaked')), ''); assert.equal(await bad(op('z6', { type: 'taken', ref: 'z5', got: {}, cancel: true })), ''); assert.equal((await acc('z5', { d1: 3 })).s, 409, 'cancelled by the shop');
+assert.equal(await bad(back('z7', 2, 'Leaked')), ''); assert.equal((await acc('z7', { d1: 2 }, A)).j.value, 51); assert.deepEqual((await rowsOf('returns')).slice(2).map((x) => [x.reason, x.restock]), [['Leaked', 0]]);
 // a supplier's bill as a PDF: our own invoice is read by code, only for the login that sent it
 const { parseDesk } = await import('./parse.mjs'), { readFileSync } = await import('node:fs'), read = (x, t = R) => call('POST', '/retail-api/bill', x, t);
 assert.equal((await read({ pdf: 'aGVsbG8=' })).s, 400); assert.equal((await read({ pdf: 'JVBER' }, '')).s, 401); assert.equal((await read({ id: 'none' })).s, 404);

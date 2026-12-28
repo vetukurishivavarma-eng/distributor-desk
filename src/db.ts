@@ -163,6 +163,8 @@ function assertOpen(at: number) {
   if (c) throw new Error(`${dmy} is closed (by ${c.by_name || 'admin'}). Ask an admin to reopen the day.`);
   if (isFrozen(at)) throw new Error(`${dmy} is a previous day: it is frozen. Ask an admin to unfreeze it.`);
 }
+/** Before something the server writes for today (a shop return accepted). */
+export const assertTodayOpen = () => assertOpen(Date.now());
 export function closeDay(day: number, summary: unknown) {
   need('ops');
   if (dayStart(day) > today0()) throw new Error('Cannot close a future day.');

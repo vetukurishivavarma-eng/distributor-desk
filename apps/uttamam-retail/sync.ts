@@ -6,12 +6,13 @@ import { read, write } from './storage';
 
 const SERVER = Platform.OS === 'web' ? window.location.origin : 'https://distributor-desk-2maq.onrender.com';
 type User = { name: string; role: string };
-type Saved = { token: string; user: User | null; seq: number; base: Retail; pending: Op[]; list: Item[]; listV: string; at: number; desk: DeskBill[] };
+type Saved = { token: string; user: User | null; seq: number; base: Retail; pending: Op[]; list: Item[]; listV: string; at: number; desk: DeskBill[]; v: number };
 type Answer = { ops: Op[]; seq: number; more: boolean; rejected: { id: string; why: string }[]; listV: string; list?: (Item & { unit: string })[]; user: User; fromDesk?: (Omit<DeskBill, 'lines'> & { lines: (DeskBill['lines'][number] & { unit: string })[] })[] };
 export type View = { user: User | null; loggedIn: boolean; state: Retail; pending: Set<string>; at: number; online: boolean | null; problem: string; desk: DeskBill[] };
 
-const fresh = (): Saved => ({ token: '', user: null, seq: 0, base: initialRetail(), pending: [], list: [], listV: '', at: 0, desk: [] });
-const load = (): Saved => { const raw = read(); return raw ? { ...fresh(), ...JSON.parse(raw) } : fresh(); }; // unreadable: the app stops here rather than start empty over it
+const fresh = (): Saved => ({ token: '', user: null, seq: 0, base: initialRetail(), pending: [], list: [], listV: '', at: 0, desk: [], v: 2 });
+const load = (): Saved => { const raw = read(); if (!raw) return fresh(); const old = { ...fresh(), v: 1, ...JSON.parse(raw) } as Saved;
+  return old.v === 2 ? old : { ...old, v: 2, seq: 0, base: initialRetail() }; }; // an older app may have passed over entries it did not know: all fetched again; what is not sent stays; // unreadable: the app stops here rather than start empty over it
 let me = load(), online: boolean | null = null, problem = '';
 const make = (): View => ({ user: me.user, loggedIn: !!me.token, state: withList(after(me.base, me.pending), me.list), pending: new Set(me.pending.map((o) => o.id)), at: me.at, online, problem,
   desk: me.desk.filter((b) => !me.pending.some((o) => o.type === 'receive' && o.bill?.desk === b.id)) });

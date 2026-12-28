@@ -1,11 +1,12 @@
 // Uttamam Retail (apps/uttamam-retail): the retail shop's own app, a business of its own (26-Dec-2026: "don't mix distributor with retail").
 // Two links. The product list: names, MRP and retailer rates come from Distributor Desk, so a change there is not typed again here.
+// Packets sent back wait at the stock point until it counts and accepts them; then they are a shop return there, linked to the shop's bills.
 // And (28-Dec-2026) the bills made there to the shop called "Uttamam Retail": shown to the shop until it accepts them, packets in its stock only then.
 // Stock, sales and cash are the shop's own: every entry is kept here for good, in order; each phone works out stock and cash from them (retail.ts).
 import { createHash, randomUUID } from 'node:crypto';
 import { pdfText } from './pages.mjs';
 import { parseDesk } from './parse.mjs';
-import { headSeq } from './sync.mjs';
+import { bump, headSeq } from './sync.mjs';
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
 const PAGE = 2000;
 
@@ -72,12 +73,68 @@ const SHAPE = {
   count: (o) => some(o) && o.lines.every((l) => item(l) && whole(l.counted, 1e5) && whole(l.was, 1e7, -1e7)),
   close: (o) => day(o.day) && whole(o.opening) && whole(o.counted) && whole(o.expected, 1e10, -1e10),
   reopen: (o) => day(o.day),
+  sendback: (o) => WHY.includes(o.why) && some(o) && o.lines.every((l) => item(l) && whole(l.qty, 1e5, 1)) && new Set(o.lines.map((l) => l.pid)).size === o.lines.length,
+  taken: (o) => text(o.ref, 60, false) && o.cancel === true && o.got && typeof o.got === 'object' && !Object.keys(o.got).length, // from a phone only "cancelled": what was taken is written by the stock point's Accept
 };
+const WHY = ['Returned good', 'Leaked', 'Spoiled / expired']; // the same words as a shop return in Distributor Desk
+// ---- packets the shop sends back to the stock point ----
+const waitingBack = async (q, id = null) => (await q.query(`SELECT r.seq, r.id, r.op, r.by_name FROM desk_retail r WHERE r.op->>'type' = 'sendback' AND ($1::text IS NULL OR r.id = $1)
+  AND NOT EXISTS (SELECT 1 FROM desk_retail t WHERE t.op->>'type' = 'taken' AND t.op->>'ref' = r.id) ORDER BY r.seq`, [id])).rows;
+/** The shop's bill lines of these products, newest bill first, with what can still come back on each. */
+async function billLines(q, pids) {
+  const rows = (await q.query(`SELECT i.k, i.d, o.d->>'retailer_id' shop, COALESCE((SELECT SUM((x.d->>'qty')::numeric) FROM desk_rows x WHERE x.t = 'returns' AND NOT x.deleted AND x.d->>'item_id' = i.k), 0) back
+    FROM desk_rows i JOIN desk_rows o ON o.t = 'orders' AND o.k = i.d->>'order_id' AND NOT o.deleted
+    JOIN desk_rows r ON r.t = 'retailers' AND r.k = o.d->>'retailer_id' AND NOT r.deleted AND lower(trim(r.d->>'name')) = $1
+    WHERE i.t = 'order_items' AND NOT i.deleted AND 'd' || (i.d->>'product_id') = ANY($2) ORDER BY (o.d->>'created_at')::numeric DESC, i.k`, [SHOP, pids])).rows;
+  return rows.map((r) => ({ pid: `d${r.d.product_id}`, shop: Number(r.shop), d: r.d, left: Math.round((Number(r.d.qty) - Number(r.back)) * 1000) / 1000 })).filter((r) => r.left > 0);
+}
+const leftOf = (lines, pid) => lines.reduce((a, l) => a + (l.pid === pid ? l.left : 0), 0);
+
+/** GET /shop-returns (admin, ops, stock point): what the shop sent and nobody accepted yet. */
+export const shopReturns = async (pool) => (await waitingBack(pool)).map((r) => ({ id: r.id, at: r.op.at, by: r.by_name, why: r.op.why, lines: r.op.lines.map((l) => ({ pid: l.pid, name: l.name, qty: l.qty })) }));
+/** POST /shop-returns { id, got: { pid: packets counted } }: a shop return in Distributor Desk at the rate of the shop's own bills (newest first), once. */
+export async function acceptReturn(pool, me, b) {
+  const c = await pool.connect();
+  try {
+    await c.query('BEGIN'); await c.query('SELECT pg_advisory_xact_lock(7002)'); await c.query('SELECT pg_advisory_xact_lock(7001)'); // the shop's entries, then Distributor Desk's
+    const [r] = text(b?.id, 60, false) ? await waitingBack(c, b.id) : [];
+    if (!r) throw httpErr(409, 'This return was already accepted, or the shop cancelled it.');
+    const now = Date.now(), got = {}, bills = await billLines(c, r.op.lines.map((l) => l.pid));
+    let n = 0, value = 0;
+    for (const l of r.op.lines) {
+      const q = b.got?.[l.pid];
+      if (!whole(q, l.qty)) throw httpErr(400, `${l.name}: type the packets counted, 0 to ${l.qty}.`);
+      if (q > leftOf(bills, l.pid)) throw httpErr(409, `${l.name}: only ${leftOf(bills, l.pid)} were billed to the shop and not returned yet. Check its bills.`);
+      if (q) got[l.pid] = q;
+      for (let need = q, i = 0; need > 0; i++) {
+        const x = bills[i];
+        if (x.pid !== l.pid) continue;
+        const qty = Math.min(need, x.left), id = 8e15 + Number(r.seq) * 1000 + n++; // no phone has device number 80,00,000
+        if (n > 999) throw httpErr(400, 'Too many lines in one return.');
+        const d = { id, retailer_id: x.shop, product_id: x.d.product_id, name: x.d.name, unit: x.d.unit ?? '', qty, price: x.d.price, reason: r.op.why, restock: r.op.why === WHY[0] ? 1 : 0, created_at: now, order_id: x.d.order_id, item_id: x.d.id, cost: x.d.cost ?? 0 };
+        await c.query("INSERT INTO desk_history(t, k, by_user, old_d, new_d, old_by, ts) VALUES ('returns', $1, $2, NULL, $3, NULL, $4)", [String(id), me.id, JSON.stringify(d), now]);
+        await c.query("INSERT INTO desk_rows(t, k, d, ts, deleted, seq, by_user) VALUES ('returns', $1, $2, $3, false, nextval('desk_row_seq'), $4)", [String(id), JSON.stringify(d), now, me.id]);
+        x.left -= qty; need -= qty; value += qty * Number(x.d.price);
+      }
+    }
+    await c.query('INSERT INTO desk_retail(id, op, by_user, by_name) VALUES ($1, $2, $3, $4)', [`taken-${r.id}`.slice(0, 80), { id: `taken-${r.id}`.slice(0, 80), at: now, type: 'taken', ref: r.id, got }, me.id, me.name]);
+    await c.query('COMMIT'); await bump(pool);
+    return { ok: true, packets: Object.values(got).reduce((a, q) => a + q, 0), value: Math.round(value * 100) / 100 };
+  } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
+}
 async function check(c, me, o) {
   if (!Object.hasOwn(SHAPE, o.type) || !SHAPE[o.type](o)) return 'This entry could not be read.';
   if (o.type === 'reopen' && me.role !== 'admin') return 'Only an admin can open a closed day again.';
   if (o.type === 'receive' && o.bill && (await c.query("SELECT 1 FROM desk_retail WHERE op->>'type' = 'receive' AND op->'bill'->>'no' = $1 AND op->'bill'->>'total' = $2", [o.bill.no, String(o.bill.total)])).rowCount)
     return `Bill ${o.bill.no} was already added to stock on another phone. It was not added again.`;
+  if (o.type === 'taken') return (await waitingBack(c, o.ref)).length ? o : 'The stock point already accepted this return. It was not cancelled.';
+  if (o.type === 'sendback') {
+    const pids = o.lines.map((l) => l.pid), bills = await billLines(c, pids), sent = await waitingBack(c);
+    for (const l of o.lines) {
+      const left = leftOf(bills, l.pid) - sent.reduce((a, r) => a + r.op.lines.reduce((t, x) => t + (x.pid === l.pid ? x.qty : 0), 0), 0);
+      if (l.qty > left) return `Return not sent. ${l.name}: only ${Math.max(0, left)} were billed to this shop by the stock point and not returned yet.`;
+    }
+  }
   if (o.type === 'receive' && o.bill?.desk) { // a bill of Distributor Desk: as it stands there now, taken once
     if ((await c.query("SELECT 1 FROM desk_retail WHERE op->>'type' = 'receive' AND op->'bill'->>'desk' = $1", [o.bill.desk])).rowCount) return `Bill ${o.bill.no} was already accepted on another phone. It was not added again.`;
     const b = (await billsTo(c, o.bill.desk))[0], now = new Map(b?.lines.map((l) => [l.pid, l.qty]));

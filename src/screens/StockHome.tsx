@@ -12,6 +12,7 @@ import FinalCountGap from './FinalCountGap';
 import WrongDayCount from './WrongDayCount';
 import { Step } from './Home';
 import { RetailSales } from './StockPointDay';
+import ShopReturns from './ShopReturns';
 import AutoPack from './AutoPack';
 import { LoadChecks, OpenBills, OrdersToLoad } from './Dispatch';
 
@@ -40,6 +41,7 @@ export default function StockHome({ navigation }: any) {
         <DateBar />
         <FinalCountGap day={d.day - DAY} />
         <WrongDayCount />
+        <ShopReturns />
 
         {/* the Uttamam stock point's five jobs, in the order of the day (client 6-Dec-2026) */}
         {/* 1.41.0 (client 7-Dec-2026): the stock point login scans / uploads the GCMMF bill too (admin switch "can upload GCMMF bills") */}
