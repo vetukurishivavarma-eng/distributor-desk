@@ -43,7 +43,7 @@ export default function BankCheck({ navigation }: any) {
     } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
   const remove = async (t: db.Transfer) => {
-    const what = t.kind === 'deposit' ? `${inr(t.amount)} collection into ${t.to_acct}` : `${inr(t.amount)} from ${t.from_acct || 'BOI'} to ${t.to_acct}`;
+    const what = t.kind === 'deposit' ? `${inr(t.amount)} collection into ${t.to_acct}` : `${inr(t.amount)} from ${db.payerOf(t)} to ${t.to_acct}`;
     if (!(await ask('Delete this entry?', `${what}${t.note ? ` · ${t.note}` : ''}`, 'Delete'))) return;
     try { db.deleteTransfer(t.id); } catch (e: any) { Alert.alert('Not deleted', e.message); }
   };
@@ -89,7 +89,7 @@ export default function BankCheck({ navigation }: any) {
         {otherSent ? <Row k="To other" v={inr(otherSent)} /> : null}
         {db.BANKS.map((k) => { const v = b.exp.filter((x) => db.expBankOf(x.paid_from) === k).reduce((a, x) => a + x.amount, 0); return v ? <Row key={'e' + k} k={'Expenses from ' + k} v={inr(v)} /> : null; })}
         <Row k="Total out of the banks" v={inr(b.sent + b.expOut)} big />
-        {b.list.map((t) => <Entry key={t.id} t={t} icon="arrow-forward-circle-outline" text={`From ${t.from_acct || 'BOI'} to ${t.to_acct}`} />)}
+        {b.list.map((t) => <Entry key={t.id} t={t} icon="arrow-forward-circle-outline" text={`From ${db.payerOf(t)} to ${t.to_acct}`} />)}
         {b.exp.map((x) => (
           <View key={'x' + x.id} style={[s.row, { paddingVertical: 7, borderTopWidth: 1, borderTopColor: C.line }]}>
             <Ionicons name="receipt-outline" size={18} color={C.blue} />

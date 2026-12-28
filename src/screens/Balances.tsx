@@ -16,7 +16,7 @@ import { confirmGcmmfBalance } from '../gcmmf';
 const ddmmyy = (k: string) => k.split('-').reverse().join('-');
 const NAME: Record<db.BookAcct, string> = { BOI: 'BOI', 'Central Bank': 'Central Bank', GCMMF: 'GCMMF (WD 1034045)' };
 
-export default function Balances({ route }: any) {
+export default function Balances({ route, navigation }: any) {
   const [d, reload] = useData(() => { const day = db.workDay(); return { day, book: db.balanceBook(day), adj: db.bookAdjustments() }; });
   const [open, setOpen] = useState<db.BookAcct | null>(route?.params?.acct ?? null);
   const ops = db.isOps();
@@ -24,6 +24,7 @@ export default function Balances({ route }: any) {
     <ScrollView style={s.screen} contentContainerStyle={s.pad} keyboardShouldPersistTaps="handled">
       <DateBar />
       <Text style={s.sub}>Expected = the statement it starts from + every entry in the app since. Type the statement balance from the bank or GCMMF: a difference means an entry the app does not know. Record it with its reason; the statement stays as typed.</Text>
+      {ops && <Btn icon="cloud-upload-outline" title="Upload a statement and match it" onPress={() => navigation.navigate('StatementMatch', { acct: open ?? undefined })} />}
       {d.book.map((b) => <Account key={b.acct} b={b} day={d.day} adj={d.adj.filter((a) => a.acct === b.acct)} ops={ops} open={open === b.acct}
         onOpen={() => setOpen(open === b.acct ? null : b.acct)} reload={reload} />)}
     </ScrollView>

@@ -18,6 +18,7 @@ import PickLocation from './src/screens/PickLocation';
 import GcmmfAccount from './src/screens/GcmmfAccount';
 import BankCheck, { BankImport } from './src/screens/BankCheck';
 import Balances from './src/screens/Balances';
+import StatementMatch from './src/screens/StatementMatch';
 import ProfitHow from './src/screens/ProfitHow';
 import BookProfit from './src/screens/BookProfit';
 import Suppliers from './src/screens/Suppliers';
@@ -161,6 +162,7 @@ export default function App() {
           <Stack.Screen name="LoadRiders" component={LoadRiders} options={{ title: 'Load riders' }} />
           <Stack.Screen name="GcmmfAccount" component={GcmmfAccount} options={{ title: 'GCMMF account' }} />
           <Stack.Screen name="BankCheck" component={BankCheck} options={{ title: 'Collections vs bank' }} />
+          <Stack.Screen name="StatementMatch" component={StatementMatch} options={{ title: 'Match a statement' }} />
           <Stack.Screen name="Balances" component={Balances} options={{ title: 'Balances: expected vs statement' }} />
           <Stack.Screen name="ProfitHow" component={ProfitHow} options={{ title: 'How the profit was made' }} />
           <Stack.Screen name="BookProfit" component={BookProfit} options={{ title: 'How the expected profit was made' }} />

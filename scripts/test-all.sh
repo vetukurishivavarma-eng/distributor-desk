@@ -19,6 +19,7 @@ shopweb() { # the shop's website and its Android app must be the same version
 }
 start types npx tsc --noEmit
 start logic npm test
+start statement node --experimental-strip-types scripts/statement-check.mts
 start website website
 db data; start data sh scripts/db-check.sh
 db auth; start logins node server/check-auth.mjs
@@ -29,7 +30,7 @@ start shop sh -c 'npx tsc --noEmit -p apps/uttamam-retail && node --experimental
 start shopweb shopweb
 wait
 BAD=0
-for n in types logic website data logins admin bankmail retail shop shopweb; do
+for n in types logic statement website data logins admin bankmail retail shop shopweb; do
   if [ "$(cat "$LOGS/$n.res")" = ok ]; then echo "ok      $n"; else echo "FAILED  $n"; tail -30 "$LOGS/$n.log"; BAD=1; fi
 done
 rm -rf "$LOGS"

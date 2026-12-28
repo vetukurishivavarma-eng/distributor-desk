@@ -83,6 +83,7 @@ export default function More({ navigation }: any) {
           <Btn kind="ghost" icon="checkbox-outline" title="How each shop paid (cash / UPI account, from 1 Dec)" onPress={() => navigation.navigate('MarkPayments')} />
           <Btn kind="ghost" icon="cash-outline" title="Cash in hand (deposit / hand over)" onPress={() => navigation.navigate('CashHand')} />
           <Btn kind="ghost" icon="swap-horizontal-outline" title="Collections vs bank transfers" onPress={() => navigation.navigate('BankCheck')} />
+          <Btn kind="ghost" icon="cloud-upload-outline" title="Match a statement: GCMMF, BOI, Central Bank" onPress={() => navigation.navigate('StatementMatch')} />
           <Btn kind="ghost" icon="scale-outline" title="Balances: BOI, Central Bank, GCMMF (expected vs statement)" onPress={() => navigation.navigate('Balances')} />
         </View>}
 

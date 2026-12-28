@@ -2075,3 +2075,8 @@ usually both come; with one in, no balance and no "to pay", but "Only 1 bill is 
 Typed balance: never replaced; shown beside the worked-out one with the difference and what it looks like (`balanceGapWhy`: crates, a bill, else an entry missing), 10 days in GCMMF account.
 Saving a different one asks first (`confirmGcmmfBalance`, 3 screens). GCMMF's Available Amt at night can be before all crates of the bill are added: do not take it as final.
 Dates and times on every balance (client): as on (last sync), opening / closing night, last payment, bill scanned, typed when and by whom; banks and people: last entry (`lastMoneyAt`, `whenText`).
+Same build, "Match a statement" (`src/statement.ts` pure reader + matcher, `StatementMatch.tsx`; dashboard, More, Balances): upload each day's GCMMF ledger or BOI / Central Bank Excel / CSV (dates read
+day first, a file that does not add up is refused). Original balance against expected; lines not in the app are entered there on their own day (payer / sender / purpose chosen), app entries not on the
+statement are listed, payments without a payer get named (`nameGcmmfPayer`; a bank line to GCMMF names the existing entry instead of adding a second). GCMMF original = deposit (setting
+`gcmmf_deposit`, worked out the first time) − ledger closing − crates × ₹150, so that night's bills must be scanned first. Checks: `scripts/statement-check.mts`.
+Not seen yet: a real BOI / Central Bank file (headings are guessed by name).

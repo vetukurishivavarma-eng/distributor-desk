@@ -35,10 +35,10 @@ export function GcmmfDay({ g }: { g: ReturnType<typeof db.gcmmfDay> }) {
       {g.late.length > 0 && <Warn t={`Last night's ${g.late.join(' and ')} bill is not added to stock yet: scan it. The opening is not right until then.`} />}
       {g.bills > 0 && !g.toCome.length && !g.cratesKnown && <Warn t="The crate balance was not read from the bill: type it when adding the bill to stock." />}
       {g.typed != null && (off ? <>
-        <Line t={`Typed ${whenText(w.typed!)}${w.by ? ` by ${w.by}` : ''}`} v={money(g.typed)} tone={C.red} />
-        <Line t="Typed is different by" v={`${g.diff! > 0 ? '+' : '−'} ${inr(Math.abs(g.diff!))}`} tone={C.red} />
-        <Text style={[s.sub, { color: C.red }]}>Looks like {g.why}. Check the GCMMF app and correct the one that is wrong.</Text>
-      </> : <Text style={s.sub}>Typed {whenText(w.typed!)}{w.by ? ` by ${w.by}` : ''}: {money(g.typed)}{g.diff != null ? ' · same as worked out ✓' : '. Checked when the bill is scanned in the morning.'}</Text>)}
+        <Line t={`Original, typed ${whenText(w.typed!)}${w.by ? ` by ${w.by}` : ''}`} v={money(g.typed)} tone={C.red} />
+        <Line t="Original is different by" v={`${g.diff! > 0 ? '+' : '−'} ${inr(Math.abs(g.diff!))}`} tone={C.red} />
+        <Text style={[s.sub, { color: C.red }]}>Looks like {g.why}. Upload the GCMMF ledger to find it, or correct the figure typed.</Text>
+      </> : <Text style={s.sub}>Original, typed {whenText(w.typed!)}{w.by ? ` by ${w.by}` : ''}: {money(g.typed)}{g.diff != null ? ' · matched ✓' : '. Checked when the bill is scanned in the morning.'}</Text>)}
       {g.from && g.from !== g.k && <Text style={[s.sub, { fontSize: 11 }]}>Worked out from the balance of {ddmm(g.from)} night</Text>}
     </>
   );

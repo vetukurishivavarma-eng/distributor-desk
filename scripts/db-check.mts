@@ -2689,6 +2689,25 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.saveGcmmfSent(day, [{ id, x: -24, g: 999, t: took }]); assert.equal(D.gcmmfSent(day).get(id)!.g, 343, 'the first check\'s orders are kept'); assert.equal(by('godown'), -46);
   D.setRole('delivery', 8702); assert.throws(() => D.saveGcmmfSent(day, []), /cannot do this/); D.setRole('admin'); D.setDirectRider(8701, false);
 }
+{ // 1.46.49: a statement uploaded: missing lines entered on their own day; a payment entered without its payer is named, not entered twice
+  D.setRole('admin', 9); D.setWorkDay(Date.now());
+  const day = D.workDay(), k = D.dayKey(day), r2 = (n: number) => Math.round(n * 100) / 100, line = (i: number, amount: number, text: string, what = 'bank') => ({ i, k, amount, text, ref: `REF00${i}77`, bill: '', what }) as any;
+  const st = (kind: string, lines: any[], opening: number, closing: number) => ({ kind, from: k, to: k, lines, opening, closing, skipped: 0 }) as any;
+  const exp = (a: string) => D.balanceBook(day).find((x) => x.acct === a)!.expected!;
+  D.saveStatement('Central Bank', day - 864e5, 1000); D.setBookFrom('Central Bank', day - 864e5); const e0 = exp('Central Bank');
+  D.addTransfer(4321.5, 'GCMMF', 'GCMMF ledger 140999: payer not named', Date.now(), '', 'out'); assert.equal(exp('Central Bank'), e0, 'no payer: no bank moves');
+  const s1 = st('bank', [line(1, 9000, 'DEP BY SELF'), line(2, -4321.5, 'NEFT GCMMF'), line(3, -11.8, 'SMS CHRG')], 1000, r2(1000 + 9000 - 4321.5 - 11.8));
+  assert.deepEqual(D.statementMatch('Central Bank', s1).missing.map((l) => l.i), [1, 2, 3]);
+  assert.deepEqual(s1.lines.map((l: any) => D.statementGuess('Central Bank', l)), ['', 'GCMMF', 'Bank charges']);
+  assert.throws(() => D.enterStatementLine('Central Bank', s1.lines[0], ''), /Choose/);
+  const n0 = D.allTransfers().length, x0 = D.statementMatch('Central Bank', s1).extra.length; // entries of the checks above
+  D.enterStatementLine('Central Bank', s1.lines[0], D.SHOPS_UPI); assert.equal(D.enterStatementLine('Central Bank', s1.lines[1], 'GCMMF'), 'payer named'); D.enterStatementLine('Central Bank', s1.lines[2], 'Bank charges');
+  assert.equal(D.allTransfers().length, n0 + 1, 'the GCMMF payment is not entered twice');
+  const m = D.statementMatch('Central Bank', s1), b = D.statementBalance('Central Bank', s1); assert.deepEqual([m.missing.length, m.extra.length], [0, x0]); assert.equal(r2(b.amount! - b.expected!), r2(1000 - e0), 'only what was different before is left');
+  assert.equal(b.before, 0, 'the balance before the statement agrees');
+  assert.throws(() => D.enterStatementLine('BOI', line(4, -4321.5, 'NEFT GCMMF'), 'GCMMF'), /already entered/);
+  D.setRole('delivery', 8702); assert.throws(() => D.enterStatementLine('BOI', line(5, 10, ''), 'Interest'), /login|cannot/i); D.setRole('admin', 9);
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);

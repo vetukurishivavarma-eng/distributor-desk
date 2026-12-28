@@ -59,6 +59,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
           sub={[d.at?.people ? `last entry ${whenText(d.at.people)}` : '', d.cash?.people.filter((p) => Math.abs(p.closing) >= 1).map((p) => `${p.name.split(' ')[0]} ${inr(p.closing)}`).join(' · ') || 'Nobody holds cash'].filter(Boolean).join('\n')} />
         <Tile label="Cash in hand (typed)" value={bal(m.cash, m.cashDay)} sub={old(m.cashDay)} onPress={() => navigation.navigate('DayClose')} />
         {d.gday && <GcmmfTile g={d.gday} onPress={() => navigation.navigate('GcmmfAccount')} />}
+        {db.isOps() && <Btn kind="butter" icon="cloud-upload-outline" title="Match a statement: GCMMF, BOI, Central Bank" onPress={() => navigation.navigate('StatementMatch')} style={{ flexBasis: '100%' }} />}
         <Tile label="Unsold stock value" value={inr(d.b.value)} onPress={() => navigation.navigate('UnsoldStock')}
           sub={`${d.b.totals.sellable} pkts at the stock point, at landing price${d.b.totals.held ? ` · +${d.b.totals.held} leaked held` : ''}`} />
         {dairy && <Tile label="Dairy stock" value={inr(dairy.value)} onPress={() => navigation.navigate('UnsoldStock', { group: 'dairy' })}
@@ -143,9 +144,9 @@ function GcmmfTile({ g, onPress }: { g: ReturnType<typeof db.gcmmfDay>; onPress:
  * account's expected balance (start statement + every entry since), with the last statement typed and the difference on that date.
  */
 function BookTile({ x, label, onPress, at }: { x: db.BookLine; label: string; onPress: () => void; at?: number | null }) {
-  const off = x.diff != null && Math.abs(x.diff) >= 1;
-  const sub = [at ? `last entry ${whenText(at)}` : '', x.statement ? `statement ${ddmm(x.statement.k)} ${inr(x.statement.amount)}` : 'no statement typed',
-    x.diff == null ? '' : off ? `differs ${x.diff > 0 ? '+' : '−'}${inr(Math.abs(x.diff))}: record it` : 'matches ✓'].filter(Boolean).join(' · ');
+  const off = x.diff != null && Math.abs(x.diff) >= 1, stale = !x.statement || x.statement.k < db.dayKey(db.daysBefore(db.workDay(), 1)); // a statement every day
+  const sub = [at ? `last entry ${whenText(at)}` : '', x.statement ? `original on ${ddmm(x.statement.k)} ${inr(x.statement.amount)}` : 'no original balance yet',
+    x.diff == null ? '' : off ? `different by ${x.diff > 0 ? '+' : '−'}${inr(Math.abs(x.diff))}: match the statement` : 'matched ✓', stale ? `upload the statement: last ${x.statement ? ddmm(x.statement.k) : 'never'}` : ''].filter(Boolean).join(' · ');
   return <Tile label={`${label} (expected)`} value={x.expected == null ? 'Not typed' : inr(x.expected)} tone={off ? C.red : (x.expected ?? 0) < 0 ? '#8A5A0B' : C.ink} sub={sub} onPress={onPress} />;
 }
 

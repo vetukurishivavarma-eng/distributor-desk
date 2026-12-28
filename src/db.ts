@@ -5,6 +5,7 @@ import { indentQty, profitReport, usualToStanding, stockPoints as stockPointsCal
 import { lineOf, lineKey, LINES, isGcmmfLine, countKey, type BizLine } from './logic';
 import { setMoneyHidden, hasCode, isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, crateCount, splitDues, splitModes, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart, loads, creditOver } from './logic';
 import { billKind, billsToCome, balanceGapWhy, type BillKind } from './logic';
+import { matchStatement, type AppEntry, type Statement, type StLine } from './statement';
 import { gstinOk, taxOf, gstInvoice, finYear, GST_STATES, groupOf } from './logic';
 
 // desk2.db = the shared-data database (the old desk.db of versions up to 1.3.x stays on the phone untouched and is not used).
@@ -3095,6 +3096,107 @@ export function balanceBook(day: number): BookLine[] {
   });
 }
 
+// ---- a statement uploaded each day, against the app's entries (1.46.49) ----
+/** The app's entries on one account, two days either side of the statement (a bank posts later at times). */
+function statementEntries(acct: BookAcct, from: string, to: string): AppEntry[] {
+  const a = keyDay(from) - 2 * DAY, b = keyDay(to) + 3 * DAY, out: AppEntry[] = [];
+  const add = (x: Omit<AppEntry, 'k' | 'key'> & { at: number }) => out.push({ ...x, key: `${x.type}${x.id}`, k: dayKey(x.at) });
+  const ts = db.getAllSync<Transfer>("SELECT * FROM transfers WHERE at >= ? AND at < ? AND kind != 'handover' ORDER BY at", a, b);
+  if (acct === 'GCMMF') {
+    for (const t of ts) if (t.to_acct === 'GCMMF' && t.kind !== 'deposit') add({ at: t.at, amount: t.amount, type: 'transfer', id: t.id, note: t.note, bill: '', payer: t.from_acct, label: `Paid from ${payerOf(t)}` });
+    // a bill is made the night before it is added to stock
+    for (const p of allPurchases()) if (p.created_at - DAY >= a && p.created_at - DAY < b) add({ at: p.created_at - DAY, amount: -(p.total ?? 0), type: 'bill', id: p.id!, note: '', bill: p.bill_no, label: `Bill ${p.bill_no}` });
+  } else {
+    for (const t of ts) if (t.kind === 'deposit' ? t.to_acct === acct : t.from_acct === acct)
+      add({ at: t.at, amount: t.kind === 'deposit' ? t.amount : -t.amount, type: 'transfer', id: t.id, note: t.note, bill: '', label: t.kind === 'deposit' ? `From ${t.from_acct === 'Collection' ? 'collection' : t.from_acct}` : `To ${t.to_acct}` });
+    for (const e of db.getAllSync<Expense>('SELECT * FROM expenses WHERE at >= ? AND at < ?', a, b)) if (expBankOf(e.paid_from) === acct) add({ at: e.at, amount: -e.amount, type: 'expense', id: e.id, note: e.note, bill: '', label: `Expense: ${e.type}` });
+  }
+  for (const x of bookAdjustments(acct)) { const at = keyDay(x.k) + DAY / 2; if (at >= a && at < b) add({ at, amount: x.amount, type: 'adj', id: Number(x.key.split(' ')[2]) || 0, note: x.note, bill: '', label: `Difference: ${x.reason}` }); }
+  return out;
+}
+/** Who a transfer out was paid from. Blank: BOI on entries before 1.20.0; "payer not named" on the ones entered from the GCMMF ledger. */
+export const payerOf = (t: { from_acct: string; note: string }) => t.from_acct || (/payer not named/i.test(t.note) ? 'payer not named' : 'BOI');
+export const statementMatch = (acct: BookAcct, st: Statement) => matchStatement(st.lines, statementEntries(acct, st.from, st.to), st.from, st.to);
+/**
+ * The original balance at the end of a statement. A bank prints it. The GCMMF ledger prints what is owed without the crates, so:
+ * Available Amt = deposit − owed − crates held × ₹150 (agreed to the paisa with the GCMMF app). The deposit is kept once worked out.
+ */
+export function statementBalance(acct: BookAcct, st: Statement): { amount: number | null; expected: number | null; deposit: number | null; waitBill: boolean; before: number | null } {
+  const end = keyDay(st.to), line = balanceBook(end).find((x) => x.acct === acct)!;
+  if (acct !== 'GCMMF') {
+    const prev = balanceBook(end - (Math.round((end - keyDay(st.from)) / DAY) + 1) * DAY).find((x) => x.acct === acct)!.expected;
+    return { amount: st.closing, expected: line.expected, deposit: null, waitBill: false, before: st.opening != null && prev != null ? round2(st.opening - prev) : null };
+  }
+  const open = gcmmfLeft(keyDay(st.from) - DAY), rate = crateRate(), kept = Number(db.getFirstSync<{ v: string }>("SELECT v FROM settings WHERE k = 'gcmmf_deposit'")?.v) || null;
+  const deposit = kept ?? (open?.crates != null && st.opening != null ? round2(open.left + st.opening + open.crates * rate) : null);
+  const b = billTonight(end), ready = b.bills > 0 && !b.toCome.length && b.exact, crates = ready ? cratesHeldAt(end) : null;
+  return { amount: deposit != null && st.closing != null && crates != null ? round2(deposit - st.closing - crates * rate) : null, expected: ready ? gcmmfWorked(end) : null, deposit, waitBill: !ready, before: null };
+}
+/** The balance worked out for the night of `day`, whatever was typed that day. */
+const gcmmfWorked = (day: number) => gcmmfDay(day).closing;
+export function saveStatementBalance(acct: BookAcct, st: Statement, amount: number) {
+  need('ops');
+  const x = statementBalance(acct, st);
+  if (acct === 'GCMMF' && x.waitBill) throw new Error('Scan the bill of that night first: its crates are part of the balance.');
+  saveStatement(acct, keyDay(st.to), amount);
+  if (acct === 'GCMMF' && isAdmin() && x.deposit != null && Math.abs((x.amount ?? 0) - amount) < 0.01) { db.runSync("INSERT OR REPLACE INTO settings(k, v) VALUES ('gcmmf_deposit', ?)", String(x.deposit)); changed(); }
+}
+/** Start a bank's expected balance from this statement's opening: the evening before its first line. */
+export function startFromStatement(acct: BookAcct, st: Statement) {
+  if (acct === 'GCMMF' || st.opening == null) throw new Error('This statement has no opening balance.');
+  const day = daysBefore(keyDay(st.from) + DAY / 2, 1);
+  saveStatement(acct, day, st.opening); setBookFrom(acct, day);
+}
+export const BANK_CHARGES = 'Bank charges', CAME_IN = ['Interest', 'Other came in'] as const, WENT_OUT = [BANK_CHARGES, 'Other went out'] as const;
+/** Who can have paid GCMMF, and who can have sent money to the bank. */
+export const statementPayers = () => [...BANKS, ...cashPeople(), 'Own money'];
+export const statementSenders = () => [SHOPS_UPI, ...cashPeople(), ...CAME_IN];
+export const statementUses = () => [...TRANSFER_TO, ...otherSuppliers(), ...EXPENSE_TYPES.filter((e) => e !== 'Any other'), ...WENT_OUT];
+/** What a line is most likely, from its text ('' = ask). */
+export function statementGuess(acct: BookAcct, l: StLine): string {
+  if (acct === 'GCMMF') return '';
+  if (l.amount < 0) return /gcmmf|amul|gujarat\s*co/i.test(l.text) ? 'GCMMF' : /charge|chrg|\bsms\b|gst\b|\bfee\b/i.test(l.text) ? BANK_CHARGES : /hdfc/i.test(l.text) ? 'HDFC' : '';
+  return /\bint(erest)?\b/i.test(l.text) && !/upi|imps|neft/i.test(l.text) ? 'Interest' : cashPeople().find((n) => n.split(' ')[0].length > 3 && l.text.toLowerCase().split(/[^a-z]+/).includes(n.split(' ')[0].toLowerCase())) ?? '';
+}
+/** Enter one statement line the app does not have, on its own day. A payment to GCMMF already entered without its payer is named, never entered twice. */
+export function enterStatementLine(acct: BookAcct, l: StLine, as: string): string {
+  need('ops');
+  const day = dayStart(keyDay(l.k) + DAY / 2), at = l.k === dayKey(Date.now()) ? Date.now() : day + 12 * 3600e3, amt = Math.abs(l.amount), src = acct === 'GCMMF' ? 'GCMMF ledger' : `${acct} statement`;
+  const note = [src, l.ref, l.text].filter(Boolean).join(' ').slice(0, 140);
+  if (l.what === 'bill') throw new Error('A bill comes in by scanning it and adding it to stock.');
+  if (acct === 'GCMMF' && l.what === 'note') { addBookAdjustment('GCMMF', day, l.amount, l.amount > 0 ? 'GCMMF credit note' : 'GCMMF debit note', note); return 'entered'; }
+  if (!as) throw new Error('Choose who paid, or what it was for.');
+  if (acct === 'GCMMF') {
+    if (l.amount < 0) { addBookAdjustment('GCMMF', day, l.amount, 'GCMMF debit note', note); return 'entered'; }
+    addTransfer(amt, 'GCMMF', note, at, as, 'out'); return 'entered';
+  }
+  if (l.amount > 0) {
+    if ((CAME_IN as readonly string[]).includes(as)) addBookAdjustment(acct, day, amt, as === 'Interest' ? 'Interest' : 'Other', note);
+    else addTransfer(amt, acct, note, at, 'Collection', 'deposit', as);
+    return 'entered';
+  }
+  if ((WENT_OUT as readonly string[]).includes(as)) addBookAdjustment(acct, day, -amt, as === BANK_CHARGES ? 'Bank charges' : 'Other', note);
+  else if ((EXPENSE_TYPES as readonly string[]).includes(as)) addExpense(day, as, amt, note, acct);
+  else {
+    if (as === 'GCMMF') {
+      const same = db.getAllSync<Transfer>("SELECT * FROM transfers WHERE to_acct = 'GCMMF' AND kind = 'out' AND ABS(amount - ?) < 0.01 AND at >= ? AND at < ? ORDER BY ABS(at - ?)", amt, day - 2 * DAY, day + 3 * DAY, at);
+      const free = same.find((t) => !t.from_acct);
+      if (free) { nameGcmmfPayer(free.id, acct); return 'payer named'; }
+      const other = same.find((t) => t.from_acct !== acct);
+      if (other) throw new Error(`${dayKey(other.at).split('-').reverse().join('-')}: this amount is already entered as paid to GCMMF from ${other.from_acct}. If it was paid from ${acct}, delete that entry first.`);
+    }
+    addTransfer(amt, as, note, at, acct, 'out');
+  }
+  return 'entered';
+}
+/** A payment to GCMMF entered from its ledger without the payer: say whose account it was. That account's balance goes down by it. */
+export function nameGcmmfPayer(id: number, from: string) {
+  need('ops');
+  const t = db.getFirstSync<Transfer>("SELECT * FROM transfers WHERE id = ? AND to_acct = 'GCMMF'", id);
+  if (!t || t.from_acct || !from.trim()) return;
+  assertOpen(t.at);
+  db.runSync('UPDATE transfers SET from_acct = ?, note = ? WHERE id = ?', from.trim(), t.note.replace(/:?\s*payer not named/i, ''), id); changed();
+}
 /** When the money in one bank account, or with people (''), last changed up to the end of `day`: shown beside the balance. */
 export function lastMoneyAt(acct: string, day: number): number | null {
   const end = dayStart(day) + DAY, one = (sql: string, ...a: (string | number)[]) => db.getFirstSync<{ t: number | null }>(sql, ...a)?.t ?? 0;
