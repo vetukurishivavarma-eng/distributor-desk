@@ -2855,7 +2855,7 @@ export function billTonight(day: number) {
     supply: dayKey(next), morning: round2(morning.reduce((a, x) => a + (x.total ?? 0), 0)), morningBills: morning.length };
 }
 /**
- * The GCMMF balance of one day, step by step (1.46.49, client 28-Dec-2026: "why will the balance be 1,13,121? what about today's opening"):
+ * The GCMMF balance of one day, step by step (1.46.49, client 28-Dec-2026: asked why the balance is so high before the bill, and for the opening):
  * opening (after last night's bill) + paid + crates back less crates sent − tonight's bill = balance after the bill. closing = null while a
  * bill or its crate figure is still to come. typed = the balance typed for this day, diff = typed − worked out ("typed might be different").
  */

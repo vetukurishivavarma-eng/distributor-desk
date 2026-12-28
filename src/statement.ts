@@ -49,7 +49,7 @@ function readLedger(grid: unknown[][], h: number, doc: number, post: number): St
   const lines: StLine[] = []; let opening: number | null = null, closing: number | null = null, skipped = 0;
   for (const r of grid.slice(h + 1)) {
     const o = r.findIndex((c) => /^opening/i.test(String(c ?? ''))), c = r.findIndex((x) => /^closing/i.test(String(x ?? '')));
-    if (o >= 0 || c >= 0) { // "60389.88 Debit" = owed to GCMMF
+    if (o >= 0 || c >= 0) { // "6000.00 Debit" = owed to GCMMF
       const owed = (i: number) => { const v = i < 0 ? null : stMoney(r[i + 1]); return v == null ? null : /credit/i.test(String(r[i + 1])) ? -Math.abs(v) : v; };
       opening = owed(o) ?? opening; closing = owed(c) ?? closing; continue;
     }
