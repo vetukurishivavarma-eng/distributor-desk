@@ -2059,3 +2059,7 @@ Build 165 opened "All shops" for every rider with a round. Now: the rounds allot
 collection", setting `collect_all:<user id>`). The Retailers list of a rider who sees amounts: allotted + own van route + today's orders (`riderShops`).
 The same tick on a stock point login: "Collection: all shops" on its home (look only) with the cash each rider still holds and gave it that day (`cashWithRiders`).
 Cash in hand, "UPI to bank": "Sent from whose UPI" (any user or a typed name), kept in the note as "Bank transfer · UPI by <name>"; the money comes off the giver.
+
+## Uttamam Retail 0.4.0 (28-Dec-2026): Accept a Distributor Desk bill
+Both businesses sit in one shop, so stock moves by a bill: a stock point sale to the shop "Uttamam Retail" shows in the shop app (`fromDesk`) until the counter
+counts it and taps Accept; then the packets are in the shop's own stock. Nothing goes back. No change in the Distributor Desk app itself.

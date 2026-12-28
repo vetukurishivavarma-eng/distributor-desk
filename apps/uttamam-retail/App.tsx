@@ -4,8 +4,8 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { closeDay, closedOn, count, dayKey, draftIssues, drafts, giveBack, isOwn, ownProduct, paise, receive, receiveBill, reopen, returnedQty, sale as makeSale, saleTotal, summary,
-  type Draft, type DraftRow, type Op, type Payment, type Product, type Retail, type Sale } from './retail';
+import { acceptBill, billShort, closeDay, closedOn, count, dayKey, draftIssues, drafts, giveBack, isOwn, ownProduct, paise, receive, receiveBill, reopen, returnedQty, sale as makeSale, saleTotal, summary,
+  type DeskBill, type Draft, type DraftRow, type Op, type Payment, type Product, type Retail, type Sale } from './retail';
 import { expo } from './app.json';
 import { add, clearProblem, current, readBill, signIn, signOut, subscribe, sync, type View as Shop } from './sync';
 import { bytesToB64 } from '../../src/logic';
@@ -111,6 +111,22 @@ function BillReview({ state, d, more, locked, change, onNew, onAdd, onDrop }: { 
       <Button text="Do not add" secondary onPress={onDrop} />
     </View>
     {left > 0 && <Text style={s.muted}>{left} line{left > 1 ? 's need' : ' needs'} a product first.</Text>}
+  </View>;
+}
+
+/** A bill Distributor Desk made to this shop: count the packets, then accept. */
+function DeskBillCard({ b, locked, onAccept }: { b: DeskBill; locked: boolean; onAccept: (got: Record<string, string>) => void }) {
+  const [got, setGot] = useState<Record<string, string>>({}), short = billShort(b, got);
+  const empty = b.lines.some((l) => got[l.pid] !== undefined && got[l.pid].trim() === '');
+  return <View style={s.panel}>
+    <Text style={s.title}>New bill from the stock point</Text>
+    <Text style={s.muted}>Bill {b.id} · {when(b.at)} · {money(b.total)}. Count the packets. Change a number only if fewer came, then tap Accept. Nothing is in stock yet.</Text>
+    {b.lines.map((l) => <View key={l.pid} style={s.productRow}>
+      <View style={s.mainText}><Text style={s.productName}>{l.name}</Text><Text style={s.muted}>On the bill {l.qty} · {money(l.rate)} each</Text></View>
+      <Qty label={`Came on the bill: ${l.name}`} value={got[l.pid] ?? String(l.qty)} disabled={locked} onChangeText={(v) => setGot((g) => ({ ...g, [l.pid]: v }))} />
+    </View>)}
+    {short > 0 && !empty && <Text style={{ color: color.rust, fontWeight: '700' }}>{short} packet{short > 1 ? 's' : ''} less than the bill. Tell the stock point now, so the bill is corrected.</Text>}
+    <Button text="Accept" icon="checkmark" disabled={locked || empty} onPress={() => onAccept(got)} />
   </View>;
 }
 
@@ -226,6 +242,10 @@ function RetailApp({ shop }: { shop: Shop }) {
         </View>}
         {shop.at > 0 && !state.products.length && <View style={[s.notice, s.warning]}><Text style={[s.muted, { flex: 1 }]}>The product list has not come from Distributor Desk yet. Check the internet.</Text></View>}
 
+        {shop.desk.length > 0 && !(screen === 'Stock' && mode === 'receive') && <Pressable accessibilityRole="button" onPress={() => { go('Stock'); setMode('receive'); }} style={[s.notice, { backgroundColor: color.sand }]}>
+          <Ionicons name="download-outline" size={21} color={color.green} />
+          <Text style={{ flex: 1, color: color.ink, fontWeight: '700' }}>{shop.desk.length === 1 ? 'New bill' : `${shop.desk.length} new bills`} from the stock point: tap to check and accept</Text></Pressable>}
+
         {screen === 'Counter' && <>
           <Text style={s.heading}>Counter</Text>
           <View style={[s.columns, wide && s.wideColumns]}>
@@ -259,6 +279,8 @@ function RetailApp({ shop }: { shop: Shop }) {
             {([['shelf', 'In the shop', 'cube-outline'], ['receive', 'Receive', 'download-outline'], ['count', 'Count', 'clipboard-outline']] as const).map(([m, text, icon]) =>
               <Button key={m} text={text} icon={icon} secondary={mode !== m} onPress={() => { setMode(m); setNotice(null); setQuery(''); setGroup(''); setEdit(null); setNewFor(null); }} />)}
           </View>
+          {mode === 'receive' && !bills.length && shop.desk.map((b) => <DeskBillCard key={`${b.id} ${b.total}`} b={b} locked={locked}
+            onAccept={(got) => { commit((st, at) => acceptBill(st, at, b, got), `Bill ${b.id} accepted: the packets are in stock.`); }} />)}
           {mode === 'receive' && !bills.length && <View style={s.panel}>
             <Text style={s.title}>From the bill</Text>
             <Text style={s.muted}>{reading || 'Scan the paper bill, or choose the PDF the distributor sent. You check it before it goes into stock.'}</Text>

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { after, closeDay, count, dayKey, draftIssues, drafts, giveBack, initialRetail, ownProduct, paise, receive, receiveBill, reopen, sale, saleTotal, summary, trim, withList, type Item, type ReadBill, type Retail } from './retail.ts';
+import { acceptBill, after, billShort, closeDay, count, dayKey, draftIssues, drafts, giveBack, initialRetail, ownProduct, paise, receive, receiveBill, reopen, sale, saleTotal, summary, trim, withList, type DeskBill, type Item, type ReadBill, type Retail } from './retail.ts';
 
 const at = Date.parse('2026-12-22T05:30:00Z'), later = at + 864e5;
 const milk: Item = { pid: 'd1', name: 'Test milk', code: 'T1', group: 'Milk', mrp: 2850, rate: 2425 }, ice: Item = { pid: 'd2', name: 'Test ice cream', code: 'T2', group: 'Ice cream', mrp: 5000, rate: 4000 };
@@ -67,6 +67,14 @@ test('a supplier bill: matched, checked, added once; the shop\'s choice is remem
   const [w] = drafts(y, read('14', [ln('Test milk', 3, 40, { mrp: 60 }), ln('Test milk', 6.5, 24.25)])), t = draftIssues(y, w).map((i) => i.text).join('|');
   assert.match(t, /MRP on the bill 60/); assert.match(t, /in the list 24.25/); assert.match(t, /same product as line 1/); assert.match(t, /whole packets/);
   assert.equal(receiveBill(y, at, { ...w, rows: [w.rows[0], { ...w.rows[1], skip: true }] }).lines[0].qty, 3);
+});
+test('a bill from Distributor Desk: accepted once, never more than billed, fewer only when typed', () => {
+  const s = see(initialRetail()), b: DeskBill = { id: '501', at, total: 72500, lines: [{ ...milk, qty: 20 }, { ...ice, qty: 6 }] };
+  const x = see(after(s, [acceptBill(s, at, b, {})])); assert.deepEqual([of(x).stock, of(x, 'd2').stock], [20, 6]);
+  assert.throws(() => acceptBill(x, at, b, {}), /already in stock/);
+  const y = see(after(s, [acceptBill(s, at, b, { d1: '18', d2: '0' })])); assert.deepEqual([of(y).stock, of(y, 'd2').stock], [18, 0]); assert.equal(billShort(b, { d1: '18', d2: '0' }), 8);
+  assert.throws(() => acceptBill(s, at, b, { d1: '21' }), /the bill says 20/); assert.throws(() => acceptBill(s, at, b, { d1: '' }), /whole quantity/); assert.throws(() => acceptBill(s, at, b, { d1: '0', d2: '0' }), /Nothing came/);
+  assert.throws(() => acceptBill(after(s, [closeDay(s, at, '0', '0')]), at, b, {}), /closed/);
 });
 test('money and days', () => {
   assert.throws(() => paise('10.123')); assert.equal(paise('12.09'), 1209);

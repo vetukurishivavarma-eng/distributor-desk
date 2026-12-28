@@ -1,5 +1,6 @@
 // Uttamam Retail (apps/uttamam-retail): the retail shop's own app, a business of its own (26-Dec-2026: "don't mix distributor with retail").
-// The only link: the product list. Names, MRP and retailer rates come from Distributor Desk, so a change there is not typed again here.
+// Two links. The product list: names, MRP and retailer rates come from Distributor Desk, so a change there is not typed again here.
+// And (28-Dec-2026) the bills made there to the shop called "Uttamam Retail": shown to the shop until it accepts them, packets in its stock only then.
 // Stock, sales and cash are the shop's own: every entry is kept here for good, in order; each phone works out stock and cash from them (retail.ts).
 import { createHash, randomUUID } from 'node:crypto';
 import { pdfText } from './pages.mjs';
@@ -26,6 +27,35 @@ async function productList(pool) {
   return (cache = { head, top, v: createHash('sha256').update(JSON.stringify(list)).digest('hex').slice(0, 16), list });
 }
 
+// ---- bills Distributor Desk made to this shop ----
+const SHOP = 'uttamam retail', SHOW_DAYS = 45;
+/** The bills made to the shop's name there (one, or the last 45 days), lines added up per product. Never anything of another shop. */
+async function billsTo(q, id = null) {
+  const os = (await q.query(`SELECT o.k, o.d FROM desk_rows o JOIN desk_rows r ON r.t = 'retailers' AND r.k = o.d->>'retailer_id' AND NOT r.deleted AND lower(trim(r.d->>'name')) = $1
+    WHERE o.t = 'orders' AND NOT o.deleted AND (o.d->>'created_at')::numeric >= $2 AND ($3::text IS NULL OR o.k = $3) ORDER BY (o.d->>'created_at')::numeric, o.k`, [SHOP, Date.now() - SHOW_DAYS * 864e5, id])).rows;
+  if (!os.length) return [];
+  const items = (await q.query("SELECT d FROM desk_rows WHERE t = 'order_items' AND NOT deleted AND d->>'order_id' = ANY($1) ORDER BY (d->>'id')::numeric", [os.map((o) => o.k)])).rows.map((r) => r.d);
+  const ps = new Map((await q.query("SELECT k, d FROM desk_rows WHERE t = 'products' AND k = ANY($1)", [[...new Set(items.map((i) => String(i.product_id)))]])).rows.map((r) => [r.k, r.d]));
+  return os.map((o) => {
+    const lines = new Map();
+    for (const i of items) {
+      if (String(i.order_id) !== o.k || !(Number(i.qty) > 0)) continue;
+      const p = ps.get(String(i.product_id)), pid = p ? `d${i.product_id}` : `x-${String(i.name).slice(0, 60)}`, l = lines.get(pid);
+      if (l) l.qty = Math.round((l.qty + Number(i.qty)) * 1000) / 1000;
+      else lines.set(pid, { pid, name: String(p?.name ?? i.name).slice(0, 160), unit: String(p?.unit ?? i.unit ?? '').trim().slice(0, 30), code: String(p?.code ?? '').slice(0, 60), group: ((p?.category ?? '').replace(/^Dairy · /, '') || 'Other').slice(0, 60), mrp: p100(p?.mrp), rate: p100(i.price), qty: Number(i.qty) });
+    }
+    return { id: o.k, at: Number(o.d.created_at), total: p100(o.d.total), lines: [...lines.values()] };
+  }).filter((b) => b.lines.length);
+}
+let toShop = { head: -1, at: 0, list: [] }; // asked again only when something was saved in Distributor Desk (or an hour passed)
+async function waiting(pool) {
+  const head = headSeq();
+  if (toShop.head !== head || Date.now() - toShop.at > 3600e3) toShop = { head, at: Date.now(), list: await billsTo(pool) };
+  if (!toShop.list.length) return [];
+  const taken = new Set((await pool.query("SELECT (op->'bill'->>'no') || '|' || (op->'bill'->>'total') x, op->'bill'->>'desk' d FROM desk_retail WHERE op->>'type' = 'receive' AND op->'bill'->>'no' = ANY($1)", [toShop.list.map((b) => b.id)])).rows.flatMap((r) => [r.x, `desk ${r.d}`]));
+  return toShop.list.filter((b) => !taken.has(`${b.id}|${b.total}`) && !taken.has(`desk ${b.id}`)); // the PDF of the same bill counts too
+}
+
 // ---- checking what a phone sends ----
 const text = (v, max, empty = true) => typeof v === 'string' && v.length <= max && (empty || v.trim() !== '');
 const whole = (v, max = 1e8, min = 0) => Number.isSafeInteger(v) && v >= min && v <= max;
@@ -37,7 +67,7 @@ const SHAPE = {
     && o.lines.every((l) => text(l?.pid, 80, false) && text(l.name, 200) && whole(l.qty, 1e5, 1) && whole(l.mrp, 1e8, 1) && whole(l.rate)),
   return: (o) => text(o.saleId, 60, false) && text(o.pid, 80, false) && whole(o.qty, 1e5, 1) && typeof o.restock === 'boolean',
   product: (o) => item(o) && /^own-/.test(o.pid) && o.mrp > 0,
-  receive: (o) => (o.bill === undefined || (text(o.bill?.no, 100, false) && text(o.bill.supplier, 100) && whole(o.bill.total, 1e10)))
+  receive: (o) => (o.bill === undefined || (text(o.bill?.no, 100, false) && text(o.bill.supplier, 100) && whole(o.bill.total, 1e10) && (o.bill.desk === undefined || (text(o.bill.desk, 40, false) && o.bill.desk === o.bill.no))))
     && (o.names === undefined || (o.names && typeof o.names === 'object' && Object.entries(o.names).length <= 500 && Object.entries(o.names).every(([k, v]) => k.length <= 300 && text(v, 80, false)))) && some(o) && o.lines.every((l) => item(l) && whole(l.qty, 1e5, 1)),
   count: (o) => some(o) && o.lines.every((l) => item(l) && whole(l.counted, 1e5) && whole(l.was, 1e7, -1e7)),
   close: (o) => day(o.day) && whole(o.opening) && whole(o.counted) && whole(o.expected, 1e10, -1e10),
@@ -48,6 +78,12 @@ async function check(c, me, o) {
   if (o.type === 'reopen' && me.role !== 'admin') return 'Only an admin can open a closed day again.';
   if (o.type === 'receive' && o.bill && (await c.query("SELECT 1 FROM desk_retail WHERE op->>'type' = 'receive' AND op->'bill'->>'no' = $1 AND op->'bill'->>'total' = $2", [o.bill.no, String(o.bill.total)])).rowCount)
     return `Bill ${o.bill.no} was already added to stock on another phone. It was not added again.`;
+  if (o.type === 'receive' && o.bill?.desk) { // a bill of Distributor Desk: as it stands there now, taken once
+    if ((await c.query("SELECT 1 FROM desk_retail WHERE op->>'type' = 'receive' AND op->'bill'->>'desk' = $1", [o.bill.desk])).rowCount) return `Bill ${o.bill.no} was already accepted on another phone. It was not added again.`;
+    const b = (await billsTo(c, o.bill.desk))[0], now = new Map(b?.lines.map((l) => [l.pid, l.qty]));
+    if (!b) return `Bill ${o.bill.no} was cancelled in Distributor Desk. It was not added to stock.`;
+    if (b.total !== o.bill.total || o.lines.some((l) => !(l.qty <= now.get(l.pid)))) return `Bill ${o.bill.no} was changed in Distributor Desk. Check it again and accept it.`;
+  }
   return o;
 }
 
@@ -72,7 +108,7 @@ export async function retailSync(pool, me, b) {
   }
   const rows = (await pool.query('SELECT seq, op FROM desk_retail WHERE seq > $1 ORDER BY seq LIMIT $2', [since, PAGE])).rows;
   const { v, list } = await productList(pool);
-  return { ops: rows.map((r) => r.op), seq: rows.length ? Number(rows[rows.length - 1].seq) : since, more: rows.length === PAGE, rejected,
+  return { ops: rows.map((r) => r.op), seq: rows.length ? Number(rows[rows.length - 1].seq) : since, more: rows.length === PAGE, rejected, fromDesk: await waiting(pool),
     listV: v, ...(b?.listV === v ? {} : { list }), user: { name: me.name, role: me.role },
     shop: { name: 'Uttamam Retail' }, bills: [], billsFrom: Number.MAX_SAFE_INTEGER }; // these three only for the 0.2.0 app
 }

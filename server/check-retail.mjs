@@ -47,6 +47,21 @@ assert.match(await bad(op('q4', { type: 'product', ...milk })), /could not be re
 assert.equal(await bad(op('p0', { type: 'product', ...milk, pid: 'own-1', name: 'Local kulfi' })), ''); assert.equal(await bad(op('c1', { type: 'count', lines: [{ ...milk, was: 3, counted: 4 }] })), '');
 const billed = (id, no) => op(id, { type: 'receive', bill: { supplier: 'S', no, total: 500 }, names: { milky: 'd1' }, lines: [{ ...milk, qty: 1 }] });
 assert.equal(await bad(billed('b1', '77')), ''); assert.match(await bad(billed('b2', '77')), /already added to stock on another phone/); assert.equal(await bad(billed('b3', '78')), '');
+// bills Distributor Desk made to the shop called "Uttamam Retail": shown until accepted, once, as they stand there now
+const order = (id, retailer_id, total) => row('orders', id, { id, retailer_id, total, note: '', created_at: now, counter: 1, assigned_to: 0, assigned_name: '', by_name: '', line: '', gst_no: '' });
+const line = (id, order_id, qty, price = 25.5) => row('order_items', id, { id, order_id, product_id: 1, name: 'Test milk', unit: '', qty, price, cost: 20 });
+const desk = async () => (await sync(0, [])).j.fromDesk;
+assert.deepEqual(await desk(), [], 'another shop\'s bill is never shown');
+await push(row('retailers', 6, { id: 6, name: 'Uttamam Retail ' }), order(60, 6, 510), line(601, 60, 12), line(602, 60, 8), order(61, 6, 255), line(611, 61, 10), order(62, 6, 51), line(621, 62, 2));
+let w = await desk(); assert.deepEqual(w.map((b) => [b.id, b.total, b.lines.map((l) => [l.pid, l.qty, l.rate, l.mrp])]), [['60', 51000, [['d1', 20, 2550, 3000]]], ['61', 25500, [['d1', 10, 2550, 3000]]], ['62', 5100, [['d1', 2, 2550, 3000]]]]);
+assert.ok(!/cost|A shop/.test(JSON.stringify(w)));
+const take = (id, no, total, qty) => op(id, { type: 'receive', lines: [{ ...milk, qty }], bill: { supplier: 'Distributor Desk', no, total, desk: no } });
+assert.match(await bad(take('k1', '60', 51000, 21)), /was changed/, 'never more than billed'); assert.match(await bad(take('k2', '50', 9700, 1)), /cancelled/, 'a bill of another shop cannot be taken');
+await push(order(60, 6, 484.5), line(602, 60, 7)); assert.match(await bad(take('k3', '60', 51000, 20)), /was changed/); assert.equal((await desk())[0].total, 48450, 'the corrected bill is shown');
+const two = await Promise.all(['k4', 'k5'].map((i) => sync(0, [take(i, '60', 48450, 18)]))); assert.equal(two.filter((x) => x.j.rejected.length).length, 1, 'two phones: accepted once');
+await push(order(60, 6, 459), line(602, 60, 6)); assert.deepEqual((await desk()).map((b) => b.id), ['61', '62'], 'accepted: not shown again, even when changed later');
+assert.equal(await bad(op('k6', { type: 'receive', lines: [{ ...milk, qty: 10 }], bill: { supplier: 'S', no: '61', total: 25500 } })), ''); assert.deepEqual((await desk()).map((b) => b.id), ['62'], 'added from its PDF: not waiting any more');
+await push({ ...order(62, 6, 51), d: null }); assert.deepEqual(await desk(), [], 'deleted there: gone here'); assert.match(await bad(take('k7', '62', 5100, 2)), /cancelled/);
 // a supplier's bill as a PDF: our own invoice is read by code, only for the login that sent it
 const { parseDesk } = await import('./parse.mjs'), { readFileSync } = await import('node:fs'), read = (x, t = R) => call('POST', '/retail-api/bill', x, t);
 assert.equal((await read({ pdf: 'aGVsbG8=' })).s, 400); assert.equal((await read({ pdf: 'JVBER' }, '')).s, 401); assert.equal((await read({ id: 'none' })).s, 404);

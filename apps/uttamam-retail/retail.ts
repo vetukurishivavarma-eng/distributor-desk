@@ -8,7 +8,7 @@ import { billCheck, billUnits, matchLine } from '../../src/logic.ts';
 export type Item = { pid: string; name: string; code: string; group: string; mrp: number; rate: number };
 type Base = { id: string; at: number };
 export type Op = Base & (
-  | { type: 'receive'; lines: (Item & { qty: number })[]; bill?: { supplier: string; no: string; total: number }; names?: Record<string, string> } // `names`: what a supplier's bill calls a product -> pid; packets that came to the shop, whoever they were bought from
+  | { type: 'receive'; lines: (Item & { qty: number })[]; bill?: { supplier: string; no: string; total: number; desk?: string }; names?: Record<string, string> } // `names`: what a supplier's bill calls a product -> pid; packets that came to the shop, whoever they were bought from
   | { type: 'sale'; payment: Payment; reference: string; lines: SaleLine[] }
   | { type: 'return'; saleId: string; pid: string; qty: number; restock: boolean }
   | ({ type: 'product' } & Item) // a product of the shop's own, new or changed
@@ -166,6 +166,23 @@ export function summary(s: Retail, day: string) {
   }
   return { bills, cash, upi, margin, refunds, net: cash + upi };
 }
+
+// ---- a bill Distributor Desk made to this shop: waits here until the counter counted the packets and accepted it ----
+export type DeskBill = { id: string; at: number; total: number; lines: (Item & { qty: number })[] };
+/** The packets counted against the bill (`got` per product, not typed = as billed) go into the shop's stock, once. More than billed is not taken. */
+export function acceptBill(s: Retail, at: number, b: DeskBill, got: Record<string, string>): OpOf<'receive'> {
+  open(s, at);
+  if (s.bills.some((x) => x.no === b.id && x.total === b.total)) throw new Error(`Bill ${b.id} is already in stock.`);
+  const lines = b.lines.map((l) => {
+    const qty = packets(got[l.pid] ?? String(l.qty), true);
+    if (qty > l.qty) throw new Error(`${l.name}: the bill says ${l.qty}. Ask the stock point to correct the bill if more came.`);
+    return { ...itemOf(l), qty };
+  }).filter((l) => l.qty > 0);
+  if (!lines.length) throw new Error('Nothing came on this bill: ask the stock point to delete it.');
+  return { ...base(at), type: 'receive', lines, bill: { supplier: 'Distributor Desk', no: b.id, total: b.total, desk: b.id } };
+}
+/** Packets billed but not counted. */
+export const billShort = (b: DeskBill, got: Record<string, string>) => b.lines.reduce((a, l) => a + Math.max(0, l.qty - (Number(got[l.pid] ?? l.qty) || 0)), 0);
 
 // ---- a supplier's bill, scanned or as a PDF ----
 type Line = { code: string; name: string; mrp: number; units_per_case: number; qty: number; qty_unit: string; rate: number; amount: number; tax: number };
