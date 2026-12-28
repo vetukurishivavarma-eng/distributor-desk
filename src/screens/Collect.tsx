@@ -23,7 +23,7 @@ export function Collect({ navigation, route }: any) {
   const [q, setQ] = useState(''), [way, setWay] = useState('');
   const [d] = useData(() => {
     const day = db.workDay(), cr = db.collectRoute(uid);
-    return { day, cr, every: db.isDelivery() && !db.collectsAll(db.myId()) ? 'All my shops' : 'All shops', list: db.collectList(uid, slot, day), mine: uid === db.myId() ? db.collectedBy(db.editorName(), day) : null };
+    return { day, cr, every: db.isDelivery() && !db.collectsAll(db.myId()) ? 'All my shops' : 'All shops', list: db.collectList(uid, slot, day), riders: db.cashWithRiders(day), mine: uid === db.myId() && !db.isStockUser() ? db.collectedBy(db.editorName(), day) : null };
   }, [slot, uid]);
   const [all, setAll] = useState(false);
   const ql = q.trim().toLowerCase(), whole = slot === 'all';
@@ -35,7 +35,7 @@ export function Collect({ navigation, route }: any) {
         <DateBar />
         <View style={[s.row, { gap: 8, flexWrap: 'wrap' }]}>
           <Chip on={whole} text={d.every} onPress={() => pickSlot('all')} />
-          {SLOTS.map((x) => <Chip key={x.k} on={slot === x.k} text={`${x.label} (${d.cr[x.k].length})`} onPress={() => pickSlot(x.k)} />)}
+          {!db.isStockUser() && SLOTS.map((x) => <Chip key={x.k} on={slot === x.k} text={`${x.label} (${d.cr[x.k].length})`} onPress={() => pickSlot(x.k)} />)}
         </View>
         <View style={[s.card, { gap: 4 }]}>
           <Text style={s.label}>{whole ? d.every : `${uid === db.myId() ? 'My collection' : `${d.cr.name || 'Collector'}'s collection`} · ${slot === 'am' ? 'morning' : 'evening'}`}</Text>
@@ -45,6 +45,13 @@ export function Collect({ navigation, route }: any) {
           </View>
           <Text style={s.sub}>{d.list.shops.length} shop{d.list.shops.length === 1 ? '' : 's'} · {d.list.open} still owe{d.mine != null ? ` · you took ${inr(d.mine)} today (all rounds)` : ''}</Text>
         </View>
+        {d.riders.length > 0 && <View style={[s.card, { gap: 4 }]}>
+          <Text style={s.h2}>Cash with riders</Text>
+          {d.riders.map((r) => <View key={r.name} style={s.row}>
+            <View style={{ flex: 1 }}><Text style={s.t}>{r.name}</Text>{r.gave > 0 && <Text style={[s.sub, { color: C.green }]}>Gave you {inr(r.gave)} today</Text>}</View>
+            <Text style={[s.t, s.num, { fontWeight: '800', color: r.holds > 0.004 ? '#8A5A0B' : C.green }]}>{r.holds > 0.004 ? inr(r.holds) : '✓'}</Text></View>)}
+          <Text style={s.sub}>Still to be handed over, as entered in the app. The rider enters each handover.</Text>
+        </View>}
         {d.list.ways.length > 0 && <View style={[s.row, { gap: 8, flexWrap: 'wrap' }]}>
           <Chip on={!way} text="All" onPress={() => setWay('')} />
           {d.list.ways.map((w) => <Chip key={w.label} on={way === w.label} text={`${w.label} ${inr(w.amount)}`} onPress={() => setWay(way === w.label ? '' : w.label)} />)}
@@ -64,7 +71,7 @@ export function Collect({ navigation, route }: any) {
             </View>
             {!shown.length && <Text style={s.sub}>No shops match.</Text>}
             {shown.map((x, i) => (
-              <Pressable key={x.id} onPress={() => navigation.navigate('Retailer', { id: x.id, pay: x.due >= 1 })} accessibilityRole="button"
+              <Pressable key={x.id} disabled={db.isStockUser()} onPress={() => navigation.navigate('Retailer', { id: x.id, pay: x.due >= 1 })} accessibilityRole="button"
                 style={[s.row, { paddingVertical: 9, borderTopWidth: 1, borderColor: C.line, gap: 8 }]}>
                 <View style={{ flex: 1 }}>
                   <Text style={[s.t, { fontSize: 15 }]} numberOfLines={2}>{whole ? '' : `${d.list.shops.indexOf(x) + 1}. `}{x.name}</Text>

@@ -3172,6 +3172,14 @@ export function setCashHandoverEnabled(uid: number, enabled: boolean) {
   db.runSync('INSERT OR REPLACE INTO settings(k, v) VALUES (?, ?)', cashPermissionKey(uid), enabled ? '1' : '0');
   changed();
 }
+/** 1.46.47: the stock point login ticked for all shops receives the riders' cash: what each rider still holds, and what it gave this login on `day`. */
+export function cashWithRiders(day: number) {
+  if (!isStockUser() || !collectsAll(me)) return [];
+  const l = cashLedger(day), riders = new Set([...routeRiders().map((r) => r.who?.name), ...collectRoutes().filter((c) => c.uid > 0).map((c) => c.name)]);
+  return l.people.filter((p) => riders.has(p.name) && p.name !== editor).map((p) => ({ name: p.name, holds: p.closing,
+    gave: round2(l.moves.filter((t) => t.kind === 'handover' && t.from_acct === p.name && t.to_acct === editor).reduce((a, t) => a + t.amount, 0)) }))
+    .filter((p) => p.holds > 0.004 || p.gave > 0).sort((a, b) => b.holds - a.holds);
+}
 const cashHolder = (route: string, note: string, riders: Map<string, string>, point: string) =>
   note === 'Sale at stock point' || !route || pointOf(route) === MAIN_POINT ? point : riders.get(route) ?? CASH_OFFICE;
 export function cashPeople() {

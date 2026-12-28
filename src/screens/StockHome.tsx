@@ -24,7 +24,7 @@ export default function StockHome({ navigation }: any) {
   const [d] = useData(() => {
     const day = db.workDay();
     const own = db.canRecordOwnCash() ? cloud.session()?.user.name ?? '' : '';
-    return { cash: own ? db.cashLedger(day).people.find((p) => p.name === own)?.closing ?? 0 : null, biz: db.getBiz(), day, off: db.stockMismatch(day),
+    return { coll: db.collectsAll(db.myId()) ? { l: db.collectList(db.myId(), 'all', day), r: db.cashWithRiders(day) } : null, cash: own ? db.cashLedger(day).people.find((p) => p.name === own)?.closing ?? 0 : null, biz: db.getBiz(), day, off: db.stockMismatch(day),
       counts: db.shelfCountsOn(day), mcounts: db.shelfCountsOn(day, true), below: db.belowZero(db.dayEnd()),
       st: db.stockPointStatement(day), board: db.stockPointBoard(day), pack: db.autoPackLists(day), confToday: db.ordersConfirmed(day), packNext: db.autoPackLists(day + DAY), conf: db.ordersConfirmed(day + DAY), checks: db.loadChecks(day), toType: db.isWorkToday() ? db.loadsToType(day) : [], back: db.vanBackPlan(day), billIn: db.stockPointsDay(day).godown.received };
   });
@@ -78,6 +78,8 @@ export default function StockHome({ navigation }: any) {
         <RetailSales x={d.st} navigation={navigation} />
         {d.cash != null && <Step n={2.5} label="2b" icon="cash-outline" title="Cash in hand" done={Math.abs(d.cash) < 0.005}
           sub={`₹${d.cash.toLocaleString('en-IN')} with you · hand over or deposit in the bank`} onPress={() => go('CashHand')} />}
+        {d.coll && <Step n={2.7} label="2c" icon="people-outline" title="Collection: all shops" done={false}
+          sub={`₹${Math.round(d.coll.l.paid).toLocaleString('en-IN')} paid today · cash with riders ₹${Math.round(d.coll.r.reduce((a, x) => a + x.holds, 0)).toLocaleString('en-IN')}`} onPress={() => go('Collect')} />}
         <Step n={3} icon="cube-outline" title="Uttamam stock point stock" done={false}
           sub={`${d.board.totals.sellable} good packets${d.board.totals.held ? ` + ${d.board.totals.held} leaked held = ${d.board.totals.physical} physical` : ''} · every product`}
           onPress={() => go('StockPointStock')} />

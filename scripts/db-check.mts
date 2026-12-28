@@ -2059,6 +2059,14 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   }
   D.setRole('ops', 9); D.setEditor('Ops');
   assert.equal(D.collectList(8611, 'all', day).shops.length, D.retailers().filter((r) => !D.isRetailCustomer(r)).length, 'ops see every shop');
+  { // the stock point login that receives the riders' cash: what each holds, what it handed over
+    D.setRole('stock', 8612); D.setEditor('Point P'); assert.deepEqual(D.cashWithRiders(day), [], 'not without the tick');
+    D.setRole('admin', 1); D.setCollectsAll(8612, true); D.setRole('ops', 9); D.setEditor('Ops');
+    const t0 = D.allTransfers().length; D.addCashMove('handover', 'Collector', 'Point P', 150, '');
+    D.setRole('stock', 8612); D.setEditor('Point P');
+    assert.deepEqual(D.cashWithRiders(day).find((r) => r.name === 'Collector'), { name: 'Collector', holds: 50, gave: 150 });
+    D.setRole('ops', 9); D.setEditor('Ops'); D.deleteTransfer(D.allTransfers().find((t) => t.from_acct === 'Collector' && t.to_acct === 'Point P')!.id); assert.equal(D.allTransfers().length, t0);
+  }
   D.setCollectRoute(8611, '', 'am', []); D.setCollectRoute(8611, '', 'pm', []);
   assert.ok(!D.collectRoutes().some((c) => c.uid === 8611), 'emptied: gone');
   D.setRole('delivery', 8611); assert.equal(LC.inr(120), '₹ —', 'no round: no amounts again'); D.setRole('ops', 9);

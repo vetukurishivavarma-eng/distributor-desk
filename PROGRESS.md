@@ -2057,3 +2057,4 @@ no cartons, no loose buckets); GCMMF's credit for returned crates is shown, not 
 ## 1.46.47 (build 173, 28-Dec-2026): a rider sees only its own shops' collection
 Build 165 opened "All shops" for every rider with a round. Now: the rounds allotted to it; every shop only with the admin's tick on the user ("Sees all shops'
 collection", setting `collect_all:<user id>`). The Retailers list of a rider who sees amounts: allotted + own van route + today's orders (`riderShops`).
+The same tick on a stock point login: "Collection: all shops" on its home (look only) with the cash each rider still holds and gave it that day (`cashWithRiders`).
