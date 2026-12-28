@@ -79,7 +79,7 @@ export default function GcmmfAccount({ navigation }: any) {
 
         <View style={[s.card, { gap: 8 }]}>
           <View style={s.row}><Ionicons name="business-outline" size={20} color={C.blue} /><Text style={s.h2}>GCMMF balance as on {dmy(d.k)}</Text></View>
-          <Text style={s.sub}>From GCMMF's statement / portal, after the day is closed.{d.prevBal && d.prevBal.k !== d.k ? ` Last entered: ${inr(d.prevBal.balance)} on ${dmy(d.prevBal.k)}.` : ''}</Text>
+          <Text style={s.sub}>Available Amt in the GCMMF app after tonight's bill, before the empty crates of the next morning are credited. The app works it out from the bills and payments each night: type it only to correct.{d.prevBal && d.prevBal.k !== d.k ? ` Last entered: ${inr(d.prevBal.balance)} on ${dmy(d.prevBal.k)}.` : ''}</Text>
           {d.sent > 0 && <Text style={s.sub}>Transferred to GCMMF this day (Collections vs bank): {inr(d.sent)}</Text>}
           <Field label="GCMMF balance (₹)" value={bal} onChangeText={(v) => setBal(v.replace(/[^0-9.-]/g, ''))} keyboardType="numbers-and-punctuation" placeholder="e.g. 125000" editable={db.isOps()} />
           <Field label="Cash in hand at day end (₹)" value={cash} onChangeText={(v) => setCash(v.replace(/[^0-9.-]/g, ''))} keyboardType="numbers-and-punctuation" placeholder="counted cash with the business" editable={db.isOps()} />

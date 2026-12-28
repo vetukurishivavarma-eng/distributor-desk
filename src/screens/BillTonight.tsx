@@ -24,13 +24,15 @@ export default function BillTonight({ navigation }: any) {
           <Line t="Products" v={rs(b.goods)} />
           <Line t={`Crates ${b.crates} × ₹${b.rate}`} v={rs(b.deposit)} />
         </>}
-        {b.pay != null && <>
-          <Line t="GCMMF balance today (Available Amt, crates credited)" v={`− ${inr(b.avail!)}`} />
-          {b.paid > 0 && <Line t="Paid to GCMMF today" v={`− ${inr(b.paid)}`} />}
-          <Line big t={b.pay > 0 ? 'To pay GCMMF tonight' : 'Paid. Left with GCMMF'} v={rs(Math.abs(b.pay))} tone={b.pay > 0 ? C.red : C.green} />
+        {total > 0 && b.last != null && <>
+          {b.empties > 0 && <Line t={`Empty crates credited: ${b.empties} × ₹${b.rate}${b.exact ? '' : ' (as last time, exact with the bill)'}`} v={`− ${rs(b.credit)}`} />}
+          {b.missing > 0 ? <><Text style={[s.t, { color: C.red, fontWeight: '700' }]}>About {rs(b.missing)} paid to GCMMF is not entered in the app. Enter those payments, then the amount to pay shows here.</Text>
+            {db.isOps() && <Btn icon="add-circle" kind="ghost" title="Enter payments (Add bank → out transfer)" onPress={() => navigation.navigate('BankCheck')} />}</> : <>
+            <Line t="Left with GCMMF after the last bill" v={`− ${inr(b.last)}`} />
+            {b.paid > 0 && <Line t="Paid to GCMMF today" v={`− ${inr(b.paid)}`} />}
+            {b.pay != null && <Line big t={b.pay > 0 ? 'To pay GCMMF tonight' : 'Paid. Left with GCMMF'} v={rs(Math.abs(b.pay))} tone={b.pay > 0 ? C.red : C.green} />}
+          </>}
         </>}
-        {total > 0 && b.pay == null && <Text style={[s.sub, { color: '#8A5A0B' }]}>To see what is left to pay: type today's GCMMF balance (Available Amt in the GCMMF app) in GCMMF account below.</Text>}
-        {total > 0 && b.pay == null && d.back && d.back.crates > 0 && <Text style={s.sub}>GCMMF credits the crates you give back: {d.back.crates} crates, {rs(d.back.amount)} on the {ddmm(d.back.k)} bill. That credit is not taken off here.</Text>}
         {b.uncosted > 0 && <Text style={[s.sub, { color: C.red }]}>{b.uncosted} product{b.uncosted > 1 ? 's have' : ' has'} no GCMMF price yet: not in this total.</Text>}
       </View>
       {total > 0 && <View style={[s.card, { gap: 6 }]}>

@@ -2064,5 +2064,6 @@ Cash in hand, "UPI to bank": "Sent from whose UPI" (any user or a typed name), k
 Both businesses sit in one shop, so stock moves by a bill: a stock point sale to the shop "Uttamam Retail" shows in the shop app (`fromDesk`) until the counter
 counts it and taps Accept; then the packets are in the shop's own stock. And back (Distributor Desk 1.46.48, build 174): Stock > Send back in the shop app -> card "Return from Uttamam Retail" on the home of the stock point, ops and admin
 -> counted and accepted -> ordinary shop return linked to the shop's newest bill lines. Good packets go into stock, leaked ones to "Leaked packets held".
-GCMMF bill tonight: the GCMMF balance typed that day (= "Available Amt" of the GCMMF app: deposit − receivables − crates held × ₹150, returned crates credited) and what is paid that
-day come off the bill (`billTonight().pay`, "To pay GCMMF tonight"). A figure of an earlier day is not used.
+GCMMF bill tonight, "To pay GCMMF tonight": the bill prints the crates (sent, closing) but "Customer Closing Balance" 0.00, so the money is worked out (`gcmmfLeft`): last typed balance
++ paid - bills - change in crates held × ₹150 (agreed to the paisa with GCMMF's "Available Amt" on 9, 10, 11 Dec). Typed balance of day D = after D's evening bill, before the next
+morning's empties are credited. Below zero = GCMMF payments not entered. Empties credited: exact from the bill's closing crates; before the bill, as many as the last time.

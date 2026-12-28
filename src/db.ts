@@ -2809,6 +2809,14 @@ export const purchasesOn = (day: number) => allPurchases().filter((p) => supplyK
  * this day's GCMMF balance, though it is scanned into the app the next morning.
  */
 export const gcmmfBilledOn = (day: number) => round2(purchasesOn(day + DAY).reduce((a, x) => a + (x.total ?? 0), 0));
+/** Money left with GCMMF after the bill made on the evening of `day` (1.46.48, client: "find the crate balance and remaining balance from the bill"):
+ * the bill prints the crates but no money balance, so: the last balance typed + paid - bills - (crates held now - then) × deposit. */
+export function gcmmfLeft(day: number) {
+  const t = gcmmfBalanceAsOf(day);
+  if (!t) return null;
+  const m = bookMoves('GCMMF', keyDay(t.k) + DAY, day + DAY);
+  return { left: round2(t.balance + m.inn - m.out + m.crates + m.adj), crates: cratesHeldAt(day), from: t.k };
+}
 /**
  * 1.43.7 (client 10-Dec-2026: "Keep today's bill amount in dashboard with unsold stock value also"): the GCMMF bill made this evening (for
  * the next morning's supply, counted on this day since 1.43.3): the uploaded bill(s), else an estimate from that indent at landing prices;
@@ -2824,10 +2832,12 @@ export function billTonight(day: number) {
   // crates × deposit are charged with the bill, but not printed in its total (client 27-Dec-2026)
   const crates = bills.length ? bills.reduce((a, b) => a + (b.crates_sent ?? all((purchaseLines(b.id!)?.lines ?? []).map((l) => [l.product_id, l.qty]))), 0) : all(ask);
   const goods = bills.length ? round2(bills.reduce((a, x) => a + (x.total ?? 0), 0)) : sum(ask);
-  // 1.46.48 (client 28-Dec-2026): GCMMF's own figure ("Available Amt", empty crates already credited) typed today = before tonight's bill.
-  // What is paid today comes on top; the rest of the bill is what must still be paid. An older figure is not used: crates came back since.
-  const total = round2(goods + crates * rate), g = gcmmfBalanceAsOf(day), avail = g && g.k === dayKey(day) ? g.balance : null, paidNow = sentToGcmmf(day);
-  return { crates, rate, deposit: round2(crates * rate), goods, total, avail, pay: avail == null || !(total > 0) ? null : round2(total - avail - paidNow), amount: round2(bills.reduce((a, x) => a + (x.total ?? 0), 0)), bills: bills.length, estimate: sum(indent), indented, orders: bills.length || indented ? 0 : sum(ask),
+  const total = round2(goods + crates * rate), paidNow = sentToGcmmf(day), g = gcmmfLeft(day - DAY), closing = bills.length ? crateAccount().days.find((x) => x.k === dayKey(next))?.closing ?? null : null;
+  // empty crates GCMMF credited since the last bill: exact from this bill's closing crate balance; before the bill, as many as the last time
+  const lastBack = crateAccount().days.filter((x) => x.k <= dayKey(day) && x.credited != null).pop()?.credited ?? 0;
+  const exact = closing != null && g?.crates != null, empties = exact ? g!.crates! + crates - closing! : lastBack, credit = round2(empties * rate);
+  const missing = g && g.left < -1 ? round2(-g.left) : 0; // GCMMF gives nothing unpaid: below zero = payments not entered here
+  return { crates, rate, deposit: round2(crates * rate), goods, total, last: g?.left ?? null, empties, credit, exact, missing, pay: !g || missing || !(total > 0) ? null : round2(total - credit - g.left - paidNow), amount: round2(bills.reduce((a, x) => a + (x.total ?? 0), 0)), bills: bills.length, estimate: sum(indent), indented, orders: bills.length || indented ? 0 : sum(ask),
     uncosted: ask.filter(([id]) => !((prod.get(id)?.cost ?? 0) > 0)).length, paid: paidNow, list: bills.map((b) => ({ no: b.bill_no, total: b.total ?? 0 })),
     lines: ask.filter(([, q]) => q > 0).map(([id, q]) => line(id, q)).sort((a, b) => b.amount - a.amount),
     supply: dayKey(next), morning: round2(morning.reduce((a, x) => a + (x.total ?? 0), 0)), morningBills: morning.length };
@@ -2837,7 +2847,7 @@ export function billTonight(day: number) {
 export function billCover(day: number) {
   const b = billTonight(day), bill = b.total, collected = dashMoney(day).collected, m = indentMoney(day + DAY);
   const last = db.getFirstSync<{ t: number | null }>("SELECT MAX(at) t FROM transfers WHERE to_acct = 'GCMMF' AND kind != 'deposit' AND at < ?", day + DAY)?.t ?? null;
-  const gcmmf = b.avail != null ? round2(b.avail + b.paid) : m.gcmmf == null ? null : round2(m.gcmmf + (b.bills ? b.amount : 0)); // before tonight's bill
+  const gcmmf = b.last != null ? round2(b.last + b.paid + b.credit) : m.gcmmf == null ? null : round2(m.gcmmf + (b.bills ? b.amount : 0)); // before tonight's bill
   const back = crateAccount().days.filter((x) => x.k <= dayKey(day + DAY) && x.credited != null && x.closing != null).pop();
   return { b, bill, back: back ? { k: back.k, crates: back.credited!, amount: round2(back.credited! * b.rate) } : null, collected: round2(collected), diff: round2(collected - bill), bank: m.bank, people: round2(m.people), gcmmf, last,
     left: gcmmf == null || m.bank == null ? null : round2(gcmmf + m.bank + m.people - bill) };

@@ -1831,13 +1831,23 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
     const c = D.billCover(day), im = D.indentMoney(next), r2 = (n: number) => Math.round(n * 100) / 100;
     assert.equal(c.diff, r2(D.dashMoney(day).collected - c.bill), 'short / excess = collected less the bill');
     assert.equal(c.bill, r2(b.goods + b.crates * D.crateRate()), 'crates × deposit are in the bill');
-    if (im.have != null && b.avail == null) assert.equal(c.left, r2(im.have - (b.bills ? b.deposit : c.bill)));
-    const g0 = D.syncSql.all('SELECT * FROM gcmmf WHERE k = ?', D.dayKey(day)) as any[]; // 1.46.48: GCMMF's balance typed today comes off the bill, uploaded or not
-    D.syncSql.run('DELETE FROM gcmmf WHERE k = ?', D.dayKey(day)); assert.equal(D.billTonight(day).pay, null, 'no balance typed today: nothing guessed');
-    D.saveStatement('GCMMF', day, 25.5); const t = D.billCover(day);
-    assert.equal(t.b.pay, r2(c.bill - 25.5 - t.b.paid)); assert.equal(t.gcmmf, r2(25.5 + t.b.paid));
-    D.syncSql.run('DELETE FROM gcmmf WHERE k = ?', D.dayKey(day));
-    for (const r of g0) D.syncSql.run(`INSERT INTO gcmmf(${Object.keys(r).join(',')}) VALUES (${Object.keys(r).map(() => '?').join(',')})`, ...Object.values(r) as any[]);
+    if (im.have != null && b.last == null) assert.equal(c.left, r2(im.have - (b.bills ? b.deposit : c.bill)));
+    { // 1.46.48: money left with GCMMF worked out from the last typed balance, payments, bills and the crates printed on them
+      const yk = D.dayKey(day - 86400e3), g0 = D.syncSql.all('SELECT * FROM gcmmf WHERE k IN (?, ?)', yk, D.dayKey(day)) as any[];
+      D.syncSql.run('DELETE FROM gcmmf WHERE k = ?', D.dayKey(day));
+      const put = (bal: number) => D.syncSql.run('INSERT OR REPLACE INTO gcmmf(k, balance, crates_sent, crate_closing, updated_at, by_name, cash, bank, expenses, exp_note) VALUES (?,?,NULL,200,1,?,NULL,NULL,NULL,?)', yk, bal, 'x', '');
+      put(1000.5); let t = D.billTonight(day); assert.equal(t.last, 1000.5); assert.equal(t.missing, 0);
+      assert.equal(t.pay, r2(t.total - t.credit - 1000.5 - t.paid)); assert.equal(D.billCover(day).gcmmf, r2(1000.5 + t.paid + t.credit));
+      if (!t.bills) { // the bill comes: 20 crates sent, 190 held: 30 empties were credited since 200
+        D.syncSql.run("INSERT INTO purchases(id, bill_no, supplier, bill_date, total, units, created_at, crates_sent, crate_closing) VALUES (991199, '1166000001', 'GCMMF (Amul)', ?, 5000, 10, ?, 20, 190)", D.dayKey(day), next); D.notifyChanged();
+        t = D.billTonight(day); assert.deepEqual([t.exact, t.empties, t.pay], [true, 30, r2(5000 + 3000 - 4500 - 1000.5 - t.paid)]);
+        assert.equal(D.gcmmfLeft(day)!.left, r2(-t.pay!), 'after the bill: what is left is the balance the next evening starts from');
+        D.syncSql.run('DELETE FROM purchases WHERE id = 991199'); D.notifyChanged();
+      }
+      put(-900); t = D.billTonight(day); assert.deepEqual([t.pay, t.missing], [null, 900], 'below zero: payments are not entered');
+      D.syncSql.run('DELETE FROM gcmmf WHERE k = ?', yk);
+      for (const r of g0) D.syncSql.run(`INSERT INTO gcmmf(${Object.keys(r).join(',')}) VALUES (${Object.keys(r).map(() => '?').join(',')})`, ...Object.values(r) as any[]);
+    }
     const sid = D.retailers()[0].id; D.addPayment(sid, 70, 'Cash', 'cover check');
     assert.equal(D.billCover(day).diff, r2(c.diff + 70), 'a payment closes the shortage');
     D.syncSql.run("DELETE FROM payments WHERE note = 'cover check'");
