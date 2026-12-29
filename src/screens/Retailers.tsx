@@ -9,7 +9,7 @@ import { inr, normalizePhone, WEEKDAYS, EVERY_DAY } from '../logic';
 export default function Retailers({ navigation }: any) {
   // 1.43.6 (client 10-Dec-2026: "retailers should not be added with retail customers (counter sale)"): shops and counter customers apart
   const [who, setWho] = useState<'shops' | 'counter'>('shops');
-  const [{ all, split }] = useData(() => ({ all: ((mine) => db.retailers().filter((r) => !mine || mine.has(r.id)))(db.riderShops(db.workDay())), split: db.isDelivery() ? new Map<number, { prev: number; today: number }>() : db.dueSplitMap(db.workDay()) }));
+  const [{ all, split }] = useData(() => ({ all: ((mine) => db.retailers().filter((r) => !mine || mine.has(r.id)))(db.riderShops(db.workDay())), split: db.isDelivery() ? new Map<number, { prev: number; today: number; billed: number }>() : db.dueSplitMap(db.workDay()) }));
   const rs = useMemo(() => all.filter((r) => db.isRetailCustomer(r) === (who === 'counter')), [all, who]);
   const nCounter = all.filter(db.isRetailCustomer).length;
   const [q, setQ] = useState('');
@@ -66,7 +66,7 @@ export default function Retailers({ navigation }: any) {
             <View style={{ alignItems: 'flex-end', gap: 4 }}>
               {db.isDelivery() ? null : r.due > 0 ? <Pill tone="red" text={inr(r.due)} /> : r.due < 0 ? <Pill tone="green" text={'Adv ' + inr(-r.due)} /> : <Pill tone="green" text="Clear" />}
               {/* 1.43.1 (client 9-Dec-2026): old dues and today's due at a glance, and Pay straight from the list */}
-              {!db.isDelivery() && split.get(r.id) && <Text style={[s.sub, s.num, { fontSize: 11 }]}>Old {inr(split.get(r.id)!.prev)} · Today {inr(split.get(r.id)!.today)}</Text>}
+              {!db.isDelivery() && split.get(r.id) && <Text style={[s.sub, s.num, { fontSize: 11 }]}>Old {inr(split.get(r.id)!.prev)} · Today {split.get(r.id)!.today < 1 && split.get(r.id)!.billed > 0 ? 'paid ✓' : inr(split.get(r.id)!.today)}</Text>}
               {r.due > 0 && <Pressable onPress={() => navigation.navigate('Retailer', { id: r.id, pay: true })} hitSlop={6} accessibilityRole="button" accessibilityLabel={`Pay: ${r.name}`}
                 style={{ paddingHorizontal: 12, paddingVertical: 4, borderRadius: 99, backgroundColor: C.butter }}><Text style={{ fontWeight: '800', fontSize: 12, color: C.ink }}>Pay</Text></Pressable>}
             </View>

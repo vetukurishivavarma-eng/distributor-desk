@@ -1621,8 +1621,8 @@ export function collectList(uid: number, slot: CollectSlot | 'all', day: number)
   const paid = new Map(db.getAllSync<{ id: number; v: number; who: string }>(`SELECT retailer_id id, SUM(amount) v, GROUP_CONCAT(DISTINCT by_name) who FROM payments
       WHERE created_at >= ? AND created_at < ? GROUP BY retailer_id`, day, day + DAY).map((x) => [x.id, x]));
   const shops = ids.map((id) => rs.get(id)).filter((r): r is RetailerRow => !!r).map((r) => {
-    const sp = split.get(r.id) ?? { prev: 0, today: 0 }, p = paid.get(r.id);
-    return { id: r.id, name: r.name, area: r.area, route: r.route, phone: r.phone, due: round2(r.due), prev: round2(sp.prev), today: round2(sp.today), paid: round2(p?.v ?? 0), paidBy: p?.who ?? '', how: ways.get(r.id) ?? [], last: last.get(r.id) ?? null };
+    const sp = split.get(r.id) ?? { prev: 0, today: 0, billed: 0 }, p = paid.get(r.id);
+    return { id: r.id, name: r.name, area: r.area, route: r.route, phone: r.phone, due: round2(r.due), prev: round2(sp.prev), today: round2(sp.today), todayPaid: sp.billed > 0 && sp.today < 1, paid: round2(p?.v ?? 0), paidBy: p?.who ?? '', how: ways.get(r.id) ?? [], last: last.get(r.id) ?? null };
   });
   for (const x of shops) for (const w of x.how) totals.set(w.label, round2((totals.get(w.label) ?? 0) + w.amount));
   return { shops, ways: [...totals].map(([label, amount]) => ({ label, amount })), due: round2(shops.reduce((a, x) => a + Math.max(0, x.due), 0)), paid: round2(shops.reduce((a, x) => a + x.paid, 0)),
@@ -1642,10 +1642,10 @@ export function phonepeList(day: number) {
   const bill = new Map(db.getAllSync<{ id: number; at: number }>('SELECT retailer_id id, MAX(created_at) at FROM orders WHERE created_at < ? GROUP BY retailer_id', end).map((x) => [x.id, x.at]));
   const paidToday = new Map(db.getAllSync<{ id: number; v: number }>('SELECT retailer_id id, SUM(amount) v FROM payments WHERE created_at >= ? AND created_at < ? GROUP BY retailer_id', day, end).map((x) => [x.id, x.v]));
   const shops = ids.map((id) => rs.get(id)).filter((r): r is RetailerRow => !!r).map((r) => {
-    const sp = split.get(r.id) ?? { prev: 0, today: 0 }, lp = last.get(r.id) ?? null;
+    const sp = split.get(r.id) ?? { prev: 0, today: 0, billed: 0 }, lp = last.get(r.id) ?? null;
     const days = lp ? Math.max(0, Math.round((dayStart(day) - dayStart(lp.at)) / DAY)) : null; // days since the last payment (0 = today)
     const late = r.due >= 1 && (days == null || days >= PHONEPE_LATE);
-    return { id: r.id, name: r.name, route: r.route, due: round2(r.due), prev: round2(sp.prev), today: round2(sp.today), paidToday: round2(paidToday.get(r.id) ?? 0),
+    return { id: r.id, name: r.name, route: r.route, due: round2(r.due), prev: round2(sp.prev), today: round2(sp.today), todayPaid: sp.billed > 0 && sp.today < 1, paidToday: round2(paidToday.get(r.id) ?? 0),
       lastPaid: lp ? { at: lp.at, amount: round2(lp.amount), mode: payText(lp) } : null, days, lastBill: bill.get(r.id) ?? null, late };
   }).sort((a, b) => Number(b.late) - Number(a.late) || Number(b.due >= 1) - Number(a.due >= 1) || (b.days ?? 1e9) - (a.days ?? 1e9) || b.due - a.due); // not paying, then owing (longest unpaid first), then the rest
   return { shops, due: round2(shops.reduce((a, x) => a + Math.max(0, x.due), 0)), paidToday: round2(shops.reduce((a, x) => a + x.paidToday, 0)),
@@ -3758,7 +3758,7 @@ export function duesSplitByShop(day: number) {
   const start = duesByShopAsOf(day, day + DAY), end = duesByShopAsOf(day + DAY); // a previous due is never "this day's" bill
   const billed = new Map(db.getAllSync<{ id: number; t: number }>('SELECT retailer_id id, SUM(total) t FROM orders WHERE created_at >= ? AND created_at < ? GROUP BY retailer_id', day, day + DAY).map((r) => [r.id, r.t]));
   const rs = new Map(db.getAllSync<{ id: number; name: string; area: string; route: string }>('SELECT id, name, area, route FROM retailers').map((r) => [r.id, r]));
-  return [...end].map(([id, e]) => ({ ...rs.get(id)!, ...splitDue({ start: start.get(id) ?? 0, billed: billed.get(id) ?? 0, end: e }) }))
+  return [...end].map(([id, e]) => ({ ...rs.get(id)!, billed: round2(billed.get(id) ?? 0), ...splitDue({ start: start.get(id) ?? 0, billed: billed.get(id) ?? 0, end: e }) }))
     .filter((x) => x.prev > 0 || x.today > 0);
 }
 /**
@@ -3799,7 +3799,7 @@ export function duesMilkDairy(day: number) {
   return { shops, milk: round2(shops.reduce((a, x) => a + x.milk, 0)), dairy: round2(shops.reduce((a, x) => a + x.dairy, 0)), due: round2(shops.reduce((a, x) => a + x.due, 0)) };
 }
 /** Each shop's due split for `day`: old dues (from before the day) and the day's own bills still unpaid (Retailers list, payment chips). */
-export const dueSplitMap = (day: number) => new Map(duesSplitByShop(day).map((x) => [x.id, { prev: x.prev, today: x.today }]));
+export const dueSplitMap = (day: number) => new Map(duesSplitByShop(day).map((x) => [x.id, { prev: x.prev, today: x.today, billed: x.billed }]));
 /** Shops on the orders given to this delivery login on `day`. */
 export const myShops = (day: number) => new Set(db.getAllSync<{ id: number }>('SELECT DISTINCT retailer_id id FROM orders WHERE assigned_to = ? AND created_at >= ? AND created_at < ?', me, day, day + DAY).map((r) => r.id));
 /**

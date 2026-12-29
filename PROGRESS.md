@@ -2090,3 +2090,5 @@ route (`nextStop`); another spelling of a route joins that route (`sameRoute`); 
 The stock point saved the final count at 11:27 (deliveries done by 9:09), then one product in the morning check at 12:03: `saveShelfCount(morning)` moved the 11:27 count to yesterday, so yesterday's
 closing and today's stock were wrong. `ownFinal(day)`: a count saved after the day's first delivery is that day's own; it never moves (`moveCountsToPrevDay`, `fixTodayCounts`, the red card), and the morning
 check of such a product is refused with the reason (the other products can still be checked). A count finished after midnight, before any delivery, still goes to yesterday.
+Same build, old / today dues: money paid on a day clears that day's bill first, the rest the old dues (`splitDue`; before, the oldest first, so a shop that paid today's bill still showed it).
+Exactly the old dues paid ("Old dues" button) clears those. Lists show "today paid ✓". Total dues, ageing and the milk / dairy split are unchanged (oldest bills first).

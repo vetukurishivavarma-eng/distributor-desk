@@ -544,11 +544,16 @@ console.log('day-book + sales report checks passed');
   assert.deepEqual(splitDues([
     { start: 1000, billed: 500, end: 1500 },  // old 1000 unpaid + 500 billed today
     { start: 1000, billed: 0, end: 700 },   // paid 300 against old dues, nothing new
-    { start: 1000, billed: 500, end: 1200 },  // billed 500, paid 300: payment clears old first -> old 700 + today 500
+    { start: 1000, billed: 500, end: 1200 },  // billed 500, paid 300: the day's bill first -> old 1000 + today 200
     { start: 0, billed: 400, end: 400 },      // new shop today
     { start: -200, billed: 500, end: 300 },   // had an advance, billed 500: owes 300, all of it today's
     { start: 800, billed: 0, end: -50 },    // paid everything and more
-  ]), { prev: 2400, today: 1700 });
+  ]), { prev: 2700, today: 1400 });
+  const { splitDue } = await import('../src/logic.ts');
+  assert.deepEqual(splitDue({ start: 5000, billed: 600, end: 5000 }), { prev: 5000, today: 0 }, "today's bill paid: only the old dues are left");
+  assert.deepEqual(splitDue({ start: 5000, billed: 600, end: 4600 }), { prev: 4600, today: 0 }, 'more than the bill: the rest off the old dues');
+  assert.deepEqual(splitDue({ start: 5000, billed: 600, end: 600 }), { prev: 0, today: 600 }, 'exactly the old dues paid');
+  assert.deepEqual(splitDue({ start: -100, billed: 600, end: 300 }), { prev: 0, today: 300 }, 'an advance and a part payment');
   console.log('dues split checks passed');
 }
 

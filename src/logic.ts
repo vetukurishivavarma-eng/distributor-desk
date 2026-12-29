@@ -1000,15 +1000,17 @@ export function trailKm(pts: LatLng[], step = 0.025) {
 }
 
 /**
- * Split what shops still owe into old dues and the day's bills. Payments clear the oldest dues first, so per shop:
- * previous pending = what it owed at the start of the day, as far as it still owes it now; today = the rest of what it owes now.
+ * Split what shops still owe into old dues and the day's bills. 1.46.51 (client 29-Dec-2026: "already paid today's amount, but still
+ * showing", "it should show old amount"): what was paid / credited during the day clears the day's own bills first, the rest the old
+ * dues. Only a payment of exactly the old dues (the "Old dues" button) clears those.
  * `start` / `end` = the shop's due at the start / end of the day (negative = advance), `billed` = the day's bills. prev + today = all positive dues at the end.
  */
 export function splitDue(x: { start: number; billed: number; end: number }) {
-  // what was paid / credited during the day goes against the old dues first
   const credited = Math.max(0, x.start + x.billed - x.end);
-  const owe = Math.max(0, x.end), old = Math.min(owe, Math.max(0, x.start - credited));
-  return { prev: round2(old), today: round2(owe - old) };
+  const owe = Math.max(0, x.end), bills = Math.max(0, x.billed + Math.min(0, x.start)); // an advance pays the day's bills
+  const oldOnly = x.start > 0 && Math.abs(credited - x.start) < 0.005 && Math.abs(x.billed - x.start) >= 0.005;
+  const today = oldOnly ? owe : Math.min(owe, Math.max(0, bills - credited));
+  return { prev: round2(owe - today), today: round2(today) };
 }
 export function splitDues(shops: { start: number; billed: number; end: number }[]) {
   let prev = 0, today = 0;

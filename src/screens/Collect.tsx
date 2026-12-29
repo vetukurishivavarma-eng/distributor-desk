@@ -75,7 +75,7 @@ export function Collect({ navigation, route }: any) {
                 style={[s.row, { paddingVertical: 9, borderTopWidth: 1, borderColor: C.line, gap: 8 }]}>
                 <View style={{ flex: 1 }}>
                   <Text style={[s.t, { fontSize: 15 }]} numberOfLines={2}>{whole ? '' : `${d.list.shops.indexOf(x) + 1}. `}{x.name}</Text>
-                  <Text style={[s.sub, { fontSize: 12 }]} numberOfLines={2}>{[x.area || x.route, x.prev >= 1 ? `old ${inr(x.prev)}` : '', x.today >= 1 ? `today ${inr(x.today)}` : ''].filter(Boolean).join(' · ')}</Text>
+                  <Text style={[s.sub, { fontSize: 12 }]} numberOfLines={2}>{[x.area || x.route, x.prev >= 1 ? `old ${inr(x.prev)}` : '', x.today >= 1 ? `today ${inr(x.today)}` : x.todayPaid ? 'today paid ✓' : ''].filter(Boolean).join(' · ')}</Text>
                   {x.paid > 0 && !!x.paidBy && <Text style={[s.sub, { fontSize: 12, color: C.green }]}>Taken by {x.paidBy}</Text>}
                 </View>
                 <View style={{ width: 96 }}>
@@ -225,7 +225,7 @@ export function PhonePe({ navigation }: any) {
                   <Text style={[s.t, { fontSize: 15 }]} numberOfLines={1}>{x.name}</Text>
                   <Text style={[s.sub, { fontSize: 12, color: x.late ? C.red : C.sub }]} numberOfLines={1}>
                     {ago(x.days)}{x.lastPaid ? ` · ${inr(x.lastPaid.amount)} ${x.lastPaid.mode}${x.days ? ` on ${dm(x.lastPaid.at)}` : ''}` : ''}</Text>
-                  <Text style={[s.sub, { fontSize: 12 }]} numberOfLines={1}>{[x.route, x.prev >= 1 ? `old ${inr(x.prev)}` : '', x.today >= 1 ? `today ${inr(x.today)}` : '', x.lastBill ? `last bill ${dm(x.lastBill)}` : ''].filter(Boolean).join(' · ')}</Text>
+                  <Text style={[s.sub, { fontSize: 12 }]} numberOfLines={1}>{[x.route, x.prev >= 1 ? `old ${inr(x.prev)}` : '', x.today >= 1 ? `today ${inr(x.today)}` : x.todayPaid ? 'today paid ✓' : '', x.lastBill ? `last bill ${dm(x.lastBill)}` : ''].filter(Boolean).join(' · ')}</Text>
                 </View>
                 <Text style={[s.num, { fontWeight: '800', color: x.due >= 1 ? (x.late ? C.red : '#8A5A0B') : C.green }]}>{x.due >= 1 ? inr(x.due) : '✓'}</Text>
                 <Ionicons name="chevron-forward" size={16} color={C.sub} />

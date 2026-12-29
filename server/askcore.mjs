@@ -429,8 +429,10 @@ function stockPoints(orders, shops, pays) {
 }
 function splitDue(x) {
   const credited = Math.max(0, x.start + x.billed - x.end);
-  const owe = Math.max(0, x.end), old = Math.min(owe, Math.max(0, x.start - credited));
-  return { prev: round2(old), today: round2(owe - old) };
+  const owe = Math.max(0, x.end), bills = Math.max(0, x.billed + Math.min(0, x.start));
+  const oldOnly = x.start > 0 && Math.abs(credited - x.start) < 5e-3 && Math.abs(x.billed - x.start) >= 5e-3;
+  const today = oldOnly ? owe : Math.min(owe, Math.max(0, bills - credited));
+  return { prev: round2(owe - today), today: round2(today) };
 }
 function splitDues(shops) {
   let prev = 0, today = 0;

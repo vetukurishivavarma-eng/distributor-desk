@@ -10,7 +10,7 @@ import { Chip } from './Retailers';
 /**
  * Dues by shop for the working date, apart from Home (Home shows only the day's own figures):
  *  - This day: the day's bills still unpaid.
- *  - Older dues: what shops still owe from before this day (payments clear the oldest dues first).
+ *  - Older dues: what shops still owe from before this day (the day's payments clear the day's bill first, then these).
  *  - Milk / dairy (1.46.6): everything still owed at the end of the day, milk apart from dairy (db.duesMilkDairy).
  */
 export default function Dues({ navigation, route }: any) {
@@ -37,7 +37,7 @@ export default function Dues({ navigation, route }: any) {
           <View style={[s.card, { gap: 2 }]}>
             <Text style={s.label}>{tab === 'today' ? "This day's bills still to collect" : 'Owed from before this day'}</Text>
             <Text style={[{ fontSize: 26, fontWeight: '800', color: total ? C.red : C.green }, s.num]}>{inr(total)}</Text>
-            <Text style={s.sub}>{rows.length} shop{rows.length === 1 ? '' : 's'}{tab === 'prev' ? ' · payments clear the oldest dues first' : ''}</Text>
+            <Text style={s.sub}>{rows.length} shop{rows.length === 1 ? '' : 's'}{tab === 'prev' ? ' · money paid this day clears this day\'s bill first' : ''}</Text>
           </View>
           {tab === 'prev' && db.isOps() && <Btn small kind="ghost" icon="create-outline" title="Set a shop's previous due (from before the app)" onPress={() => navigation.navigate('PrevDues')} />}
         </View>}
