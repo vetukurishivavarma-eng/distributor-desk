@@ -11,9 +11,9 @@ type Way = { mode: string; to: string };
  * How a shop paid, the same choices everywhere (1.46.41, client 26-Dec-2026: "cash, UPI to bank, UPI to Prasad, UPI to any other user"):
  * Cash / UPI to the usual person / UPI to BOI / UPI to another user, picked from the list. `all` = "All ..." buttons, UPI only.
  */
-export default function PayChips({ value, onPick, extra = [], all, upi }: { value: Way | null; onPick: (w: db.PayWay) => void; extra?: db.PayWay[]; all?: boolean; upi?: boolean }) {
+export default function PayChips({ value, onPick, extra = [], all }: { value: Way | null; onPick: (w: db.PayWay) => void; extra?: db.PayWay[]; all?: boolean }) {
   const [open, setOpen] = useState(false), [names, setNames] = useState<string[]>([]);
-  const base = db.payWays().filter((w) => !(all || upi) || w.mode === 'UPI'), is = (w: Way) => !!value && value.mode === w.mode && (w.mode !== 'UPI' || value.to === w.to);
+  const base = db.payWays().filter((w) => !all || w.mode === 'UPI'), is = (w: Way) => !!value && value.mode === w.mode && (w.mode !== 'UPI' || value.to === w.to);
   const other = value?.mode === 'UPI' && value.to && !base.some(is) ? value.to : '';
   const list = (more: string[]) => { const usual = base.map((w) => w.to); setNames([...new Set([...more, session()?.user.name ?? '', ...db.cashPeople()])].filter((n) => n && n !== db.CASH_OFFICE && !usual.includes(n)).sort((a, b) => a.localeCompare(b))); };
   const toggle = () => {

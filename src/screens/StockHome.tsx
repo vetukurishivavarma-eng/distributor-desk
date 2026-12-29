@@ -81,7 +81,7 @@ export default function StockHome({ navigation }: any) {
         <RetailSales x={d.st} navigation={navigation} />
         {d.cash != null && <Step n={2.5} label="2b" icon="cash-outline" title="Cash in hand" done={Math.abs(d.cash) < 0.005}
           sub={`₹${d.cash.toLocaleString('en-IN')} with you · hand over or deposit in the bank`} onPress={() => go('CashHand')} />}
-        {d.coll && <Step n={2.7} label="2c" icon="people-outline" title="Collection: enter shop UPI payments" done={false}
+        {d.coll && <Step n={2.7} label="2c" icon="people-outline" title="Collection: enter cash / UPI from shops" done={false}
           sub={`₹${Math.round(d.coll.l.paid).toLocaleString('en-IN')} paid today · cash with riders ₹${Math.round(d.coll.r.reduce((a, x) => a + x.holds, 0)).toLocaleString('en-IN')}`} onPress={() => go('Collect')} />}
         <Step n={3} icon="cube-outline" title="Uttamam stock point stock" done={false}
           sub={`${d.board.totals.sellable} good packets${d.board.totals.held ? ` + ${d.board.totals.held} leaked held = ${d.board.totals.physical} physical` : ''} · every product`}

@@ -2108,14 +2108,14 @@ export function addPayment(retailerId: number, amount: number, mode: string, not
   db.runSync('INSERT INTO payments(id, retailer_id, amount, mode, note, created_at, by_name, line, upi_to) VALUES (?,?,?,?,?,?,?,?,?)', newId(), retailerId, round2(amount), mode, note, now, editor, line === 'amul' ? '' : line, mode === 'UPI' ? upiTo : '');
   changed();
 }
-/** The stock point login enters a shop's UPI payment (1.46.52, client 29-Dec-2026: "if she receives whatsapp message she can enter the UPI payment"):
- *  only with the admin's "sees all shops' collection" tick, and only UPI; the money stays with the account it went to, never in her cash. */
-export function addShopUpi(retailerId: number, amount: number, to: string, line: BizLine = 'amul') {
+/** The stock point login enters what a shop paid (1.46.52, client 29-Dec-2026: "she also need to take cash and entry upi also"), only with the
+ *  admin's "sees all shops' collection" tick. Cash is then with her; UPI stays with the account it went to. */
+export function addShopPay(retailerId: number, amount: number, w: { mode: string; to: string }, line: BizLine = 'amul') {
   if (!isOps() && !(isStockUser() && collectsAll(me))) need('ops');
   if (!retailer(retailerId)) throw new Error('Shop not found.');
   if (!(amount > 0)) throw new Error('Type the amount.');
-  if (!to.trim()) throw new Error('Choose the account the UPI went to.');
-  addPayment(retailerId, amount, 'UPI', '', line, to.trim());
+  if (w.mode !== 'Cash' && !(w.mode === 'UPI' && w.to.trim())) throw new Error('Choose cash, or the account the UPI went to.');
+  addPayment(retailerId, amount, w.mode, '', line, w.to.trim());
 }
 /** A shop's payments of the working day and the day before, newest first (so the same one is not entered twice). */
 export const recentPays = (retailerId: number, day = workDay()) => db.getAllSync<{ id: number; at: number; amount: number; mode: string; upi_to: string; by: string }>(
