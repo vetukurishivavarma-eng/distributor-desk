@@ -11,9 +11,10 @@ const MIN_V = { deliveries: 2, edits: 3, days: 4, rates: 5, gcmmf: 6, topups: 6,
 const WRITE = { admin: TABLES, ops: TABLES.filter((t) => t !== 'settings' && t !== 'edits' && t !== 'topups'),
    delivery: ['payments', 'returns', 'crates', 'deliveries', 'days', 'orders', 'order_items'], // orders: only NEW "Extra from van" bills (checked below) // days: only its own "load <date> <id>" row (checked below)
    stock: ['stock_moves', 'products', 'orders', 'order_items', 'payments', 'days', 'retailers', 'requests'], partner: [], checker: [] }; // partner (investor), checker: read only // stock point: shelf counts + NEW counter sales (checked below)
+// 1.46.50: and a route's regular rider (route_user:<route>), an active delivery login (checked in checkLinked).
 // 1.46.4: the few settings ops may change (the app asks for ops on them): collection rounds, GCMMF-godown riders, the Balances start date.
 // Before, every settings write from an ops phone was rejected, so ops could not switch a godown rider or start the expected again.
-export const opsSetting = (k) => /^(collect:\d{1,9}|gcmmf_direct|book_from [A-Za-z ]{1,30})$/.test(String(k));
+export const opsSetting = (k) => /^(collect:\d{1,9}|gcmmf_direct|book_from [A-Za-z ]{1,30}|route_user:[^\n]{1,60})$/.test(String(k));
 const DELETE = { admin: TABLES, ops: ['orders', 'order_items', 'crates', 'payments', 'standing', 'rates', 'transfers', 'requests', 'indent', 'expenses'], delivery: [], stock: [], partner: [], checker: [] };
 const MAX_CHANGES = 500;
 
@@ -150,6 +151,11 @@ const live = async (c, t, k) => (await c.query('SELECT d FROM desk_rows WHERE t 
  * - a return linked to an order line: the line must belong to that order, total returned <= delivered qty, credit at the order's rate.
  */
 async function checkLinked(c, me, t, k, d) {
+  if (me.role === 'ops' && t === 'settings' && k.startsWith('route_user:')) { // 1.46.50: a route's rider must be a delivery login that is switched on
+    let w = null; try { w = JSON.parse(d.v); } catch { /* not a person */ }
+    const u = Number.isSafeInteger(w?.id) ? (await c.query("SELECT id, name FROM desk_users WHERE id = $1 AND role = 'delivery' AND active", [w.id])).rows[0] : null;
+    return u ? { k, v: JSON.stringify({ id: u.id, name: u.name }) } : 'Choose a delivery login for this route.';
+  }
   if (me.role === 'ops' && t === 'edits') {
     if (d.what !== 'order' || String(d.id) !== k || !Number.isSafeInteger(d.id) || !Number.isSafeInteger(d.ref))
       return 'Ops can only record an order edit.';

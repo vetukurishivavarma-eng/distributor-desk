@@ -303,13 +303,24 @@ export const retailer = (id: number) => {
 };
 
 type RetailerSave = Pick<Retailer, 'name' | 'phone' | 'area' | 'code' | 'opening_due' | 'credit_limit' | 'route' | 'route_days' | 'route_seq'> & { id?: number; gstin?: string };
+/** 1.46.50: "murthy  auto" is the route "Murthy Auto", not a new one without a rider. */
+export function sameRoute(name: string) {
+  const key = (x: string) => x.trim().replace(/\s+/g, ' ').toLowerCase(), k = key(name);
+  return k ? routes().find((r) => key(r) === k) ?? name.trim().replace(/\s+/g, ' ') : '';
+}
+/** The stop number after the last one on a route (a shop moved there goes last until its number is changed). */
+export const nextStop = (route: string) => (db.getFirstSync<{ n: number | null }>('SELECT MAX(route_seq) n FROM retailers WHERE route = ?', route)?.n ?? 0) + 1;
+/** Today's bills of a shop, not delivered yet, that are with another rider than its route's. */
+export const billsWithOtherRider = (rid: number, route: string) => { const w = routeRider(route), day = workDay();
+  return w ? db.getFirstSync<{ n: number }>(`SELECT COUNT(*) n FROM orders o WHERE o.retailer_id = ? AND o.counter = 0 AND NOT (o.note LIKE ?) AND o.created_at >= ? AND o.created_at < ? AND o.assigned_to > 0 AND o.assigned_to <> ?
+    AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.order_id = o.id)`, rid, NEW_LIKE, day, day + DAY, w.id)!.n : 0; };
 export function saveRetailer(r: RetailerSave) {
   need('ops');
   const old = r.id ? db.getFirstSync<{ l: number }>('SELECT credit_limit l FROM retailers WHERE id = ?', r.id)!.l : 0;
   if (r.credit_limit !== old && !isAdmin()) throw new Error('Only admin can change the credit limit.');
   const gstin = (r.gstin ?? '').trim().toUpperCase();
   if (gstin && !gstinOk(gstin)) throw new Error('Check the GSTIN: 15 characters like 37AACCS3976N1ZN.');
-  const v = [r.name, r.phone, r.area, r.code, r.opening_due, r.credit_limit, r.route, r.route_days, r.route_seq];
+  const v = [r.name, r.phone, r.area, r.code, r.opening_due, r.credit_limit, sameRoute(r.route), r.route_days, r.route_seq];
   if (r.id) {
     db.runSync('UPDATE retailers SET name=?, phone=?, area=?, code=?, opening_due=?, credit_limit=?, route=?, route_days=?, route_seq=? WHERE id=?', [...v, r.id]);
     if (r.gstin !== undefined) db.runSync('UPDATE retailers SET gstin = ? WHERE id = ? AND gstin IS NOT ?', gstin, r.id, gstin);
@@ -756,13 +767,13 @@ const whoOf = (k: string): Who | null => {
 };
 export const routeRider = (route: string): Who | null => (route ? whoOf(`route_user:${route}`) : null);
 export const pointPerson = (): Who | null => whoOf('point_user');
-function setWho(k: string, w: Who | null) {
-  need('admin');
+function setWho(k: string, w: Who | null, role: 'admin' | 'ops' = 'admin') {
+  need(role);
   if (w && w.id > 0) db.runSync('INSERT OR REPLACE INTO settings(k, v) VALUES (?, ?)', k, JSON.stringify({ id: w.id, name: w.name }));
   else db.runSync('DELETE FROM settings WHERE k = ?', k);
   changed();
 }
-export const setRouteRider = (route: string, w: Who | null) => setWho(`route_user:${route}`, w);
+export const setRouteRider = (route: string, w: Who | null) => setWho(`route_user:${route}`, w, 'ops'); // ops too since 1.46.50
 export const setPointPerson = (w: Who | null) => setWho('point_user', w);
 /** Van routes (not the stock point itself) and their riders. */
 export const routeRiders = () => routes().filter((r) => pointOf(r) !== MAIN_POINT).map((route) => ({ route, who: routeRider(route) }));

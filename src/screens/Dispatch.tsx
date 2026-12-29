@@ -36,7 +36,7 @@ export default function Dispatch({ navigation }: any) {
   useFocusEffect(useCallback(() => {
     cloud.riders().then(setRs).catch(() => {});
     cloud.deliverers().then(setAll).catch(() => {});
-    if (db.isAdmin()) cloud.staff().then(setTeam).catch(() => {});
+    cloud.staff().then(setTeam).catch(() => {});
     const load = () => cloud.riderSpots().then(setSpots).catch(() => {});
     load();
     const t = setInterval(load, 60_000); // positions arrive every ~2 min
@@ -97,10 +97,10 @@ export default function Dispatch({ navigation }: any) {
           <Text style={s.h2}>Who takes which route</Text>
           <Text style={s.sub}>Bills made from the orders go straight to the rider of the shop's route. What is not loaded on the vans stays at the Uttamam stock point with its person and is sold there (Uttamam stock point sale, any time).</Text>
           {rr.routes.map(({ route: r, who }) => (
-            <Pressable key={r} disabled={!admin} onPress={() => setSetFor(r)} style={[s.row, { paddingVertical: 6, borderTopWidth: 1, borderColor: C.line }]} accessibilityRole="button">
+            <Pressable key={r} onPress={() => setSetFor(r)} style={[s.row, { paddingVertical: 6, borderTopWidth: 1, borderColor: C.line }]} accessibilityRole="button">
               <Text style={[s.t, { flex: 1, fontWeight: '600' }]}>{r}</Text>
               <Pill tone={who ? 'blue' : 'red'} text={who ? who.name : 'No rider'} />
-              {admin && <Text style={{ color: C.blue, fontWeight: '700' }}>Change</Text>}
+              <Text style={{ color: C.blue, fontWeight: '700' }}>Change</Text>
             </Pressable>
           ))}
           <Pressable disabled={!admin} onPress={() => setSetFor(POINT)} style={[s.row, { paddingVertical: 6, borderTopWidth: 1, borderColor: C.line }]} accessibilityRole="button">
@@ -108,7 +108,7 @@ export default function Dispatch({ navigation }: any) {
             <Pill tone={rr.point ? 'green' : 'red'} text={rr.point ? rr.point.name : 'No one'} />
             {admin && <Text style={{ color: C.blue, fontWeight: '700' }}>Change</Text>}
           </Pressable>
-          {!admin && <Text style={s.sub}>An admin sets these.</Text>}
+          {!admin && <Text style={s.sub}>An admin sets who runs the stock point.</Text>}
           {d.orders.some((o) => !o.delivered_at && db.routeRider(o.route) && db.routeRider(o.route)!.id !== o.assigned_to) && (
             <Btn small icon="git-branch-outline" title="Give open bills to their route's rider" onPress={() => {
               try { const n = db.assignByRoute(db.workDay()); Alert.alert('Done', `${n} bill${n === 1 ? '' : 's'} given to the route riders.`); } catch (e: any) { Alert.alert('Could not assign', e.message); }

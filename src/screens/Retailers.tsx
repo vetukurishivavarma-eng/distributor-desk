@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { FlatList, Text, View, Pressable, ScrollView, Alert } from 'react-native';
+import { FlatList, Text, View, Pressable, ScrollView, Alert, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
@@ -87,14 +87,19 @@ export function Chip({ on, text, onPress }: { on: boolean; text: string; onPress
 
 export function RetailerForm({ value, onClose, onDeleted }: { value: Partial<db.Retailer> | null; onClose: () => void; onDeleted?: () => void }) {
   const [admin] = useData(() => db.isAdmin());
+  const [rts] = useData(() => ({ list: db.routes().map((r) => ({ r, who: db.routeRider(r) })).sort((a, b) => Number(!a.who) - Number(!b.who)) }));
+  const [newRoute, setNewRoute] = useState(false);
+  const tall = useWindowDimensions().height; // the form scrolls, Save stays in view
   const [f, setF] = useState<Record<string, string>>({});
   const [key, setKey] = useState<unknown>(null);
   const [days, setDays] = useState(EVERY_DAY);
   if (value !== key) { // reset the form whenever a different retailer is opened
     setKey(value);
     setF({ name: value?.name ?? '', phone: value?.phone ? value.phone.replace(/^91/, '') : '', area: value?.area ?? '', code: value?.code ?? '', opening_due: value?.opening_due ? String(value.opening_due) : '', credit_limit: value?.credit_limit ? String(value.credit_limit) : '', route: value?.route ?? '', seq: value?.route_seq ? String(value.route_seq) : '', gstin: value?.gstin ?? '' });
-    setDays(value?.route_days ?? EVERY_DAY);
+    setDays(value?.route_days ?? EVERY_DAY); setNewRoute(false);
   }
+  // moved to another route: last stop there; back to its own route: its own number
+  const toRoute = (r: string) => { setNewRoute(false); setF({ ...f, route: r, seq: r === (value?.route ?? '') ? (value?.route_seq ? String(value.route_seq) : '') : r ? String(db.nextStop(r)) : '' }); };
   const save = () => {
     const phone = f.phone.trim() ? normalizePhone(f.phone) : '';
     if (!f.name.trim()) return Alert.alert('Shop name is required');
@@ -106,7 +111,9 @@ export function RetailerForm({ value, onClose, onDeleted }: { value: Partial<db.
     try {
       db.saveRetailer({ id: value?.id, name: f.name.trim(), phone, area: f.area.trim(), code: f.code.trim(), opening_due: due, credit_limit: limit,
         route: f.route.trim(), route_days: days, route_seq: Math.max(0, Math.round(Number(f.seq) || 0)), gstin: (f.gstin ?? '').trim().toUpperCase() });
+      const open = value?.id && f.route.trim() !== (value.route ?? '') ? db.billsWithOtherRider(value.id, db.sameRoute(f.route)) : 0;
       onClose();
+      if (open) Alert.alert('Route changed', `${open} bill${open > 1 ? 's' : ''} of today ${open > 1 ? 'are' : 'is'} still with the earlier rider. To move ${open > 1 ? 'them' : 'it'}: Load the vans, "Give open bills to their route's rider".`);
     } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
   const remove = () => {
@@ -118,14 +125,21 @@ export function RetailerForm({ value, onClose, onDeleted }: { value: Partial<db.
   };
   return (
     <Sheet visible={!!value} onClose={onClose} title={value?.id ? 'Edit retailer' : 'New retailer'}>
+      <ScrollView style={{ maxHeight: Math.round(tall * 0.62) }} contentContainerStyle={{ gap: 12 }} keyboardShouldPersistTaps="handled">
       <Field label="Shop name" value={f.name} onChangeText={(t) => setF({ ...f, name: t })} autoFocus={!value?.id} />
       <Field label="WhatsApp / mobile" value={f.phone} onChangeText={(t) => setF({ ...f, phone: t })} keyboardType="phone-pad" placeholder="98765 43210" />
       <View style={s.row}>
         <View style={{ flex: 1 }}><Field label="Area" value={f.area} onChangeText={(t) => setF({ ...f, area: t })} /></View>
         <View style={{ flex: 1 }}><Field label="Opening due ₹" value={f.opening_due} onChangeText={(t) => setF({ ...f, opening_due: t })} keyboardType="decimal-pad" /></View>
       </View>
+      <Text style={s.label}>Delivery route</Text>
+      <View style={[s.row, { flexWrap: 'wrap', gap: 6 }]}>
+        {rts.list.map(({ r, who }) => <Chip key={r} on={!newRoute && f.route === r} text={`${r} · ${who ? who.name.split(' ')[0] : 'no rider'}`} onPress={() => toRoute(r)} />)}
+        <Chip on={!newRoute && !f.route} text="Collects at the stock point" onPress={() => toRoute('')} />
+        <Chip on={newRoute} text="+ New route" onPress={() => { setNewRoute(true); setF({ ...f, route: '' }); }} />
+      </View>
+      {newRoute && <Field label="New route name" value={f.route} onChangeText={(t) => setF({ ...f, route: t })} placeholder="then choose its rider in Load the vans" />}
       <View style={s.row}>
-        <View style={{ flex: 2 }}><Field label="Route / beat" value={f.route} onChangeText={(t) => setF({ ...f, route: t })} placeholder="e.g. MVP Morning" /></View>
         <View style={{ flex: 1 }}><Field label="Stop no." value={f.seq} onChangeText={(t) => setF({ ...f, seq: t.replace(/\D/g, '') })} keyboardType="number-pad" /></View>
       </View>
       <View style={[s.row, { gap: 6 }]}>
@@ -136,6 +150,7 @@ export function RetailerForm({ value, onClose, onDeleted }: { value: Partial<db.
       <Field label="GSTIN (for GST invoices)" value={f.gstin} onChangeText={(t) => setF({ ...f, gstin: t.toUpperCase() })} autoCapitalize="characters" placeholder="Not registered" />
       <Field label={admin ? 'Credit limit ₹ (0 = none)' : 'Credit limit ₹ (admin sets)'} value={f.credit_limit} editable={admin} placeholder="No limit"
         onChangeText={(t) => setF({ ...f, credit_limit: t })} keyboardType="decimal-pad" style={admin ? undefined : { color: C.sub }} />
+      </ScrollView>
       <View style={s.row}>
         {value?.id && admin ? <Btn kind="danger" icon="trash-outline" title="Delete" onPress={remove} /> : null}
         <Btn style={{ flex: 1 }} icon="checkmark" title="Save" onPress={save} />

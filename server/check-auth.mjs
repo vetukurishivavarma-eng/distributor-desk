@@ -91,6 +91,18 @@ assert.equal((await call('GET', '/auth/me', null, D)).s, 401);
     assert.ok(!(await ok(OD, 'crate_rate')), 'ops: not the crate deposit');
     assert.ok(!(await ok(OD, 'collect:11x')), 'ops: not a look-alike key');
     assert.ok(!(await ok(V, 'collect:11')), 'delivery: no settings');
+    { // 1.46.50: ops may change a route's regular rider (a delivery login), not who runs the stock point
+      const good = async (tok, k, w) => !((await set(tok, k, JSON.stringify(w))).j.rejected ?? []).length, me = { id: v.id, name: 'typed wrongly' };
+      const saved = async () => (await pool.query("SELECT d, deleted FROM desk_rows WHERE t = 'settings' AND k = 'route_user:Hill Auto'")).rows[0];
+      assert.ok(await good(OD, 'route_user:Hill Auto', me), 'ops: route rider');
+      const w = JSON.parse((await saved()).d.v); assert.equal(w.id, v.id); assert.notEqual(w.name, 'typed wrongly', 'the login\'s own name is kept');
+      assert.ok(!(await good(OD, 'route_user:Hill Auto', { id: 1, name: 'x' })), 'ops: only a delivery login');
+      assert.ok(!(await good(OD, 'route_user:Hill Auto', { id: 99999, name: 'x' })), 'ops: only a login there is');
+      assert.ok(!(await good(OD, 'point_user', me)), 'ops: not the stock point person');
+      assert.ok(!(await good(V, 'route_user:Hill Auto', me)), 'delivery: not a route rider');
+      const x = await call('POST', '/sync/push', { changes: [{ t: 'settings', k: 'route_user:Hill Auto', ts: Date.now() + 5, d: null }] }, OD);
+      assert.ok(!(x.j.rejected ?? []).length && (await saved()).deleted, 'ops: no rider');
+    }
   }
   assert.equal((await call('DELETE', `/users/${v.id}`, null, V)).s, 403, 'delivery cannot delete users');
   assert.equal((await call('DELETE', '/users/1', null, A)).s, 400, 'not yourself');

@@ -1090,10 +1090,11 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.deepEqual([D.order(sale.id)!.counter, D.order(sale.id)!.assigned_name], [1, 'Deepika'], 'stock point sale with the stock point person');
   assert.equal(D.vansOut(day).left, before.left + 1, 'a stock point sale is not a van');
   D.setRole('ops', 9);
-  D.assignOrders([o], 0, ''); assert.equal(D.assignByRoute(day) >= 1, true); assert.equal(D.order(o)!.assigned_to, 41, 'give back to route rider');
+  D.assignOrders([o], 77, 'Earlier rider'); { const sh = D.order(o)!.retailer_id; assert.equal(D.billsWithOtherRider(sh, 'Ajay Van'), 1, 'still with the earlier rider'); assert.equal(D.billsWithOtherRider(sh, 'No such route'), 0); }
+  assert.equal(D.assignByRoute(day) >= 1, true); assert.equal(D.billsWithOtherRider(D.order(o)!.retailer_id, 'Ajay Van'), 0); assert.equal(D.order(o)!.assigned_to, 41, 'give back to route rider');
   D.markDelivered(o, {}, 41);
   assert.equal(D.vansOut(day).left, before.left, 'delivered: van done');
-  assert.throws(() => D.setRouteRider('Ajay Van', null), /Admin only|cannot do this/);
+  D.setRole('delivery', 41); assert.throws(() => D.setRouteRider('Ajay Van', null), /Admin only|cannot do this|login/); // ops may since 1.46.50
   D.setRole('admin', 9); D.setRouteRider('Ajay Van', null); assert.equal(D.routeRider('Ajay Van'), null);
 }
 // 1.32.0 day tally: sale booked, collection and where it went, expected cash, book and realised profit
@@ -2707,6 +2708,14 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal(b.before, 0, 'the balance before the statement agrees');
   assert.throws(() => D.enterStatementLine('BOI', line(4, -4321.5, 'NEFT GCMMF'), 'GCMMF'), /already entered/);
   D.setRole('delivery', 8702); assert.throws(() => D.enterStatementLine('BOI', line(5, 10, ''), 'Interest'), /login|cannot/i); D.setRole('admin', 9);
+}
+{ // 1.46.50: a shop's route is one of the routes there are; ops may change a route's rider
+  D.setRole('ops', 9); const nr = (name: string, route: string, seq: number) => { D.saveRetailer({ name, phone: '', area: '', code: name, opening_due: 0, credit_limit: 0, route, route_days: 127, route_seq: seq }); return D.retailers().find((r) => r.name === name)!; };
+  const a = nr('Beat A', 'Hill Auto', 4), b = nr('Beat B', '  hill   AUTO ', D.nextStop('Hill Auto'));
+  assert.deepEqual([a.route, b.route, b.route_seq], ['Hill Auto', 'Hill Auto', 5], 'another spelling is not a new route'); assert.equal(D.sameRoute(' New  Beat '), 'New Beat');
+  D.setRouteRider('Hill Auto', { id: 8601, name: 'Hill rider' }); assert.equal(D.routeRider('Hill Auto')!.id, 8601);
+  assert.throws(() => D.setPointPerson({ id: 8601, name: 'x' }), /login|admin/i, 'who runs the stock point: admin only');
+  D.setRouteRider('Hill Auto', null); assert.equal(D.routeRider('Hill Auto'), null); D.setRole('admin', 9);
 }
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');

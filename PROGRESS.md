@@ -2080,3 +2080,8 @@ day first, a file that does not add up is refused). Original balance against exp
 statement are listed, payments without a payer get named (`nameGcmmfPayer`; a bank line to GCMMF names the existing entry instead of adding a second). GCMMF original = deposit (setting
 `gcmmf_deposit`, worked out the first time) − ledger closing − crates × ₹150, so that night's bills must be scanned first. Checks: `scripts/statement-check.mts`.
 Not seen yet: a real BOI / Central Bank file (headings are guessed by name).
+
+## 1.46.50 (build 176), 29-Dec-2026: delivery routes
+Shop form: the route is chosen from buttons (route + rider; no-rider routes last; "Collects at the stock point"; "+ New route" is the only place a name is typed). Moving a shop puts it last on the new
+route (`nextStop`); another spelling of a route joins that route (`sameRoute`); bills of today still with the earlier rider are pointed out. Ops may change a route's regular rider
+(`route_user:*` in `opsSetting`; the server accepts only an active delivery login and writes its own name); who runs the stock point stays admin only. Collection rounds are separate and do not move.
