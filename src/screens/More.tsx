@@ -93,6 +93,7 @@ export default function More({ navigation }: any) {
             {st.lastErr ? `\nLast try failed: ${st.lastErr}` : ''}</Text>
           <Text style={s.sub}>All phones share the same shops, orders and stock through the server. Changes sync by themselves; it works offline and catches up later.</Text>
           <Text style={s.t}>Logged in as {me?.name} ({me?.role})</Text>
+          {db.isOps() && !cloud.ownLogin() && <Btn icon="log-in-outline" title={me?.role === 'admin' ? "Open a user's login" : "Open a rider's login"} onPress={() => navigation.navigate('OpenLogin')} />}
           {me?.role === 'admin' && <Btn kind="ghost" icon="people-outline" title="Users (admin, ops, delivery, stock point, investor, checker)" onPress={() => navigation.navigate('Users')} />}
           {me?.role === 'admin' && <Btn kind="ghost" icon="shield-checkmark-outline" title="Checks: every mismatch (what the checker login sees)" onPress={() => navigation.navigate('Checks')} />}
           {me?.role === 'admin' && <Btn kind="ghost" icon="create-outline" title="Corrections log (who changed what)" onPress={() => navigation.navigate('Corrections')} />}
@@ -100,7 +101,7 @@ export default function More({ navigation }: any) {
           <Btn icon="sync-outline" title="Sync now" busy={st.busy} onPress={() => run('sync', () => syncNow())} />
           {!db.isOps() && db.canMarkPays() && <Btn kind="ghost" icon="checkbox-outline" title="How each shop paid (cash / UPI account, from 1 Dec)" onPress={() => navigation.navigate('MarkPayments')} />}
           {cloud.canUploadBills() && <Btn kind="ghost" icon="document-text-outline" title={db.isOps() ? 'Bills: scan or upload, AI summary' : 'Bills: scan or upload'} onPress={() => navigation.navigate('Bills')} />}
-          <Btn kind="ghost" icon="log-out-outline" title="Log out" onPress={() => cloud.signOut()} />
+          {!cloud.ownLogin() && <Btn kind="ghost" icon="log-out-outline" title="Log out" onPress={() => cloud.signOut()} />}
           {Platform.OS !== 'web' && <Btn kind="ghost" icon="arrow-up-circle-outline" title={`Check for updates (this is ${appVersion()})`} busy={busy === 'update'} onPress={updateNow} />} {/* the website always loads the newest version */}
         </View>
 

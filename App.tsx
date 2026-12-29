@@ -43,6 +43,7 @@ import StockPoints from './src/screens/StockPoints';
 import CorrectionsLog from './src/screens/Corrections';
 import DayClose from './src/screens/DayClose';
 import Users from './src/screens/Users';
+import OpenLogin, { OpenedBar } from './src/screens/OpenLogin';
 import Dispatch, { MyDeliveries } from './src/screens/Dispatch';
 import { startDutyWatch } from './src/track'; // also defines the background location task at startup
 import Login from './src/screens/Login';
@@ -115,7 +116,9 @@ export default function App() {
       <StatusBar style="dark" />
       {updating ? <Text style={{ backgroundColor: C.blue, color: '#fff', textAlign: 'center', paddingTop: 36, paddingBottom: 8, fontWeight: '700' }}>{updating}</Text> : null}
       {who ? <LiveBar /> : null}
-      {!who ? <Login /> : <NavigationContainer theme={theme}>
+      {who ? <OpenedBar /> : null}
+      {/* another login opened: start again from its own Home */}
+      {!who ? <Login /> : <NavigationContainer key={who.token} theme={theme}>
         <Stack.Navigator screenOptions={{ headerStyle: { backgroundColor: C.bg }, headerShadowVisible: false, headerTitleStyle: { fontWeight: '800', color: C.ink }, headerTintColor: C.blue }}>
           <Stack.Screen name="Tabs" component={Tabs} options={{ headerShown: false }} />
           <Stack.Screen name="NewOrder" component={NewOrder} options={{ title: 'New bill' }} />
@@ -127,6 +130,7 @@ export default function App() {
           <Stack.Screen name="PhonePe" component={PhonePe} options={{ title: 'PhonePe shops' }} />
           <Stack.Screen name="RouteOrders" component={RouteOrders} options={{ title: 'Standing orders' }} />
           <Stack.Screen name="Reports" component={Reports} options={{ title: 'Reports' }} />
+          <Stack.Screen name="OpenLogin" component={OpenLogin} options={{ title: "Open a user's login" }} />
           <Stack.Screen name="Users" component={Users} options={{ title: 'Users' }} />
           <Stack.Screen name="PrevDues" component={PrevDues} options={{ title: 'Previous dues' }} />
           <Stack.Screen name="Bills" component={Bills} options={{ title: 'Bills (purchase)' }} />

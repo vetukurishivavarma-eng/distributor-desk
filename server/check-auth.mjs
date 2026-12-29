@@ -91,6 +91,19 @@ assert.equal((await call('GET', '/auth/me', null, D)).s, 401);
     assert.ok(!(await ok(OD, 'crate_rate')), 'ops: not the crate deposit');
     assert.ok(!(await ok(OD, 'collect:11x')), 'ops: not a look-alike key');
     assert.ok(!(await ok(V, 'collect:11')), 'delivery: no settings');
+    { // 1.46.52: open another person's login: an admin any, ops the riders' only; it ends with the opener's own rights
+      const mk = async (username, role) => (await call('POST', '/users', { username, password: 'openpass', role }, A)).j.id, inn = async (u) => (await call('POST', '/auth/login', { username: u, password: 'openpass' })).j.token;
+      const rid = await mk('oprider', 'delivery'), sid = await mk('opstock', 'stock'), oid = await mk('opops', 'ops'), shop = await mk('opshop', 'retail'), OP = await inn('opops'), RR = await inn('oprider');
+      const open = (id, tok) => call('POST', '/auth/open', { id }, tok), names = async (tok) => (await call('GET', '/auth/open', undefined, tok)).j;
+      assert.ok((await names(A)).some((u) => u.id === sid) && (await names(OP)).every((u) => u.role === 'delivery') && !(await names(RR)).length);
+      for (const [id, tok] of [[sid, OP], [oid, RR], [sid, RR], [shop, A]]) assert.equal((await open(id, tok)).s, 403);
+      const r = await open(rid, OP); assert.equal(r.s, 200); const T = r.j.token; assert.equal((await call('GET', '/auth/me', undefined, T)).j.id, rid);
+      assert.equal((await open(rid, T)).s, 403, 'not from an opened login'); assert.equal((await call('GET', '/users', undefined, T)).s, 403, 'only what the rider may do');
+      const k = 'load 2027-01-01 ' + rid; assert.ok(!((await call('POST', '/sync/push', { changes: [{ t: 'days', k, ts: Date.now(), d: { k, closed_at: 1, by_name: 'x', summary: '{}' } }] }, T)).j.rejected ?? []).length);
+      const st = (await open(sid, A)).j.token; assert.equal((await call('GET', '/auth/me', undefined, st)).j.role, 'stock');
+      await call('POST', '/auth/logout', {}, st); assert.equal((await call('GET', '/auth/me', undefined, st)).s, 401); assert.equal((await call('GET', '/auth/me', undefined, A)).s, 200, 'the own login stays');
+      await call('PATCH', '/users/' + oid, { role: 'checker' }, A); assert.equal((await call('GET', '/auth/me', undefined, T)).s, 401, 'ops no more: the opened login ends'); assert.equal((await call('GET', '/auth/me', undefined, RR)).s, 200);
+    }
     { // 1.46.51: the day's shortage record: the stock point login may write it, a rider not
       await call('POST', '/users', { username: 'stkshort', password: 'stkpass2', role: 'stock' }, A); const SK = (await call('POST', '/auth/login', { username: 'stkshort', password: 'stkpass2' })).j.token;
       const put = async (tok, k) => !((await call('POST', '/sync/push', { changes: [{ t: 'days', k, ts: Date.now(), d: { k, closed_at: Date.now(), by_name: 'x', summary: '{}' } }] }, tok)).j.rejected ?? []).length;

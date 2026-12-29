@@ -7,7 +7,7 @@
 import { AppState } from 'react-native';
 import { notifyChanged, subscribe, syncSql } from './db';
 import { getState, setState, syncOnce, Transport } from './syncengine';
-import { call, onSession, session, refreshMe } from './cloud';
+import { call, onSession, openLoginNow, session, refreshMe, signOut } from './cloud';
 import { SCHEMA_VERSION } from './schema';
 
 const transport: Transport = {
@@ -74,3 +74,11 @@ export function startSync() {
   })();
   return () => { stopped = true; clearInterval(every); sub.remove(); unsub(); clearTimeout(t); };
 }
+
+/** Everything typed under this login must reach the server before the login changes: the server names each entry after the login that sends it. */
+async function sendAll() {
+  for (let i = 0; i < 3; i++) { if (running) await running.catch(() => {}); await syncNow(); if (!unsent().n) return; }
+  throw new Error('Some entries are still going to the server. Wait a moment and try again.');
+}
+export async function openLogin(id: number) { await sendAll(); await openLoginNow(id); }
+export async function backToOwn() { await sendAll(); await signOut(); }

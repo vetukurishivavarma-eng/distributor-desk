@@ -40,7 +40,7 @@ export async function call<T>(method: string, path: string, body?: unknown, auth
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const j = await res.json().catch(() => ({}));
-    if (res.status === 401 && auth) setSession(null); // expired, or the admin switched this user off
+    if (res.status === 401 && auth && session()?.token === tok) endSession(); // expired, or the admin switched this user off
     if (!res.ok) throw new Error(j.error ?? `Server error ${res.status}`);
     return j as T;
   } catch (e: any) {
@@ -56,10 +56,12 @@ export async function refreshMe() {
   const s = session();
   if (!s) return;
   const u = await call<User>('GET', '/auth/me');
+  if (session()?.token !== s.token) return; // another login was opened meanwhile
   if (u && (u.role !== s.user.role || !!u.can_bills !== !!s.user.can_bills || !!u.can_receive_bills !== !!s.user.can_receive_bills || u.name !== s.user.name)) setSession({ token: s.token, user: { ...s.user, ...u } });
 }
 export const needsSetup = async () => (await call<{ needsSetup: boolean }>('GET', '/auth/status', undefined, false)).needsSetup;
 export async function signIn(setup: boolean, username: string, password: string, name?: string) {
+  put('own', '');
   const r = await call<{ token: string; user: User }>('POST', setup ? '/auth/setup' : '/auth/login', { username, password, name }, false);
   setSession(r);
   // Every phone install has a device number: row ids it creates are device * 1e9 + counter, so two phones never clash.
@@ -68,7 +70,19 @@ export async function signIn(setup: boolean, username: string, password: string,
     catch (e) { setSession(null); throw new Error('Logged in, but this phone could not be registered with the server. ' + (e as Error).message); }
   }
 }
-export async function signOut() { try { await call('POST', '/auth/logout'); } catch { /* offline: still log out here */ } setSession(null); }
+export async function signOut() { try { await call('POST', '/auth/logout'); } catch { /* offline: still log out here */ } endSession(); }
+// ---- another person's login opened from one's own (1.46.52): the own login waits here and comes back when the opened one ends ----
+/** The own login while another one is open, else null. */
+export const ownLogin = (): { token: string; user: User } | null => { try { return JSON.parse(get('own') || 'null'); } catch { return null; } };
+function endSession() { const own = ownLogin(); put('own', ''); setSession(own); }
+export type Openable = { id: number; username: string; name: string; role: Role };
+export const openable = () => call<Openable[]>('GET', '/auth/open');
+/** Only through sync.openLogin, which sends everything typed here first. */
+export async function openLoginNow(id: number) {
+  const own = session(); if (!own || ownLogin()) throw new Error('Go back to your own login first.');
+  const r = await call<{ token: string; user: User }>('POST', '/auth/open', { id });
+  put('own', JSON.stringify(own)); setSession(r);
+}
 export const users = () => call<AppUser[]>('GET', '/users');
 /** Admin: delete all shared business data on every phone (server backs up first; logins + business details stay). */
 export const clearAll = () => call<{ cleared: number; bills: number; undo: number }>('POST', '/admin/clear');

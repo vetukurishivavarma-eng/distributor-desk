@@ -416,6 +416,8 @@ const server = http.createServer(async (req, res) => {
       if (me && !ACCESS[area(path)].includes(me.role) && !billUploader) throw httpErr(403, 'Your role cannot do this.');
     }
     if (path === '/auth/me') return json(res, 200, me);
+    if (path === '/auth/open' && req.method === 'GET') return json(res, 200, await auth.openable(pool, me));
+    if (path === '/auth/open' && req.method === 'POST') return json(res, 200, await auth.openLogin(pool, me, Number((await authBody())?.id) || 0));
     if (path === '/cash/recipients' && req.method === 'GET') {
       if (me.role !== 'admin' && me.role !== 'ops') {
         const { rowCount } = await pool.query("SELECT 1 FROM desk_rows WHERE t='settings' AND k=$1 AND NOT deleted AND d->>'v'='1'", [`cash_handover:${me.id}`]);

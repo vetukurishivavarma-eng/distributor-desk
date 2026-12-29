@@ -28,6 +28,7 @@ export async function initSync(pool) {
     -- every change any phone sends, kept for good (never pulled by phones): who changed what, from what to what, when (5-Dec-2026)
     CREATE TABLE IF NOT EXISTS desk_history(id BIGSERIAL PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT now(), t TEXT NOT NULL, k TEXT NOT NULL,
       by_user INT, old_d JSONB, new_d JSONB, old_by INT, ts BIGINT);
+    ALTER TABLE desk_history ADD COLUMN IF NOT EXISTS via INT; -- 1.46.52: the admin / ops who had this login open
     CREATE INDEX IF NOT EXISTS ix_desk_history_tk ON desk_history(t, k);
     CREATE INDEX IF NOT EXISTS ix_desk_history_at ON desk_history(at);`);
   // 1.17.0: bills made before the app recorded who made them get the name of the login that sent them to the server (by_user).
@@ -131,8 +132,8 @@ export async function push(pool, me, body) {
       if (!del && ch.t === 'gcmmf' && cur && !cur.deleted) for (const f of ['bank', 'expenses', 'exp_note']) if (!(f in d) && cur.d[f] != null) d = { ...d, [f]: cur.d[f] };
       const newD = del ? null : d, oldD = cur && !cur.deleted ? cur.d : null;
       if (same(newD) !== same(oldD)) // the history: only real changes (a phone re-sending the same row is not one)
-        await c.query('INSERT INTO desk_history(t, k, by_user, old_d, new_d, old_by, ts) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-          [ch.t, ch.k, me.id, oldD == null ? null : JSON.stringify(oldD), newD == null ? null : JSON.stringify(newD), cur?.by_user ?? null, ts]);
+        await c.query('INSERT INTO desk_history(t, k, by_user, via, old_d, new_d, old_by, ts) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+          [ch.t, ch.k, me.id, me.opened_by ?? null, oldD == null ? null : JSON.stringify(oldD), newD == null ? null : JSON.stringify(newD), cur?.by_user ?? null, ts]);
       await c.query(`INSERT INTO desk_rows(t, k, d, ts, deleted, seq, by_user) VALUES ($1, $2, $3, $4, $5, nextval('desk_row_seq'), $6)
         ON CONFLICT (t, k) DO UPDATE SET d = EXCLUDED.d, ts = EXCLUDED.ts, deleted = EXCLUDED.deleted, seq = EXCLUDED.seq, by_user = EXCLUDED.by_user`,
         [ch.t, ch.k, del ? null : JSON.stringify(d), ts, del, me.id]);

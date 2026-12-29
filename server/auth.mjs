@@ -39,6 +39,8 @@ export async function initAuth(pool) {
   // 1.25.3: a login that is not ops/admin may still upload GCMMF bills (switched on per login by admin; e.g. a van driver)
   await pool.query('ALTER TABLE desk_users ADD COLUMN IF NOT EXISTS can_bills BOOLEAN NOT NULL DEFAULT false');
   await pool.query('ALTER TABLE desk_users ADD COLUMN IF NOT EXISTS can_receive_bills BOOLEAN NOT NULL DEFAULT false');
+  // 1.46.52: a login opened by an admin / ops from their own login: whose it really is
+  await pool.query('ALTER TABLE desk_sessions ADD COLUMN IF NOT EXISTS opened_by INT');
   // the stock point login (1.23.0): widen the role check on an existing table
   await pool.query(`ALTER TABLE desk_users DROP CONSTRAINT IF EXISTS desk_users_role_check;
     ALTER TABLE desk_users ADD CONSTRAINT desk_users_role_check CHECK (role IN ('admin','ops','delivery','stock','partner','checker','retail'))`);
@@ -94,12 +96,32 @@ export async function login(pool, b, ip) {
   return newSession(pool, r);
 }
 
+/**
+ * Open another person's login without the password (client 29-Dec-2026): an admin any login, ops the riders' only. It ends after 12 hours,
+ * when the opener logs out of it, and at once when the opener is switched off or loses the role (userFor checks it on every call).
+ */
+const MAY_OPEN = "(o.role = 'admin' OR (o.role = 'ops' AND u.role = 'delivery'))";
+export async function openable(pool, me) {
+  if (me.opened_by) return [];
+  return (await pool.query(`SELECT u.id, u.username, u.name, u.role FROM desk_users u JOIN desk_users o ON o.id = $1
+    WHERE u.active AND u.deleted_at IS NULL AND u.id <> o.id AND u.role <> 'retail' AND ${MAY_OPEN} ORDER BY u.name`, [me.id])).rows;
+}
+export async function openLogin(pool, me, id) {
+  if (me.opened_by) throw httpErr(403, 'Go back to your own login first.');
+  const u = (await pool.query(`SELECT u.* FROM desk_users u JOIN desk_users o ON o.id = $1 WHERE u.id = $2 AND u.active AND u.deleted_at IS NULL AND u.id <> o.id AND u.role <> 'retail' AND ${MAY_OPEN}`, [me.id, id])).rows[0];
+  if (!u) throw httpErr(403, 'You cannot open this login.');
+  const token = randomBytes(32).toString('hex');
+  await pool.query("INSERT INTO desk_sessions(token, user_id, expires, opened_by) VALUES ($1, $2, now() + interval '12 hours', $3)", [sha(token), u.id, me.id]);
+  return { token, user: { id: u.id, username: u.username, name: u.name, role: u.role, can_bills: !!u.can_bills, can_receive_bills: !!u.can_receive_bills } };
+}
+
 /** User for a Bearer token, or null. */
 export async function userFor(pool, header) {
   const m = /^Bearer ([0-9a-f]{64})$/.exec(header ?? '');
   if (!m) return null;
   const { rows } = await pool.query(
-    'SELECT u.id, u.username, u.name, u.role, u.can_bills, u.can_receive_bills FROM desk_sessions s JOIN desk_users u ON u.id = s.user_id WHERE s.token = $1 AND s.expires > now() AND u.active',
+    `SELECT u.id, u.username, u.name, u.role, u.can_bills, u.can_receive_bills, s.opened_by FROM desk_sessions s JOIN desk_users u ON u.id = s.user_id LEFT JOIN desk_users o ON o.id = s.opened_by
+      WHERE s.token = $1 AND s.expires > now() AND u.active AND (s.opened_by IS NULL OR (o.active AND ${MAY_OPEN}))`,
     [sha(m[1])]);
   return rows[0] ?? null;
 }
@@ -143,7 +165,7 @@ export async function updateUser(pool, id, b, me) {
   await pool.query('UPDATE desk_users SET role = $2, active = $3, name = COALESCE($4, name), pass = COALESCE($5, pass), can_bills = COALESCE($6, can_bills), can_receive_bills = CASE WHEN $2 = \'stock\' THEN COALESCE($7, can_receive_bills) ELSE false END WHERE id = $1',
     [id, role, active, b.name ? String(b.name).trim().slice(0, 60) : null, b.password ? hashPassword(b.password) : null, b.can_bills ?? null, b.can_receive_bills ?? null]);
   // A password reset or a deactivation ends that person's sessions (except the admin's own current one).
-  if (b.password || !active) await pool.query('DELETE FROM desk_sessions WHERE user_id = $1 AND ($2::int IS NULL OR user_id <> $2)', [id, me?.id ?? null]);
+  if (b.password || !active) await pool.query('DELETE FROM desk_sessions WHERE (user_id = $1 OR opened_by = $1) AND ($2::int IS NULL OR user_id <> $2)', [id, me?.id ?? null]);
   return (await pool.query('SELECT id, username, name, role, active, at, can_bills, can_receive_bills FROM desk_users WHERE id = $1', [id])).rows[0];
 }
 

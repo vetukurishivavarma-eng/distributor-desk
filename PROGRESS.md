@@ -2096,3 +2096,6 @@ Same build: "Morning stock check" is shown as "<godown rider's first name> retur
 Same build, "Shortage and excess" (`ShortTrail.tsx`, card on Home, the stock point home and each rider's own home): per person (godown rider, stock point, each rider with bills) short red, excess
 orange, OK green, "not counted yet" with a button to the count. `shortPeople(day)` from `shortTrail`; packets at the shop rate (never the landing price, riders see it). One `days` row a day, "short <date> 0"
 (`recordShort`: after a van-back, return-stock or final count, once after the day is over, and when ops open a day that differs). `shortMonth`: from 1-Jan-2027 (`SHORT_FROM`), carried forward to the month end, then 0.
+## 1.46.52 (build 178): open another person's login
+More > "Open a user's login" (admin: everyone but the shop login; ops: riders only), no password. `desk_sessions.opened_by`, 12 hours, `auth.openLogin` / `userFor` check the opener's rights on every call; `desk_history.via` = who
+really typed. Entries carry the opened person's name (cash too). The phone keeps the own login in `cloud.own`; everything typed is sent before the login changes (`sync.openLogin`, `backToOwn`); no GPS while opened.

@@ -5,7 +5,7 @@ import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { AppState, Platform } from 'react-native';
 const WEB = Platform.OS === 'web'; // the website does not track location (phones only)
-import { call, onSession, session } from './cloud';
+import { call, onSession, ownLogin, session } from './cloud';
 import * as db from './db';
 import { dayStart } from './logic';
 
@@ -33,7 +33,7 @@ let lastFlush = 0;
 let flushing = false;
 /** Send queued points (max 200 per call). */
 export async function flush() {
-  if (flushing || session()?.user.role !== 'delivery') return;
+  if (flushing || session()?.user.role !== 'delivery' || ownLogin()) return;
   flushing = true;
   lastFlush = Date.now();
   try {
@@ -52,7 +52,7 @@ export function onDuty() {
   const h = new Date().getHours();
   if (h < 5 || h >= 21) return false;
   const u = session()?.user;
-  if (!u || u.role !== 'delivery') return false;
+  if (!u || u.role !== 'delivery' || ownLogin()) return false; // opened by an admin / ops: this phone is not with the rider
   return db.dispatchOrders(dayStart(Date.now()), u.id).some((o) => !o.delivered_at);
 }
 
@@ -105,7 +105,7 @@ export async function syncTracking() {
 
 /** Where "delivered" is marked (proof of delivery). Null if no permission or no fix within a few seconds. */
 export async function stampPosition(): Promise<{ lat: number; lng: number } | null> {
-  if (WEB) return null;
+  if (WEB || ownLogin()) return null;
   try {
     if (!(await Location.getForegroundPermissionsAsync()).granted) return null;
     const last = await Location.getLastKnownPositionAsync({ maxAge: 60_000, requiredAccuracy: 50 });
