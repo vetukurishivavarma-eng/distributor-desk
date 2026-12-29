@@ -200,8 +200,8 @@ async function checkLinked(c, me, t, k, d) {
         ? d : 'A receipt needs a bill number, a total and positive quantities.';
     }
     // load given to a rider (1.38.1) and what came back on the van (1.40.0): only "given|back <date> <rider id>" rows, never a day close
-    // "gcmmf <date> 0" = packets GCMMF sent extra or short (1.46.44)
-    if (t === 'days') return /^(?:(given|back) \d{4}-\d{2}-\d{2} \d+|gcmmf \d{4}-\d{2}-\d{2} 0)$/.test(String(k)) && d.k === k ? d : 'The stock point login can only save the load given to a rider and what came back.';
+    // "gcmmf <date> 0" = packets GCMMF sent extra or short (1.46.44); "short <date> 0" = the day's shortage and excess per person (1.46.51)
+    if (t === 'days') return /^(?:(given|back) \d{4}-\d{2}-\d{2} \d+|(gcmmf|short) \d{4}-\d{2}-\d{2} 0)$/.test(String(k)) && d.k === k ? d : 'The stock point login can only save the load given to a rider and what came back.';
     // the stock point login counts the shelf: count rows only; a product row it sends (its phone's stock cache) changes nothing
     // leaked packets: sent to GCMMF / destroyed / found change no stock (qty 0); good packets GCMMF gives back for them (1.37.2) are stock in
     if (t === 'stock_moves') {

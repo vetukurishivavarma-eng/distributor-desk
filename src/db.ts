@@ -1476,10 +1476,10 @@ export function vanBackPlan(day: number, onlyRider?: number) {
  * the rest, and the stock point loads the other riders). Each hand-over is checked: GCMMF's bill ± extra / short -> godown rider -> stock
  * point -> riders. short > 0 = packets missing with them, < 0 = more than there should be; null = that count is not typed yet.
  */
-export type ShortStep = { who: string; kind: 'godown' | 'rider' | 'shelf'; text: string; short: number | null };
+export type ShortStep = { uid: number; who: string; kind: 'godown' | 'rider' | 'shelf'; text: string; short: number | null };
 export function shortTrail(day: number) {
   const r3 = round3, sent = gcmmfSent(day), ids = directRiders(), plan = loadPlan(day).filter((x) => ids.has(x.uid));
-  const who = plan.map((x) => x.name).join(', ') || 'Godown rider';
+  const who = plan.map((x) => x.name).join(', ') || 'Godown rider', gid = plan[0]?.uid ?? [...ids][0] ?? 0;
   const billedTo = new Map(db.getAllSync<{ p: number; uid: number; q: number }>(`SELECT i.product_id p, o.assigned_to uid, SUM(i.qty) q FROM order_items i JOIN orders o ON o.id = i.order_id
     WHERE o.counter = 0 AND i.product_id IS NOT NULL AND o.created_at >= ? AND o.created_at < ? GROUP BY 1, 2`, day, day + DAY).map((x) => [`${x.p}|${x.uid}`, x.q]));
   const vans = vanBackPlan(day).filter((x) => !ids.has(x.uid)), billed = [...billedTo.keys()].some((k) => ids.has(Number(k.split('|')[1]))), now = directLoads(day).total;
@@ -1489,15 +1489,17 @@ export function shortTrail(day: number) {
     if (countKey(b.name)) { /* paneer cartons are counted as one product: the bill per carton size cannot be compared */ }
     else if (s && b.recv > 0 && b.morningReceived != null) {
       const gave = Math.min(s.g, sold); phantom = r3(Math.max(0, s.t - gave)); // counted into the stock for the rider, but not with any shop
-      steps.push({ who, kind: 'godown', short: r3(b.recv + s.x - gave - b.morningReceived), text: `GCMMF sent ${r3(b.recv + s.x)} − shops ${gave} − given to the stock point ${b.morningReceived}` });
-    } else if (b.recv > 0 && ids.size) steps.push({ who, kind: 'godown', short: null, text: `Not typed in ${returnStock()} yet` });
+      steps.push({ uid: gid, who, kind: 'godown', short: r3(b.recv + s.x - gave - b.morningReceived), text: `GCMMF sent ${r3(b.recv + s.x)} − shops ${gave} − given to the stock point ${b.morningReceived}` });
+    } else if (b.recv > 0 && ids.size) steps.push({ uid: gid, who, kind: 'godown', short: null, text: `Not typed in ${returnStock()} yet` });
     for (const v of vans) {
       const l = v.lines.find((x) => x.key === `p${b.id}`); if (!l || !(l.took || l.sold || l.returned || l.good || l.leaked)) continue;
-      steps.push({ who: v.name, kind: 'rider', short: v.saved ? r3(l.took - l.sold + l.returned - (l.good ?? 0) - (l.leaked ?? 0)) : null,
+      steps.push({ uid: v.uid, who: v.name, kind: 'rider', short: v.saved ? r3(l.took - l.sold + l.returned - (l.good ?? 0) - (l.leaked ?? 0)) : null,
         text: `Loaded ${l.took} − shops ${l.sold}${l.returned ? ` + shops gave back ${l.returned}` : ''}${v.saved ? ` − brought back ${r3((l.good ?? 0) + (l.leaked ?? 0))}` : ' · van not counted back yet'}` });
     }
     const should = r3(b.sellable - phantom);
-    if (b.checked) steps.push({ who: 'Stock point', kind: 'shelf', short: b.finalCounted ? r3(should - b.closing) : null, text: `Should be ${should}${b.finalCounted ? ` − counted ${b.closing}` : ' · final count not done yet'}` });
+    if (b.checked) steps.push({ uid: 0, who: 'Stock point', kind: 'shelf', short: b.finalCounted ? r3(should - b.closing) : null, text: `Should be ${should}${b.finalCounted ? ` − counted ${b.closing}` : ' · final count not done yet'}` });
+    // without the return stock his share and the stock point's cannot be told apart: say so, a missing line would read as nothing wrong
+    else if ((b.recv > 0 && ids.size) || b.finalCounted) steps.push({ uid: 0, who: 'Stock point', kind: 'shelf', short: null, text: `${returnStock()} not typed: cannot be checked` });
     return { id: b.id, name: b.name, unit: b.unit, per_crate: b.per_crate, bill: b.recv, sent: s?.x ?? null, steps, off: steps.some((x) => x.short) };
   }).filter((x) => x.steps.length);
   const people = new Map<string, { who: string; short: number; more: number; waiting: number }>();
@@ -1508,6 +1510,71 @@ export function shortTrail(day: number) {
   }
   return { rows, people: [...people.values()], gcmmf: { typed: sent.size > 0, extra: r3([...sent.values()].reduce((a, x) => a + Math.max(0, x.x), 0)), short: r3([...sent.values()].reduce((a, x) => a + Math.max(0, -x.x), 0)) } };
 }
+/**
+ * Shortage and excess per person (client 29-Dec-2026: "shortage or excess from each should be clearly shown", "it should reflect in the users",
+ * "record the same from 1st January and carry forward till month end"). Packets at the shop rate: every login may see it, so never the
+ * landing price. One 'days' row per day, "short <date> 0", keeps the result (working out a month from the entries is slow on a phone); it is
+ * written again when a count of the day is saved, once after the day is over, and when ops open the day and it differs.
+ */
+export const SHORT_FROM = new Date(2027, 0, 1).getTime();
+export type ShortPerson = { uid: number; who: string; kind: ShortStep['kind']; short: number; more: number; loss: number; gain: number; waiting: number;
+  lines: { id: number; name: string; short: number }[] };
+export type ShortDay = { people: ShortPerson[]; gcmmf: { typed: boolean; extra: number; short: number } };
+const shortKey = (day: number) => `short ${dayKey(day)} 0`;
+export function shortPeople(day: number, trail = shortTrail(day)): ShortDay {
+  const price = new Map(products().map((p) => [p.id, p.price])), m = new Map<number, ShortPerson>();
+  for (const r of trail.rows) for (const x of r.steps) {
+    const p = m.get(x.uid) ?? { uid: x.uid, who: x.who, kind: x.kind, short: 0, more: 0, loss: 0, gain: 0, waiting: 0, lines: [] }, v = Math.abs(x.short ?? 0) * (price.get(r.id) ?? 0);
+    if (x.short == null) p.waiting++;
+    else if (x.short) { if (x.short > 0) { p.short = round3(p.short + x.short); p.loss = round2(p.loss + v); } else { p.more = round3(p.more - x.short); p.gain = round2(p.gain + v); }
+      p.lines.push({ id: r.id, name: r.name, short: x.short }); }
+    m.set(x.uid, p);
+  }
+  const order = { godown: 0, shelf: 1, rider: 2 };
+  return { people: [...m.values()].sort((a, b) => order[a.kind] - order[b.kind] || a.who.localeCompare(b.who)), gcmmf: trail.gcmmf };
+}
+export function shortRecorded(day: number): (ShortDay & { at: number }) | null {
+  const r = db.getFirstSync<{ closed_at: number; summary: string }>('SELECT closed_at, summary FROM days WHERE k = ?', shortKey(day));
+  try { const x = r ? JSON.parse(r.summary) : null; return x?.people ? { people: x.people, gcmmf: x.gcmmf, at: r!.closed_at } : null; } catch { return null; }
+}
+const canRecordShort = () => isOps() || isStockUser();
+/** Keep the day's result; true when something was written. A day nobody worked is not kept. */
+export function recordShort(day: number, now = Date.now()): boolean {
+  if (!canRecordShort() || dayStart(day) > today0()) return false;
+  const d = shortPeople(dayStart(day)), old = shortRecorded(day), over = dayStart(day) + DAY;
+  if (!d.people.length && !old) return false;
+  if (old && JSON.stringify({ people: old.people, gcmmf: old.gcmmf }) === JSON.stringify(d) && (old.at >= over || now < over)) return false;
+  db.runSync('INSERT OR REPLACE INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', shortKey(day), now, editor, JSON.stringify(d));
+  changed();
+  return true;
+}
+/** Home: yesterday once after it is over (late bills, returns), and up to `max` earlier days since SHORT_FROM that have no record. */
+export function recordShortDays(max = 2) {
+  if (!canRecordShort()) return 0;
+  let n = 0; const y = daysBefore(today0(), 1);
+  if (y >= SHORT_FROM && (shortRecorded(y)?.at ?? 0) < today0() && recordShort(y)) n++;
+  for (let d = daysBefore(y, 1), i = 0; d >= SHORT_FROM && i < 31 && n < max; d = daysBefore(d, 1), i++) if (!shortRecorded(d) && recordShort(d)) n++;
+  return n;
+}
+const shortAfter = (day: number) => { try { recordShort(day); } catch { /* the count itself is saved: the record is written again later */ } };
+/** The month of `day` up to `day`: per person each day's shortage (loss) and excess (gain) and the balance carried forward; a new month starts at 0. */
+export function shortMonth(day: number) {
+  const d0 = dayStart(day), t = new Date(d0), first = Math.max(SHORT_FROM, new Date(t.getFullYear(), t.getMonth(), 1).getTime());
+  const people = new Map<number, { uid: number; who: string; short: number; more: number; loss: number; gain: number; balance: number; notCounted: number; days: { day: number; short: number; more: number; net: number; balance: number; waiting: number }[] }>();
+  let missing = 0;
+  if (d0 >= SHORT_FROM) for (let x = first; x <= d0; x = dayStart(x + DAY * 1.5)) {
+    const r = shortRecorded(x); if (!r) { if (x < today0()) missing++; continue; }
+    for (const p of r.people) {
+      const o = people.get(p.uid) ?? { uid: p.uid, who: p.who, short: 0, more: 0, loss: 0, gain: 0, balance: 0, notCounted: 0, days: [] }, net = round2(p.gain - p.loss);
+      o.who = p.who; o.short = round3(o.short + p.short); o.more = round3(o.more + p.more); o.loss = round2(o.loss + p.loss); o.gain = round2(o.gain + p.gain); o.balance = round2(o.balance + net);
+      if (p.waiting) o.notCounted++;
+      o.days.push({ day: x, short: p.short, more: p.more, net, balance: o.balance, waiting: p.waiting }); people.set(p.uid, o);
+    }
+  }
+  return { from: first, started: d0 >= SHORT_FROM, missing, people: [...people.values()].sort((a, b) => a.balance - b.balance) };
+}
+/** Which people a login sees: a rider only itself, everybody else all. */
+export const seesShort = (uid: number) => !isDelivery() || uid === me;
 /** The rider still carries open deliveries. Only deliveries that happened reduce the load. */
 export function riderVanStock(day: number, uid: number) {
   const handedBack = vanBackSaved(day, uid);
@@ -1524,7 +1591,7 @@ export function saveVanBack(day: number, uid: number, rider: string, lines: { ke
   if (lines.some((l) => !(l.good >= 0) || !(l.leaked >= 0) || !Number.isFinite(l.good) || !Number.isFinite(l.leaked))) throw new Error('Packets must be 0 or more.');
   const clean = lines.map((l) => ({ key: l.key, good: Math.round(l.good * 1000) / 1000, leaked: Math.round(l.leaked * 1000) / 1000 }));
   db.runSync('INSERT OR REPLACE INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', backKey(day, uid), Date.now(), editor, JSON.stringify({ rider, lines: clean }));
-  changed();
+  changed(); shortAfter(day);
 }
 /**
  * 1.38.4 (client 7-Dec-2026: "show riders the orders before bills are made"): the orders of the shops on the rider's routes that have
@@ -1704,7 +1771,7 @@ export function saveGcmmfSent(day: number, lines: GcmmfSent[]) {
   const m = gcmmfSent(day);
   for (const l of lines) m.set(l.id, { ...l, g: m.get(l.id)?.g ?? l.g });
   db.runSync('INSERT OR REPLACE INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', sentRowKey(day), Date.now(), editor, JSON.stringify({ lines: [...m.values()] }));
-  changed();
+  changed(); shortAfter(day);
 }
 /**
  * What the godown riders took of a product, seen from the shelf. 27-Dec-2026: the rider's shops had ordered 588 and GCMMF billed 492, so with
@@ -2575,7 +2642,7 @@ export function saveShelfCount(lines: ShelfLine[], morning = false) {
       n++;
     }
   });
-  changed();
+  changed(); shortAfter(dayStart(now));
   return { counted: n, short: Math.round(short * 1000) / 1000, extra: Math.round(extra * 1000) / 1000 };
 }
 /**

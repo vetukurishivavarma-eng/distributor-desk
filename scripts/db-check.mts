@@ -2740,6 +2740,24 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.throws(() => D.setPointPerson({ id: 8601, name: 'x' }), /login|admin/i, 'who runs the stock point: admin only');
   D.setRouteRider('Hill Auto', null); assert.equal(D.routeRider('Hill Auto'), null); D.setRole('admin', 9);
 }
+{ // 1.46.51: shortage and excess per person, one record a day, carried forward from 1 January to the month end; a rider sees only the own
+  D.setRole('admin', 9); D.setWorkDay(Date.now()); const day = D.workDay(), J = D.SHORT_FROM;
+  const live = D.shortPeople(day), tr = D.shortTrail(day); D.recordShort(day);
+  assert.deepEqual(D.shortRecorded(day)?.people ?? [], live.people); assert.equal(D.recordShort(day), false, 'the same again: nothing written');
+  for (const p of live.people) { const st = tr.rows.flatMap((r) => r.steps).filter((x) => x.uid === p.uid);
+    assert.equal(p.short, Math.round(st.reduce((a, x) => a + Math.max(0, x.short ?? 0), 0) * 1000) / 1000); assert.equal(p.waiting, st.filter((x) => x.short == null).length); }
+  for (const b of D.stockPointBoard(day).rows.filter((x) => x.finalCounted)) assert.ok(tr.rows.find((r) => r.id === b.id)?.steps.some((x) => x.uid === 0), 'a counted product always has its stock point line');
+  const put = (t: number, people: any[]) => D.syncSql.run('INSERT OR REPLACE INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', `short ${D.dayKey(t)} 0`, t, 'x', JSON.stringify({ people, gcmmf: { typed: true, extra: 0, short: 0 } }));
+  const one = (uid: number, short: number, more: number, waiting = 0) => ({ uid, who: `R${uid}`, kind: 'rider', short, more, loss: short * 30, gain: more * 30, waiting, lines: [] });
+  put(J - 864e5, [one(1, 50, 0)]); put(J, [one(1, 4, 0), one(2, 0, 1)]); put(J + 2 * 864e5, [one(1, 1, 2, 1)]); put(J + 31 * 864e5, [one(1, 3, 0)]);
+  assert.equal(D.shortMonth(J - 1).started, false, 'nothing is added up before 1 January');
+  const m = D.shortMonth(J + 2 * 864e5), r1 = m.people.find((p) => p.uid === 1)!;
+  assert.deepEqual(r1.days.map((x) => [x.net, x.balance]), [[-120, -120], [30, -90]], 'carried forward day by day'); assert.deepEqual([r1.short, r1.more, r1.loss, r1.gain, r1.balance, r1.notCounted], [5, 2, 150, 60, -90, 1]);
+  assert.equal(m.people.find((p) => p.uid === 2)!.balance, 30);
+  assert.deepEqual(D.shortMonth(J + 31 * 864e5).people.map((p) => p.balance), [-90], 'a new month starts at 0');
+  D.setRole('delivery', 1); assert.deepEqual([D.seesShort(1), D.seesShort(2), D.seesShort(0)], [true, false, false]); assert.equal(D.recordShort(day), false, 'a rider writes no record');
+  D.setRole('stock', 3); assert.equal(D.seesShort(2), true); D.setRole('admin', 9); D.syncSql.run("DELETE FROM days WHERE k LIKE 'short %'");
+}
 { // 1.46.51: the morning count is named after the godown rider
   D.setRole('admin', 9); const was = [...D.directRiders()]; was.forEach((u: number) => D.setDirectRider(u, false)); assert.equal(D.returnStock(), 'Godown return stock');
   D.setRouteRider('Hill Auto', { id: 8699, name: 'Hill rider' }); D.setDirectRider(8699, true); assert.equal(D.returnStock(), 'Hill return stock');

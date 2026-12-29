@@ -91,6 +91,11 @@ assert.equal((await call('GET', '/auth/me', null, D)).s, 401);
     assert.ok(!(await ok(OD, 'crate_rate')), 'ops: not the crate deposit');
     assert.ok(!(await ok(OD, 'collect:11x')), 'ops: not a look-alike key');
     assert.ok(!(await ok(V, 'collect:11')), 'delivery: no settings');
+    { // 1.46.51: the day's shortage record: the stock point login may write it, a rider not
+      await call('POST', '/users', { username: 'stkshort', password: 'stkpass2', role: 'stock' }, A); const SK = (await call('POST', '/auth/login', { username: 'stkshort', password: 'stkpass2' })).j.token;
+      const put = async (tok, k) => !((await call('POST', '/sync/push', { changes: [{ t: 'days', k, ts: Date.now(), d: { k, closed_at: Date.now(), by_name: 'x', summary: '{}' } }] }, tok)).j.rejected ?? []).length;
+      assert.ok(await put(SK, 'short 2027-01-01 0'), 'stock: shortage record'); assert.ok(!(await put(SK, '2027-01-01')), 'stock: not a day close'); assert.ok(!(await put(V, 'short 2027-01-01 0')), 'rider: no');
+    }
     { // 1.46.50: ops may change a route's regular rider (a delivery login), not who runs the stock point
       const good = async (tok, k, w) => !((await set(tok, k, JSON.stringify(w))).j.rejected ?? []).length, me = { id: v.id, name: 'typed wrongly' };
       const saved = async () => (await pool.query("SELECT d, deleted FROM desk_rows WHERE t = 'settings' AND k = 'route_user:Hill Auto'")).rows[0];

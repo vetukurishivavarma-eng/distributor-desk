@@ -785,6 +785,7 @@ function vanBackSaved(day, uid) {
   }
   return { at: r.closed_at, by: r.by_name, lines };
 }
+var SHORT_FROM = new Date(2027, 0, 1).getTime();
 var DIRECT_KEY = "gcmmf_direct";
 function directRiders() {
   const v = db.getFirstSync("SELECT v FROM settings WHERE k = ?", DIRECT_KEY)?.v || "";

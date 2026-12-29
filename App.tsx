@@ -154,7 +154,7 @@ export default function App() {
           <Stack.Screen name="MoneyTrail" component={MoneyTrail} options={{ title: 'Collection: where the money is' }} />
           <Stack.Screen name="CashHand" component={CashHand} options={{ title: 'Cash in hand' }} />
           <Stack.Screen name="BillTonight" component={BillTonight} options={{ title: 'GCMMF bill tonight' }} />
-          <Stack.Screen name="ShortTrail" component={ShortTrail} options={{ title: 'Who is short' }} />
+          <Stack.Screen name="ShortTrail" component={ShortTrail} options={{ title: 'Shortage and excess' }} />
           <Stack.Screen name="VanBack" component={VanBack} options={{ title: 'After delivery: vans back' }} />
           <Stack.Screen name="Ask" component={Ask} options={{ title: 'Ask about the business' }} />
           <Stack.Screen name="Checks" component={Checks} options={{ title: 'Checks (mismatches)' }} />
