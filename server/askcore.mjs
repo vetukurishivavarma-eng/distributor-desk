@@ -634,6 +634,16 @@ function dayRequests(day) {
 }
 var requestShops = (day) => dayRequests(day);
 var indentOf = (day) => new Map(db.getAllSync("SELECT product_id id, qty q FROM indent WHERE k = ?", dayKey(day)).map((r) => [r.id, r.q]));
+var whoOf = (k) => {
+  try {
+    const w = JSON.parse(db.getFirstSync("SELECT v FROM settings WHERE k = ?", k)?.v || "null");
+    return w && w.id > 0 ? { id: Number(w.id), name: String(w.name || "") } : null;
+  } catch {
+    return null;
+  }
+};
+var routeRider = (route) => route ? whoOf(`route_user:${route}`) : null;
+var routeRiders = () => routes().filter((r) => pointOf(r) !== MAIN_POINT).map((route) => ({ route, who: routeRider(route) }));
 function stockPointBoard(day) {
   const to = day + DAY, r32 = (n) => Math.round(n * 1e3) / 1e3;
   const rep = new Map(stockReport(day).map((r) => [r.p.id, r]));
@@ -677,24 +687,24 @@ function stockPointBoard(day) {
     const key2 = `p${p.id}`;
     const billedRoutes = sum(mine.filter((x) => !x.counter));
     const billedReturns = sum(back.filter((x) => x.shop != null && x.restock));
-    let routes = billedRoutes, returned = billedReturns;
+    let routes2 = billedRoutes, returned = billedReturns;
     for (const [uid, load] of loads2) {
       if (m && m.received_count == null && load.given.first < m.at) continue;
-      routes += (load.loaded.get(key2) ?? 0) - sum(mine.filter((x) => !x.counter && x.rider === uid));
+      routes2 += (load.loaded.get(key2) ?? 0) - sum(mine.filter((x) => !x.counter && x.rider === uid));
       returned += (load.back.get(key2) ?? 0) - sum(back.filter((x) => x.restock && x.rider === uid));
       if (m?.received_count != null) {
-        routes -= sum(items.filter((x) => !x.counter && x.rider === uid && x.p === p.id && x.at < m.at));
+        routes2 -= sum(items.filter((x) => !x.counter && x.rider === uid && x.p === p.id && x.at < m.at));
         returned += sum(rets.filter((x) => x.restock && x.rider === uid && x.p === p.id && x.at < m.at));
       }
     }
-    const loadAdjustment = r32(billedRoutes - routes + returned - billedReturns);
-    routes = r32(routes);
+    const loadAdjustment = r32(billedRoutes - routes2 + returned - billedReturns);
+    routes2 = r32(routes2);
     returned = r32(returned - sum(back.filter((x) => x.shop == null)));
     const counter = sum(mine.filter((x) => x.counter));
     const leaked = sum(back.filter((x) => x.shop != null && !x.restock && /leak/i.test(x.reason)));
     const fromGcmmf = sum(gb.filter((x) => x.p === p.id && live(x.at)));
     const receivedLater = m ? sum(supplierReceipts.filter((x) => x.p === p.id && (!f || x.at < f.at || x.at === f.at && x.id < f.id) && (x.at > m.at || x.at === m.at && x.id > m.id))) : 0;
-    const sellable = r32(morning + receivedLater - routes - counter + returned + fromGcmmf);
+    const sellable = r32(morning + receivedLater - routes2 - counter + returned + fromGcmmf);
     const held = heldNow.get(p.id) ?? 0;
     return {
       id: p.id,
@@ -711,7 +721,7 @@ function stockPointBoard(day) {
       morning,
       morningReceived: m?.received_count ?? null,
       receivedLater,
-      routes,
+      routes: routes2,
       counter,
       returned,
       fromGcmmf,
@@ -780,6 +790,11 @@ function directRiders() {
   const v = db.getFirstSync("SELECT v FROM settings WHERE k = ?", DIRECT_KEY)?.v || "";
   return new Set(v.split(",").map(Number).filter((n) => n > 0));
 }
+var godownName = () => {
+  const ids = directRiders();
+  return [...new Set(routeRiders().filter((r) => r.who && ids.has(r.who.id)).map((r) => r.who.name.trim().split(/\s+/)[0]))].join(" + ") || "Godown";
+};
+var returnStock = () => `${godownName()} return stock`;
 var collectKey = (uid) => `collect:${uid}`;
 var parseCollect = (uid, v) => {
   let o = null;
@@ -876,10 +891,11 @@ function leakLog(from, to) {
     unit: P.get(x.p).unit,
     qty: x.qty,
     kind: "good",
-    how: "Leaked packets return (extra in the morning check: good stock)"
+    how: "Leaked packets return (extra in the " + returnStock() + ": good stock)"
   }));
   return [...ins, ...shelf, ...outs, ...back, ...mret].sort((a, b) => b.at - a.at);
 }
+var routes = () => db.getAllSync("SELECT DISTINCT route FROM retailers WHERE route != '' ORDER BY route").map((r) => r.route);
 var standingOf = (rid) => db.getAllSync("SELECT product_id, qty FROM standing WHERE retailer_id = ?", rid);
 var cratesBetween = (from, to) => db.getFirstSync("SELECT COALESCE(SUM(given),0) given, COALESCE(SUM(taken),0) taken FROM crates WHERE created_at >= ? AND created_at < ?", from, to);
 var payText = (p) => p.mode === "UPI" && p.upi_to ? `UPI to ${p.upi_to}` : p.mode;

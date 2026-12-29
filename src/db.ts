@@ -1040,7 +1040,7 @@ export function billPlan(day: number) {
 /** Make the bills of billPlan in one go (all or nothing); each goes to its route's rider. */
 export function makeBills(day: number) {
   need('ops');
-  if (dayStart(day) > today0()) throw new Error('Bills for a later day are made on that morning, after the GCMMF bill and the morning check.');
+  if (dayStart(day) > today0()) throw new Error('Bills for a later day are made on that morning, after the GCMMF bill and the ' + returnStock() + '.');
   const plan = billPlan(day);
   if (!plan.bills.length) return plan;
   const at = dayStart(day) === today0() ? stamp() : dayStart(day) + 9 * 3600e3;
@@ -1490,7 +1490,7 @@ export function shortTrail(day: number) {
     else if (s && b.recv > 0 && b.morningReceived != null) {
       const gave = Math.min(s.g, sold); phantom = r3(Math.max(0, s.t - gave)); // counted into the stock for the rider, but not with any shop
       steps.push({ who, kind: 'godown', short: r3(b.recv + s.x - gave - b.morningReceived), text: `GCMMF sent ${r3(b.recv + s.x)} − shops ${gave} − given to the stock point ${b.morningReceived}` });
-    } else if (b.recv > 0 && ids.size) steps.push({ who, kind: 'godown', short: null, text: 'Extra or short from GCMMF not saved in the morning check' });
+    } else if (b.recv > 0 && ids.size) steps.push({ who, kind: 'godown', short: null, text: `Not typed in ${returnStock()} yet` });
     for (const v of vans) {
       const l = v.lines.find((x) => x.key === `p${b.id}`); if (!l || !(l.took || l.sold || l.returned || l.good || l.leaked)) continue;
       steps.push({ who: v.name, kind: 'rider', short: v.saved ? r3(l.took - l.sold + l.returned - (l.good ?? 0) - (l.leaked ?? 0)) : null,
@@ -1563,6 +1563,12 @@ export function directRiders() {
   return new Set(v.split(',').map(Number).filter((n) => n > 0));
 }
 export const isDirectRider = (uid: number) => directRiders().has(uid);
+/**
+ * The name of the morning count (client 29-Dec-2026: named after the godown rider, "<rider> return stock"): the rider takes the whole GCMMF
+ * load, serves the own shops first and gives the stock point the rest, which is what is counted. The first name comes from the route riders.
+ */
+export const godownName = () => { const ids = directRiders(); return [...new Set(routeRiders().filter((r) => r.who && ids.has(r.who.id)).map((r) => r.who!.name.trim().split(/\s+/)[0]))].join(' + ') || 'Godown'; };
+export const returnStock = () => `${godownName()} return stock`;
 
 // ---- collection routes (1.46.4, client 19-Dec-2026: "For collection give the new user satish morning route, evening route for
 // collection. Give chance to ops and admin to allot the shops"): a collection login has a morning and an evening list of shops,
@@ -1856,7 +1862,7 @@ export function leakLog(from: number, to: number) {
     .map((x) => ({ ...x, kind: 'good' as const, how: 'Good packets received from GCMMF (added to good stock)' }));
   const P = new Map(products().map((p) => [p.id, p]));
   const mret = leakReturns(from, to).filter((x) => P.has(x.p)).map((x) => ({ at: x.at, name: P.get(x.p)!.name, unit: P.get(x.p)!.unit, qty: x.qty, kind: 'good' as const,
-    how: 'Leaked packets return (extra in the morning check: good stock)' }));
+    how: 'Leaked packets return (extra in the ' + returnStock() + ': good stock)' }));
   return [...ins, ...shelf, ...outs, ...back, ...mret].sort((a, b) => b.at - a.at);
 }
 /** The dashboard's money for a day: sales, collected, pending (older + this day's), and the balances last typed in Close the day. */
@@ -1883,7 +1889,7 @@ export function stockPointStatement(day: number) {
 }
 /** Van bills before today's morning check: a warning only, never a block (client 5-Dec-2026: "tallying should not block any process"). */
 export const morningCheckPending = () => isWorkToday() && db.getFirstSync<{ n: number }>("SELECT COUNT(*) n FROM stock_moves WHERE kind = 'mcount' AND created_at >= ?", today0())!.n === 0;
-export const MORNING_WARN = 'The morning stock check is not saved yet. Bills made now use the stock the app expects, not the counted shelf. Count the shelf first if you can.';
+export const morningWarn = () => returnStock() + ' is not saved yet. Bills made now use the stock the app expects, not the counted shelf. Count the shelf first if you can.';
 /** The nameless walk-in customer of the old counter: its past bills stay, nothing new is sold to it (26-Dec-2026: the stock point is wholesale). */
 export const isWalkIn = (r: { name: string }) => /counter sale|walk.?in/i.test(r.name);
 export const RETAIL_AREA = 'Retail customer';
@@ -2551,7 +2557,7 @@ export function saveShelfCount(lines: ShelfLine[], morning = false) {
     throw new Error('Packets received must be 0 or more.');
   if (morning) { // a product with this day's own final count needs no morning check (it would cancel the count)
     const f = ownFinal(now), done = lines.filter((l) => f.products.has(l.id)).map((l) => db.getFirstSync<{ name: string }>('SELECT name FROM products WHERE id = ?', l.id)?.name ?? '?');
-    if (done.length) throw new Error(`The final count of ${done.slice(0, 3).join(', ')}${done.length > 3 ? ` and ${done.length - 3} more` : ''} is already saved (${whenText(f.at!)}), so the stock is right. No morning check is needed for ${done.length > 1 ? 'these' : 'this'}. To correct, use Final stock.`);
+    if (done.length) throw new Error(`The final count of ${done.slice(0, 3).join(', ')}${done.length > 3 ? ` and ${done.length - 3} more` : ''} is already saved (${whenText(f.at!)}), so the stock is right. ${returnStock()} is not needed for ${done.length > 1 ? 'these' : 'this'}. To correct, use Final stock.`);
   }
   if (morning && dayStart(now) === today0() && finalCountsOn(now) > 0) moveCountsToPrevDay(now, true);
   const app = appStockAt(now);
@@ -4225,7 +4231,7 @@ export function checks(day: number): Check[] {
     detail: [...over.map((r) => `${r.name} ${rs(r.due)} (limit ${rs(r.credit_limit)})`), ...slow.slice(0, 8).map((r) => `${r.name} ${rs(r.due)}`)].join(' · '), go: 'Dues', params: { tab: 'prev' } });
   // 15. the day's steps
   const has = (kind: string) => db.getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM stock_moves WHERE kind = ? AND created_at >= ? AND created_at < ?', kind, day, end)!.n > 0;
-  const steps: [string, boolean][] = [['GCMMF bill added', bills.length > 0], ['morning check', has('mcount')], ['final count', has('count')],
+  const steps: [string, boolean][] = [['GCMMF bill added', bills.length > 0], [returnStock(), has('mcount')], ['final count', has('count')],
     ['vans back', !!vans.length && !notSaved.length], ['day closed', !!dayClosed(day)]];
   const missed = steps.filter((x) => !x[1]).map((x) => x[0]);
   out.push({ group: 'Day', title: 'Steps done', ok: !missed.length, value: missed.length ? `${missed.length} missed` : 'all done', detail: missed.length ? `Not done: ${missed.join(', ')}` : '', go: 'Home' });

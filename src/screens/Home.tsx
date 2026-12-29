@@ -120,7 +120,7 @@ export default function Home({ navigation }: any) {
           <>
             <Step n={1} icon="document-text-outline" title="GCMMF bill (purchase)" done={G.received > 0}
               sub={G.received ? `${G.received} packets received` : 'Scan or upload the bill, add it to stock'} onPress={() => go('Bills')} />
-            <Step n={2} icon="sunny-outline" title="Morning stock check" done={d.mcounts.length > 0}
+            <Step n={2} icon="sunny-outline" title={db.returnStock()} done={d.mcounts.length > 0}
               sub={d.mcounts.length ? (() => { const off = d.mcounts.filter((c) => c.diff).length; return off ? `${off} product${off === 1 ? '' : 's'} differed · corrected to the shelf` : `${d.mcounts.length} counted · all match`; })()
                 : 'After the bill: shelf should be yesterday\'s closing + bill'} onPress={() => go('ShelfStock', { morning: true })} />
             {(() => { const first = d.orders.filter((o) => o.n === 1), extra = d.orders.filter((o) => o.n > 1); return (

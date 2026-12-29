@@ -21,7 +21,7 @@ export default function StockPointDay({ navigation }: any) {
         <Section icon="cube-outline" title="Stock at the Uttamam stock point (packets)">
           <Row k="Opening (last night's closing)" v={`${g.opening}`} />
           <Row k="+ GCMMF bill received" v={`${g.received}`} tone={C.green} />
-          {g.morning ? <Row k={g.morning < 0 ? '− Morning check: short' : '+ Morning check: extra'} v={`${Math.abs(g.morning)}`} tone={g.morning < 0 ? C.red : C.green} /> : null}
+          {g.morning ? <Row k={g.morning < 0 ? `− ${db.returnStock()}: short` : `+ ${db.returnStock()}: extra`} v={`${Math.abs(g.morning)}`} tone={g.morning < 0 ? C.red : C.green} /> : null}
           {d.back ? <Row k="+ Good packets from GCMMF (leaked replaced)" v={`${d.back}`} tone={C.green} /> : null}
           {Math.abs(g.adjusted - d.back) > 1e-9 ? <Row k={g.adjusted - d.back < 0 ? '− Corrections (admin)' : '+ Corrections (admin)'} v={`${Math.round(Math.abs(g.adjusted - d.back) * 1000) / 1000}`} /> : null}
           <Row k="− Given to vans (shop bills)" v={`${x.toVans}`} tone={C.red} />
@@ -35,7 +35,7 @@ export default function StockPointDay({ navigation }: any) {
           <Row k="+ Leaked packets held (kept apart, not for sale)" v={`${held}`} tone={held ? C.red : C.ink} />
           <Row k="= Physical stock (good + leaked held)" v={`${Math.round((g.closing + held) * 1000) / 1000}`} big />
           {held > 0 && <Btn small kind="ghost" icon="water-outline" title={`Leaked packets held (${held}): sent to GCMMF / destroyed ›`} onPress={() => navigation.navigate('LeakedStock')} />}
-          <Text style={s.sub}>A morning check or closing count is the stock of good packets: the shelf count is taken as correct. Leaked packets stay in the physical stock until sent to GCMMF or destroyed; good packets GCMMF gives back go into the good stock that day.</Text>
+          <Text style={s.sub}>{db.returnStock()} or a closing count is the stock of good packets: the shelf count is taken as correct. Leaked packets stay in the physical stock until sent to GCMMF or destroyed; good packets GCMMF gives back go into the good stock that day.</Text>
         </Section>
         <RetailSales x={x} navigation={navigation} />
       </ScrollView>

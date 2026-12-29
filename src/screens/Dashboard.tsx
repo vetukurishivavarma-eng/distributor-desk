@@ -104,7 +104,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
             <Text style={{ color: C.blue, fontWeight: '700' }}>Full table ›</Text>
           </Pressable>
         </View>
-        {!d.b.checked && <Text style={[s.sub, { color: '#8A5A0B' }]}>Morning check not saved yet: opening + GCMMF bill is used for now.</Text>}
+        {!d.b.checked && <Text style={[s.sub, { color: '#8A5A0B' }]}>{db.returnStock()} not saved yet: opening + GCMMF bill is used for now.</Text>}
         <View style={[s.row, { borderBottomWidth: 1, borderColor: C.line, paddingBottom: 4 }]}>
           <Text style={[s.label, { flex: 1 }]}>Product</Text>
           <Text style={[s.label, { width: 92, textAlign: 'right' }]}>Uttamam stock point</Text>
@@ -233,7 +233,7 @@ export function Tile({ label, value, sub, tone = C.ink, onPress }: { label: stri
 }
 
 const COLS = [
-  ['opening', 'Opening'], ['morning', 'Morning stock'], ['receivedLater', '+ Later supplier receipts'], ['routes', '− Van loads'], ['counter', '− Uttamam stock point sale'], ['returned', '+ Returned'], ['fromGcmmf', '+ From GCMMF (leaked replaced)'],
+  ['opening', 'Opening'], ['morning', 'Opening + received'], ['receivedLater', '+ Later supplier receipts'], ['routes', '− Van loads'], ['counter', '− Uttamam stock point sale'], ['returned', '+ Returned'], ['fromGcmmf', '+ From GCMMF (leaked replaced)'],
   ['sellable', '= Good stock (for sale)'], ['held', '+ Leaked held'], ['physical', '= Physical stock'], ['closing', 'Closing → next day opening'],
 ] as const;
 
@@ -266,7 +266,7 @@ export default function StockPointStock() {
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <ScrollView contentContainerStyle={s.pad}>
         <DateBar />
-        <Text style={s.sub}>Good stock uses typed van loads and good packets counted back. Until a load is typed, route bills estimate what went out. The van loads column accounts for bills already deducted in the morning stock. Closing uses the saved final shelf count when available and becomes the next day's opening.</Text>
+        <Text style={s.sub}>Good stock uses typed van loads and good packets counted back. Until a load is typed, route bills estimate what went out. The van loads column accounts for bills already deducted in the opening + received. Closing uses the saved final shelf count when available and becomes the next day's opening.</Text>
         <ScrollView horizontal>
           <View>
             <View style={[s.row, { gap: 0, borderBottomWidth: 1, borderColor: C.line, paddingBottom: 6, alignItems: 'flex-end' }]}>
@@ -319,7 +319,7 @@ export function UnsoldStock({ navigation, route }: any) {
           <Text style={s.label}>{dairyOnly ? 'Dairy stock at the Uttamam stock point' : 'Unsold stock at the Uttamam stock point'}</Text>
           <Text style={[s.h1, { fontSize: 26 }]}>{inr(d.dairy?.value ?? d.b.value)}</Text>
           {d.dairy ? <Text style={s.sub}>{d.dairy.packets} packets at landing price · includes Metro purchases</Text>
-            : <Text style={s.sub}>{d.b.totals.sellable} good packets at landing price{d.b.totals.held ? ` · ${d.b.totals.held} leaked held not counted` : ''}{!d.b.checked ? ' · morning check not saved yet' : ''}</Text>}
+            : <Text style={s.sub}>{d.b.totals.sellable} good packets at landing price{d.b.totals.held ? ` · ${d.b.totals.held} leaked held not counted` : ''}{!d.b.checked ? ` · ${db.returnStock()} not saved yet` : ''}</Text>}
           {noCost > 0 && <Text style={[s.sub, { color: '#8A5A0B' }]}>{noCost} product{noCost > 1 ? 's have' : ' has'} no landing price yet: counted at ₹0.</Text>}
         </View>
         <View style={[s.card, { gap: 0 }]}>

@@ -23,7 +23,7 @@ type History = { product: { id: string; name: string; unit: string }; stock: num
 const time = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
 const date = (t: number) => new Date(t).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
 const sign = (v: number) => (v > 0 ? `+${v}` : `${v}`);
-const KIND: Record<string, string> = { recv: 'GCMMF bill (stock in)', mcount: 'Morning check', count: 'Final count', adj: 'Stock corrected', leak: 'Leaked packets / from GCMMF', bill: 'Bill',
+const KIND: Record<string, string> = { recv: 'GCMMF bill (stock in)', get mcount() { return db.returnStock(); }, count: 'Final count', adj: 'Stock corrected', leak: 'Leaked packets / from GCMMF', bill: 'Bill',
   return: 'Return from shop', damage: 'Damaged (godown)' };
 const what = (d: any) => (d ? `${KIND[d.kind] ?? d.kind}${d.counted != null ? (d.kind === 'mcount' && d.received_count != null ? ` · received ${d.received_count}, free after bills ${d.counted}` : ` · counted ${d.counted}`) : ` · ${sign(Number(d.qty))}`}` : '');
 
@@ -57,7 +57,7 @@ export default function StockHistory({ route }: any) {
   const [val, setVal] = useState('');
   const later = () => setTimeout(() => load(), 2500);
   const removeEntry = async (e: Entry) => {
-    if (!(await ask(`Delete this ${(KIND[e.type] ?? e.type).toLowerCase()}?`, 'The stock goes back to what the other entries say.', 'Delete'))) return;
+    if (!(await ask(`Delete this ${KIND[e.type] ?? e.type}?`, 'The stock goes back to what the other entries say.', 'Delete'))) return;
     try { db.deleteCount(Number(e.id)); later(); } catch (x: any) { Alert.alert('Not deleted', x.message); }
   };
   const saveFix = () => {
@@ -70,7 +70,7 @@ export default function StockHistory({ route }: any) {
         <View style={s.card}>
           <Text style={s.h2}>{h?.product.name ?? name} <Text style={s.sub}>{h?.product.unit ?? ''}</Text></Text>
           {h && <Text style={s.t}>Stock now (all phones): <Text style={{ fontWeight: '800', color: h.stock < 0 ? C.red : C.ink }}>{h.stock}</Text></Text>}
-          <Text style={s.sub}>A final count is the stock: exactly what was counted. After a morning check, the stock is what is free: packets on the shelf less the bills already made. Only entries after it change it.</Text>
+          <Text style={s.sub}>A final count is the stock: exactly what was counted. After {db.returnStock()}, the stock is what is free: packets on the shelf less the bills already made. Only entries after it change it.</Text>
         </View>
         <View style={[s.row, { flexWrap: 'wrap', gap: 6 }]}>
           {[1, 3, 7, 30].map((n) => <Chip key={n} on={days === n} text={n === 1 ? 'Today' : `${n} days`} onPress={() => { setDays(n); load(n); }} />)}
@@ -120,7 +120,7 @@ export default function StockHistory({ route }: any) {
           </View>
         )}
       </ScrollView>
-      <Sheet visible={!!fix} onClose={() => setFix(null)} title={fix ? (fix.morning ? 'Morning check: free after bills' : `${KIND[fix.type]}: what was counted`) : ''}>
+      <Sheet visible={!!fix} onClose={() => setFix(null)} title={fix ? (fix.morning ? `${db.returnStock()}: free after bills` : `${KIND[fix.type]}: what was counted`) : ''}>
         {fix?.morning && <Text style={s.sub}>Not the packets on the shelf ({fix.morning.shelf}). Type what is left after the bills made before the check (now {fix.morning.free}).</Text>}
         <Field label={fix?.morning ? 'Free after bills (packets)' : 'Counted (packets)'} value={val} onChangeText={(v) => setVal(v.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" autoFocus />
         <Btn icon="checkmark" title="Save count" onPress={saveFix} />

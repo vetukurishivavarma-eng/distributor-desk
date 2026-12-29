@@ -2740,6 +2740,11 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.throws(() => D.setPointPerson({ id: 8601, name: 'x' }), /login|admin/i, 'who runs the stock point: admin only');
   D.setRouteRider('Hill Auto', null); assert.equal(D.routeRider('Hill Auto'), null); D.setRole('admin', 9);
 }
+{ // 1.46.51: the morning count is named after the godown rider
+  D.setRole('admin', 9); const was = [...D.directRiders()]; was.forEach((u: number) => D.setDirectRider(u, false)); assert.equal(D.returnStock(), 'Godown return stock');
+  D.setRouteRider('Hill Auto', { id: 8699, name: 'Hill rider' }); D.setDirectRider(8699, true); assert.equal(D.returnStock(), 'Hill return stock');
+  D.setDirectRider(8699, false); D.setRouteRider('Hill Auto', null); was.forEach((u: number) => D.setDirectRider(u, true));
+}
 console.log('db ok');
 await pool.query('TRUNCATE desk_rows, desk_devices, desk_sessions, desk_users RESTART IDENTITY CASCADE');
 process.exit(0);

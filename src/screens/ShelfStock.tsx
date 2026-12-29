@@ -84,7 +84,7 @@ export default function ShelfStock({ route }: any) {
       held: db.leakHeld(morning ? db.stamp() + 1 : db.dayEnd() + 1), dir: new Map(direct?.total ?? []), guess: new Map(direct?.guess ?? []) });
     return { day, today: db.isWorkToday(), final: morning ? db.ownFinal(day) : null, billIn, vanOpen: morning ? 0 : vanOpen, godown: direct?.riders ?? [], sent: morning ? db.gcmmfSent(day) : new Map<number, db.GcmmfSent>(), ...j };
   }, [morning]);
-  const countWord = morning ? 'Morning check' : 'Shelf count';
+  const countWord = morning ? db.returnStock() : 'Shelf count';
   const [grp, setGrp] = useState<ProductGroup>('fresh');
   const [q, setQ] = useState('');
   const [typed, setTyped] = useState<Record<number, string>>({}); // loose packets
@@ -202,13 +202,13 @@ export default function ShelfStock({ route }: any) {
       const m = `${entered.length} product${entered.length === 1 ? '' : 's'} received.` +
         (short ? `\nLess than the bill: ${-short} packets${shortValue && !db.isStockUser() ? ` (${inr(-shortValue)})` : ''}.` : '') + (extra ? `\nMore than the bill: ${extra} packets.` : '') +
         (!short && !extra ? '\nEverything as on the bill.' : '') + (over.length ? `\n\nBilled more than there is: ${overText}. Reduce a shop's order or bill for these.` : '') +
-        (cut.length ? `\n\nGodown riders' orders are more than GCMMF sent, so the bill (and the extra typed) is used: ${cut.slice(0, 3).map((x) => x.p.name).join(', ')}${cut.length > 3 ? ` and ${cut.length - 3} more` : ''}.` : '') + '\n\nMorning stock = opening + received.';
-      if (!(await ask('Save morning stock?', m, 'Save'))) return;
+        (cut.length ? `\n\nGodown riders' orders are more than GCMMF sent, so the bill (and the extra typed) is used: ${cut.slice(0, 3).map((x) => x.p.name).join(', ')}${cut.length > 3 ? ` and ${cut.length - 3} more` : ''}.` : '') + '\n\nStock = last night\'s stock + what is typed here.';
+      if (!(await ask(`Save ${db.returnStock()}?`, m, 'Save'))) return;
       try {
         db.saveShelfCount(entered.map((x) => ({ id: x.p.id, qty: x.stock, receivedCount: x.qty, reason: reasonOf(x.p.id, x.diff) })), true);
         if (d.godown.length) db.saveGcmmfSent(d.day, entered.filter((x) => billOf(x.p.id) > 0).map((x) => ({ id: x.p.id, x: sentOf(x.p.id, x.qty), g: dirOf(x.p.id), t: tookOf(x.p.id, x.qty) })));
         setTyped({}); setCrt({}); setWhy({}); setXtra({}); setFrom(null);
-        Alert.alert('Morning stock saved', over.length ? `Tell ops: more packets are billed than there are: ${overText}. Reduce a shop's order or bill before the vans leave.` : 'Morning stock = opening + received. Next: sales.');
+        Alert.alert(`${db.returnStock()} saved`, over.length ? `Tell ops: more packets are billed than there are: ${overText}. Reduce a shop's order or bill before the vans leave.` : 'Stock = last night\'s stock + what was typed. Next: load the riders.');
       } catch (e: any) { Alert.alert('Not saved', e.message); }
       return;
     }
@@ -217,11 +217,11 @@ export default function ShelfStock({ route }: any) {
       (short ? '\n' + db.SHORT_REASONS.map((r) => `${r}: ${-r3(entered.filter((x) => x.diff < 0 && (why[x.p.id] || 'Not traceable') === r).reduce((a, x) => a + x.diff, 0))}`).join(' · ') : '') +
       (extra ? `\nExtra: ${extra} packets.` : '') + (!short && !extra ? '\nEverything matches the app.' : '') +
       '\n\nThe shelf is right: the app\'s stock will be set to these numbers.';
-    if (!(await ask(morning ? 'Save morning stock?' : 'Save shelf stock?', msg, 'Save'))) return;
+    if (!(await ask(morning ? `Save ${db.returnStock()}?` : 'Save shelf stock?', msg, 'Save'))) return;
     try {
       db.saveShelfCount(entered.map((x) => ({ id: x.p.id, qty: x.qty, reason: why[x.p.id] })), morning);
       setTyped({}); setCrt({}); setWhy({}); setFrom(null);
-      Alert.alert(morning ? 'Morning stock saved' : 'Shelf stock saved', morning ? 'Stock now matches the shelf. Next: sales.' : 'Stock now matches the shelf. Next: Close the day.');
+      Alert.alert(morning ? `${db.returnStock()} saved` : 'Shelf stock saved', morning ? 'Stock now matches the shelf. Next: sales.' : 'Stock now matches the shelf. Next: Close the day.');
     } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
 
@@ -235,7 +235,7 @@ export default function ShelfStock({ route }: any) {
           <WrongDayCount />
           {morning && d.final?.at != null && <View style={[s.card, { backgroundColor: C.blueSoft, gap: 4 }]} accessibilityRole="alert">
             <Text style={[s.t, { fontWeight: '700' }]}>Final count already saved: {d.final.products.size} product{d.final.products.size === 1 ? '' : 's'} ({whenText(d.final.at)})</Text>
-            <Text style={s.sub}>The stock is right as counted then: no morning check is needed for them. To correct a product, use Final stock.</Text>
+            <Text style={s.sub}>The stock is right as counted then: {db.returnStock()} is not needed for them. To correct a product, use Final stock.</Text>
           </View>}
           {!morning && d.today && Date.now() < d.day + 6 * 3600e3 && (
             <View style={[s.card, { backgroundColor: C.butterSoft, borderColor: '#F0D9A8', gap: 6 }]}>
@@ -267,7 +267,7 @@ export default function ShelfStock({ route }: any) {
               <Text style={s.sub}>Count only what reached this shelf: the GCMMF bill column shows what should be here after these vans.</Text>
             </View>
           )}
-          {morning && <Text style={s.sub}>Count what came from the GCMMF van and check it with the bill. Type the packets received; if it differs from the bill, choose the reason. Morning stock = opening + received.</Text>}
+          {morning && <Text style={s.sub}>Type the packets {db.godownName()} gave the stock point after the direct shops. Do not add last night's stock: the app adds it. If it differs from the bill, choose the reason.</Text>}
           {!morning && <View style={s.row}>
             <Btn small kind="ghost" icon="download-outline" title="Get Excel template" onPress={template} style={{ flex: 1 }} />
             <Btn small kind="ghost" icon="cloud-upload-outline" title="Upload filled Excel" busy={busy} onPress={upload} style={{ flex: 1 }} />
@@ -368,7 +368,7 @@ export default function ShelfStock({ route }: any) {
                     <Text style={{ fontSize: 13, fontWeight: '700', color: on ? '#fff' : C.ink }}>{r}</Text>
                   </Pressable>); })}
               </View>}
-              {!has && morning && sv && savedQty == null && <Text style={s.sub}>Morning check saved. The original received quantity is unavailable for this older entry.</Text>}
+              {!has && morning && sv && savedQty == null && <Text style={s.sub}>Saved. The original received quantity is unavailable for this older entry.</Text>}
               {!has && sv && savedQty != null && (
                 <View style={[s.row, { gap: 6, flexWrap: 'wrap' }]}>
                   <Pill tone="green" text="Saved ✓" />
@@ -388,7 +388,7 @@ export default function ShelfStock({ route }: any) {
             <Text style={s.sub}>{entered.length} {morning ? 'received' : 'counted'}{short ? ` · ${-short} ${morning ? 'less than bill' : 'short'}` : ''}{extra ? ` · ${extra} ${morning ? 'more than bill' : 'extra'}` : ''}</Text>
             {shortValue < 0 && !db.isStockUser() && <Text style={[s.t, { color: C.red, fontWeight: '700' }]}>Short {inr(-shortValue)}</Text>}
           </View>
-          <Btn icon="checkmark-circle" title={morning ? 'Save morning stock' : 'Save shelf stock'} disabled={!entered.length} onPress={save} />
+          <Btn icon="checkmark-circle" title={morning ? `Save ${db.returnStock()}` : 'Save shelf stock'} disabled={!entered.length} onPress={save} />
         </View>
       </View>
     </SafeAreaView>

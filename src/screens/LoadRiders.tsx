@@ -116,7 +116,7 @@ export default function LoadRiders({ navigation }: any) {
                   ))}
                   <Btn small kind="ghost" icon={x.direct ? 'checkbox-outline' : 'square-outline'} title={x.direct ? 'Loads at the GCMMF godown (tap to change)' : 'Loads at the GCMMF godown? Tap if yes'}
                     onPress={() => { try { db.setDirectRider(x.uid, !x.direct); } catch (e: any) { Alert.alert('Not changed', e.message); } }} />
-                  {x.direct && <Text style={s.sub}>The stock point does not give {x.name} a load; {x.name} counts what GCMMF loaded on the phone, and the morning check leaves these packets out of the shelf.</Text>}
+                  {x.direct && <Text style={s.sub}>The stock point does not give {x.name} a load; {x.name} counts what GCMMF loaded on the phone, and {db.returnStock()} leaves these packets out of the shelf.</Text>}
                   <Field label="Add extra" value={find} onChangeText={setFind} placeholder="Type to search, e.g. gold 500" />
                   {found.map((p) => (
                     <Pressable key={p.id} onPress={() => { setEx(x, [...ex, { key: `p${p.id}`, product_id: p.id, name: p.name, unit: p.unit, per_crate: p.per_crate, qty: 0 }]); setFind(''); }}

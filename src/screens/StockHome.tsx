@@ -48,7 +48,7 @@ export default function StockHome({ navigation }: any) {
         {cloud.canUploadBills() && <Step n={0.5} label="0" icon="document-text-outline" title="GCMMF bill: scan or upload" done={d.billIn > 0}
           sub={d.billIn ? `${d.billIn} packets added to stock today · tap to scan another` : 'Scan the paper bill with the camera or pick the PDF; the office adds it to stock'}
           onPress={() => go('Bills')} />}
-        <Step n={1} icon="sunny-outline" title="Morning stock check" done={d.mcounts.length > 0}
+        <Step n={1} icon="sunny-outline" title={db.returnStock()} done={d.mcounts.length > 0}
           sub={d.mcounts.length ? `${d.mcounts.length} counted${mOff ? ` · ${mOff} did not match` : ' · all match'}` : 'After the GCMMF bill: count what is on the shelf'}
           onPress={() => go('ShelfStock', { morning: true })} />
         <AutoPack lists={d.pack} day={d.day} conf={d.confToday} />

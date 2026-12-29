@@ -123,7 +123,7 @@ function DayBody({ navigation }: any) {
           <Row k="= Profit on money collected" v={inr(p.collected)} />
           {p.stock.map((x) => <React.Fragment key={x.reason}>
             <Row k={`${x.value < 0 ? '−' : '+'} ${/gcmmf/i.test(x.reason) ? x.reason : `Stock ${x.qty < 0 ? 'short' : 'extra'}: ${x.reason}`} (${Math.abs(x.qty)} pkts)`} v={inr(Math.abs(x.value))} tone={x.value < 0 ? C.red : C.green} />
-            {p.stockItems.filter((i) => i.reason === x.reason).map((i) => <Row key={i.name + i.kind} k={`   ${i.name} ${i.diff > 0 ? '+' : '−'}${Math.abs(i.diff)} · ${i.kind === 'mcount' ? 'morning check' : 'closing count'}`} v={inr(Math.abs(i.value))} small />)}
+            {p.stockItems.filter((i) => i.reason === x.reason).map((i) => <Row key={i.name + i.kind} k={`   ${i.name} ${i.diff > 0 ? '+' : '−'}${Math.abs(i.diff)} · ${i.kind === 'mcount' ? db.returnStock() : 'closing count'}`} v={inr(Math.abs(i.value))} small />)}
           </React.Fragment>)}
           {!p.stock.length && <Row k="Stock mismatch" v="None" />}
           {p.stockWait.qty > 0 && <Row k={`Waits for night count: +${p.stockWait.qty} pkts`} v={signed(p.stockWait.value)} />}

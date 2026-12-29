@@ -2092,3 +2092,4 @@ closing and today's stock were wrong. `ownFinal(day)`: a count saved after the d
 check of such a product is refused with the reason (the other products can still be checked). A count finished after midnight, before any delivery, still goes to yesterday.
 Same build, old / today dues: money paid on a day clears that day's bill first, the rest the old dues (`splitDue`; before, the oldest first, so a shop that paid today's bill still showed it).
 Exactly the old dues paid ("Old dues" button) clears those. Lists show "today paid ✓". Total dues, ageing and the milk / dairy split are unchanged (oldest bills first).
+Same build: "Morning stock check" is shown as "<godown rider's first name> return stock" (`returnStock()`, from the riders set to load at the GCMMF godown); the dashboard column with the total is "Opening + received".
