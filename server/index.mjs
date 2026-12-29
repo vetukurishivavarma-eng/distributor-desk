@@ -6,6 +6,7 @@
 import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import * as auth from './auth.mjs';
+import { addToStock } from './autostock.mjs';
 import * as sync from './sync.mjs';
 import * as track from './track.mjs';
 import * as bankmail from './bankmail.mjs';
@@ -59,6 +60,7 @@ CREATE TABLE IF NOT EXISTS desk_bills(id SERIAL PRIMARY KEY, at TIMESTAMPTZ NOT 
 ALTER TABLE desk_bills ALTER COLUMN summary DROP NOT NULL;
 ALTER TABLE desk_bills ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'done';
 ALTER TABLE desk_bills ADD COLUMN IF NOT EXISTS error TEXT;
+ALTER TABLE desk_bills ADD COLUMN IF NOT EXISTS by_user INT;
 ALTER TABLE desk_bills ADD COLUMN IF NOT EXISTS other BOOLEAN NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS desk_app(id INT PRIMARY KEY DEFAULT 1 CHECK (id = 1), version_code INT NOT NULL, version TEXT NOT NULL,
   apk BYTEA NOT NULL, at TIMESTAMPTZ NOT NULL DEFAULT now());`);
@@ -286,10 +288,11 @@ async function readBank(b) {
 // Bills are read in the background, one at a time (free models take 1-2 min each and the server is small).
 let queue = Promise.resolve();
 const readLater = (id) => (queue = queue.then(async () => {
-  const { rows } = await pool.query('SELECT pdf, other FROM desk_bills WHERE id = $1', [id]);
+  const { rows } = await pool.query('SELECT b.pdf, b.other, u.id uid, u.name FROM desk_bills b LEFT JOIN desk_users u ON u.id = b.by_user WHERE b.id = $1', [id]);
   if (!rows[0]) return;
   try {
     const summary = await (rows[0].other ? readOtherBill : readBill)(rows[0].pdf.toString('base64'));
+    if (!rows[0].other) await addToStock(pool, { id: rows[0].uid, name: rows[0].name ?? 'Scanned bill' }, summary); // before 'done': nobody can tap Add meanwhile
     await pool.query("UPDATE desk_bills SET status = 'done', summary = $2, error = NULL WHERE id = $1", [id, summary]);
   } catch (e) {
     await pool.query("UPDATE desk_bills SET status = 'failed', error = $2 WHERE id = $1", [id, e.message]);
@@ -345,11 +348,11 @@ const routes = {
     if (!rows[0]) throw httpErr(404, 'No cloud backup yet');
     return rows[0];
   },
-  'POST /bills': async (req) => {
+  'POST /bills': async (req, me) => {
     const { name, pdf, other } = await body(req, 20e6);
     if (typeof pdf !== 'string' || !Buffer.from(pdf.slice(0, 8), 'base64').toString('latin1').startsWith('%PDF')) throw httpErr(400, 'That is not a PDF file');
-    const { rows } = await pool.query("INSERT INTO desk_bills(file_name, pdf, status, other) VALUES ($1, $2, 'reading', $3) RETURNING id, at, file_name, summary, status, error, other",
-      [String(name || 'bill.pdf').slice(0, 200), Buffer.from(pdf, 'base64'), other === true]);
+    const { rows } = await pool.query("INSERT INTO desk_bills(file_name, pdf, status, other, by_user) VALUES ($1, $2, 'reading', $3, $4) RETURNING id, at, file_name, summary, status, error, other",
+      [String(name || 'bill.pdf').slice(0, 200), Buffer.from(pdf, 'base64'), other === true, me?.id ?? null]);
     readLater(rows[0].id);
     return rows[0];
   },
@@ -497,7 +500,7 @@ const server = http.createServer(async (req, res) => {
       const { rowCount } = await pool.query('DELETE FROM desk_bills WHERE id = $1', [del[1]]);
       if (!rowCount) throw httpErr(404, 'That bill is already gone.');
       out = { ok: true };
-    } else out = await fn(req);
+    } else out = await fn(req, me);
   } catch (e) {
     status = e.status ?? 500; out = { error: e.status ? e.message : 'Server error' };
     if (!e.status) console.error(e);

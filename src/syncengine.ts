@@ -62,17 +62,20 @@ export function applyRows(d: Sql, rows: ServerRow[], force = false): number {
   return n;
 }
 
+/** Everything not sent yet, as changes for the server. */
+export const outboxChanges = (d: Sql): Change[] => rowsOf(d, d.all('SELECT t, k, ts FROM outbox ORDER BY ts'));
+const rowsOf = (d: Sql, dirty: { t: string; k: string; ts: number }[]): Change[] => dirty.map((o) => {
+  const s = spec(o.t), w = where(s, o.k);
+  return { t: o.t, k: o.k, ts: o.ts, d: d.first<Record<string, any>>(`SELECT ${s.cols.join(', ')} FROM ${o.t} WHERE ${w.sql}`, ...w.p) ?? null };
+});
+
 /** Send every dirty row. A row that no longer exists locally is sent as a delete. */
 export async function pushAll(d: Sql, tr: Transport): Promise<{ pushed: number; rejected: number }> {
   let pushed = 0, rejected = 0;
   for (;;) {
     const dirty = d.all<{ t: string; k: string; ts: number }>('SELECT t, k, ts FROM outbox ORDER BY ts LIMIT ?', BATCH);
     if (!dirty.length) break;
-    const changes: Change[] = dirty.map((o) => {
-      const s = spec(o.t), w = where(s, o.k);
-      const row = d.first<Record<string, any>>(`SELECT ${s.cols.join(', ')} FROM ${o.t} WHERE ${w.sql}`, ...w.p);
-      return { t: o.t, k: o.k, ts: o.ts, d: row ?? null };
-    });
+    const changes = rowsOf(d, dirty);
     const res = await tr.push(changes);
     for (const o of dirty) d.run('DELETE FROM outbox WHERE t = ? AND k = ? AND ts = ?', o.t, o.k, o.ts); // a row edited again meanwhile stays dirty
     pushed += changes.length - res.rejected.length; rejected += res.rejected.length;

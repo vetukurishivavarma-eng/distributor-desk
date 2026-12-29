@@ -97,7 +97,7 @@ export type BillItem = { code: string; name: string; hsn?: string; batch?: strin
 export type Invoice = { supplier: string; bill_no: string; bill_date: string; po_no?: string; items: BillItem[];
   items_sum: number; tax_sum: number; total: number; crates_in_invoice?: number; crate_closing?: number; other?: boolean };
 export type Bill = { id: number; at: string; file_name: string; status: 'reading' | 'done' | 'failed'; error: string | null; other?: boolean;
-  summary: { invoices: Invoice[]; total: number; summary: string; warnings: string[]; engine?: string } | null };
+  summary: { invoices: Invoice[]; total: number; summary: string; warnings: string[]; engine?: string; auto?: Record<string, string> } | null }; // auto: put into stock by the server: '' = done, else why not
 export const bills = () => call<Bill[]>('GET', '/bills');
 /** Bank screenshots from the WhatsApp group -> the AI's TXN lines (logic.parseBankAi). */
 export const readBankShots = (imgs: { mime: string; data: string }[]) => call<{ text: string }>('POST', '/bills/bank', { imgs });

@@ -2,6 +2,7 @@ import { openDatabaseSync } from './sqlite'; // phone: expo-sqlite; website: sql
 import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION, deriveCounts, OTHER_SUPPLIER_RECEIPT, otherSupplierReceiptTimes, isOtherSupplierReceipt } from './schema';
 import type { Sql } from './syncengine';
 import { whenText, indentQty, profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct, pname } from './logic';
+import { billCheck, billGst, billUnits, landingCost, matchLine, type BillLine as ScanLine } from './logic';
 import { lineOf, lineKey, LINES, isGcmmfLine, countKey, type BizLine } from './logic';
 import { setMoneyHidden, hasCode, isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, crateCount, splitDues, splitModes, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart, loads, creditOver } from './logic';
 import { billKind, billsToCome, balanceGapWhy, type BillKind } from './logic';
@@ -2552,6 +2553,25 @@ export function urgentExtra(from: number, to: number) {
     FROM stock_moves m JOIN products p ON p.id = m.product_id WHERE m.kind = 'recv' AND m.extra IS NOT NULL AND ABS(m.extra) > 0.001 AND m.created_at >= ? AND m.created_at < ?
     GROUP BY p.id ORDER BY value DESC`, from, to);
   return { total: round2(items.reduce((a, x) => a + x.value, 0)), items };
+}
+/**
+ * A scanned GCMMF bill straight into stock (1.46.53): '' = added as billed, else why a person has to look at the paper first. Everything must
+ * agree: the reader's own sums, the total, the crates, every line with its product (billCheck), and the bill must be a night before's.
+ */
+export function autoBill(inv: { bill_no: string; supplier: string; bill_date: string; total: number; items: (ScanLine & { hsn?: string; tax?: number; qty_unit?: string })[]; crates_in_invoice?: number | null; crate_closing?: number | null; other?: boolean; warned?: boolean }): string {
+  if (inv.other || !isGcmmfBill(inv.supplier)) return 'It is not a GCMMF bill.';
+  if (receivedBillNos().has(inv.bill_no)) return '';
+  const d = /^(\d{4})-(\d\d)-(\d\d)$/.exec(inv.bill_date ?? ''), old = d ? Math.round((dayStart(stamp()) - new Date(+d[1], +d[2] - 1, +d[3]).getTime()) / DAY) : -1;
+  if (old < 1 || old > 3) return d ? `The bill's date is ${d[3]}-${d[2]}-${d[1]}: check on which day its stock belongs.` : 'The date of the bill could not be read.';
+  if (inv.warned) return 'The figures read do not add up.';
+  const all = products(), own = all.filter((p) => isGcmmfLine(p.category ?? '')), picks = inv.items.map((it) => matchLine(it, own)), c = billCheck(inv, picks.map((p) => p ?? 'new'), all, inv.crates_in_invoice ?? null);
+  if (c.issues.length) return c.issues.map((x) => (x.line >= 0 ? `${inv.items[x.line].name}: ` : '') + x.text).slice(0, 3).join('; ') + '.';
+  if (!c.packets || c.totalOk !== true || (c.crates > 0 && c.cratesOk !== true)) return 'The total or the crates could not be read.';
+  try {
+    receiveBill({ ...inv, crates_sent: inv.crates_in_invoice ?? null, crate_closing: inv.crate_closing ?? null },
+      inv.items.map((it, i) => ({ productId: picks[i]!.id, units: billUnits(it), cost: landingCost(it), billName: it.name, billCode: it.code, ...billGst(it) })));
+    return '';
+  } catch (e: any) { return e.message; }
 }
 /** Add a supplier bill's packets to stock (one 'recv' move per product). A bill number can only be received once. */
 export type NewProduct = { name: string; code: string; unit: string; category: string; price: number; mrp: number };

@@ -316,7 +316,85 @@ function splitModes(rows) {
   const cash = sum((m) => m === "Cash"), upi = sum((m) => m === "UPI"), other = sum((m) => m !== "Cash" && m !== "UPI");
   return { cash, upi, other, total: round2(cash + upi + other) };
 }
+var billUnits = (l) => round2((l.qty || 0) * (l.units_per_case || 1));
+var sizeOf = (s) => {
+  const m = s.toLowerCase().match(/(\d+(?:\.\d+)?)\s*(ml|ltrs?|lt|lit(?:re|er)?s?|l|kgs?|gms?|g)\b/);
+  if (!m) return "";
+  const u = m[2].startsWith("l") ? "l" : m[2].startsWith("kg") ? "kg" : m[2].startsWith("g") ? "g" : m[2];
+  return +m[1] + u;
+};
+var NOISE = /* @__PURE__ */ new Set(["amul", "pouch", "crate", "carton", "bucket", "pack", "tetra", "tp", "cup", "box", "ml", "l", "ltr", "kg", "g", "gm", "gms", "kgs", "ltrs", "litre", "liter"]);
+var words = (s) => s.toLowerCase().replace(/\d+(\.\d+)?\s*x\s*\d+(\.\d+)?/g, " ").replace(/[^a-z]+/g, " ").split(" ").filter((w) => w.length > 1 && !NOISE.has(w));
+var priceFit = (l, p) => {
+  const c = landingCost(l);
+  return Number(!!l.mrp && !!p.mrp && Math.abs(l.mrp - p.mrp) < 0.01) + Number(c > 0 && !!p.cost && Math.abs(c - p.cost) <= p.cost * 0.08);
+};
+function matchLine(l, products2) {
+  const code = l.code.trim().toLowerCase();
+  const nm = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const same = nm(l.name) ? products2.filter((x) => nm(x.name) === nm(l.name)) : [], named = same.length === 1 ? same[0] : null;
+  const coded = code ? products2.find((x) => hasCode(x, code)) : void 0;
+  if (coded && named && coded.id !== named.id) return priceFit(l, named) > priceFit(l, coded) ? named : coded;
+  if (coded) return coded;
+  if (named) return named;
+  const size = sizeOf(l.name), w = words(l.name);
+  let best = null, bestScore = 0;
+  for (const p of products2) {
+    if (size && sizeOf(`${p.name} ${p.unit}`) !== size) continue;
+    if (code && isGcmmfCode(p.code) && !hasCode(p, code)) continue;
+    const pw = words(p.name);
+    if (!pw.length) continue;
+    const hit = pw.filter((x) => w.includes(x)).length;
+    const score = hit / Math.max(pw.length, w.length);
+    if (hit === pw.length && score > bestScore) {
+      best = p;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+var DAIRY = "Dairy \xB7 ";
 var countKey = (name) => /fresh\s+paneer/i.test(name) && /x\s*200\s*g/i.test(name) ? "paneer 200 g" : null;
+var lineOf = (category) => {
+  const c = (category ?? "").trim();
+  return /^badam/i.test(c) ? "badam" : c.startsWith(DAIRY) ? "dairy" : "amul";
+};
+var isGcmmfLine = (category) => lineOf(category) !== "badam";
+var landingCost = (l) => {
+  const units = billUnits(l);
+  const total = l.line_total && l.line_total > 0 ? l.line_total : (l.amount || 0) + (l.tax || 0);
+  return units > 0 && total > 0 ? round2(total / units) : 0;
+};
+function billCheck(b, picks, products2, crates) {
+  const issues = [], n2 = (v) => String(round2(v)), add = (line, text) => issues.push({ line, text });
+  const crt = b.items.filter((i) => /CRT/i.test(i.qty_unit || "")).reduce((a, i) => a + (i.qty || 0), 0);
+  const packets = round2(b.items.reduce((a, l) => a + billUnits(l), 0)), sum = round2(b.items.reduce((a, l) => a + (l.amount || 0), 0)), tax = round2(b.items.reduce((a, l) => a + (l.tax || 0), 0));
+  const first = /* @__PURE__ */ new Map();
+  b.items.forEach((l, i) => {
+    if (!b.other && l.rate > 0 && l.amount > 0 && Math.abs((l.qty || 0) * l.rate - l.amount) > Math.max(1, l.amount * 2e-3)) add(i, `${n2(l.qty)} \xD7 ${n2(l.rate)} is not ${n2(l.amount)}`);
+    const per = l.name.match(/(?:^|[^\dx.])(\d+)\s*x\s*\d+(?:\.\d+)?\s*(?:ml|ltr|lt|l|kg|gm|g)\b/i);
+    if (per && l.units_per_case > 1 && Number(per[1]) !== l.units_per_case) add(i, `name says ${per[1]} in a case, read as ${l.units_per_case}`);
+    const p = picks[i];
+    if (p === "new") add(i, "no product found: choose it below, else a new product is made");
+    if (!p || p === "new") return;
+    const a = sizeOf(l.name), z = sizeOf(`${p.name} ${p.unit}`);
+    if (!a && z && l.name.trim().toLowerCase() !== p.name.trim().toLowerCase()) add(i, `no pack size read, goes into ${p.name}`);
+    if (a && z && a !== z) add(i, `pack on the bill ${a}, product ${z}`);
+    const owner = l.code.trim() ? products2.find((x) => hasCode(x, l.code)) : void 0;
+    if (owner && owner.id !== p.id) add(i, `code ${l.code.trim()} is the code of ${owner.name}`);
+    if (l.mrp && p.mrp && Math.abs(l.mrp - p.mrp) > 0.01) add(i, `MRP on the bill ${n2(l.mrp)}, product ${n2(p.mrp)}`);
+    const c = landingCost(l);
+    if (c > 0 && p.cost && Math.abs(c - p.cost) > p.cost * 0.1) add(i, `price ${n2(c)} a packet, last time ${n2(p.cost)}`);
+    const f = first.get(p.id);
+    if (f != null) add(i, `same product as line ${f + 1}: both go into ${p.name}`);
+    else first.set(p.id, i);
+  });
+  const cratesOk = crates == null || !crt ? null : crates === crt, totalOk = b.total > 0 ? Math.abs(sum + tax - b.total) <= 2 : null;
+  if (cratesOk === false) add(-1, `lines add up to ${n2(crt)} crates, the bill says ${n2(crates)}`);
+  if (totalOk === false) add(-1, `lines add up to ${n2(sum + tax)}, the bill total is ${n2(b.total)}`);
+  return { issues, lines: b.items.length, packets, crates: crt, cratesOk, sum: round2(sum + tax), totalOk };
+}
+var billGst = (it) => it.hsn && it.amount > 0 ? { hsn: String(it.hsn).replace(/\D/g, ""), gst: [0, 5, 12, 18, 40].reduce((g, x) => Math.abs((it.tax || 0) / it.amount * 100 - x) < Math.abs((it.tax || 0) / it.amount * 100 - g) ? x : g, 0) } : {};
 function profitReport(lines, rets) {
   const prod = /* @__PURE__ */ new Map(), shop = /* @__PURE__ */ new Map();
   const add = (m, key2, base, qty, sales2, profit3) => {
@@ -498,6 +576,20 @@ function businessCheck(x) {
     exact: x.missingDays === 0
   };
 }
+var isGcmmfCode = (c) => {
+  const cs = codesOf(c);
+  return cs.length > 0 && cs.every((x) => /^[a-z]{4,6}\d{1,4}$/i.test(x));
+};
+var codesOf = (c) => String(c ?? "").split(/[\s,/]+/).map((x) => x.trim()).filter(Boolean);
+var hasCode = (p, code) => {
+  const c = code.trim().toLowerCase();
+  return !!c && codesOf(p.code).some((x) => x.toLowerCase() === c);
+};
+var addCode = (cur, code) => {
+  const cs = codesOf(cur);
+  const c = code.trim();
+  return !c || hasCode({ code: cur }, c) ? cs.join(" / ") : [...cs, c].join(" / ");
+};
 
 // src/db.ts
 var db = openDatabaseSync("desk2.db");
@@ -510,6 +602,15 @@ db.runSync("INSERT OR REPLACE INTO sync_state(k, v) VALUES ('schema', ?)", Strin
 db.execSync(TRIGGERS_SQL);
 var state = (k) => db.getFirstSync("SELECT v FROM sync_state WHERE k = ?", k)?.v;
 var setState = (k, v) => db.runSync("INSERT OR REPLACE INTO sync_state(k, v) VALUES (?, ?)", k, v);
+var deviceNo = () => Number(state("device")) || 0;
+var setDevice = (n) => setState("device", String(n));
+function newId() {
+  const dev = deviceNo();
+  if (!dev) throw new Error("This phone is not registered with the server yet. Log in again.");
+  const c = (Number(state("idc")) || 0) + 1;
+  setState("idc", String(c));
+  return dev * 1e9 + c;
+}
 var listeners = /* @__PURE__ */ new Set();
 var pending = null;
 function restock() {
@@ -561,7 +662,9 @@ var setRole = (r, userId = 0, receive = false) => {
   setMoneyHidden(r === "delivery" ? () => !hasCollectRound(me) : false);
   changed();
 };
+var isAdmin = () => role === "admin";
 var isOps = () => role === "admin" || role === "ops";
+var canReceiveBills = () => isOps() || receiveBills;
 var isStockUser = () => role === "stock";
 var isPartner = () => role === "partner";
 var isChecker = () => role === "checker";
@@ -569,13 +672,52 @@ var work = 0;
 var today0 = () => dayStart(Date.now());
 var canPickDay = () => isOps() || isPartner() || isChecker() || isStockUser();
 var workDay = () => canPickDay() && work && work !== today0() ? work : today0();
+var isWorkToday = () => workDay() === today0();
+function setWorkDay(d) {
+  if (!canPickDay()) throw new Error("Only ops, admin or the stock point can change the working date.");
+  const day = dayStart(d);
+  if (day > today0()) throw new Error("The working date cannot be in the future.");
+  work = day === today0() ? 0 : day;
+  changed();
+}
 var dayEnd = () => workDay() + DAY - 1;
+var stamp = () => isWorkToday() ? Date.now() : workDay() + (Date.now() - today0());
 var dayKey = (ms) => {
   const t = new Date(ms);
   return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
 };
+var dayClosed = (ms) => db.getFirstSync("SELECT * FROM days WHERE k = ?", dayKey(ms)) ?? null;
+var unfreezeKey = (ms) => `unfreeze:${dayKey(ms)}`;
+var isUnfrozen = (ms) => db.getFirstSync("SELECT v FROM settings WHERE k = ?", unfreezeKey(ms))?.v === "1";
+var isFrozen = (ms) => dayStart(ms) < today0() && !isUnfrozen(ms);
+function assertOpen(at2) {
+  if (isAdmin()) return;
+  const dmy = dayKey(at2).split("-").reverse().join("-");
+  const c = dayClosed(at2);
+  if (c) throw new Error(`${dmy} is closed (by ${c.by_name || "admin"}). Ask an admin to reopen the day.`);
+  if (isFrozen(at2)) throw new Error(`${dmy} is a previous day: it is frozen. Ask an admin to unfreeze it.`);
+}
 var products = () => db.getAllSync("SELECT * FROM products ORDER BY category, name");
 var discontinuedOrderProducts = (day) => new Set(dayStart(day) >= today0() ? db.getAllSync("SELECT id FROM products WHERE LOWER(LTRIM(category)) LIKE 'badam%'").map((p) => p.id) : []);
+var move = (id, kind, qty, at2 = stamp(), counted = null, reason = "", receivedCount = null, extra = null) => db.runSync(
+  "INSERT INTO stock_moves(id, product_id, kind, qty, created_at, counted, reason, saved_at, received_count, extra) VALUES (?,?,?,?,?,?,?,?,?,?)",
+  newId(),
+  id,
+  kind,
+  qty,
+  at2,
+  counted,
+  reason,
+  kind === "count" || kind === "mcount" || kind === "leak" ? Date.now() : null,
+  receivedCount,
+  extra
+);
+function setBillName(id, name, code, at2) {
+  const cur = db.getFirstSync("SELECT code FROM products WHERE id = ?", id)?.code ?? "";
+  if (code.trim() && db.getAllSync("SELECT id, code FROM products WHERE id <> ? AND code LIKE ?", id, `%${code.trim()}%`).some((p) => hasCode(p, code))) code = "";
+  const keep = !isGcmmfCode(code) ? cur || code.trim() : isGcmmfCode(cur) ? addCode(cur, code) : code.trim();
+  db.runSync("UPDATE products SET name = ?, code = ?, updated_at = ? WHERE id = ?", name.trim(), keep, at2, id);
+}
 var RET_SQL = `
 SELECT r.*, COALESCE(o.t, 0) ordered, COALESCE(p.t, 0) paid, ROUND(COALESCE(x.t, 0), 2) returned, COALESCE(c.t, 0) crates, o.last last_order
 FROM retailers r
@@ -991,11 +1133,94 @@ function profit(from, to) {
     FROM returns x LEFT JOIN retailers r ON r.id = x.retailer_id WHERE x.created_at >= ? AND x.created_at < ?`, from, to);
   return profitReport(lines, rets);
 }
+var receivedBillNos = () => new Set(db.getAllSync("SELECT bill_no FROM purchases").map((r) => r.bill_no));
+function ownCost(id) {
+  const cost = db.getFirstSync("SELECT cost FROM products WHERE id = ?", id)?.cost ?? 0;
+  if (!(cost > 0)) return null;
+  const last = db.getFirstSync("SELECT reason FROM stock_moves WHERE product_id = ? AND kind = 'recv' AND extra IS NULL ORDER BY created_at DESC, id DESC", id);
+  return last?.reason === OTHER_SUPPLIER_RECEIPT ? null : cost;
+}
 function urgentExtra(from, to) {
   const items = db.getAllSync(`SELECT p.name, p.unit, SUM(m.qty) qty, ROUND(SUM(m.qty * m.extra), 2) value
     FROM stock_moves m JOIN products p ON p.id = m.product_id WHERE m.kind = 'recv' AND m.extra IS NOT NULL AND ABS(m.extra) > 0.001 AND m.created_at >= ? AND m.created_at < ?
     GROUP BY p.id ORDER BY value DESC`, from, to);
   return { total: round2(items.reduce((a, x) => a + x.value, 0)), items };
+}
+function autoBill(inv) {
+  if (inv.other || !isGcmmfBill(inv.supplier)) return "It is not a GCMMF bill.";
+  if (receivedBillNos().has(inv.bill_no)) return "";
+  const d = /^(\d{4})-(\d\d)-(\d\d)$/.exec(inv.bill_date ?? ""), old = d ? Math.round((dayStart(stamp()) - new Date(+d[1], +d[2] - 1, +d[3]).getTime()) / DAY) : -1;
+  if (old < 1 || old > 3) return d ? `The bill's date is ${d[3]}-${d[2]}-${d[1]}: check on which day its stock belongs.` : "The date of the bill could not be read.";
+  if (inv.warned) return "The figures read do not add up.";
+  const all = products(), own = all.filter((p) => isGcmmfLine(p.category ?? "")), picks = inv.items.map((it) => matchLine(it, own)), c = billCheck(inv, picks.map((p) => p ?? "new"), all, inv.crates_in_invoice ?? null);
+  if (c.issues.length) return c.issues.map((x) => (x.line >= 0 ? `${inv.items[x.line].name}: ` : "") + x.text).slice(0, 3).join("; ") + ".";
+  if (!c.packets || c.totalOk !== true || c.crates > 0 && c.cratesOk !== true) return "The total or the crates could not be read.";
+  try {
+    receiveBill(
+      { ...inv, crates_sent: inv.crates_in_invoice ?? null, crate_closing: inv.crate_closing ?? null },
+      inv.items.map((it, i) => ({ productId: picks[i].id, units: billUnits(it), cost: landingCost(it), billName: it.name, billCode: it.code, ...billGst(it) }))
+    );
+    return "";
+  } catch (e) {
+    return e.message;
+  }
+}
+function receiveBill(bill, lines) {
+  if (!canReceiveBills()) throw new Error("Your login cannot add bills to stock.");
+  if (!bill.bill_no) throw new Error("This bill has no bill number.");
+  const now = stamp();
+  assertOpen(now);
+  db.withTransactionSync(() => {
+    if (db.getFirstSync("SELECT 1 FROM purchases WHERE bill_no = ?", bill.bill_no)) throw new Error(`Bill ${bill.bill_no} is already in stock.`);
+    const no = bill.bill_no.includes("/") ? bill.bill_no.slice(bill.bill_no.lastIndexOf("/") + 1).trim() : "";
+    const twin = no ? db.getAllSync("SELECT bill_no, supplier, total FROM purchases WHERE bill_no LIKE ? ESCAPE '\\'", `%/${no.replace(/[\\%_]/g, (c) => "\\" + c)}`).find((p) => no.length >= 6 || Math.abs((p.total || 0) - (bill.total || 0)) < 1) : null;
+    if (twin) throw new Error(`Bill ${no} is already in stock (received as ${twin.supplier || twin.bill_no}).`);
+    let units = 0;
+    for (const l of lines) {
+      if (!(l.units > 0)) continue;
+      let id = l.productId;
+      if (id == null) {
+        if (!l.newProduct) continue;
+        const p = l.newProduct;
+        id = newId();
+        db.runSync(
+          "INSERT INTO products(id, name, code, unit, category, price, mrp, stock, low_at, updated_at, cost, price_at) VALUES (?,?,?,?,?,?,?,0,5,?,?,?)",
+          id,
+          p.name,
+          p.code,
+          p.unit,
+          p.category,
+          p.price,
+          p.mrp,
+          now,
+          l.cost ?? 0,
+          now
+        );
+      }
+      if (l.productId != null && l.billName?.trim())
+        setBillName(id, l.billName, l.billCode ?? "", now);
+      const urgent = l.productId != null && !isGcmmfBill(bill.supplier) ? ownCost(id) : null;
+      const extra = urgent == null ? null : l.cost && l.cost > 0 ? round2(l.cost - urgent) : 0;
+      if (l.cost && l.cost > 0 && urgent == null) db.runSync("UPDATE products SET stock = stock + ?, updated_at = ?, cost = ? WHERE id = ?", l.units, now, l.cost, id);
+      else db.runSync("UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?", l.units, now, id);
+      if (l.hsn && l.gst != null && l.gst >= 0) db.runSync("UPDATE products SET hsn = ?, gst = ? WHERE id = ? AND (hsn IS NOT ? OR gst IS NOT ?)", l.hsn, l.gst, id, l.hsn, l.gst);
+      move(id, "recv", l.units, now, null, isGcmmfBill(bill.supplier) ? "" : OTHER_SUPPLIER_RECEIPT, null, extra);
+      units += l.units;
+    }
+    db.runSync(
+      "INSERT INTO purchases(id, bill_no, supplier, bill_date, total, units, created_at, crates_sent, crate_closing) VALUES (?,?,?,?,?,?,?,?,?)",
+      newId(),
+      bill.bill_no,
+      bill.supplier,
+      bill.bill_date,
+      bill.total,
+      units,
+      now,
+      bill.crates_sent ?? null,
+      bill.crate_closing ?? null
+    );
+  });
+  changed();
 }
 var shelfCountsOn = (day, morning = false) => db.getAllSync(
   `SELECT product_id, SUM(qty) diff, MAX(created_at) at FROM stock_moves WHERE kind = ? AND created_at >= ? AND created_at < ? GROUP BY product_id`,
@@ -1726,6 +1951,11 @@ function applyRows(d, rows, force = false) {
   }
   return n;
 }
+var outboxChanges = (d) => rowsOf(d, d.all("SELECT t, k, ts FROM outbox ORDER BY ts"));
+var rowsOf = (d, dirty) => dirty.map((o) => {
+  const s = spec(o.t), w = where(s, o.k);
+  return { t: o.t, k: o.k, ts: o.ts, d: d.first(`SELECT ${s.cols.join(", ")} FROM ${o.t} WHERE ${w.sql}`, ...w.p) ?? null };
+});
 
 // src/assistant.ts
 var MAX_CHARS = 6e3;
@@ -1902,9 +2132,29 @@ function apply(rows) {
   return cursor;
 }
 var at = () => cursor;
+function autoBill2(inv, device) {
+  const sql = syncSql, cols = SPECS.find((x) => x.t === "products").cols.join(", ");
+  const before = new Map(sql.all(`SELECT ${cols} FROM products`).map((p) => [String(p.id), p]));
+  setDevice(device);
+  setRole("admin");
+  setWorkDay(Date.now());
+  sql.run("DELETE FROM outbox");
+  let why = "", changes = [];
+  try {
+    why = autoBill(inv);
+    if (!why) changes = outboxChanges(sql);
+  } finally {
+    const undo = sql.all("SELECT t, k FROM outbox");
+    sql.run("DELETE FROM outbox");
+    applyRows(sql, undo.map((x) => ({ t: x.t, k: x.k, d: x.t === "products" ? before.get(x.k) ?? null : null, ts: 0, seq: 0 })), true);
+    notifyChanged();
+  }
+  return { why, changes };
+}
 export {
   TABLES,
   apply,
   ask,
-  at
+  at,
+  autoBill2 as autoBill
 };

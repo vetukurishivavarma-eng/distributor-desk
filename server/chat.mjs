@@ -86,6 +86,9 @@ async function refresh(pool) {
   })());
 }
 
+/** The app's own logic on the live data, up to date (also used by autostock.mjs). */
+export const liveCore = async (pool) => { await refresh(pool); return core; };
+
 /** POST /ai/ask {question, history:[{q,a}]}: refresh from the database, then the question loop (look-ups run here). */
 export async function askLive(pool, b) {
   const question = String(b?.question ?? '').trim().slice(0, 1000);

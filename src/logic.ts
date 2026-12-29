@@ -636,6 +636,9 @@ export function stockPlan(rows: { product: { id: number; name: string; stock: nu
   const items = [...m.values()];
   return { items, skipped, packets: round2(items.reduce((a, x) => a + x.add, 0)) };
 }
+/** The HSN and GST % of a bill line, for GST invoices to shops: the nearest of 0 / 5 / 12 / 18 / 40; nothing when the line has none. */
+export const billGst = (it: { hsn?: string; amount: number; tax?: number }) => it.hsn && it.amount > 0
+  ? { hsn: String(it.hsn).replace(/\D/g, ''), gst: [0, 5, 12, 18, 40].reduce((g, x) => (Math.abs((it.tax || 0) / it.amount * 100 - x) < Math.abs((it.tax || 0) / it.amount * 100 - g) ? x : g), 0) } : {};
 /** A bill already in stock: packets on the bill against the packets the app added, per product. Only the differences. */
 export function billVsStock(b: CheckBill, received: { product_id: number; name: string; qty: number }[], products: CheckProduct[]) {
   const m = new Map<number, { name: string; bill: number; stock: number }>(), at = (id: number, name: string) => { const x = m.get(id) ?? { name, bill: 0, stock: 0 }; m.set(id, x); return x; };

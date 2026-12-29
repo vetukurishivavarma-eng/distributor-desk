@@ -91,6 +91,23 @@ assert.equal((await call('GET', '/auth/me', null, D)).s, 401);
     assert.ok(!(await ok(OD, 'crate_rate')), 'ops: not the crate deposit');
     assert.ok(!(await ok(OD, 'collect:11x')), 'ops: not a look-alike key');
     assert.ok(!(await ok(V, 'collect:11')), 'delivery: no settings');
+    { // 1.46.53: a scanned GCMMF bill that agrees with itself goes into stock, once; any doubt waits with the reason
+      const { addToStock } = await import('./autostock.mjs'), n = Date.now(), ymd = (t) => new Date(t + 5.5 * 36e5).toISOString().slice(0, 10), dt = ymd(n - 864e5);
+      const prod = (id, name, code, cost, per) => ({ t: 'products', k: String(id), ts: n, d: { id, name, code, unit: '500 ml', category: 'Milk', price: cost + 2, mrp: 0, low_at: 0, updated_at: n, per_crate: per, cost, price_at: n, hsn: '', gst: 0 } });
+      await call('POST', '/sync/push', { changes: [prod(9101, 'Amul Test Gold 24x500 ml Pouch', 'TSTGOLD1', 30, 24), prod(9102, 'Amul Test Taaza 24x500 ml Pouch', 'TSTTAZ1', 25, 24)] }, A);
+      const it = (name, code, qty, rate) => ({ name, code, qty, rate, units_per_case: 24, amount: qty * rate, qty_unit: 'CRT', tax: 0, hsn: '' });
+      const bill = (no, x = {}) => ({ supplier: 'GCMMF (Amul)', bill_no: no, bill_date: dt, total: 2 * 720 + 3 * 600, crates_in_invoice: 5, crate_closing: 90, items: [it('Amul Test Gold 24x500 ml Pouch', 'TSTGOLD1', 2, 720), it('Amul Test Taaza 24x500 ml Pouch', 'TSTTAZ1', 3, 600)], ...x });
+      const rows = async (no) => (await pool.query("SELECT d, by_user FROM desk_rows WHERE t = 'purchases' AND NOT deleted AND d->>'bill_no' = $1", [no])).rows, got = async () => (await pool.query("SELECT d->>'product_id' p, SUM((d->>'qty')::numeric)::int q FROM desk_rows WHERE t = 'stock_moves' AND NOT deleted AND d->>'kind' = 'recv' AND d->>'product_id' IN ('9101','9102') GROUP BY 1 ORDER BY 1")).rows.map((r) => r.q);
+      const by = { id: 1, name: 'Owner' }, run = async (...b) => addToStock(pool, by, { invoices: b, warnings: [] });
+      assert.deepEqual(await run(bill('990001')), { 990001: '' }); assert.deepEqual(await got(), [48, 72]);
+      const p = await rows('990001'); assert.deepEqual([p.length, p[0].d.units, p[0].d.crates_sent, p[0].d.crate_closing, p[0].by_user], [1, 120, 5, 90, 1]);
+      assert.deepEqual(await run(bill('990001')), { 990001: '' }); assert.equal((await rows('990001')).length, 1, 'read again: not added twice');
+      const bad = { 990002: { total: 9999 }, 990003: { crates_in_invoice: 6 }, 990004: { crates_in_invoice: null }, 990005: { bill_date: ymd(n) }, 990006: { bill_date: '' }, 990007: { bill_date: ymd(n - 9 * 864e5) }, 990008: { other: true },
+        990009: { items: [it('Amul Unknown 24x500 ml Pouch', 'NEWCODE9', 2, 720), it('Amul Test Taaza 24x500 ml Pouch', 'TSTTAZ1', 3, 600)] } };
+      for (const [no, x] of Object.entries(bad)) { const r = await run(bill(no, x)); assert.ok(r[no], no + ' waits'); assert.equal((await rows(no)).length, 0, no); }
+      const w = { invoices: [bill('990010')], warnings: ['a sum is wrong'] }; await addToStock(pool, by, w); assert.ok(w.auto['990010']); assert.deepEqual(await got(), [48, 72]);
+      assert.deepEqual(await run(bill('990011'), bill('990012')), { 990011: '', 990012: '' }); assert.deepEqual(await got(), [144, 216], 'two bills one after the other, ids never clash');
+    }
     { // 1.46.52: open another person's login: an admin any, ops the riders' only; it ends with the opener's own rights
       const mk = async (username, role) => (await call('POST', '/users', { username, password: 'openpass', role }, A)).j.id, inn = async (u) => (await call('POST', '/auth/login', { username: u, password: 'openpass' })).j.token;
       const rid = await mk('oprider', 'delivery'), sid = await mk('opstock', 'stock'), oid = await mk('opops', 'ops'), shop = await mk('opshop', 'retail'), OP = await inn('opops'), RR = await inn('oprider');

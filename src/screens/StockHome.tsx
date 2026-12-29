@@ -47,7 +47,7 @@ export default function StockHome({ navigation }: any) {
         {/* the Uttamam stock point's five jobs, in the order of the day (client 6-Dec-2026) */}
         {/* 1.41.0 (client 7-Dec-2026): the stock point login scans / uploads the GCMMF bill too (admin switch "can upload GCMMF bills") */}
         {cloud.canUploadBills() && <Step n={0.5} label="0" icon="document-text-outline" title="GCMMF bill: scan or upload" done={d.billIn > 0}
-          sub={d.billIn ? `${d.billIn} packets added to stock today · tap to scan another` : 'Scan the paper bill with the camera or pick the PDF; the office adds it to stock'}
+          sub={d.billIn ? `${d.billIn} packets added to stock today · tap to scan another` : 'Scan the paper bill with the camera or pick the PDF; it goes into stock by itself when everything on it agrees'}
           onPress={() => go('Bills')} />}
         <Step n={1} icon="sunny-outline" title={db.returnStock()} done={d.mcounts.length > 0}
           sub={d.mcounts.length ? `${d.mcounts.length} counted${mOff ? ` · ${mOff} did not match` : ' · all match'}` : 'After the GCMMF bill: count what is on the shelf'}

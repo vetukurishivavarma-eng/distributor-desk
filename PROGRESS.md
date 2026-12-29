@@ -2101,3 +2101,6 @@ More > "Open a user's login" (admin: everyone but the shop login; ops: riders on
 really typed. Entries carry the opened person's name (cash too). The phone keeps the own login in `cloud.own`; everything typed is sent before the login changes (`sync.openLogin`, `backToOwn`); no GPS while opened.
 Same build: the stock point login enters what a shop paid, cash or UPI (Collection > tap the shop, `ShopPayment.tsx`, `db.addShopPay`; needs the "Sees all shops' collection" tick). Cash is counted with that login. Add only;
 shows the shop's payments of two days and asks when the same amount is already there.
+## 1.46.53 (build 179): a scanned GCMMF bill goes into stock by itself
+`server/autostock.mjs`, right after the bill is read (before it is 'done'): `db.autoBill` run in the server's copy of the app logic (askcore), saved through `sync.push` in the name of the person who scanned it (`desk_bills.by_user`).
+Only when everything agrees: no warning, total, crates, every line of `billCheck`, bill dated 1-3 days back. Else `summary.auto[bill_no]` = the reason, shown on Bills, and it is added by hand as before. Other suppliers: always by hand.

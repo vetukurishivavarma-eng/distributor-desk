@@ -4,7 +4,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import { s, C, Btn, Empty, Pill, Sheet, Search, ask, useData } from '../ui';
-import { billCheck, billVsStock, isGcmmfLine, inr, matchLine, billUnits, productFromLine, landingCost, packTag, pname, stockPlan } from '../logic';
+import { billCheck, billGst, billVsStock, isGcmmfLine, inr, matchLine, billUnits, productFromLine, landingCost, packTag, pname, stockPlan } from '../logic';
 import { Bill, Invoice, billFile, bills, deleteBill, retryBill, session, uploadBill } from '../cloud';
 import * as db from '../db';
 import { openPdf, pdfTab, readBase64 } from '../files';
@@ -18,7 +18,9 @@ export default function Bills({ navigation }: any) {
   const [err, setErr] = useState('');
   const [receiving, setReceiving] = useState<Invoice | null>(null);
   const [other, setOther] = useState(false); // 1.46.11: another supplier's bill (not GCMMF)
-  const [received] = useData(db.receivedBillNos);
+  const [inStock] = useData(db.receivedBillNos);
+  // just added by the server (1.46.53): in stock although this phone gets the rows a moment later
+  const received = useMemo(() => new Set([...inStock, ...list.filter((b) => Date.now() - new Date(b.at).getTime() < 10 * 60e3).flatMap((b) => Object.entries(b.summary?.auto ?? {}).filter(([, why]) => !why).map(([no]) => no))]), [inStock, list]);
   // bills in stock from the last 10 days: does the stock added match the bill's own lines? (26-Dec-2026)
   const [stockOf] = useData(() => ({ lines: db.receivedLines(Date.now() - 10 * 864e5), products: db.products() }));
   const matches = useMemo(() => {
@@ -107,7 +109,7 @@ export default function Bills({ navigation }: any) {
             <Chip on={other} text="Other supplier's bill" onPress={() => setOther(true)} />
           </View>
           {other && <Text style={[s.sub, { color: C.blue }]}>Stock bought from anyone other than GCMMF (another distributor, a dairy…). It adds stock and expected profit; the GCMMF balance, crates and indent are not touched. What is owed to the supplier shows in Suppliers (More) until paid (Bank → out, sent to the supplier).</Text>}
-          {!db.canReceiveBills() && <Text style={[s.sub, { color: C.ink }]}>Scan or upload the GCMMF bill. The office checks it and adds it to stock.</Text>}
+          {!db.canReceiveBills() && <Text style={[s.sub, { color: C.ink }]}>Scan or upload the GCMMF bill. When everything on it agrees it goes into stock by itself; else the office checks it.</Text>}
           {db.canReceiveBills() && <Text style={s.sub}>Scan the paper bill with the camera (all its pages in one go; the edges are found and straightened for you), or pick a PDF (scanned or sideways is fine; one PDF can hold several bills). It is read in about 30 seconds (up to a minute if the server was asleep); you can leave this screen meanwhile. Then "Add to stock" puts the packets into stock, ready to sell from New order.</Text>}
           <Btn icon="scan-outline" kind="butter" title="Scan bill with camera" busy={busy === 'scan' || busy === 'up'} onPress={scan} />
           <Btn icon="document-attach-outline" kind="ghost" title="Choose PDF bill" disabled={busy === 'scan' || busy === 'up'} onPress={upload} />
@@ -152,6 +154,7 @@ export default function Bills({ navigation }: any) {
                   : <Pill tone="butter" text={`${x.invoices.filter((i) => !received.has(i.bill_no)).length} to add to stock`} />}
               </View>
               <Text style={s.t}>{x.summary}</Text>
+              {!isOpen && x.invoices.some((i) => !received.has(i.bill_no) && x.auto?.[i.bill_no]) && <Text style={{ color: C.red, fontWeight: '700' }}>Not in stock yet: tap to check it against the paper and add it.</Text>}
               {viewBtn(b)}
               {isOpen && <>
                 {x.warnings?.map((w, i) => <Text key={i} style={{ color: C.red, fontSize: 13 }}>• {w}</Text>)}
@@ -188,6 +191,7 @@ export default function Bills({ navigation }: any) {
                         {off && <Text style={{ color: C.red, fontSize: 13 }}>Bill lines add up to {crt} crates (CRT): check "Crate in Current Invoice" on the paper.</Text>}
                       </>;
                     })() : null}
+                    {!received.has(inv.bill_no) && !!x.auto?.[inv.bill_no] && <Text style={{ color: C.red, fontWeight: '700' }}>Not added by itself: {x.auto[inv.bill_no]}</Text>}
                     {!received.has(inv.bill_no) && db.canReceiveBills() && <Btn small icon="cube-outline" title="Add to stock" onPress={() => setReceiving(inv)} />}
                     {!received.has(inv.bill_no) && !db.canReceiveBills() && <Text style={s.sub}>Waiting for the office to add it to stock.</Text>}
                   </View>
@@ -264,7 +268,7 @@ function Receive({ inv, onClose, onDone }: { inv: Invoice; onClose: () => void; 
           // received as billed: the product takes the bill's exact name (not when a different item came)
           billName: same[i] && !other ? it.name : undefined, billCode: same[i] && !other ? it.code : undefined, // another supplier's wording never renames a product
           // the bill's HSN and GST % (5 / 12 / 18 / 40 or 0): used on GST tax invoices to shops (1.44.0)
-          ...(same[i] && !other && it.hsn && it.amount > 0 ? { hsn: String(it.hsn).replace(/\D/g, ''), gst: [0, 5, 12, 18, 40].reduce((g, x) => Math.abs((it.tax || 0) / it.amount * 100 - x) < Math.abs((it.tax || 0) / it.amount * 100 - g) ? x : g, 0) } : {}),
+          ...(same[i] && !other ? billGst(it) : {}),
         }];
       });
       for (const e of extra) if (Number(e.qty) > 0) lines.push({ productId: e.id, newProduct: undefined, units: Number(e.qty), cost: undefined, billName: undefined, billCode: undefined });
