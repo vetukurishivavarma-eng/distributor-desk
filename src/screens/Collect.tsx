@@ -8,6 +8,7 @@ import DateBar from './DateBar';
 import { C, s, Btn, Search, Pill, useData } from '../ui';
 import { dayText, inr } from '../logic';
 import { Chip } from './Retailers';
+import UpiPayment from './UpiPayment';
 
 // 1.46.4 (client 19-Dec-2026): "For collection give the new user satish morning route, evening route for collection. Give chance to
 // ops and admin to allot the shops". Collection rounds: a morning and an evening list of shops per collector.
@@ -25,7 +26,7 @@ export function Collect({ navigation, route }: any) {
     const day = db.workDay(), cr = db.collectRoute(uid);
     return { day, cr, every: db.isDelivery() && !db.collectsAll(db.myId()) ? 'All my shops' : 'All shops', list: db.collectList(uid, slot, day), riders: db.cashWithRiders(day), mine: uid === db.myId() && !db.isStockUser() ? db.collectedBy(db.editorName(), day) : null };
   }, [slot, uid]);
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useState(false), [upi, setUpi] = useState(0); // upi: the shop whose UPI payment the stock point enters
   const ql = q.trim().toLowerCase(), whole = slot === 'all';
   const shown = d.list.shops.filter((x) => (whole || all || x.due >= 1 || x.paid > 0) && (!way || x.how.some((w) => w.label === way)) && (!ql || `${x.name} ${x.area} ${x.route} ${x.phone}`.toLowerCase().includes(ql)));
   const pickSlot = (k: db.CollectSlot | 'all') => { setSlot(k); setWay(''); };
@@ -57,6 +58,7 @@ export function Collect({ navigation, route }: any) {
           {d.list.ways.map((w) => <Chip key={w.label} on={way === w.label} text={`${w.label} ${inr(w.amount)}`} onPress={() => setWay(way === w.label ? '' : w.label)} />)}
         </View>}
         {db.canMarkPays() && <Btn kind="ghost" icon="checkbox-outline" title="How each shop paid (mark cash / UPI)" onPress={() => navigation.navigate('MarkPayments')} />}
+        {db.isStockUser() && <Text style={s.t}>UPI message from a shop? Tap the shop to enter it.</Text>}
         {whole && <Search value={q} onChangeText={setQ} placeholder="Search shop, area, route or phone" />}
         {!d.list.shops.length ? (
           <View style={[s.card, { gap: 6 }]}>
@@ -71,7 +73,7 @@ export function Collect({ navigation, route }: any) {
             </View>
             {!shown.length && <Text style={s.sub}>No shops match.</Text>}
             {shown.map((x, i) => (
-              <Pressable key={x.id} disabled={db.isStockUser()} onPress={() => navigation.navigate('Retailer', { id: x.id, pay: x.due >= 1 })} accessibilityRole="button"
+              <Pressable key={x.id} onPress={() => db.isStockUser() ? setUpi(x.id) : navigation.navigate('Retailer', { id: x.id, pay: x.due >= 1 })} accessibilityRole="button"
                 style={[s.row, { paddingVertical: 9, borderTopWidth: 1, borderColor: C.line, gap: 8 }]}>
                 <View style={{ flex: 1 }}>
                   <Text style={[s.t, { fontSize: 15 }]} numberOfLines={2}>{whole ? '' : `${d.list.shops.indexOf(x) + 1}. `}{x.name}</Text>
@@ -91,6 +93,7 @@ export function Collect({ navigation, route }: any) {
           </View>
         )}
         {d.list.missing > 0 && <Text style={s.sub}>{d.list.missing} allotted shop{d.list.missing > 1 ? 's were' : ' was'} deleted and {d.list.missing > 1 ? 'are' : 'is'} left out.</Text>}
+        {upi > 0 && <UpiPayment key={upi} shop={upi} onClose={() => setUpi(0)} />}
       </ScrollView>
     </SafeAreaView>
   );

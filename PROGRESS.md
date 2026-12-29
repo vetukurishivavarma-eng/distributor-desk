@@ -2099,3 +2099,5 @@ orange, OK green, "not counted yet" with a button to the count. `shortPeople(day
 ## 1.46.52 (build 178): open another person's login
 More > "Open a user's login" (admin: everyone but the shop login; ops: riders only), no password. `desk_sessions.opened_by`, 12 hours, `auth.openLogin` / `userFor` check the opener's rights on every call; `desk_history.via` = who
 really typed. Entries carry the opened person's name (cash too). The phone keeps the own login in `cloud.own`; everything typed is sent before the login changes (`sync.openLogin`, `backToOwn`); no GPS while opened.
+Same build: the stock point login enters a shop's UPI payment from its WhatsApp message (Collection > tap the shop, `UpiPayment.tsx`, `db.addShopUpi`; needs the "Sees all shops' collection" tick). UPI only, add only;
+shows the shop's payments of two days and asks when the same amount is already there.

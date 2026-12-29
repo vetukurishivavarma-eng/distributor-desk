@@ -2740,6 +2740,15 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.throws(() => D.setPointPerson({ id: 8601, name: 'x' }), /login|admin/i, 'who runs the stock point: admin only');
   D.setRouteRider('Hill Auto', null); assert.equal(D.routeRider('Hill Auto'), null); D.setRole('admin', 9);
 }
+{ // 1.46.52: the stock point enters a shop's UPI payment: off the due, not in her cash, only with the admin's tick
+  D.setRole('admin', 9); D.setWorkDay(Date.now()); const day = D.workDay(), shop = D.retailers()[0], was = shop.due, n0 = D.recentPays(shop.id).length;
+  D.setCollectsAll(77, false); D.setRole('stock', 77); D.setEditor('Desk'); assert.throws(() => D.addShopUpi(shop.id, 50, 'BOI'));
+  D.setRole('admin', 9); D.setCollectsAll(77, true); D.setRole('stock', 77); const cash = () => D.cashLedger(day).people.find((p) => p.name === 'Desk')?.closing ?? 0, c0 = cash();
+  assert.throws(() => D.addShopUpi(shop.id, 0, 'BOI')); assert.throws(() => D.addShopUpi(shop.id, 50, ' '));
+  D.addShopUpi(shop.id, 50, 'BOI'); const p = D.recentPays(shop.id).find((x) => x.by === 'Desk')!;
+  assert.deepEqual([D.recentPays(shop.id).length, p.mode, p.upi_to, p.amount], [n0 + 1, 'UPI', 'BOI', 50]); assert.equal(Math.round((was - D.retailer(shop.id)!.due) * 100), 5000); assert.equal(cash(), c0);
+  assert.throws(() => D.deletePayment(p.id), 'add only'); D.setRole('admin', 9); D.deletePayment(p.id); D.setCollectsAll(77, false); D.setEditor('');
+}
 { // 1.46.51: shortage and excess per person, one record a day, carried forward from 1 January to the month end; a rider sees only the own
   D.setRole('admin', 9); D.setWorkDay(Date.now()); const day = D.workDay(), J = D.SHORT_FROM;
   const live = D.shortPeople(day), tr = D.shortTrail(day); D.recordShort(day);
