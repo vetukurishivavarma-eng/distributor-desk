@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, Btn, Search, Pill, useData, ask } from '../ui';
-import { DAY, groupOf, inr, pointOf, MAIN_POINT, parseShelfSheet, shelfTemplate, ProductGroup, packTag, countKey, lineOf, dayStart } from '../logic';
+import { whenText, DAY, groupOf, inr, pointOf, MAIN_POINT, parseShelfSheet, shelfTemplate, ProductGroup, packTag, countKey, lineOf, dayStart } from '../logic';
 import { pickSheet, shareXlsx } from '../files';
 import DateBar from './DateBar';
 import FinalCountGap from './FinalCountGap';
@@ -82,7 +82,7 @@ export default function ShelfStock({ route }: any) {
       .filter((p) => day < dayStart(Date.now()) || lineOf(p.category) !== 'badam' || p.stock !== 0 || counted.has(p.id));
     const j = joinRows({ ps, parts, mc, counted, saved: db.countsSaved(day, morning),
       held: db.leakHeld(morning ? db.stamp() + 1 : db.dayEnd() + 1), dir: new Map(direct?.total ?? []), guess: new Map(direct?.guess ?? []) });
-    return { day, today: db.isWorkToday(), billIn, vanOpen: morning ? 0 : vanOpen, godown: direct?.riders ?? [], sent: morning ? db.gcmmfSent(day) : new Map<number, db.GcmmfSent>(), ...j };
+    return { day, today: db.isWorkToday(), final: morning ? db.ownFinal(day) : null, billIn, vanOpen: morning ? 0 : vanOpen, godown: direct?.riders ?? [], sent: morning ? db.gcmmfSent(day) : new Map<number, db.GcmmfSent>(), ...j };
   }, [morning]);
   const countWord = morning ? 'Morning check' : 'Shelf count';
   const [grp, setGrp] = useState<ProductGroup>('fresh');
@@ -233,6 +233,10 @@ export default function ShelfStock({ route }: any) {
           <DateBar />
           {morning ? <FinalCountGap day={d.day - DAY} label="opening" /> : <FinalCountGap day={d.day} label="closing" />}
           <WrongDayCount />
+          {morning && d.final?.at != null && <View style={[s.card, { backgroundColor: C.blueSoft, gap: 4 }]} accessibilityRole="alert">
+            <Text style={[s.t, { fontWeight: '700' }]}>Final count already saved: {d.final.products.size} product{d.final.products.size === 1 ? '' : 's'} ({whenText(d.final.at)})</Text>
+            <Text style={s.sub}>The stock is right as counted then: no morning check is needed for them. To correct a product, use Final stock.</Text>
+          </View>}
           {!morning && d.today && Date.now() < d.day + 6 * 3600e3 && (
             <View style={[s.card, { backgroundColor: C.butterSoft, borderColor: '#F0D9A8', gap: 6 }]}>
               <Text style={[s.t, { fontWeight: '700', color: '#8A5A0B' }]}>It is after midnight</Text>

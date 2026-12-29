@@ -18,7 +18,7 @@ export default function WrongDayCount() {
   const [d] = useData(() => {
     const day = db.workDay();
     const show = db.canStock() && db.isWorkToday() && Date.now() < day + 14 * 3600e3;
-    return { day, n: show ? db.finalCountsOn(day) : 0 };
+    return { day, n: show ? Math.max(0, db.finalCountsOn(day) - db.ownFinal(day).products.size) : 0 };
   });
   if (!d.n) return null;
   const move = () => Alert.alert(`Move the count to ${dmy(d.day - DAY)}?`, `The final count of ${d.n} product${d.n === 1 ? '' : 's'} becomes ${dmy(d.day - DAY)}'s closing stock. Today = that count + today's GCMMF bill and sales.`, [

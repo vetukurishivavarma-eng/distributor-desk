@@ -443,6 +443,7 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   D.placeOrder(vanShop.id, [{ product: D.products().find((x) => x.id === fresh)!, qty: 5 }], 'van bill before the check');
   assert.equal(D.morningExpected(D.stamp()).get(fresh), 19, 'should be on shelf = yesterday + bill, sales not taken off');
   // the morning count IS the stock (client: "don't do + or -"): 19 counted -> stock 19, even with a bill of 5 made before the check
+  D.syncSql.run("UPDATE stock_moves SET saved_at = ? WHERE kind = 'count' AND created_at >= ?", today + 1, today); // the counts of the checks above = last night's, finished after midnight
   D.saveShelfCount([{ id: fresh, qty: 19 }], true);
   assert.equal(D.products().find((x) => x.id === fresh)!.stock, 19, 'stock = exactly what was counted (never 31)');
   // one packet missing from the delivery: counted 18 -> 1 short, stock 18
@@ -899,6 +900,7 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   D.setRole('ops'); D.setWorkDay(today);
   const P = D.saveProduct({ name: 'Taaza 180 night', code: '', unit: '180 ml', category: 'Milk', price: 10, mrp: 10, stock: 0, low_at: 0 });
   D.saveShelfCount([{ id: P, qty: 0 }]);                    // last night's count of 0, saved after midnight = today's closing
+  D.syncSql.run("UPDATE stock_moves SET saved_at = ? WHERE kind = 'count' AND created_at >= ?", today + 1, today); // really saved after midnight, before the deliveries
   D.receiveBill({ bill_no: 'NIGHT-1', supplier: 'GCMMF', bill_date: '', total: 1 }, [{ productId: P, units: 240 }]);
   // what the old automatic fix had done to the client: the count entry absorbed the bill
   const cm = D.syncSql.all("SELECT id FROM stock_moves WHERE kind = 'count' AND product_id = ?", P)[0].id;
@@ -918,6 +920,25 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   await E.syncOnce(D.syncSql, tr); await E.syncOnce(bsql, tr);
   same("SELECT id, created_at, qty, counted FROM stock_moves WHERE kind = 'count' ORDER BY id");
   assert.equal(stockOf(D.syncSql), stockOf(bsql));
+}
+
+// ---- 1.46.51: a final count saved after the day's deliveries is the day's own: a late morning check neither moves it nor is taken ----
+{
+  const L = await import('../src/logic.ts'); const today = L.dayStart(Date.now()), yd = today - 864e5;
+  D.setRole('admin'); D.setWorkDay(today);
+  const P = D.saveProduct({ name: 'Taaza late check', code: '', unit: '1 L', category: 'Milk', price: 50, mrp: 50, stock: 0, low_at: 0 });
+  D.receiveBill({ bill_no: 'LATE-1', supplier: 'GCMMF', bill_date: '', total: 1 }, [{ productId: P, units: 24 }]);
+  D.saveRetailer({ name: 'Late check shop', phone: '', area: '', code: 'LCS', opening_due: 0, credit_limit: 0, route: '', route_days: 127, route_seq: 0 });
+  const r = D.retailers().find((x) => x.name === 'Late check shop')!, o = D.placeOrder(r.id, [{ product: D.products().find((x) => x.id === P)!, qty: 20 }], '');
+  D.syncSql.run('INSERT INTO deliveries(id, order_id, user_id, at) VALUES (?,?,?,?)', 990000701, o, 41, Date.now() - 1000);
+  D.saveShelfCount([{ id: P, qty: 5 }]); // vans back, shelf counted
+  assert.ok(D.ownFinal(today).at); D.setRole('stock', 9);
+  assert.throws(() => D.saveShelfCount([{ id: P, qty: 5, receivedCount: 25 }], true), /already saved/);
+  const P2 = D.products().find((x) => x.id !== P)!; D.saveShelfCount([{ id: P2.id, qty: 9, receivedCount: 9 }], true); // another product: allowed, and the count above stays
+  D.fixTodayCounts(); D.setRole('admin'); D.syncSql.run("DELETE FROM stock_moves WHERE kind = 'mcount' AND product_id = ? AND counted = 9", P2.id); D.moveCountsToPrevDay(today);
+  assert.equal(D.syncSql.all("SELECT COUNT(*) n FROM stock_moves WHERE kind = 'count' AND product_id = ? AND created_at >= ?", P, today)[0].n, 1, 'stays on today');
+  assert.equal(D.stockReport(yd).find((x) => x.p.id === P)?.closing ?? 0, 0); assert.equal(D.products().find((x) => x.id === P)!.stock, 5);
+  for (const [t, c, v] of [['deliveries', 'id', 990000701], ['stock_moves', 'product_id', P], ['order_items', 'order_id', o], ['orders', 'id', o]] as const) D.syncSql.run(`DELETE FROM ${t} WHERE ${c} = ?`, v); D.setRole('ops');
 }
 
 // ---- current data like the client's photos: last night's count on today + a morning check -> stock = the morning count ----
@@ -959,6 +980,7 @@ assert.equal(D.today().profit, D.profit(new Date(new Date().setHours(0, 0, 0, 0)
   // from now on a morning check moves such a count by itself
   const Q = D.saveProduct({ name: 'Taaza photo 2', code: '', unit: '1 L', category: 'Milk', price: 50, mrp: 50, stock: 0, low_at: 0 });
   D.saveShelfCount([{ id: Q, qty: 3 }]);                     // last night's count of 3 on today
+  D.syncSql.run("UPDATE stock_moves SET saved_at = ? WHERE kind = 'count' AND product_id = ?", today + 1, Q);
   D.receiveBill({ bill_no: 'PHOTO-2', supplier: 'GCMMF', bill_date: '', total: 1 }, [{ productId: Q, units: 12 }]);
   D.saveShelfCount([{ id: Q, qty: 15 }], true);              // morning: 3 + 12 on the shelf
   assert.equal(D.products().find((x) => x.id === Q)!.stock, 15);
@@ -1133,6 +1155,7 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   // GCMMF van short on the morning check: a loss of that same day
   D.receiveBill({ bill_no: 'TAL-1', supplier: 'GCMMF', bill_date: D.dayKey(day), total: 1 }, [{ productId: pid, units: 10 }]);
   const b4 = D.dayTally(day).pl.stockLoss;
+  D.syncSql.run("UPDATE stock_moves SET saved_at = NULL WHERE kind = 'count' AND product_id = ?", pid); // (not after the deliveries of the checks above)
   D.saveShelfCount([{ id: pid, qty: 8, reason: 'Short from GCMMF' } as any], true);
   const t4 = D.dayTally(day);
   assert.ok(t4.pl.stock.some((x) => /gcmmf/i.test(x.reason) && x.qty < 0), 'GCMMF short listed');

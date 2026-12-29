@@ -1,7 +1,7 @@
 import { openDatabaseSync } from './sqlite'; // phone: expo-sqlite; website: sql.js (sqlite.web.ts)
 import { TABLES_SQL, TRIGGERS_SQL, migrate, RECOMPUTE_STOCK_SQL, SCHEMA_VERSION, deriveCounts, OTHER_SUPPLIER_RECEIPT, otherSupplierReceiptTimes, isOtherSupplierReceipt } from './schema';
 import type { Sql } from './syncengine';
-import { indentQty, profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct, pname } from './logic';
+import { whenText, indentQty, profitReport, usualToStanding, stockPoints as stockPointsCalc, type SaleLine, type ReturnLine, type UsualProduct, pname } from './logic';
 import { lineOf, lineKey, LINES, isGcmmfLine, countKey, type BizLine } from './logic';
 import { setMoneyHidden, hasCode, isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, crateCount, splitDues, splitModes, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart, loads, creditOver } from './logic';
 import { billKind, billsToCome, balanceGapWhy, type BillKind } from './logic';
@@ -2549,6 +2549,10 @@ export function saveShelfCount(lines: ShelfLine[], morning = false) {
   // or it would cancel this count (and the morning's bill) at the end of the day
   if (morning && lines.some(({ receivedCount }) => receivedCount != null && (!Number.isFinite(receivedCount) || receivedCount < 0)))
     throw new Error('Packets received must be 0 or more.');
+  if (morning) { // a product with this day's own final count needs no morning check (it would cancel the count)
+    const f = ownFinal(now), done = lines.filter((l) => f.products.has(l.id)).map((l) => db.getFirstSync<{ name: string }>('SELECT name FROM products WHERE id = ?', l.id)?.name ?? '?');
+    if (done.length) throw new Error(`The final count of ${done.slice(0, 3).join(', ')}${done.length > 3 ? ` and ${done.length - 3} more` : ''} is already saved (${whenText(f.at!)}), so the stock is right. No morning check is needed for ${done.length > 1 ? 'these' : 'this'}. To correct, use Final stock.`);
+  }
   if (morning && dayStart(now) === today0() && finalCountsOn(now) > 0) moveCountsToPrevDay(now, true);
   const app = appStockAt(now);
   lines = joinCounted(lines, app);
@@ -2623,6 +2627,16 @@ export const lateNightCount = (day: number) => dayStart(day) === today0() - DAY 
 /** Final shelf counts saved ON the day starting at `day` (how many products). */
 export const finalCountsOn = (day: number) => db.getFirstSync<{ n: number }>("SELECT COUNT(DISTINCT product_id) n FROM stock_moves WHERE kind = 'count' AND created_at >= ? AND created_at < ?", dayStart(day), dayStart(day) + DAY)!.n;
 /**
+ * 1.46.51 (29-Dec-2026): final counts of the day starting at `day` that are really that day's: saved after its first delivery. The stock
+ * point counted at 11:27 with the vans back, then saved one product in the morning check; the app took the 11:27 count for last night's
+ * and made it yesterday's closing. at = when the first of them was saved (null: none, so a count on the day can only be last night's).
+ */
+export function ownFinal(day: number): { ids: Set<number>; products: Set<number>; at: number | null } {
+  const d0 = dayStart(day), rows = db.getAllSync<{ id: number; product_id: number; saved_at: number }>(`SELECT id, product_id, saved_at FROM stock_moves WHERE kind = 'count' AND created_at >= ? AND created_at < ? AND saved_at >
+    (SELECT MIN(d.at) FROM deliveries d JOIN orders o ON o.id = d.order_id WHERE o.created_at >= ? AND o.created_at < ? AND d.at >= ?)`, d0, d0 + DAY, d0, d0 + DAY, d0);
+  return { ids: new Set(rows.map((r) => r.id)), products: new Set(rows.map((r) => r.product_id)), at: rows.length ? Math.min(...rows.map((r) => r.saved_at)) : null };
+}
+/**
  * A final count saved on the wrong day (done after midnight, so it landed on today): move it to the day before, as that day's closing.
  * Then the day before closes on the count, and this day = the count + its own bills and sales. Admin (the day before is frozen); ops
  * only until 06:00. Returns the number of products moved.
@@ -2633,8 +2647,9 @@ export function moveCountsToPrevDay(day: number, auto = false, only?: number[]) 
   // auto = done by the app because a morning check exists today (a final count already on today can only be last night's)
   if (!auto && !isAdmin() && !(d0 === today0() && Date.now() < today0() + 6 * 3600e3)) throw new Error('The day before is frozen: ask an admin to move the count.');
   if (!auto && dayClosed(prev) && !isAdmin()) throw new Error('The day before is closed: ask an admin.');
+  const own = ownFinal(d0).ids; // the day's own final count never moves
   const rows = db.getAllSync<{ id: number; product_id: number; qty: number; counted: number | null }>("SELECT id, product_id, qty, counted FROM stock_moves WHERE kind = 'count' AND created_at >= ? AND created_at < ?", d0, d0 + DAY)
-    .filter((r) => !only || only.includes(r.id));
+    .filter((r) => (!only || only.includes(r.id)) && !own.has(r.id));
   if (!rows.length) return 0;
   db.withTransactionSync(() => {
     for (const r of rows) {

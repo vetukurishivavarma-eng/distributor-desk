@@ -2085,3 +2085,8 @@ Not seen yet: a real BOI / Central Bank file (headings are guessed by name).
 Shop form: the route is chosen from buttons (route + rider; no-rider routes last; "Collects at the stock point"; "+ New route" is the only place a name is typed). Moving a shop puts it last on the new
 route (`nextStop`); another spelling of a route joins that route (`sameRoute`); bills of today still with the earlier rider are pointed out. Ops may change a route's regular rider
 (`route_user:*` in `opsSetting`; the server accepts only an active delivery login and writes its own name); who runs the stock point stays admin only. Collection rounds are separate and do not move.
+
+## 1.46.51 (build 177), 29-Dec-2026: a day's own final count is not last night's
+The stock point saved the final count at 11:27 (deliveries done by 9:09), then one product in the morning check at 12:03: `saveShelfCount(morning)` moved the 11:27 count to yesterday, so yesterday's
+closing and today's stock were wrong. `ownFinal(day)`: a count saved after the day's first delivery is that day's own; it never moves (`moveCountsToPrevDay`, `fixTodayCounts`, the red card), and the morning
+check of such a product is refused with the reason (the other products can still be checked). A count finished after midnight, before any delivery, still goes to yesterday.
