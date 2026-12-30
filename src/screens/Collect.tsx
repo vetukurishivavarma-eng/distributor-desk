@@ -36,7 +36,7 @@ export function Collect({ navigation, route }: any) {
         <DateBar />
         <View style={[s.row, { gap: 8, flexWrap: 'wrap' }]}>
           <Chip on={whole} text={d.every} onPress={() => pickSlot('all')} />
-          {!db.isStockUser() && SLOTS.map((x) => <Chip key={x.k} on={slot === x.k} text={`${x.label} (${d.cr[x.k].length})`} onPress={() => pickSlot(x.k)} />)}
+          {!db.isStockUser() && (!db.isOps() || d.cr.am.length + d.cr.pm.length > 0) && SLOTS.map((x) => <Chip key={x.k} on={slot === x.k} text={`${x.label} (${d.cr[x.k].length})`} onPress={() => pickSlot(x.k)} />)}
         </View>
         <View style={[s.card, { gap: 4 }]}>
           <Text style={s.label}>{whole ? d.every : `${uid === db.myId() ? 'My collection' : `${d.cr.name || 'Collector'}'s collection`} · ${slot === 'am' ? 'morning' : 'evening'}`}</Text>

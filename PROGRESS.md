@@ -2104,3 +2104,5 @@ shows the shop's payments of two days and asks when the same amount is already t
 ## 1.46.53 (build 179): a scanned GCMMF bill goes into stock by itself
 `server/autostock.mjs`, right after the bill is read (before it is 'done'): `db.autoBill` run in the server's copy of the app logic (askcore), saved through `sync.push` in the name of the person who scanned it (`desk_bills.by_user`).
 Only when everything agrees: no warning, total, crates, every line of `billCheck`, bill dated 1-3 days back. Else `summary.auto[bill_no]` = the reason, shown on Bills, and it is added by hand as before. Other suppliers: always by hand.
+## 1.46.54 (build 180)
+Home (admin, ops): "All shops: paid and due" opens `Collect` on every shop in one tap; the round buttons are left out there when the login has no round.
