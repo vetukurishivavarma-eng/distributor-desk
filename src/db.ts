@@ -1576,6 +1576,27 @@ export function shortMonth(day: number) {
 }
 /** Which people a login sees: a rider only itself, everybody else all. */
 export const seesShort = (uid: number) => !isDelivery() || uid === me;
+/**
+ * One product of one rider, shop by shop (1.46.56, client 31-Dec-2026: "if I press on the excess I should see the retailers product wise to
+ * find the difference"): the bills behind "shops N" in shortTrail, next to what each shop took the time before. A shop that took it from
+ * this rider the day before but has none now is listed with 0: a bill forgotten or put on another rider.
+ */
+export type ShortShop = { shop: number; name: string; qty: number; van: number; back: number; last: number | null; lastAt: number | null; open: boolean };
+export function shortShops(day: number, uid: number, pid: number): ShortShop[] {
+  if (!seesShort(uid) || !uid) return [];
+  const m = new Map<number, ShortShop>(), get = (shop: number, name: string) => m.get(shop) ?? (m.set(shop, { shop, name, qty: 0, van: 0, back: 0, last: null, lastAt: null, open: false }), m.get(shop)!);
+  const bills = (from: number) => db.getAllSync<{ shop: number; name: string; qty: number; note: string; done: number | null }>(`SELECT o.retailer_id shop, r.name, SUM(i.qty) qty, o.note, (SELECT 1 FROM deliveries d WHERE d.order_id = o.id) done
+    FROM order_items i JOIN orders o ON o.id = i.order_id JOIN retailers r ON r.id = o.retailer_id WHERE o.counter = 0 AND i.product_id = ? AND o.assigned_to = ? AND o.created_at >= ? AND o.created_at < ? GROUP BY o.id`, pid, uid, from, from + DAY);
+  for (const b of bills(day)) { const x = get(b.shop, b.name); x.qty = round3(x.qty + b.qty); if (b.note === VAN_NOTE) x.van = round3(x.van + b.qty); if (!b.done) x.open = true; }
+  for (const b of bills(daysBefore(day, 1))) get(b.shop, b.name);
+  for (const r of db.getAllSync<{ shop: number; name: string; qty: number }>(`SELECT x.retailer_id shop, r.name, SUM(x.qty) qty FROM returns x JOIN retailers r ON r.id = x.retailer_id LEFT JOIN orders o ON o.id = x.order_id
+    WHERE x.product_id = ? AND x.created_at >= ? AND x.created_at < ? GROUP BY 1`, pid, day, day + DAY)) if (m.has(r.shop)) m.get(r.shop)!.back = r.qty;
+  for (const x of m.values()) {
+    const p = db.getAllSync<{ at: number; qty: number }>(`SELECT o.created_at at, i.qty FROM order_items i JOIN orders o ON o.id = i.order_id WHERE o.retailer_id = ? AND i.product_id = ? AND o.created_at >= ? AND o.created_at < ? ORDER BY o.created_at DESC`, x.shop, pid, daysBefore(day, 14), day);
+    if (p.length) { x.lastAt = dayStart(p[0].at); x.last = round3(p.filter((q) => dayStart(q.at) === x.lastAt).reduce((a, q) => a + q.qty, 0)); }
+  }
+  return [...m.values()].sort((a, b) => Number(b.qty !== b.last) - Number(a.qty !== a.last) || a.name.localeCompare(b.name));
+}
 /** The rider still carries open deliveries. Only deliveries that happened reduce the load. */
 export function riderVanStock(day: number, uid: number) {
   const handedBack = vanBackSaved(day, uid);

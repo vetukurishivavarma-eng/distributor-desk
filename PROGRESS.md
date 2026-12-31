@@ -2109,3 +2109,5 @@ Home (admin, ops): "All shops: paid and due" opens `Collect` on every shop in on
 ## 1.46.55 (build 181): final count typed twice
 Both counts carry the day's last millisecond; the higher id won, and ids start with the device number, so an older count from another device could win. The one saved last (`saved_at`) wins now (`deriveCounts`, `countsSaved`, `stockPointBoard`, `finalCountGaps`, `lastCounts`).
 The Collection tile opens `Collect` (every shop, as the stock point sees it) for admin and ops; the money trail is a button on that page.
+## 1.46.56 (build 182)
+Shortage and excess: tap a rider's product for its shops (`shortShops`): billed this day and the time before, the different ones first; a shop left out today shows 0.

@@ -2768,6 +2768,17 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.setRole('delivery', 1); assert.deepEqual([D.seesShort(1), D.seesShort(2), D.seesShort(0)], [true, false, false]); assert.equal(D.recordShort(day), false, 'a rider writes no record');
   D.setRole('stock', 3); assert.equal(D.seesShort(2), true); D.setRole('admin', 9); D.syncSql.run("DELETE FROM days WHERE k LIKE 'short %'");
 }
+{ // 1.46.56: the shops behind one rider's figure add up to the "shops N" of the page; a rider sees only the own
+  D.setRole('admin', 9); D.setWorkDay(Date.now()); const day = D.workDay(), pid = D.products()[0].id, [a, b, c] = D.retailers().slice(0, 3), U = 8701;
+  const bill = (id: number, shop: number, qty: number, at: number, note = '') => { D.syncSql.run("INSERT INTO orders(id, retailer_id, total, note, created_at, assigned_to, assigned_name) VALUES (?,?,0,?,?,?,'Test rider')", id, shop, note, at, U);
+    D.syncSql.run("INSERT INTO order_items(id, order_id, product_id, name, qty, price) VALUES (?,?,?,'x',?,1)", id, id, pid, qty); };
+  const ids = [977001, 977002, 977003, 977004, 977005]; bill(ids[0], a.id, 24, day + 1000); bill(ids[1], a.id, 5, day + 2000, D.VAN_NOTE); bill(ids[2], b.id, 12, day + 1000); bill(ids[3], b.id, 12, day - 864e5 + 1000); bill(ids[4], c.id, 7, day - 864e5 + 1000);
+  const L = D.shortShops(day, U, pid), of = (id: number) => L.find((x) => x.shop === id)!;
+  assert.deepEqual([of(a.id).qty, of(a.id).van, of(b.id).qty, of(b.id).last, of(c.id).qty, of(c.id).last], [29, 5, 12, 12, 0, 7], 'today, extra, the time before, and a shop left out today');
+  assert.equal(L.reduce((t, x) => t + x.qty, 0), 41); assert.equal(L.at(-1)!.qty, L.at(-1)!.last, 'the same as before comes last');
+  D.setRole('delivery', 1); assert.equal(D.shortShops(day, U, pid).length, 0, 'not another rider'); D.setRole('admin', 9);
+  for (const id of ids) { D.syncSql.run('DELETE FROM order_items WHERE id = ?', id); D.syncSql.run('DELETE FROM orders WHERE id = ?', id); }
+}
 { // 1.46.55: the final count typed twice, on two devices: the one saved last is the closing and the next opening, whatever the device's number
   D.setRole('admin', 9); D.setWorkDay(Date.now()); const day = D.workDay(), end = day + 864e5 - 1, pid = D.products()[0].id, dev = D.deviceNo();
   D.syncSql.run("DELETE FROM stock_moves WHERE kind = 'count' AND product_id = ? AND created_at >= ? AND created_at < ?", pid, day, day + 864e5);

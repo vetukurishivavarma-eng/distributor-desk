@@ -27,6 +27,26 @@ export function ShortValue({ p }: { p: { short: number; more: number; loss: numb
     </View>);
 }
 
+/** The shops behind one rider's figure for one product: billed this day, and the time before. Different ones first. */
+function Shops({ day, uid, pid, navigation }: { day: number; uid: number; pid: number; navigation: any }) {
+  const [list] = useData(() => db.shortShops(day, uid, pid), [day, uid, pid]);
+  const col = { width: 62, textAlign: 'right' as const }, sum = (f: (x: db.ShortShop) => number) => Math.round(list.reduce((a, x) => a + f(x), 0) * 1000) / 1000;
+  return (
+    <View style={{ backgroundColor: '#F6F1E6', borderRadius: 10, padding: 10, gap: 0 }}>
+      <View style={[s.row, { paddingBottom: 4 }]}><Text style={[s.label, { flex: 1 }]}>Shop</Text><Text style={[s.label, col]}>{ddmm(day)}</Text><Text style={[s.label, col]}>Before</Text></View>
+      {!list.length && <Text style={s.sub}>No shop was billed this product.</Text>}
+      {list.map((x) => (
+        <Pressable key={x.shop} onPress={() => navigation.navigate('Retailer', { id: x.shop })} accessibilityRole="button" style={[s.row, { paddingVertical: 7, borderTopWidth: 1, borderColor: C.line }]}>
+          <View style={{ flex: 1 }}><Text style={[s.t, { fontSize: 15 }]} numberOfLines={2}>{x.name}</Text>
+            {(x.back > 0 || x.van > 0 || (x.open && x.qty > 0) || !x.qty) && <Text style={[s.sub, { fontSize: 12 }]}>{[!x.qty ? 'no bill with this rider' : '', x.van ? `${x.van} extra from the van` : '', x.back ? `gave back ${x.back}` : '', x.open && x.qty > 0 ? 'not marked delivered' : ''].filter(Boolean).join(' · ')}</Text>}</View>
+          <Text style={[s.num, col, { fontWeight: '800', color: x.qty !== x.last ? OVER : C.ink }]}>{x.qty}</Text>
+          <Text style={[s.num, col, { color: C.sub }]}>{x.last ?? '–'}</Text>
+        </Pressable>))}
+      <View style={[s.row, { paddingTop: 7, borderTopWidth: 1, borderColor: C.line }]}><Text style={[s.t, { flex: 1, fontWeight: '800' }]}>Total</Text><Text style={[s.num, col, { fontWeight: '800' }]}>{sum((x) => x.qty)}</Text><Text style={[s.num, col, { color: C.sub }]}>{sum((x) => x.last ?? 0)}</Text></View>
+      <Text style={[s.sub, { fontSize: 12, paddingTop: 6 }]}>Orange = not the same as the time before. Ask those shops first how many came. If every shop is right, the load or what came back was typed wrong.</Text>
+    </View>);
+}
+
 /**
  * Shortage and excess (27 / 29-Dec-2026): GCMMF -> godown rider -> stock point -> riders, each hand-over checked, per person; then the month
  * from 1 January with the balance carried forward day by day. A rider's login shows only that rider.
@@ -35,6 +55,7 @@ export default function ShortTrail({ navigation }: any) {
   const [d] = useData(() => { const day = db.workDay(), t = db.shortTrail(day); return { day, t, now: db.shortPeople(day, t), month: db.shortMonth(day) }; });
   const [open, setOpen] = useState<number | null>(null);
   const [mopen, setMopen] = useState<number | null>(null);
+  const [shops, setShops] = useState(''); // 'rider|product' whose shops are shown
   const [byProduct, setByProduct] = useState(false);
   // the day looked at is written down again when it differs from its record; earlier days without a record are filled
   useFocusEffect(useCallback(() => { try { if (db.workDay() >= db.SHORT_FROM || db.isWorkToday()) db.recordShort(db.workDay()); db.recordShortDays(3); } catch { /* look only */ } }, []));
@@ -62,11 +83,15 @@ export default function ShortTrail({ navigation }: any) {
             {p.waiting > 0 && !mine && db.canStock() && (p.kind !== 'shelf' || finalDue) && <Btn small kind="ghost" icon="create-outline" onPress={() => count(p.kind)}
               title={p.kind === 'godown' ? `Type ${db.returnStock()}` : p.kind === 'shelf' ? 'Type the final stock' : `Count what ${p.who.split(' ')[0]} brought back`} />}
             {open === p.uid && d.t.rows.flatMap((r) => r.steps.filter((x) => x.uid === p.uid && x.short !== 0).map((x) => (
-              <View key={r.id + x.kind} style={s.row}>
-                <View style={{ flex: 1 }}><Text style={s.t}>{r.name}</Text><Text style={[s.sub, { fontSize: 12 }]}>{x.text}</Text></View>
-                <Text style={{ fontWeight: '800', color: tone(x.short) }}>{say(x.short)}</Text></View>)))}
+              <View key={r.id + x.kind} style={{ gap: 6 }}>
+                <Pressable disabled={!x.uid} onPress={() => setShops(shops === `${x.uid}|${r.id}` ? '' : `${x.uid}|${r.id}`)} accessibilityRole={x.uid ? 'button' : undefined} style={[s.row, { paddingVertical: 4 }]}>
+                  <View style={{ flex: 1 }}><Text style={s.t}>{r.name}</Text><Text style={[s.sub, { fontSize: 12 }]}>{x.text}</Text>
+                    {!!x.uid && <Text style={{ color: C.blue, fontWeight: '700', fontSize: 13 }}>{shops === `${x.uid}|${r.id}` ? 'Hide the shops' : 'See the shops ›'}</Text>}</View>
+                  <Text style={{ fontWeight: '800', color: tone(x.short) }}>{say(x.short)}</Text></Pressable>
+                {!!x.uid && shops === `${x.uid}|${r.id}` && <Shops day={d.day} uid={x.uid} pid={r.id} navigation={navigation} />}
+              </View>)))}
           </View>))}
-        <Text style={[s.sub, { fontSize: 12, paddingTop: 6 }]}>Tap a name for the products. ₹ at the shop rate. Excess usually means a load, bill or count was typed wrong: count again the same day.</Text>
+        <Text style={[s.sub, { fontSize: 12, paddingTop: 6 }]}>Tap a name for its products, then a product for its shops. ₹ at the shop rate. Excess usually means a load, bill or count was typed wrong: count again the same day.</Text>
       </View>
 
       <View style={[s.card, { gap: 0 }]}>
