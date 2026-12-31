@@ -2821,6 +2821,17 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   }
   D.setDirectRider(G, false); for (const r of ['Part Godown Van', 'Part Auto', 'Part Bike']) D.setRouteRider(r, null); wasDirect.forEach((u: number) => D.setDirectRider(u, true)); D.setEditor('');
 }
+{ // 1.46.58: the return stock saved again after a shop gave packets back: they are in that count and in what the van brought back, and count once
+  D.setRole('admin', 9); D.setWorkDay(Date.now()); const day = D.workDay(), U = 8721, id = D.saveProduct({ name: 'Twice Milk', code: 'TWM', unit: '500 ml', category: 'Milk', price: 34, mrp: 35, cost: 33, stock: 0, low_at: 0 }), key = `p${id}`, P = () => D.products().find((p) => p.id === id)!;
+  D.saveRetailer({ name: 'Twice Shop', phone: '', area: '', code: '', opening_due: 0, credit_limit: 0, route: 'Twice Auto', route_days: 127, route_seq: 1 }); const shop = D.retailers().find((r) => r.name === 'Twice Shop')!.id;
+  D.setRouteRider('Twice Auto', { id: U, name: 'Twice rider' }); D.receiveBill({ bill_no: 'TWM-1', supplier: 'GCMMF', bill_date: D.dayKey(day), total: 1 }, [{ productId: id, units: 60 }]);
+  const o = D.placeOrder(shop, [{ product: P(), qty: 40 }], ''); D.syncSql.run("UPDATE orders SET assigned_to = ?, assigned_name = 'Twice rider' WHERE id = ?", U, o);
+  D.typeLoad(day, U, 'Twice rider', [{ key, product_id: id, name: P().name, unit: P().unit, per_crate: 0, qty: 50 }]);
+  D.addOrderReturn(o, { [D.orderLines(o)[0].id]: 5 }, 'Returned good', true); while (Date.now() <= D.db.getFirstSync<{ t: number }>('SELECT MAX(created_at) t FROM returns')!.t);
+  D.saveShelfCount([{ id, qty: 60 - 40 + 5, receivedCount: 60 }], true); const left = () => D.stockPointBoard(day).rows.find((r) => r.id === id)!.sellable;
+  assert.equal(left(), 10, '60 - 50 on the van'); D.saveVanBack(day, U, 'Twice rider', [{ key, good: 15, leaked: 0 }]); assert.equal(left(), 25, 'and 15 brought back, the 5 among them');
+  D.deleteOrder(o); D.syncSql.run('DELETE FROM days WHERE k LIKE ?', `% ${U}`); D.setRouteRider('Twice Auto', null); D.notifyChanged();
+}
 { // 1.46.55: the final count typed twice, on two devices: the one saved last is the closing and the next opening, whatever the device's number
   D.setRole('admin', 9); D.setWorkDay(Date.now()); const day = D.workDay(), end = day + 864e5 - 1, pid = D.products()[0].id, dev = D.deviceNo();
   D.syncSql.run("DELETE FROM stock_moves WHERE kind = 'count' AND product_id = ? AND created_at >= ? AND created_at < ?", pid, day, day + 864e5);

@@ -941,7 +941,7 @@ export function stockPointBoard(day: number) {
       returned += (load.back.get(key) ?? 0) - sum(back.filter((x) => x.restock && x.rider === uid));
       if (m?.received_count != null) {
         routes -= sum(items.filter((x) => !x.counter && x.rider === uid && x.p === p.id && x.at < m.at));
-        returned += sum(rets.filter((x) => x.restock && x.rider === uid && x.p === p.id && x.at < m.at));
+        returned -= sum(rets.filter((x) => x.restock && x.rider === uid && x.p === p.id && x.at < m.at)); // in the saved count, and in what came back on the van
       }
     }
     // a bill shared by two riders: its packets leave this stock once, or not at all when a godown rider gave them out of his own van.

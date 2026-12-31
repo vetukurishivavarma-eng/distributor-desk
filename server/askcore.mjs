@@ -836,7 +836,7 @@ function stockPointBoard(day) {
       returned += (load.back.get(key2) ?? 0) - sum(back.filter((x) => x.restock && x.rider === uid));
       if (m?.received_count != null) {
         routes2 -= sum(items.filter((x) => !x.counter && x.rider === uid && x.p === p.id && x.at < m.at));
-        returned += sum(rets.filter((x) => x.restock && x.rider === uid && x.p === p.id && x.at < m.at));
+        returned -= sum(rets.filter((x) => x.restock && x.rider === uid && x.p === p.id && x.at < m.at));
       }
     }
     for (const x of shared) if (x.pid === p.id) {
