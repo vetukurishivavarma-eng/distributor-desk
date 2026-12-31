@@ -191,11 +191,11 @@ export const TRIGGERS_SQL = SPECS.map((s) => {
  * Local writes only (the caller turns sync off): each phone works the same numbers out from the same rows.
  */
 export function deriveCounts(q: { all<T = any>(sql: string, ...p: any[]): T[]; run(sql: string, ...p: any[]): void }, dayOf = (t: number) => new Date(t).setHours(0, 0, 0, 0)) {
-  type E = { p: number; at: number; id: number; q: number; kind: string; counted: number | null; ord: number; otherSupplier?: boolean };
+  type E = { p: number; at: number; id: number; q: number; kind: string; counted: number | null; ord: number; otherSupplier?: boolean; saved?: number };
   const ev: E[] = [];
   const supplierTimes = otherSupplierReceiptTimes((sql, ...params) => q.all(sql, ...params));
-  for (const m of q.all<{ id: number; p: number; kind: string; qty: number; counted: number | null; at: number; reason: string }>('SELECT id, product_id p, kind, qty, counted, created_at at, reason FROM stock_moves'))
-    ev.push({ p: m.p, at: m.at, id: m.id, q: m.qty, kind: m.kind, counted: m.counted, ord: 1, otherSupplier: isOtherSupplierReceipt(m.reason, m.at, supplierTimes) });
+  for (const m of q.all<{ id: number; p: number; kind: string; qty: number; counted: number | null; at: number; reason: string; saved: number | null }>('SELECT id, product_id p, kind, qty, counted, created_at at, reason, saved_at saved FROM stock_moves'))
+    ev.push({ p: m.p, at: m.at, id: m.id, q: m.qty, kind: m.kind, counted: m.counted, ord: 1, otherSupplier: isOtherSupplierReceipt(m.reason, m.at, supplierTimes), saved: m.kind === 'count' ? m.saved ?? 0 : 0 });
   for (const i of q.all<{ id: number; p: number; qty: number; at: number }>('SELECT i.id, i.product_id p, i.qty, o.created_at at FROM order_items i JOIN orders o ON o.id = i.order_id WHERE i.product_id IS NOT NULL'))
     ev.push({ p: i.p, at: i.at, id: i.id, q: -i.qty, kind: 'bill', counted: null, ord: 1 });
   for (const r of q.all<{ id: number; p: number; qty: number; at: number; shop: number | null; restock: number }>('SELECT id, product_id p, qty, created_at at, retailer_id shop, restock FROM returns WHERE product_id IS NOT NULL'))
@@ -204,7 +204,8 @@ export function deriveCounts(q: { all<T = any>(sql: string, ...p: any[]): T[]; r
   const firstM = new Map<string, number>();
   for (const e of ev) if (e.kind === 'mcount' && e.counted != null) { const k = `${e.p}|${dayOf(e.at)}`; if (!(firstM.get(k)! <= e.at)) firstM.set(k, e.at); }
   for (const e of ev) if (e.kind === 'recv' && !e.otherSupplier) { const m = firstM.get(`${e.p}|${dayOf(e.at)}`); if (m != null && e.at >= m) { e.at = m; e.ord = 0; } }
-  ev.sort((a, b) => a.p - b.p || a.at - b.at || a.ord - b.ord || a.id - b.id);
+  // two final counts of a day have the same time (23:59:59.999): the one SAVED last wins. The id says nothing: it starts with the device's number (31-Dec-2026)
+  ev.sort((a, b) => a.p - b.p || a.at - b.at || a.ord - b.ord || (a.saved ?? 0) - (b.saved ?? 0) || a.id - b.id);
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
   let cur = NaN, s = 0, n = 0;
   for (const e of ev) {

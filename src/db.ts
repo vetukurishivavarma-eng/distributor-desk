@@ -899,7 +899,7 @@ export function stockPointBoard(day: number) {
   const to = day + DAY, r3 = (n: number) => Math.round(n * 1000) / 1000;
   const rep = new Map(stockReport(day).map((r) => [r.p.id, r]));
   const lastBy = (kind: string) => new Map(db.getAllSync<{ id: number; p: number; counted: number; received_count: number | null; at: number }>(
-    'SELECT id, product_id p, counted, received_count, created_at at FROM stock_moves WHERE kind = ? AND counted IS NOT NULL AND created_at >= ? AND created_at < ? ORDER BY created_at, id', kind, day, to).map((x) => [x.p, x]));
+    'SELECT id, product_id p, counted, received_count, created_at at FROM stock_moves WHERE kind = ? AND counted IS NOT NULL AND created_at >= ? AND created_at < ? ORDER BY created_at, COALESCE(saved_at, 0), id', kind, day, to).map((x) => [x.p, x]));
   const mc = lastBy('mcount'), fc = lastBy('count');
   const items = db.getAllSync<{ p: number; counter: number; rider: number; qty: number; at: number }>(`SELECT i.product_id p, o.counter, o.assigned_to rider, i.qty, o.created_at at FROM order_items i
     JOIN orders o ON o.id = i.order_id WHERE i.product_id IS NOT NULL AND o.created_at >= ? AND o.created_at < ?`, day, to);
@@ -1899,7 +1899,7 @@ export function receiveFromGcmmf(productId: number, qty: number) {
     move(productId, 'leak', q, at, 0, GCMMF_BACK);
     // today's final count already saved (dated 23:59:59, later than now): the packets came after it, so they go on top of what was counted,
     // or that count (the stock by construction) would take them off again
-    const c = db.getFirstSync<{ id: number }>("SELECT id FROM stock_moves WHERE product_id = ? AND kind = 'count' AND counted IS NOT NULL AND created_at > ? AND created_at < ? ORDER BY created_at DESC, id DESC LIMIT 1",
+    const c = db.getFirstSync<{ id: number }>("SELECT id FROM stock_moves WHERE product_id = ? AND kind = 'count' AND counted IS NOT NULL AND created_at > ? AND created_at < ? ORDER BY created_at DESC, COALESCE(saved_at, 0) DESC, id DESC LIMIT 1",
       productId, at, dayStart(at) + DAY);
     if (c) db.runSync('UPDATE stock_moves SET counted = ROUND(counted + ?, 3) WHERE id = ?', q, c.id);
   });
@@ -2711,7 +2711,7 @@ export const shortByReason = (day: number) => db.getAllSync<{ reason: string; qt
 export function finalCountGaps(day: number) {
   const last = db.getAllSync<{ id: number; product_id: number; created_at: number; counted: number | null }>(`SELECT m.id, m.product_id, m.created_at, m.counted FROM stock_moves m
     WHERE m.kind = 'count' AND m.created_at >= ? AND m.created_at < ? AND m.created_at = (SELECT MAX(x.created_at) FROM stock_moves x
-      WHERE x.kind = 'count' AND x.product_id = m.product_id AND x.created_at >= ? AND x.created_at < ?) ORDER BY m.id DESC`, day, day + DAY, day, day + DAY); // equal times: the newest count wins
+      WHERE x.kind = 'count' AND x.product_id = m.product_id AND x.created_at >= ? AND x.created_at < ?) ORDER BY COALESCE(m.saved_at, 0) DESC, m.id DESC`, day, day + DAY, day, day + DAY); // equal times: the newest count wins
   if (!last.length) return [];
   const close = new Map(stockReport(day).map((r) => [r.p.id, r]));
   const out: { id: number; name: string; unit: string; counted: number; closing: number; moveId: number }[] = [];
@@ -2816,7 +2816,7 @@ export const countsSaved = (day: number, morning = false) => new Map(db.getAllSy
   `WITH counts AS (
     SELECT product_id, reason, counted, received_count,
       SUM(qty) OVER (PARTITION BY product_id) diff,
-      ROW_NUMBER() OVER (PARTITION BY product_id ORDER BY created_at DESC, id DESC) latest
+      ROW_NUMBER() OVER (PARTITION BY product_id ORDER BY created_at DESC, COALESCE(saved_at, 0) DESC, id DESC) latest
     FROM stock_moves WHERE kind = ? AND created_at >= ? AND created_at < ?
   ) SELECT product_id, diff, reason, counted, received_count FROM counts WHERE latest = 1`,
   morning ? 'mcount' : 'count', day, day + DAY).map((r) => [r.product_id, r]));
@@ -2835,7 +2835,7 @@ export const stockMismatch = (day: number) => db.getAllSync<{ id: number; produc
 export function lastCounts() {
   const m = new Map<number, { counted: number; at: number; kind: string }>();
   for (const r of db.getAllSync<{ product_id: number; counted: number; at: number; kind: string }>(
-    "SELECT product_id, counted, created_at at, kind FROM stock_moves WHERE kind IN ('count', 'mcount') AND counted IS NOT NULL ORDER BY created_at DESC"))
+    "SELECT product_id, counted, created_at at, kind FROM stock_moves WHERE kind IN ('count', 'mcount') AND counted IS NOT NULL ORDER BY created_at DESC, COALESCE(saved_at, 0) DESC, id DESC"))
     if (!m.has(r.product_id)) m.set(r.product_id, r);
   return m;
 }

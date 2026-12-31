@@ -2768,6 +2768,16 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.setRole('delivery', 1); assert.deepEqual([D.seesShort(1), D.seesShort(2), D.seesShort(0)], [true, false, false]); assert.equal(D.recordShort(day), false, 'a rider writes no record');
   D.setRole('stock', 3); assert.equal(D.seesShort(2), true); D.setRole('admin', 9); D.syncSql.run("DELETE FROM days WHERE k LIKE 'short %'");
 }
+{ // 1.46.55: the final count typed twice, on two devices: the one saved last is the closing and the next opening, whatever the device's number
+  D.setRole('admin', 9); D.setWorkDay(Date.now()); const day = D.workDay(), end = day + 864e5 - 1, pid = D.products()[0].id, dev = D.deviceNo();
+  D.syncSql.run("DELETE FROM stock_moves WHERE kind = 'count' AND product_id = ? AND created_at >= ? AND created_at < ?", pid, day, day + 864e5);
+  const put = (id: number, n: number, saved: number) => D.syncSql.run("INSERT INTO stock_moves(id, product_id, kind, qty, created_at, counted, reason, saved_at) VALUES (?, ?, 'count', 0, ?, ?, '', ?)", id, pid, end, n, saved);
+  put(977e9 + 1, 100, Date.now() - 9e6); put(3e9 + 977001, 72, Date.now() - 1e6); D.notifyChanged();
+  const stock = () => D.products().find((p) => p.id === pid)!.stock;
+  assert.equal(stock(), 72, 'stock = the later count'); assert.equal(D.countsSaved(day).get(pid)!.counted, 72); assert.equal(D.lastCounts().get(pid)!.counted, 72); assert.equal(D.stockPointBoard(day).rows.find((r) => r.id === pid)!.closing, 72);
+  assert.ok(!D.finalCountGaps(day).some((g) => g.id === pid)); assert.equal(D.deviceNo(), dev);
+  D.syncSql.run('DELETE FROM stock_moves WHERE id IN (?, ?)', 977e9 + 1, 3e9 + 977001); D.notifyChanged();
+}
 { // 1.46.51: the morning count is named after the godown rider
   D.setRole('admin', 9); const was = [...D.directRiders()]; was.forEach((u: number) => D.setDirectRider(u, false)); assert.equal(D.returnStock(), 'Godown return stock');
   D.setRouteRider('Hill Auto', { id: 8699, name: 'Hill rider' }); D.setDirectRider(8699, true); assert.equal(D.returnStock(), 'Hill return stock');

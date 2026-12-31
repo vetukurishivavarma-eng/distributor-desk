@@ -241,8 +241,8 @@ var TRIGGERS_SQL = SPECS.map((s) => {
 function deriveCounts(q, dayOf2 = (t) => new Date(t).setHours(0, 0, 0, 0)) {
   const ev = [];
   const supplierTimes = otherSupplierReceiptTimes((sql, ...params) => q.all(sql, ...params));
-  for (const m of q.all("SELECT id, product_id p, kind, qty, counted, created_at at, reason FROM stock_moves"))
-    ev.push({ p: m.p, at: m.at, id: m.id, q: m.qty, kind: m.kind, counted: m.counted, ord: 1, otherSupplier: isOtherSupplierReceipt(m.reason, m.at, supplierTimes) });
+  for (const m of q.all("SELECT id, product_id p, kind, qty, counted, created_at at, reason, saved_at saved FROM stock_moves"))
+    ev.push({ p: m.p, at: m.at, id: m.id, q: m.qty, kind: m.kind, counted: m.counted, ord: 1, otherSupplier: isOtherSupplierReceipt(m.reason, m.at, supplierTimes), saved: m.kind === "count" ? m.saved ?? 0 : 0 });
   for (const i of q.all("SELECT i.id, i.product_id p, i.qty, o.created_at at FROM order_items i JOIN orders o ON o.id = i.order_id WHERE i.product_id IS NOT NULL"))
     ev.push({ p: i.p, at: i.at, id: i.id, q: -i.qty, kind: "bill", counted: null, ord: 1 });
   for (const r of q.all("SELECT id, product_id p, qty, created_at at, retailer_id shop, restock FROM returns WHERE product_id IS NOT NULL"))
@@ -259,7 +259,7 @@ function deriveCounts(q, dayOf2 = (t) => new Date(t).setHours(0, 0, 0, 0)) {
       e.ord = 0;
     }
   }
-  ev.sort((a, b) => a.p - b.p || a.at - b.at || a.ord - b.ord || a.id - b.id);
+  ev.sort((a, b) => a.p - b.p || a.at - b.at || a.ord - b.ord || (a.saved ?? 0) - (b.saved ?? 0) || a.id - b.id);
   const r32 = (v) => Math.round(v * 1e3) / 1e3;
   let cur = NaN, s = 0, n = 0;
   for (const e of ev) {
@@ -790,7 +790,7 @@ function stockPointBoard(day) {
   const to = day + DAY, r32 = (n) => Math.round(n * 1e3) / 1e3;
   const rep = new Map(stockReport(day).map((r) => [r.p.id, r]));
   const lastBy = (kind) => new Map(db.getAllSync(
-    "SELECT id, product_id p, counted, received_count, created_at at FROM stock_moves WHERE kind = ? AND counted IS NOT NULL AND created_at >= ? AND created_at < ? ORDER BY created_at, id",
+    "SELECT id, product_id p, counted, received_count, created_at at FROM stock_moves WHERE kind = ? AND counted IS NOT NULL AND created_at >= ? AND created_at < ? ORDER BY created_at, COALESCE(saved_at, 0), id",
     kind,
     day,
     to
