@@ -1,12 +1,14 @@
-import React, { useState } from 'react';
-import { ScrollView, Text, View, Alert, Pressable } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ScrollView, Text, TextInput, View, Alert, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
+import * as cloud from '../cloud';
 import { C, s, useData, Btn, Pill, Sheet } from '../ui';
 import { inr, orderText, round2, packTag } from '../logic';
 import { fmtDate, invoicePdf, gstInvoicePdf, openWhatsApp, shareFile } from '../files';
 import { Chip } from './Retailers';
+import { WhoList } from './Dispatch';
 import { CorrectOrderSheet, CorrectedNote } from './Corrections';
 
 const REASONS = ['Leaked', 'Spoiled / expired', 'Returned good'];
@@ -15,14 +17,15 @@ export default function Order({ navigation, route }: any) {
   const id: number = route.params.id;
   const [d] = useData(() => {
     const o = db.order(id);
-    return o ? { o, lines: db.orderLines(id), r: db.retailer(o.retailer_id)!, biz: db.getBiz(), cr: db.cratesOfOrder(id), dl: db.deliveryOf(id) } : null;
+    return o ? { o, lines: db.orderLines(id), r: db.retailer(o.retailer_id)!, biz: db.getBiz(), cr: db.cratesOfOrder(id), dl: db.deliveryOf(id), part: db.billPart(o) } : null;
   }, [id]);
   const [busy, setBusy] = useState<'' | 'wa' | 'pdf' | 'gst'>('');
   const [returning, setReturning] = useState(false);
   const [correcting, setCorrecting] = useState(false);
+  const [sharing, setSharing] = useState(false);
 
   if (!d) return <View style={s.screen} />;
-  const { o, lines, r, biz, cr, dl } = d;
+  const { o, lines, r, biz, cr, dl } = d, part = d.part && !db.partBlock(o) && d.part.uid !== o.assigned_to ? d.part : null;
   const returned = round2(lines.reduce((a, l) => a + l.returned * l.price, 0));
   const net = round2(o.total - returned);
   const canReturn = lines.some((l) => l.left > 0);
@@ -80,10 +83,11 @@ export default function Order({ navigation, route }: any) {
             {o.counter ? <Pill tone="green" text="Uttamam stock point sale" />
               : dl ? <Pill tone="green" text={`Delivered ${fmtDate(dl.at)}${o.assigned_name ? ` by ${o.assigned_name}` : ''}`} />
               : o.assigned_to ? <Pill text={`Out with ${o.assigned_name || 'delivery'}`} /> : <Pill tone="butter" text="Not assigned to delivery" />}
-            {dl?.lat != null && dl.lng != null && (
-              <Text style={{ color: C.blue, fontWeight: '700' }} onPress={() => navigation.navigate('LiveMap', { spot: { lat: dl.lat, lng: dl.lng, label: `${r.name}: delivered ${fmtDate(dl.at)}` } })}>  Where delivered ›</Text>
-            )}
           </View>
+          {dl?.lat != null && dl.lng != null && (
+            <Text style={{ color: C.blue, fontWeight: '700' }} onPress={() => navigation.navigate('LiveMap', { spot: { lat: dl.lat, lng: dl.lng, label: `${r.name}: delivered ${fmtDate(dl.at)}` } })}>Where delivered ›</Text>
+          )}
+          {part && <Text style={[s.sub, { color: C.ink }]}>{part.name} gave: {part.lines.map((l) => `${lines.find((x) => x.product_id === l.id)?.name ?? '?'} ${l.qty}`).join(', ')}. The rest is counted under {o.assigned_name}.</Text>}
         </View>
         <View style={[s.card, { gap: 0 }]}>
           {lines.map((l, k) => (
@@ -120,6 +124,7 @@ export default function Order({ navigation, route }: any) {
         <Text style={[s.sub, { textAlign: 'center' }]}>PDF opens the share sheet: pick WhatsApp, then the retailer.</Text>
         <CorrectedNote refId={o.id} />
         {canReturn && <Btn kind="ghost" icon="return-down-back-outline" title="Return from this order" onPress={() => setReturning(true)} />}
+        {db.isOps() && !block && !db.partBlock(o) && <Btn kind="ghost" icon="people-outline" title={part ? 'Change the part given by another rider' : 'Part given by another rider'} onPress={() => setSharing(true)} />}
         {db.isOps() && !block && <Btn kind="ghost" icon="create-outline" title="Edit order" onPress={() => setCorrecting(true)} />}
         {route.params.fresh
           ? <Btn kind="ghost" icon="add" title="Another order" onPress={() => navigation.replace('NewOrder', {})} />
@@ -127,8 +132,45 @@ export default function Order({ navigation, route }: any) {
         {!!block && <Text style={[s.sub, { textAlign: 'center' }]}>{block}</Text>}
       </ScrollView>
       {returning && <ReturnSheet orderId={o.id} lines={lines} onClose={() => setReturning(false)} />}
+      {sharing && <PartSheet order={o} lines={lines} part={part} onClose={() => setSharing(false)} />}
       {correcting && <CorrectOrderSheet order={o} lines={lines} onClose={() => setCorrecting(false)} />}
     </SafeAreaView>
+  );
+}
+
+/** One bill, two riders: the packets another rider gave to this shop. The bill, its amount and the due stay the same. */
+function PartSheet({ order: o, lines, part, onClose }: { order: db.Order; lines: db.OrderLine[]; part: db.BillPart | null; onClose: () => void }) {
+  const [all, setAll] = useState<cloud.Deliverer[]>(cloud.cachedDeliverers);
+  useEffect(() => { cloud.deliverers().then(setAll).catch(() => {}); }, []);
+  const [who, setWho] = useState<db.Who | null>(part ? { id: part.uid, name: part.name } : null);
+  const [q, setQ] = useState<Record<number, string>>(Object.fromEntries((part?.lines ?? []).map((l) => [l.id, String(l.qty)])));
+  const ps = [...lines.reduce((m, l) => (l.product_id == null ? m : m.set(l.product_id, { id: l.product_id, name: l.name, qty: round2((m.get(l.product_id)?.qty ?? 0) + l.qty) })), new Map<number, { id: number; name: string; qty: number }>()).values()];
+  const save = (none = false) => {
+    const typed = none ? [] : ps.map((p) => ({ id: p.id, qty: Number(q[p.id] || 0) })).filter((l) => l.qty);
+    if (!none && !typed.length) return Alert.alert('Nothing typed', `Type the packets ${who!.name} gave to the shop.`);
+    try { db.saveBillPart(o.id, who!, typed); onClose(); } catch (e: any) { Alert.alert('Not saved', e.message); }
+  };
+  return (
+    <Sheet visible onClose={onClose} title={who ? `Packets ${who.name} gave` : 'Who gave a part of this bill?'}>
+      {!who ? <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ gap: 8 }}>
+        <WhoList list={all.filter((w) => w.id !== o.assigned_to)} onPick={(w) => setWho({ id: w.id, name: w.name })} />
+        {!all.length && <Text style={s.sub}>No names yet: needs internet once.</Text>}
+      </ScrollView> : <>
+        <Text style={s.sub}>The bill and the amount stay the same. What you do not type is counted under {o.assigned_name}.</Text>
+        <ScrollView style={{ maxHeight: 360 }} keyboardShouldPersistTaps="handled">
+          {ps.map((p) => (
+            <View key={p.id} style={[s.row, { paddingVertical: 8, gap: 10 }]}>
+              <View style={{ flex: 1 }}><Text style={s.t}>{p.name}</Text><Text style={s.sub}>On the bill: {p.qty} · {o.assigned_name}: {round2(Math.max(0, p.qty - Number(q[p.id] || 0)))}</Text></View>
+              <TextInput accessibilityLabel={`${p.name} given by ${who.name}`} value={q[p.id] ?? ''} onChangeText={(v) => setQ({ ...q, [p.id]: v.replace(/[^0-9.]/g, '') })} keyboardType="decimal-pad" selectTextOnFocus placeholder="0" placeholderTextColor="#9AA2A5"
+                style={{ width: 76, borderWidth: 1, borderColor: C.line, borderRadius: 10, paddingVertical: 8, textAlign: 'center', fontSize: 17, color: C.ink, backgroundColor: '#fff' }} />
+            </View>
+          ))}
+        </ScrollView>
+        <Btn icon="checkmark" title="Save" onPress={() => save()} />
+        <Btn kind="ghost" title="Another person" onPress={() => setWho(null)} />
+        {part && <Btn kind="danger" icon="close-circle-outline" title={`${o.assigned_name} gave everything`} onPress={() => save(true)} />}
+      </>}
+    </Sheet>
   );
 }
 

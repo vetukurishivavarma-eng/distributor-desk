@@ -19,6 +19,7 @@ Android app + website + server for a dairy (GCMMF / Amul) distributor. Start her
 - One rider's round can be mornings only: don't suggest an evening round.
 - Stock shown while billing is what is free: received less billed. A shelf count is what is physically there. Free stock may go below 0 only when fewer packets came than were billed.
 - The app shows the morning check as "<godown rider> return stock" (`returnStock`): what the godown rider gives the stock point after his own shops.
+- One bill can be shared by two riders (`saveBillPart`, days row `part <date> <bill id>`): the bill and the due stay whole; loads, van count and shortages use `carriedOrders`.
 - The morning check saves opening + received, less the bills already made; later bills come off as usual.
 - Cost: only GCMMF bills change a product's landing price. Urgent stock from another distributor keeps it; the difference is `stock_moves.extra` and shows as "Extra paid on urgent stock". A product GCMMF never sent uses that supplier's price.
 - Uttamam stock point is wholesale: only retailers get products from it (no walk-in sales; staff take their own packets from a separate "Staff" list, on their due). Uttamam Retail is a separate business (counter sales at MRP) with its own app (`apps/uttamam-retail`, also at `/retail` on the server). Never mix the two: the links are the product list (names, MRP, retailer rates) and the bills made to the shop called "Uttamam Retail", which its counter accepts into its own stock; stock, sales and cash stay apart.

@@ -1385,6 +1385,8 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   // 1.38.1 the stock point login may save "given <date> <id>" rows only
   const g1 = await api('POST', '/sync/push', { changes: [{ t: 'days', k: 'given 2026-12-06 7', ts: Date.now(), d: { k: 'given 2026-12-06 7', closed_at: Date.now(), by_name: 'Stock', summary: '{"lines":[]}' } }] }, st);
   assert.equal(g1.rejected.length, 0);
+  const g4 = await api('POST', '/sync/push', { changes: ['part 2026-12-06 7', 'part 2026-12-06'].map((k) => ({ t: 'days', k, ts: Date.now(), d: { k, closed_at: Date.now(), by_name: 'Stock', summary: '{"lines":[]}' } })) }, st);
+  assert.deepEqual(g4.rejected.map((r: any) => r.k), ['part 2026-12-06'], 'the packets of a bill another rider gave (1.46.57)');
   const g3 = await api('POST', '/sync/push', { changes: [{ t: 'days', k: 'back 2026-12-06 7', ts: Date.now(), d: { k: 'back 2026-12-06 7', closed_at: Date.now(), by_name: 'Stock', summary: '{"lines":[]}' } }] }, st);
   assert.equal(g3.rejected.length, 0, '1.40.0 the stock point saves what came back on a van');
   { const pk = '990000777', pn = Date.now();
@@ -2778,6 +2780,46 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.equal(L.reduce((t, x) => t + x.qty, 0), 41); assert.equal(L.at(-1)!.qty, L.at(-1)!.last, 'the same as before comes last');
   D.setRole('delivery', 1); assert.equal(D.shortShops(day, U, pid).length, 0, 'not another rider'); D.setRole('admin', 9);
   for (const id of ids) { D.syncSql.run('DELETE FROM order_items WHERE id = ?', id); D.syncSql.run('DELETE FROM orders WHERE id = ?', id); }
+}
+{ // 1.46.57: one bill, two riders. Whatever was typed and in whichever order, the stock and everybody's shortage come out as the packets really went
+  D.setRole('admin', 9); D.setEditor('Check'); D.setWorkDay(Date.now()); const day = D.workDay(), G = 8711, A = 8712, B = 8713, N: Record<number, string> = { [G]: 'Part Godown', [A]: 'Part Auto', [B]: 'Part Bike' };
+  const wasDirect = [...D.directRiders()]; wasDirect.forEach((u: number) => D.setDirectRider(u, false));
+  const mk = (name: string, route: string) => { D.saveRetailer({ name, phone: '', area: '', code: '', opening_due: 0, credit_limit: 0, route, route_days: 127, route_seq: 1 }); return D.retailers().find((r) => r.name === name)!.id; };
+  const shops: Record<number, number> = { [G]: mk('Part Far Shop', 'Part Godown Van'), [A]: mk('Part Near Shop', 'Part Auto'), [B]: mk('Part Bike Shop', 'Part Bike') }, two = mk('Part Two Places', 'Part Godown Van');
+  for (const [u, r] of [[G, 'Part Godown Van'], [A, 'Part Auto'], [B, 'Part Bike']] as const) D.setRouteRider(r, { id: u, name: N[u] });
+  D.setDirectRider(G, true);
+  const own: Record<number, number> = { [G]: 300, [A]: 90, [B]: 40 }; let n = 0;
+  for (const [from, to] of [[A, G], [A, B], [G, B], [G, A]] as const) for (let c = 0; c < 32; c++) {
+    const [late, aTyped, bTyped, confirmed, again] = [1, 2, 4, 8, 16].map((b) => !!(c & b)); if (again && !(confirmed && late)) continue;
+    const id = D.saveProduct({ name: `Part Milk ${++n}`, code: `PRT${n}`, unit: '500 ml', category: 'Milk', price: 34, mrp: 35, cost: 33, stock: 0, low_at: 0 }), P = () => D.products().find((p) => p.id === id)!, key = `p${id}`;
+    D.setRole('admin', 9); D.receiveBill({ bill_no: `PRT-${n}`, supplier: 'GCMMF', bill_date: D.dayKey(day), total: 1 }, [{ productId: id, units: 528 }]);
+    const ids: number[] = [], bill = (shop: number, uid: number, qty: number) => { D.syncSql.run('INSERT OR REPLACE INTO requests(k, retailer_id, product_id, qty, updated_at, by_name) VALUES (?,?,?,?,?,?)', D.dayKey(day), shop, id, qty, Date.now(), 'x'); const o = D.placeOrder(shop, [{ product: P(), qty }], ''); D.syncSql.run('UPDATE orders SET assigned_to = ?, assigned_name = ? WHERE id = ?', uid, N[uid], o); ids.push(o); return o; };
+    for (const u of [G, A, B]) bill(shops[u], u, own[u]);
+    const o = bill(two, from, 30), took: Record<number, number> = { ...own }; took[from] += 20; took[to] += 10;
+    const part = () => { D.setRole('admin', 9); D.saveBillPart(o, { id: to, name: N[to] }, [{ id, qty: 10 }]); };
+    const confirm = () => { D.setRole('delivery', G); D.confirmLoad(day, D.riderLoad(day, G).rows.map((r) => ({ key: r.key, name: r.name, unit: r.unit, loaded: r.loaded, got: r.loaded }))); D.setRole('admin', 9); D.syncSql.run('UPDATE days SET closed_at = closed_at - 1 WHERE k = ?', `load ${D.dayKey(day)} ${G}`); };
+    if (!late) part(); if (confirmed) confirm();
+    const gave = 528 - took[G], dl = D.directLoads(day).total.get(id) ?? 0, all = 300 + 90 + 40 + 30, tag = `${N[from]} -> ${N[to]} ${JSON.stringify({ late, aTyped, bTyped, confirmed, again })}`;
+    D.setRole('stock', 9); D.saveShelfCount([{ id, qty: gave + dl - all, receivedCount: gave, reason: '' }], true); D.saveGcmmfSent(day, [{ id, x: 0, g: dl, t: dl }]);
+    if (aTyped) D.typeLoad(day, A, N[A], [{ key, product_id: id, name: P().name, unit: P().unit, per_crate: 0, qty: took[A] }]);
+    if (bTyped) D.typeLoad(day, B, N[B], [{ key, product_id: id, name: P().name, unit: P().unit, per_crate: 0, qty: took[B] }]);
+    if (late) { while (Date.now() <= D.loadPlan(day).reduce((m, x) => Math.max(m, x.c?.at ?? 0), 0)); part(); if (again) confirm(); }
+    D.setRole('stock', 9); for (const u of [A, B]) D.saveVanBack(day, u, N[u], [{ key, good: 0, leaked: 0 }]);
+    const steps = () => D.shortTrail(day).rows.find((r) => r.id === id)!.steps, left = gave - took[A] - took[B];
+    assert.equal(D.stockPointBoard(day).rows.find((r) => r.id === id)!.sellable, left, `stock: ${tag}`);
+    assert.deepEqual(steps().filter((x) => x.short != null && x.short !== 0).map((x) => x.text), [], `nobody is short: ${tag}`); assert.ok(steps().find((x) => x.uid === 0)!.text.includes(`Should be ${left}`), tag);
+    if (n === 1) { // the bill stays whole; the lists show who gave what; the limits
+      D.setRole('admin', 9); assert.equal(D.order(o)!.total, 30 * 34); assert.equal(D.dispatchOrders(day).filter((x) => x.retailer_id === two).length, 1);
+      const q = (u: number) => D.shortShops(day, u, id).find((x) => x.shop === two)?.qty; assert.deepEqual([q(G), q(A)], [10, 20]);
+      assert.throws(() => D.saveBillPart(o, { id: G, name: N[G] }, [{ id, qty: 31 }]), /only 30/); assert.throws(() => D.saveBillPart(o, { id: A, name: N[A] }, [{ id, qty: 5 }]), /already/); assert.throws(() => D.saveBillPart(o, { id: G, name: N[G] }, [{ id, qty: -1 }]));
+      D.setRole('delivery', G); assert.throws(() => D.saveBillPart(o, { id: G, name: N[G] }, [{ id, qty: 5 }]), /cannot do this/); D.setRole('admin', 9);
+      D.saveBillPart(o, { id: G, name: N[G] }, []); assert.equal(D.billPart(D.order(o)!), null); assert.deepEqual([q(G), q(A)], [undefined, 30], 'taken back: the whole bill is its rider\'s');
+      part(); D.syncSql.run('UPDATE orders SET assigned_to = ? WHERE id = ?', G, o); assert.deepEqual([q(G), q(A)], [30, undefined], 'the whole bill moved to that rider: nothing to share');
+    }
+    D.setRole('admin', 9); for (const x of ids) D.deleteOrder(x); D.syncSql.run('DELETE FROM requests WHERE product_id = ?', id);
+    D.syncSql.run("DELETE FROM days WHERE k LIKE 'given %' OR k LIKE 'back %' OR k LIKE 'load %' OR k LIKE 'part %' OR k LIKE 'gcmmf %'"); D.notifyChanged();
+  }
+  D.setDirectRider(G, false); for (const r of ['Part Godown Van', 'Part Auto', 'Part Bike']) D.setRouteRider(r, null); wasDirect.forEach((u: number) => D.setDirectRider(u, true)); D.setEditor('');
 }
 { // 1.46.55: the final count typed twice, on two devices: the one saved last is the closing and the next opening, whatever the device's number
   D.setRole('admin', 9); D.setWorkDay(Date.now()); const day = D.workDay(), end = day + 864e5 - 1, pid = D.products()[0].id, dev = D.deviceNo();

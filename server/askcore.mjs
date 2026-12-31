@@ -811,7 +811,7 @@ function stockPointBoard(day) {
     const saved = vanBackSaved(day, uid);
     return [[uid, { given, loaded: keyLine(given.lines), back: new Map(saved?.lines.map((line) => [line.key, line.good])) }]];
   }));
-  const heldNow = leakHeld(to);
+  const heldNow = leakHeld(to), shared = partMoves(day);
   const gb = db.getAllSync("SELECT product_id p, qty, created_at at FROM stock_moves WHERE kind = 'leak' AND reason = ? AND created_at >= ? AND created_at < ?", GCMMF_BACK, day, to);
   const supplierTimes = otherSupplierReceiptTimes((sql, ...params) => db.getAllSync(sql, ...params), day, to);
   const supplierReceipts = db.getAllSync(
@@ -838,6 +838,10 @@ function stockPointBoard(day) {
         routes2 -= sum(items.filter((x) => !x.counter && x.rider === uid && x.p === p.id && x.at < m.at));
         returned += sum(rets.filter((x) => x.restock && x.rider === uid && x.p === p.id && x.at < m.at));
       }
+    }
+    for (const x of shared) if (x.pid === p.id) {
+      const godown = (uid) => !!m && direct.has(uid);
+      routes2 += x.qty * ((godown(x.to) ? 0 : 1) - (!godown(x.from) && !loads2.has(x.from) ? 1 : 0) - (loads2.has(x.to) ? 1 : 0));
     }
     const loadAdjustment = r32(billedRoutes - routes2 + returned - billedReturns);
     routes2 = r32(routes2);
@@ -1047,6 +1051,7 @@ function orderLines(orderId) {
   return db.getAllSync(`SELECT i.*, COALESCE((SELECT SUM(r.qty) FROM returns r WHERE r.item_id = i.id), 0) returned
     FROM order_items i WHERE i.order_id = ? ORDER BY i.id`, orderId).map((l) => ({ ...l, left: round2(l.qty - l.returned) }));
 }
+var VAN_NOTE = "Extra from van";
 var NEW_NOTE = "New order";
 var NEW_LIKE = NEW_NOTE + "%";
 function dispatchOrders(from, onlyUser) {
@@ -1057,6 +1062,42 @@ function dispatchOrders(from, onlyUser) {
       AND (? = 0 OR o.assigned_to = ?)
     ORDER BY r.route, r.route_seq, r.name`, from, from, onlyUser ?? 0, onlyUser ?? 0);
   return os.map((o) => ({ ...o, lines: orderLines(o.id) }));
+}
+var readPart = (summary) => {
+  try {
+    const x = JSON.parse(summary ?? "");
+    return Array.isArray(x?.lines) ? { ...x, log: x.log ?? [] } : null;
+  } catch {
+    return null;
+  }
+};
+var partBlock = (o) => o.counter ? "This was sold at the stock point." : o.note === VAN_NOTE ? "This was sold from the van." : !(o.assigned_to > 0) ? "Choose who delivers this bill first." : "";
+var dayParts = (day) => new Map(db.getAllSync("SELECT k, summary FROM days WHERE k LIKE ?", `part ${dayKey(day)} %`).flatMap((r) => {
+  const p = readPart(r.summary);
+  return p?.lines.length ? [[Number(r.k.slice(r.k.lastIndexOf(" ") + 1)), p]] : [];
+}));
+function carriedOrders(day, onlyUser) {
+  const parts = dayParts(day);
+  if (!parts.size) return dispatchOrders(day, onlyUser);
+  return dispatchOrders(day).flatMap((o) => {
+    const p = parts.get(o.id);
+    if (!p || partBlock(o) || p.uid === o.assigned_to) return [o];
+    const left = new Map(p.lines.map((l) => [l.id, l.qty])), theirs = [], own = [];
+    for (const l of o.lines) {
+      const q = l.product_id == null ? 0 : Math.min(l.qty, left.get(l.product_id) ?? 0);
+      if (q > 0) {
+        left.set(l.product_id, round3(left.get(l.product_id) - q));
+        theirs.push({ ...l, qty: q, returned: 0, left: q });
+      }
+      if (l.qty - q > 1e-9) own.push(q > 0 ? { ...l, qty: round3(l.qty - q), left: round3(Math.max(0, l.left - q)) } : l);
+    }
+    return theirs.length ? [{ ...o, lines: own }, { ...o, assigned_to: p.uid, assigned_name: p.name, lines: theirs, part: p }] : [o];
+  }).filter((o) => !onlyUser || o.assigned_to === onlyUser);
+}
+function partMoves(day) {
+  if (!dayParts(day).size) return [];
+  const os = carriedOrders(day), own = new Map(os.filter((o) => !o.part).map((o) => [o.id, o.assigned_to]));
+  return os.filter((o) => o.part).flatMap((o) => o.lines.map((l) => ({ order: o.id, pid: l.product_id, qty: l.qty, from: own.get(o.id), to: o.assigned_to, part: o.part })));
 }
 var returnsBetween = (from, to) => db.getAllSync(
   "SELECT x.*, r.name shop FROM returns x LEFT JOIN retailers r ON r.id = x.retailer_id WHERE x.created_at >= ? AND x.created_at < ? ORDER BY x.created_at",
@@ -1222,6 +1263,7 @@ function receiveBill(bill, lines) {
   });
   changed();
 }
+var round3 = (n) => Math.round(n * 1e3) / 1e3;
 var shelfCountsOn = (day, morning = false) => db.getAllSync(
   `SELECT product_id, SUM(qty) diff, MAX(created_at) at FROM stock_moves WHERE kind = ? AND created_at >= ? AND created_at < ? GROUP BY product_id`,
   morning ? "mcount" : "count",

@@ -916,7 +916,7 @@ export function stockPointBoard(day: number) {
     const saved = vanBackSaved(day, uid);
     return [[uid, { given, loaded: keyLine(given.lines), back: new Map(saved?.lines.map((line) => [line.key, line.good])) }]] as const;
   }));
-  const heldNow = leakHeld(to);
+  const heldNow = leakHeld(to), shared = partMoves(day);
   const gb = db.getAllSync<{ p: number; qty: number; at: number }>("SELECT product_id p, qty, created_at at FROM stock_moves WHERE kind = 'leak' AND reason = ? AND created_at >= ? AND created_at < ?", GCMMF_BACK, day, to);
   const supplierTimes = otherSupplierReceiptTimes((sql, ...params) => db.getAllSync(sql, ...params), day, to);
   const supplierReceipts = db.getAllSync<{ id: number; p: number; qty: number; at: number; reason: string }>(
@@ -943,6 +943,12 @@ export function stockPointBoard(day: number) {
         routes -= sum(items.filter((x) => !x.counter && x.rider === uid && x.p === p.id && x.at < m.at));
         returned += sum(rets.filter((x) => x.restock && x.rider === uid && x.p === p.id && x.at < m.at));
       }
+    }
+    // a bill shared by two riders: its packets leave this stock once, or not at all when a godown rider gave them out of his own van.
+    // Counted so far: with the bill (its rider's load not typed) and in the typed load of the one who gave them.
+    for (const x of shared) if (x.pid === p.id) {
+      const godown = (uid: number) => !!m && direct.has(uid);
+      routes += x.qty * ((godown(x.to) ? 0 : 1) - (!godown(x.from) && !loads.has(x.from) ? 1 : 0) - (loads.has(x.to) ? 1 : 0));
     }
     const loadAdjustment = r3(billedRoutes - routes + returned - billedReturns);
     routes = r3(routes);
@@ -1238,11 +1244,11 @@ export function riderLoad(day: number, uid: number) {
   const g = loadGiven(day, uid);
   const direct = isDirectRider(uid);
   if (g) return { given: g, direct, rows: g.lines.map((l) => ({ key: l.key, name: l.name, unit: l.unit, loaded: l.qty, kept: 0, back: 0 })) };
-  return { given: null, direct, rows: loads(dispatchOrders(day, uid).filter((o) => !o.counter)).get(uid) ?? [] };
+  return { given: null, direct, rows: loads(carriedOrders(day, uid).filter((o) => !o.counter)).get(uid) ?? [] };
 }
 /** Riders the stock point loads today: every route's rider and anyone with van bills; what is expected (bills, else orders) and the status. */
 export function loadPlan(day: number) {
-  const all = dispatchOrders(day).filter((o) => !o.counter), os = all.filter((o) => o.assigned_to > 0);
+  const all = carriedOrders(day).filter((o) => !o.counter), os = all.filter((o) => o.assigned_to > 0);
   const P = new Map(products().map((p) => [p.id, p]));
   const riders = new Map<number, { uid: number; name: string; routes: string[] }>();
   for (const { route, who } of routeRiders()) if (who && who.id > 0) { const x = riders.get(who.id) ?? { uid: who.id, name: who.name, routes: [] }; x.routes.push(route); riders.set(who.id, x); }
@@ -1286,7 +1292,7 @@ export function loadPlan(day: number) {
  * or not delivered yet; or a rider already delivering with no load typed. Riders loading at the GCMMF godown are typed by ops.
  */
 export function loadsToType(day: number) {
-  const os = dispatchOrders(day).filter((o) => !o.counter && o.assigned_to > 0 && o.note !== VAN_NOTE);
+  const os = carriedOrders(day).filter((o) => !o.counter && o.assigned_to > 0 && o.note !== VAN_NOTE);
   return loadPlan(day).filter((x) => !x.direct).flatMap((x) => {
     const mine = os.filter((o) => o.assigned_to === x.uid), typed = !!x.given?.typed;
     // already delivering with no load typed (25-Dec-2026): until it is typed the rider cannot give a shop the extra packets on the van
@@ -1415,7 +1421,7 @@ export function vanBackPlan(day: number, onlyRider?: number) {
     };
     const pidOf = (key: string) => (key.startsWith('p') ? Number(key.slice(1)) || null : null);
     // what the rider took: received on My load, else what the stock point entered as given, else the bills
-    const os = dispatchOrders(day, x.uid).filter((o) => !o.counter);
+    const os = carriedOrders(day, x.uid).filter((o) => !o.counter);
     const check = x.c;
     const handedBack = check ? (x.given?.returned ?? []).filter((r) => r.at > check.at) : [];
     // An updated physical load supersedes an earlier confirmation. A hand-back alone just reduces it.
@@ -1440,7 +1446,7 @@ export function vanBackPlan(day: number, onlyRider?: number) {
       if (!o.delivered_at) row.pending += l.left;
     }
     // packets the shops gave back on this van: returns on the rider's bills, and returns that day from its routes' shops not tied to a bill
-    const ids = os.map((o) => o.id), routes = x.routes;
+    const ids = os.filter((o) => !o.part).map((o) => o.id), routes = x.routes; // what a shared bill gave back stays with the bill's own rider
     const rets = db.getAllSync<{ product_id: number | null; name: string; unit: string; qty: number; restock: number; reason: string; order_id: number | null; route: string | null }>(
       `SELECT x.product_id, x.name, x.unit, x.qty, x.restock, x.reason, x.order_id, r.route FROM returns x LEFT JOIN retailers r ON r.id = x.retailer_id
        WHERE x.created_at >= ? AND x.created_at < ? AND x.retailer_id IS NOT NULL`, day, day + DAY);
@@ -1467,7 +1473,7 @@ export function vanBackPlan(day: number, onlyRider?: number) {
       return { ...o, took: r3(o.took), sold: r3(o.sold), returned: r3(o.returned), leakedRet: r3(o.leakedRet), expected, good, leaked, missing: saved ? r3(expected - good! - leaked!) : null, stillToBill };
     }).filter((o) => o.took || o.sold || o.returned || (o.good ?? 0) || (o.leaked ?? 0)).sort((a, b) => a.name.localeCompare(b.name));
     const sum = (f: (l: BackLine) => number) => r3(lines.reduce((a, l) => a + f(l), 0));
-    return { uid: x.uid, name: x.name, routes: x.routes, saved, lines, bills: os.length, open: os.filter((o) => !o.delivered_at).length,
+    return { uid: x.uid, name: x.name, routes: x.routes, saved, lines, bills: os.filter((o) => !o.part).length, open: os.filter((o) => !o.delivered_at).length,
       expected: sum((l) => l.expected), good: sum((l) => l.good ?? 0), leaked: sum((l) => l.leaked ?? 0),
       missing: sum((l) => Math.max(0, l.missing ?? 0)), extra: sum((l) => Math.max(0, -(l.missing ?? 0))) };
   }).filter((x) => x.lines.length);
@@ -1484,12 +1490,14 @@ export function shortTrail(day: number) {
   const billedTo = new Map(db.getAllSync<{ p: number; uid: number; q: number }>(`SELECT i.product_id p, o.assigned_to uid, SUM(i.qty) q FROM order_items i JOIN orders o ON o.id = i.order_id
     WHERE o.counter = 0 AND i.product_id IS NOT NULL AND o.created_at >= ? AND o.created_at < ? GROUP BY 1, 2`, day, day + DAY).map((x) => [`${x.p}|${x.uid}`, x.q]));
   const vans = vanBackPlan(day).filter((x) => !ids.has(x.uid)), billed = [...billedTo.keys()].some((k) => ids.has(Number(k.split('|')[1]))), now = directLoads(day).total;
+  const shared = partMoves(day);
   const rows = stockPointBoard(day).rows.map((b) => {
     const steps: ShortStep[] = [], s = sent.get(b.id), sold = billed ? r3([...ids].reduce((a, uid) => a + (billedTo.get(`${b.id}|${uid}`) ?? 0), 0)) : now.get(b.id) ?? 0;
     let phantom = 0;
     if (countKey(b.name)) { /* paneer cartons are counted as one product: the bill per carton size cannot be compared */ }
     else if (s && b.recv > 0 && b.morningReceived != null) {
-      const gave = Math.min(s.g, sold); phantom = r3(Math.max(0, s.t - gave)); // counted into the stock for the rider, but not with any shop
+      const billedGave = Math.min(s.g, sold); phantom = r3(Math.max(0, s.t - billedGave)); // counted into the stock for the rider, but not with any shop
+      const gave = r3(billedGave + shared.filter((x) => x.pid === b.id).reduce((a, x) => a + x.qty * (Number(ids.has(x.to)) - Number(ids.has(x.from))), 0)); // his part of a shared bill
       steps.push({ uid: gid, who, kind: 'godown', short: r3(b.recv + s.x - gave - b.morningReceived), text: `GCMMF sent ${r3(b.recv + s.x)} − shops ${gave} − given to the stock point ${b.morningReceived}` });
     } else if (b.recv > 0 && ids.size) steps.push({ uid: gid, who, kind: 'godown', short: null, text: `Not typed in ${returnStock()} yet` });
     for (const v of vans) {
@@ -1587,7 +1595,9 @@ export function shortShops(day: number, uid: number, pid: number): ShortShop[] {
   const m = new Map<number, ShortShop>(), get = (shop: number, name: string) => m.get(shop) ?? (m.set(shop, { shop, name, qty: 0, van: 0, back: 0, last: null, lastAt: null, open: false }), m.get(shop)!);
   const bills = (from: number) => db.getAllSync<{ shop: number; name: string; qty: number; note: string; done: number | null }>(`SELECT o.retailer_id shop, r.name, SUM(i.qty) qty, o.note, (SELECT 1 FROM deliveries d WHERE d.order_id = o.id) done
     FROM order_items i JOIN orders o ON o.id = i.order_id JOIN retailers r ON r.id = o.retailer_id WHERE o.counter = 0 AND i.product_id = ? AND o.assigned_to = ? AND o.created_at >= ? AND o.created_at < ? GROUP BY o.id`, pid, uid, from, from + DAY);
+  const nameOf = (id: number) => retailer(id)?.name ?? '?', moves = partMoves(day).filter((x) => x.pid === pid), shopOf = (id: number) => order(id)!.retailer_id;
   for (const b of bills(day)) { const x = get(b.shop, b.name); x.qty = round3(x.qty + b.qty); if (b.note === VAN_NOTE) x.van = round3(x.van + b.qty); if (!b.done) x.open = true; }
+  for (const x of moves) { const r = shopOf(x.order); if (x.to === uid) { const o = get(r, nameOf(r)); o.qty = round3(o.qty + x.qty); } else if (x.from === uid) { const o = get(r, nameOf(r)); o.qty = round3(o.qty - x.qty); } }
   for (const b of bills(daysBefore(day, 1))) get(b.shop, b.name);
   for (const r of db.getAllSync<{ shop: number; name: string; qty: number }>(`SELECT x.retailer_id shop, r.name, SUM(x.qty) qty FROM returns x JOIN retailers r ON r.id = x.retailer_id LEFT JOIN orders o ON o.id = x.order_id
     WHERE x.product_id = ? AND x.created_at >= ? AND x.created_at < ? GROUP BY 1`, pid, day, day + DAY)) if (m.has(r.shop)) m.get(r.shop)!.back = r.qty;
@@ -1762,7 +1772,7 @@ export function setDirectRider(uid: number, on: boolean) {
 export function directLoads(day: number) {
   // guess = the part nobody typed or counted: taken from the orders / bills, which can be more than GCMMF sent (see godownTook)
   const ids = directRiders(), total = new Map<number, number>(), guess = new Map<number, number>();
-  const riders = loadPlan(day).filter((x) => ids.has(x.uid)).map((x) => {
+  const plan = loadPlan(day).filter((x) => ids.has(x.uid)), riders = plan.map((x) => {
     // the load ops typed (what GCMMF put on the van) unless the rider counted it differently after; else the rider's count, even if the
     // bills changed after it (orders changed after leaving do not change what GCMMF put on the van)
     const typed = !!x.given?.typed, riderAfter = !!(x.c && x.c.lines.length && (!typed || (!x.c.changed && x.c.at >= x.given!.at)));
@@ -1772,6 +1782,13 @@ export function directLoads(day: number) {
       total.set(pid, round3((total.get(pid) ?? 0) + l.qty)); if (!counted && !typed) guess.set(pid, round3((guess.get(pid) ?? 0) + l.qty)); }
     return { uid: x.uid, name: x.name, from: counted ? 'counted' as const : typed ? 'typed' as const : x.given ? 'loaded' as const : x.from, packets: round3(lines.reduce((a, l) => a + l.qty, 0)) };
   });
+  // shared bills: the check adds these loads and takes off the bills, so both must hold the same: the bill stays whole with its own rider here
+  const seen = new Map(plan.map((x, i) => [x.uid, riders[i].from === 'counted' ? x.c!.at : x.given ? x.given.at : Infinity]));
+  for (const x of partMoves(day)) for (const [uid, sign] of [[x.to, -1], [x.from, 1]] as const) {
+    const t = seen.get(uid); if (t == null) continue;
+    const n = sign * (t === Infinity ? x.qty : partAt(x.part, x.to, x.pid, t)); if (!n) continue;
+    total.set(x.pid, round3(Math.max(0, (total.get(x.pid) ?? 0) + n))); if (guess.has(x.pid)) guess.set(x.pid, round3(Math.max(0, guess.get(x.pid)! + n)));
+  }
   // shops billed to the rider after the morning check are served from the stock point: those packets were never on the godown van
   for (const [id, x] of gcmmfSent(day)) if (guess.has(id) && (total.get(id) ?? 0) > x.g) {
     const cut = Math.min(guess.get(id)!, total.get(id)! - x.g); total.set(id, round3(total.get(id)! - cut)); guess.set(id, round3(guess.get(id)! - cut)); }
@@ -2401,6 +2418,71 @@ export function dispatchOrders(from: number, onlyUser?: number): DispatchOrder[]
     ORDER BY r.route, r.route_seq, r.name`, from, from, onlyUser ?? 0, onlyUser ?? 0);
   return os.map((o) => ({ ...o, lines: orderLines(o.id) }));
 }
+/**
+ * One bill, two riders (1.46.57, client 31-Dec-2026: a shop with two places keeps one bill, but the godown rider gives a part of it on his way
+ * and the bill's own rider the rest). The bill, its amount and the shop's due stay whole; only the packets each rider carried are split.
+ * Kept as a 'days' row "part <date> <bill id>" (summary = {uid, name, lines, log}); log = what was typed when, so that a load counted before
+ * the part was typed is not taken to hold it.
+ */
+export type PartLine = { id: number; qty: number };
+export type BillPart = { uid: number; name: string; lines: PartLine[]; log: { at: number; uid: number; lines: PartLine[] }[] };
+const partKey = (o: { id: number; created_at: number }) => `part ${dayKey(o.created_at)} ${o.id}`;
+const readPart = (summary?: string): BillPart | null => { try { const x = JSON.parse(summary ?? ''); return Array.isArray(x?.lines) ? { ...x, log: x.log ?? [] } : null; } catch { return null; } };
+export function billPart(o: { id: number; created_at: number }): BillPart | null {
+  const p = readPart(db.getFirstSync<{ summary: string }>('SELECT summary FROM days WHERE k = ?', partKey(o))?.summary);
+  return p?.lines.length ? p : null;
+}
+/** Why a bill cannot be shared between two riders ('' = it can). */
+export const partBlock = (o: Order) => (o.counter ? 'This was sold at the stock point.' : o.note === VAN_NOTE ? 'This was sold from the van.' : !(o.assigned_to > 0) ? 'Choose who delivers this bill first.' : '');
+/** `lines` = the packets `who` gave to the shop; none = the bill's own rider gave everything. */
+export function saveBillPart(orderId: number, who: Who, lines: PartLine[]) {
+  need('stock');
+  const o = order(orderId);
+  if (!o) throw new Error('Bill not found.');
+  assertOpen(o.created_at);
+  const no = partBlock(o); if (no) throw new Error(no);
+  const clean = lines.filter((l) => l.qty !== 0).map((l) => ({ id: l.id, qty: round3(l.qty) }));
+  if (clean.length && !(who.id > 0)) throw new Error('Choose who gave the packets.');
+  if (clean.length && who.id === o.assigned_to) throw new Error(`The bill is already ${who.name}'s. Choose the other rider.`);
+  const have = new Map<number, number>(), items = orderLines(orderId);
+  for (const l of items) if (l.product_id != null) have.set(l.product_id, round3((have.get(l.product_id) ?? 0) + l.qty));
+  for (const l of clean) {
+    if (!(l.qty > 0) || !Number.isFinite(l.qty)) throw new Error('Packets must be 0 or more.');
+    if (l.qty > (have.get(l.id) ?? 0) + 1e-9) throw new Error(`${items.find((x) => x.product_id === l.id)?.name ?? 'This product'}: the bill has only ${have.get(l.id) ?? 0}.`);
+  }
+  const at = Date.now(), old = readPart(db.getFirstSync<{ summary: string }>('SELECT summary FROM days WHERE k = ?', partKey(o))?.summary);
+  if (!clean.length && !old?.lines.length) return;
+  const p: BillPart = { uid: who.id, name: who.name, lines: clean, log: [...(old?.log ?? []), { at, uid: who.id, lines: clean }].slice(-20) };
+  db.runSync('INSERT OR REPLACE INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', partKey(o), at, editor, JSON.stringify(p));
+  changed(); shortAfter(dayStart(o.created_at));
+}
+/** dispatchOrders as carried: a shared bill stands once with its own rider (less the part) and once, `part`, with the rider who gave that part. */
+export type CarriedOrder = DispatchOrder & { part?: BillPart };
+const dayParts = (day: number) => new Map(db.getAllSync<{ k: string; summary: string }>('SELECT k, summary FROM days WHERE k LIKE ?', `part ${dayKey(day)} %`)
+  .flatMap((r) => { const p = readPart(r.summary); return p?.lines.length ? [[Number(r.k.slice(r.k.lastIndexOf(' ') + 1)), p] as const] : []; }));
+function carriedOrders(day: number, onlyUser?: number): CarriedOrder[] {
+  const parts = dayParts(day);
+  if (!parts.size) return dispatchOrders(day, onlyUser);
+  return dispatchOrders(day).flatMap((o): CarriedOrder[] => {
+    const p = parts.get(o.id);
+    if (!p || partBlock(o) || p.uid === o.assigned_to) return [o]; // the whole bill was moved to that rider since: nothing to share
+    const left = new Map(p.lines.map((l) => [l.id, l.qty])), theirs: DispatchLine[] = [], own: DispatchLine[] = [];
+    for (const l of o.lines) {
+      const q = l.product_id == null ? 0 : Math.min(l.qty, left.get(l.product_id) ?? 0);
+      if (q > 0) { left.set(l.product_id!, round3(left.get(l.product_id!)! - q)); theirs.push({ ...l, qty: q, returned: 0, left: q }); }
+      if (l.qty - q > 1e-9) own.push(q > 0 ? { ...l, qty: round3(l.qty - q), left: round3(Math.max(0, l.left - q)) } : l);
+    }
+    return theirs.length ? [{ ...o, lines: own }, { ...o, assigned_to: p.uid, assigned_name: p.name, lines: theirs, part: p }] : [o];
+  }).filter((o) => !onlyUser || o.assigned_to === onlyUser);
+}
+/** The shared packets of a day, per product: whose bill, who gave them. */
+function partMoves(day: number) {
+  if (!dayParts(day).size) return [];
+  const os = carriedOrders(day), own = new Map(os.filter((o) => !o.part).map((o) => [o.id, o.assigned_to]));
+  return os.filter((o) => o.part).flatMap((o) => o.lines.map((l) => ({ order: o.id, pid: l.product_id!, qty: l.qty, from: own.get(o.id)!, to: o.assigned_to, part: o.part! })));
+}
+/** Packets of a product `uid` was said to give at the time `t`. */
+const partAt = (p: BillPart, uid: number, pid: number, t: number) => { const x = [...p.log].reverse().find((y) => y.at <= t); return x?.uid === uid ? x.lines.find((l) => l.id === pid)?.qty ?? 0 : 0; };
 /**
  * The shop kept `kept[lineId]` of each line; the rest comes back as an 'Unsold' return linked to the order (credited at the order's
  * rate, back into stock). Then the order is marked delivered. Once only.
