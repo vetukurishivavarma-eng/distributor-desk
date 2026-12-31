@@ -45,7 +45,7 @@ export function Dashboard({ navigation }: { navigation: any }) {
         <Tile label="Expected profit today" value={inr(d.pl.book)} tone={d.pl.book < 0 ? C.red : C.green} onPress={() => navigation.navigate('BookProfit')} />
         <Tile label="Realised profit today" value={inr(d.pl.realised)} tone={d.pl.realised < 0 ? C.red : C.green} onPress={() => navigation.navigate('ProfitHow')} />
         <Tile label="Sales" value={inr(m.sales)} onPress={() => navigation.navigate('Reports', { tab: 'Sales' })} />
-        <Tile label="Collection" value={inr(m.collected)} tone={C.green} onPress={() => navigation.navigate('MoneyTrail')} sub={d.trail == null ? undefined : Math.abs(d.trail) < db.TRAIL_OK ? 'all accounted for ✓' : `gap ${inr(Math.abs(Math.round(d.trail)))}: tap to see`} />
+        <Tile label="Collection" value={inr(m.collected)} tone={C.green} onPress={() => navigation.navigate(db.isOps() ? 'Collect' : 'MoneyTrail')} sub={db.isOps() ? 'tap: all shops' : d.trail == null ? undefined : Math.abs(d.trail) < db.TRAIL_OK ? 'all accounted for ✓' : `gap ${inr(Math.abs(Math.round(d.trail)))}: tap to see`} />
         {/* 27-Dec-2026 (client: "a dashboard tile for the expected GCMMF bill for payment"): up beside Collection; pressing it opens the bill, not the typing page */}
         {d.bill && (() => { const b = d.bill, v = b.total; return (
           <Tile label={b.bills ? 'GCMMF bill tonight' : 'GCMMF bill tonight (expected)'} onPress={() => navigation.navigate('BillTonight')}
