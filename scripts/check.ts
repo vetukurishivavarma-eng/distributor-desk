@@ -658,7 +658,8 @@ console.log('day-book + sales report checks passed');
 
 // ---- GCMMF indent: whole crates, message ----
 { // 1.46.59: the daily report for WhatsApp: the staff text never carries profit, balances or who holds money
-  const { dailyReportText } = await import('../src/logic.ts');
+  const { dailyReportText, shortName } = await import('../src/logic.ts');
+  assert.equal(shortName({ name: 'Amul Test Curd Pouch 24x450 Gm Crate', unit: '450 g' }), 'Test Curd Pouch 24x450 Gm'); assert.equal(shortName({ name: 'Test Milk', unit: '500 ml' }), 'Test Milk 500 ml');
   const d = { day: new Date(2027, 0, 1).getTime(), final: true, bills: 50, sales: 105000.4, collected: 98000, cash: 40000, upi: 58000, other: 0, due: 190000,
     people: [{ who: 'Rider A', counted: 9, waiting: 0, lines: [{ name: 'Gold 24x500 ml Pouch', short: 2 }, { name: 'Curd', short: -5 }] }, { who: 'Rider B', counted: 4, waiting: 0, lines: [] }, { who: 'Rider C', counted: 0, waiting: 3, lines: [] }, { who: 'Rider D', counted: 2, waiting: 1, lines: [] }],
     gcmmf: { typed: true, extra: 12, short: 24 }, staffCheck: ['1 bill not marked delivered'],

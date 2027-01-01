@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as db from '../db';
 import { C, s, Btn, useData, useTyping } from '../ui';
-import { DAY, dayStart, onDay } from '../logic';
+import { DAY, dayStart, onDay, shortName } from '../logic';
 import { Chip } from './Retailers';
 import { DeliveryDay, dayLabel } from './OrderDay';
 import { IndentBody } from './Indent';
@@ -41,7 +41,7 @@ const hm = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: 'numer
  */
 export default function Requests({ navigation, route }: any) {
   const [day, setDay] = useState<number>(route.params?.day ?? dayStart(Date.now()) + DAY);
-  const [d] = useData(() => ({ rows: db.requestShops(day), conf: db.ordersConfirmed(day), mm: db.billMismatches(day), shops: db.retailers() }), [day]);
+  const [d] = useData(() => ({ rows: db.requestShops(day), conf: db.ordersConfirmed(day), mm: db.billMismatches(day), shops: db.retailers(), prods: new Map(db.products().map((p, i) => [p.id, { ...p, at: i }])) }), [day]);
   const [tab, setTab] = useState<'orders' | 'indent'>(route.params?.tab === 'indent' ? 'indent' : 'orders'), [seen, setSeen] = useState(tab === 'indent');
   const first = d.rows.filter((r) => r.n === 1), extra = d.rows.filter((r) => r.n > 1);
   const ops = db.isOps(), typing = useTyping();
@@ -50,7 +50,8 @@ export default function Requests({ navigation, route }: any) {
   const listed = new Set(first.map((r) => r.id));
   const noOrder = d.shops.filter((r) => r.route && !listed.has(r.id) && onDay(r.route_days, dayStart(day) + 12 * 3600e3));
   const row = (r: (typeof d.rows)[number]) => (
-    <Pressable key={`${r.id}-${r.n}`} onPress={() => navigation.navigate('NewOrder', { request: day, retailerId: r.id, order: r.n })} style={[s.card, s.row]}>
+    <Pressable key={`${r.id}-${r.n}`} onPress={() => navigation.navigate('NewOrder', { request: day, retailerId: r.id, order: r.n })} style={[s.card, { gap: 6 }]}>
+      <View style={s.row}>
       <Ionicons name={r.n > 1 ? 'add-circle-outline' : 'storefront-outline'} size={20} color={r.n > 1 ? '#8A5A0B' : C.blue} />
       <View style={{ flex: 1 }}>
         <Text style={s.t} numberOfLines={1}>{r.name}{r.n > 1 ? `  · new order ${r.n - 1}` : ''}</Text>
@@ -63,6 +64,15 @@ export default function Requests({ navigation, route }: any) {
           style={{ fontSize: 12, fontWeight: '700', color: C.blue, paddingTop: 4 }}>+ new order</Text>}
         {ops && <Text style={{ fontSize: 12, fontWeight: '800', color: C.blue, paddingTop: 4 }}>Modify ›</Text>}
       </View>
+      </View>
+      {/* 1-Jan-2027 (client: "show the order given on face without clicking the modify button"): products in the same sequence as the product list */}
+      {!r.none && r.lines.length > 0 && <View style={{ borderTopWidth: 1, borderColor: C.line, paddingTop: 6, gap: 3 }}>
+        {r.lines.map((l) => ({ qty: l.qty, p: d.prods.get(l.product_id ?? 0) })).sort((a, b) => (a.p?.at ?? 1e9) - (b.p?.at ?? 1e9)).map((l, i) => (
+          <View key={i} style={s.row}>
+            <Text style={[s.t, { flex: 1, fontSize: 15 }]}>{l.p ? shortName(l.p) : 'Product not in the list'}</Text>
+            <Text style={[s.t, s.num, { fontWeight: '800', fontSize: 16 }]}>{l.qty}</Text>
+          </View>))}
+      </View>}
     </Pressable>
   );
   return (

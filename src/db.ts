@@ -5,7 +5,7 @@ import { whenText, indentQty, profitReport, usualToStanding, stockPoints as stoc
 import { billCheck, billGst, billUnits, landingCost, matchLine, type BillLine as ScanLine } from './logic';
 import { lineOf, lineKey, LINES, isGcmmfLine, countKey, type BizLine } from './logic';
 import { setMoneyHidden, hasCode, isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, crateCount, splitDues, splitModes, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart, loads, creditOver } from './logic';
-import { billKind, billsToCome, balanceGapWhy, type BillKind, type DailyReport, type ReportPerson } from './logic';
+import { billKind, billsToCome, balanceGapWhy, type BillKind, shortName, type DailyReport, type ReportPerson } from './logic';
 import { matchStatement, type AppEntry, type Statement, type StLine } from './statement';
 import { gstinOk, taxOf, gstInvoice, finYear, GST_STATES, groupOf } from './logic';
 
@@ -4127,7 +4127,7 @@ export function dailyReport(day: number): DailyReport {
   const people = new Map<number, ReportPerson>(), rank = { godown: 0, shelf: 1, rider: 2 }, kinds = new Map<number, number>();
   for (const r of trail.rows) for (const x of r.steps) {
     const p = people.get(x.uid) ?? { who: x.who, counted: 0, waiting: 0, lines: [] };
-    if (x.short != null) { p.counted++; if (x.short) p.lines.push({ name: pname(r).replace(/^amul /i, '').replace(/ crate$/i, ''), short: x.short }); }
+    if (x.short != null) { p.counted++; if (x.short) p.lines.push({ name: shortName(r), short: x.short }); }
     else if (x.kind !== 'shelf' || !board.get(r.id)?.checked || board.get(r.id)!.sellable) p.waiting++; // nothing left and nothing counted: nobody counts an empty shelf
     people.set(x.uid, p); kinds.set(x.uid, rank[x.kind]);
   }

@@ -1372,6 +1372,9 @@ export const packTag = (p: { name: string; unit?: string | null }) => {
 /** Product name as on the GCMMF bill, with the pack only when the name does not already say it. */
 export const pname = (p: { name: string; unit?: string | null }) => { const u = packTag(p); return u ? `${p.name} ${u}` : p.name; };
 
+/** The name for a tight list: no "Amul" in front, no "Crate" at the end. */
+export const shortName = (p: { name: string; unit?: string | null }) => pname(p).replace(/^amul /i, '').replace(/ crate$/i, '');
+
 // ---- GST tax invoice (1.44.0) ----
 /**
  * HSN and GST % of a product for the GST tax invoice. From its last GCMMF bill when known; else from its name / category (dairy after
