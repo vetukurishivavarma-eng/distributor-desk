@@ -5,7 +5,7 @@ import { whenText, indentQty, profitReport, usualToStanding, stockPoints as stoc
 import { billCheck, billGst, billUnits, landingCost, matchLine, type BillLine as ScanLine } from './logic';
 import { lineOf, lineKey, LINES, isGcmmfLine, countKey, type BizLine } from './logic';
 import { setMoneyHidden, hasCode, isGcmmfCode, addCode, onDay, splitDue, dayCrates, businessCheck, crateDays, CRATE_RATE, crateCount, splitDues, splitModes, EVERY_DAY, ProductIn, RetailerIn, PriceChange, Existing, round2, pointOf, MAIN_POINT, due, ageingDays, deleteBlock, sha256, StockMoves, noMoves, stockDay, DAY, ageBuckets, dayStart, loads, creditOver } from './logic';
-import { billKind, billsToCome, balanceGapWhy, type BillKind } from './logic';
+import { billKind, billsToCome, balanceGapWhy, type BillKind, type DailyReport, type ReportPerson } from './logic';
 import { matchStatement, type AppEntry, type Statement, type StLine } from './statement';
 import { gstinOk, taxOf, gstInvoice, finYear, GST_STATES, groupOf } from './logic';
 
@@ -4119,6 +4119,30 @@ export function landedBook(from: number, to: number) {
     'SELECT bill_no, supplier, bill_date, total, units FROM purchases WHERE created_at >= ? AND created_at < ? ORDER BY created_at', from, to);
   return { sales: round2(sales), cost: round2(cost), book: round2(book), uncosted: round2(uncosted), unsold: round2(unsold), unsoldQty: round2(unsoldQty), items, lines, bills,
     packets: round2(lines.reduce((a, l) => a + l.qty, 0)) };
+}
+/** The figures behind the WhatsApp daily report (dailyReportText), each worked out as its own screen does. Ops only: it carries profit and balances. */
+export function dailyReport(day: number): DailyReport {
+  need('ops');
+  const t = dayTally(day, true), m = moneyTrail(day, 1), trail = shortTrail(day), board = new Map(stockPointBoard(day).rows.map((r) => [r.id, r])), g = gcmmfDay(day), b = billTonight(day), due = duesSplit(day);
+  const people = new Map<number, ReportPerson>(), rank = { godown: 0, shelf: 1, rider: 2 }, kinds = new Map<number, number>();
+  for (const r of trail.rows) for (const x of r.steps) {
+    const p = people.get(x.uid) ?? { who: x.who, counted: 0, waiting: 0, lines: [] };
+    if (x.short != null) { p.counted++; if (x.short) p.lines.push({ name: pname(r).replace(/^amul /i, '').replace(/ crate$/i, ''), short: x.short }); }
+    else if (x.kind !== 'shelf' || !board.get(r.id)?.checked || board.get(r.id)!.sellable) p.waiting++; // nothing left and nothing counted: nobody counts an empty shelf
+    people.set(x.uid, p); kinds.set(x.uid, rank[x.kind]);
+  }
+  const final = shelfCountsOn(day, false).length > 0, vans = vanBackPlan(day).filter((v) => !v.saved && !directRiders().has(v.uid)).map((v) => v.name);
+  const open = Math.max(0, t.flow.vanBills - t.flow.delivered), staffCheck = [
+    purchasesOn(day).length ? '' : 'GCMMF bill not added to stock', shelfCountsOn(day, true).length ? '' : `${returnStock()} not saved`, vans.length ? `Van not counted back: ${vans.join(', ')}` : '',
+    open ? `${open} bill${open > 1 ? 's' : ''} not marked delivered` : ''].filter(Boolean);
+  const book = new Map(balanceBook(day).map((x) => [x.acct as string, x.expected])), boi = book.get('BOI') ?? null, miss = round2(m.missing.reduce((a, p) => a + p.amount, 0));
+  const check = [b.missing ? `About ${rsText(b.missing)} paid to GCMMF is not entered` : '', miss ? `${rsText(miss)} UPI to BOI not seen in the bank (${m.missing.length} payment${m.missing.length > 1 ? 's' : ''})` : '',
+    m.unsaid.count ? `${m.unsaid.count} UPI payment${m.unsaid.count > 1 ? 's' : ''} without the account, ${rsText(m.unsaid.amount)}` : '', boi != null && boi < -1 ? 'BOI is below zero: deposits are not entered, or a payment was not from BOI' : ''].filter(Boolean);
+  return { day, final, bills: t.flow.bills, sales: t.flow.booked, collected: t.money.collected, cash: t.money.cash, upi: t.money.upi, other: t.money.other, due: round2(due.prev + due.today),
+    people: [...people].sort(([a, x], [c, y]) => kinds.get(a)! - kinds.get(c)! || x.who.localeCompare(y.who)).map(([, p]) => p), gcmmf: trail.gcmmf, staffCheck,
+    own: { ways: m.ways.filter((w) => w.today).map((w) => ({ label: w.label, amount: w.today })), billProfit: t.pl.sold, expected: t.pl.book, realised: t.pl.realised, expenses: t.pl.expenses,
+      boi, central: book.get('Central Bank') ?? null, gcmmf: b.missing ? null : g.closing ?? g.expected, gcmmfFinal: g.closing != null, paidGcmmf: sentToGcmmf(day),
+      held: m.held, holders: m.people.map((p) => ({ name: p.name, amount: p.amount })), gap: Math.abs(m.gap) < TRAIL_OK ? null : m.gap, check } };
 }
 /**
  * The day's business, in the order it happens (client 6-Dec-2026): orders -> loaded on the vans -> delivered & returns -> sale booked

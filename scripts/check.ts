@@ -657,6 +657,18 @@ console.log('day-book + sales report checks passed');
 }
 
 // ---- GCMMF indent: whole crates, message ----
+{ // 1.46.59: the daily report for WhatsApp: the staff text never carries profit, balances or who holds money
+  const { dailyReportText } = await import('../src/logic.ts');
+  const d = { day: new Date(2027, 0, 1).getTime(), final: true, bills: 50, sales: 105000.4, collected: 98000, cash: 40000, upi: 58000, other: 0, due: 190000,
+    people: [{ who: 'Rider A', counted: 9, waiting: 0, lines: [{ name: 'Gold 24x500 ml Pouch', short: 2 }, { name: 'Curd', short: -5 }] }, { who: 'Rider B', counted: 4, waiting: 0, lines: [] }, { who: 'Rider C', counted: 0, waiting: 3, lines: [] }, { who: 'Rider D', counted: 2, waiting: 1, lines: [] }],
+    gcmmf: { typed: true, extra: 12, short: 24 }, staffCheck: ['1 bill not marked delivered'],
+    own: { ways: [{ label: 'Cash', amount: 40000 }, { label: 'UPI to BOI', amount: 58000 }], billProfit: 4321, expected: 4567, realised: -1234, expenses: 0, boi: -777, central: 888, gcmmf: null, gcmmfFinal: false, paidGcmmf: 0, held: 6666, holders: [{ name: 'Holder Z', amount: 6666 }], gap: 5555, check: ['BOI is below zero'] } };
+  const st = dailyReportText('staff', d), ow = dailyReportText('owners', d);
+  for (const x of ['Sales: *₹1,05,000* (50 bills)', '• Cash: ₹40,000', '*Rider A*:', '• Curd: 5 excess\n• Gold 24x500 ml Pouch: 2 short', '*Rider B*: OK ✅', '*Rider C*: not counted yet', '*Rider D*: OK so far, 1 product not counted', 'GCMMF sent: 24 short, 12 extra', '• 1 bill not marked delivered']) { assert.ok(st.includes(x), x); if (x !== '• Cash: ₹40,000') assert.ok(ow.includes(x), x); }
+  for (const x of [/profit/i, /realised/i, /holder/i, /BOI/, /central/i, /gap/i, /expenses/i, /4,321|4,567|1,234|777|888|6,666|5,555/]) assert.ok(!x.test(st), `staff text shows ${x}`);
+  for (const x of ["On the day's bills: *₹4,321*", 'Realised: −₹1,234', 'Expenses: none entered', 'BOI: −₹777', 'GCMMF: not known', '• Holder Z: ₹6,666', 'money not found: *₹5,555*', '• BOI is below zero']) assert.ok(ow.includes(x), x);
+  assert.ok(!st.includes('⚠️')); assert.ok(dailyReportText('staff', { ...d, final: false }).includes('Final count not saved')); assert.ok(dailyReportText('staff', { ...d, staffCheck: [] }).includes('Nothing pending'));
+}
 {
   const { indentQty, indentText } = await import('../src/logic.ts');
   assert.deepEqual(indentQty(30, 24), { packets: 48, crates: 2 }, '30 packets asked = 2 crates of 24');

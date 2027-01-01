@@ -2752,6 +2752,14 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.addShopPay(shop.id, 30, { mode: 'Cash', to: '' }); assert.equal(Math.round((cash() - c0) * 100), 3000, 'cash it took is with it'); const pc = D.recentPays(shop.id).find((x) => x.by === 'Desk' && x.mode === 'Cash')!;
   assert.throws(() => D.deletePayment(p.id), 'add only'); D.setRole('admin', 9); D.deletePayment(p.id); D.deletePayment(pc.id); D.setCollectsAll(77, false); D.setEditor('');
 }
+{ // 1.46.59: the daily report shows what each screen shows; nobody below ops can make it
+  D.setRole('admin', 9); D.setWorkDay(Date.now()); const day = D.workDay(), r = D.dailyReport(day), pl = D.dayTally(day).pl, b = D.dayBook(day), m = D.moneyTrail(day), due = D.duesSplit(day), c = (v: number) => Math.round(v * 100);
+  assert.deepEqual([r.bills, c(r.sales), c(r.own.billProfit), c(r.own.expected), c(r.own.realised)], [b.orders, c(b.sales - b.returns), c(pl.sold), c(pl.book), c(pl.realised)]);
+  assert.deepEqual([c(r.collected), c(r.cash + r.upi + r.other), c(r.own.ways.reduce((a, x) => a + x.amount, 0)), c(r.due), c(r.own.held)], [c(m.today.paid), c(m.today.paid), c(m.today.paid), c(due.prev + due.today), c(m.held)]);
+  assert.equal(c(r.own.gap ?? 0), Math.abs(m.gap) < D.TRAIL_OK ? 0 : c(m.gap)); const now = D.shortPeople(day).people; assert.equal(r.people.length, now.length);
+  for (const p of now) { const q = r.people.find((x) => x.who === p.who && x.lines.length === p.lines.length)!; assert.ok(q, p.who); assert.deepEqual(q.lines.map((x) => x.short), p.lines.map((x) => x.short)); assert.ok(q.waiting <= p.waiting); }
+  for (const role of ['delivery', 'stock', 'partner', 'checker'] as const) { D.setRole(role, 77); assert.throws(() => D.dailyReport(day), undefined, role); } D.setRole('admin', 9);
+}
 { // 1.46.51: shortage and excess per person, one record a day, carried forward from 1 January to the month end; a rider sees only the own
   D.setRole('admin', 9); D.setWorkDay(Date.now()); const day = D.workDay(), J = D.SHORT_FROM;
   const live = D.shortPeople(day), tr = D.shortTrail(day); D.recordShort(day);

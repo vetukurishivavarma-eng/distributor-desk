@@ -175,6 +175,7 @@ export default function Home({ navigation }: any) {
               sub={d.gcmmf?.expenses != null ? `${inr(d.gcmmf.expenses)}${d.gcmmf.exp_note ? ` · ${d.gcmmf.exp_note}` : ''}` : 'Diesel, salary, rent, loading… paid from cash or bank'} onPress={() => go('Expenses')} />
             <Step n={8} icon={d.closed ? 'lock-closed' : 'lock-closed-outline'} title="Close the day" done={d.closed}
               sub={d.closed ? 'Closed. Tap to see the day.' : 'Check stock and cash, then close'} onPress={() => go('DayClose')} />
+            <Step n={8.5} label="8a" icon="logo-whatsapp" title="Send daily report" done={false} sub="Two WhatsApp messages: one for the staff group, one for the owners" onPress={() => go('SendReport')} />
             <Step n={9} icon="business-outline" title="GCMMF balance & crates" done={d.gcmmf?.balance != null}
               sub={d.gcmmf?.balance != null ? `Balance ${inr(d.gcmmf.balance)} entered` : 'After closing: GCMMF balance, cash in hand, crates credited'} onPress={() => go('GcmmfAccount')} />
             <Step n={10} icon="calendar-outline" title="Next day GCMMF indent" done={d.indentNext > 0}

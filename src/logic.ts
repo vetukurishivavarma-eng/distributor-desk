@@ -1226,6 +1226,41 @@ export function indentText(who: { name: string; no: string }, day: number, rows:
 }
 
 /**
+ * The daily report for WhatsApp (1.46.59, client 1-Jan-2027: "alert messages in WhatsApp group regarding daily profit, differences"): one text for
+ * the staff group (sales, collection, shortage and excess, what is pending) and one for the owners (the same, and profit, balances, the money
+ * gap). Staff text never carries profit, a balance or who holds money. null = that figure is not known.
+ */
+export type ReportPerson = { who: string; counted: number; waiting: number; lines: { name: string; short: number }[] };
+export type DailyReport = {
+  day: number; final: boolean; bills: number; sales: number; collected: number; cash: number; upi: number; other: number; due: number;
+  people: ReportPerson[]; gcmmf: { typed: boolean; extra: number; short: number }; staffCheck: string[];
+  own: { ways: { label: string; amount: number }[]; billProfit: number; expected: number; realised: number; expenses: number; boi: number | null; central: number | null;
+    gcmmf: number | null; gcmmfFinal: boolean; paidGcmmf: number; held: number; holders: { name: string; amount: number }[]; gap: number | null; check: string[] };
+};
+const reportRs = (n: number) => `${Math.round(n) < 0 ? '−' : ''}₹${Math.abs(Math.round(n)).toLocaleString('en-IN')}`;
+export function dailyReportText(kind: 'staff' | 'owners', d: DailyReport) {
+  const rs = reportRs, own = kind === 'owners', o = d.own, n3 = (n: number) => Math.round(Math.abs(n) * 1000) / 1000;
+  const person = (p: ReportPerson) => {
+    const off = p.lines.filter((x) => x.short).sort((a, b) => Math.abs(b.short) - Math.abs(a.short));
+    if (!off.length) return [`*${p.who}*: ${!p.counted ? 'not counted yet' : p.waiting ? `OK so far, ${p.waiting} product${p.waiting > 1 ? 's' : ''} not counted` : 'OK ✅'}`];
+    return [`*${p.who}*:${p.waiting ? ` (${p.waiting} product${p.waiting > 1 ? 's' : ''} not counted)` : ''}`, ...off.map((x) => `• ${x.name}: ${n3(x.short)} ${x.short > 0 ? 'short' : 'excess'}`)];
+  };
+  const g = d.gcmmf, paid = own ? o.ways.map((w) => `• ${w.label}: ${rs(w.amount)}`) : [d.cash ? `• Cash: ${rs(d.cash)}` : '', d.upi ? `• UPI: ${rs(d.upi)}` : '', d.other ? `• Cheque / bank: ${rs(d.other)}` : ''].filter(Boolean);
+  const check = own ? [...d.staffCheck, ...o.check] : d.staffCheck;
+  const out = [`*Daily report, ${dayText(d.day)}*${own ? ' (owners)' : ''}`];
+  if (!d.final) out.push('⚠️ Final count not saved: figures can still change.');
+  out.push('', `Sales: *${rs(d.sales)}* (${d.bills} bills)`, `Collected: *${rs(d.collected)}*`, ...paid, `Still to collect from shops: *${rs(d.due)}*`);
+  if (own) out.push('', '*Profit*', `On the day's bills: *${rs(o.billProfit)}*`, `Expected on stock received: ${rs(o.expected)}`, `Realised: ${rs(o.realised)}`, `Expenses: ${o.expenses ? rs(o.expenses) : 'none entered'}`);
+  out.push('', '*Shortage / excess (packets)*', ...(d.people.length ? d.people.flatMap(person) : ['Nothing counted yet']));
+  if (g.typed && (g.extra || g.short)) out.push(`GCMMF sent: ${[g.short ? `${n3(g.short)} short` : '', g.extra ? `${n3(g.extra)} extra` : ''].filter(Boolean).join(', ')}`);
+  if (own) out.push('', '*Money (as per app)*', `BOI: ${o.boi == null ? 'not known' : rs(o.boi)}`, `Central Bank: ${o.central == null ? 'not known' : rs(o.central)}`,
+    `GCMMF${o.gcmmfFinal || o.gcmmf == null ? '' : ' (expected after tonight\'s bill)'}: ${o.gcmmf == null ? 'not known' : rs(o.gcmmf)}`, `Paid to GCMMF this day: ${o.paidGcmmf ? rs(o.paidGcmmf) : 'none entered'}`,
+    `With people: ${rs(o.held)}`, ...o.holders.map((h) => `• ${h.name}: ${rs(h.amount)}`), o.gap == null ? 'Gap: none ✅' : o.gap > 0 ? `Gap, money not found: *${rs(o.gap)}*` : `Gap, bank has more than entered: *${rs(-o.gap)}*`);
+  out.push('', ...(check.length ? ['*Please check*', ...check.map((x) => `• ${x}`)] : ['Nothing pending ✅']));
+  return out.join('\n');
+}
+
+/**
  * Product name -> its name on the GCMMF bills: for every bill line matched to a product (by material code, else pack size + words),
  * the bill's exact description. The newest bill wins when a product appears on several. Only products whose name differs.
  */

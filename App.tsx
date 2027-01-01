@@ -61,6 +61,7 @@ import GiveLoad from './src/screens/GiveLoad';
 import VanBack from './src/screens/VanBack';
 import ShortTrail from './src/screens/ShortTrail';
 import BillTonight from './src/screens/BillTonight';
+import SendReport from './src/screens/SendReport';
 import CashHand from './src/screens/CashHand';
 import MoneyTrail from './src/screens/MoneyTrail';
 import MarkPayments from './src/screens/MarkPayments';
@@ -156,6 +157,7 @@ export default function App() {
           <Stack.Screen name="WayShops" component={WayShops} options={{ title: 'Shops by payment' }} />
           <Stack.Screen name="MarkPayments" component={MarkPayments} options={{ title: 'How each shop paid' }} />
           <Stack.Screen name="MoneyTrail" component={MoneyTrail} options={{ title: 'Collection: where the money is' }} />
+          <Stack.Screen name="SendReport" component={SendReport} options={{ title: 'Send daily report' }} />
           <Stack.Screen name="CashHand" component={CashHand} options={{ title: 'Cash in hand' }} />
           <Stack.Screen name="BillTonight" component={BillTonight} options={{ title: 'GCMMF bill tonight' }} />
           <Stack.Screen name="ShortTrail" component={ShortTrail} options={{ title: 'Shortage and excess' }} />
