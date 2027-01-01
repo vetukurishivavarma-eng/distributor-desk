@@ -25,7 +25,7 @@ export default function BankCheck({ navigation }: any) {
   const b = d.b, [sender, setSender] = useState(''); // who the money came from
   const [etype, setEtype] = useState<string>('Diesel'), [ename, setEname] = useState('');
   const isExp = form === 'out' && to === 'Expense', expName = etype === 'Any other' ? ename.trim() : etype;
-  const dest = to === 'Other' ? other : to;
+  const dest = to === 'Other' ? other : to, toPerson = db.bankPeople().includes(dest.trim()); // BOI -> a person's own account
   const [mail, setMail] = useState<{ n: number; on: boolean } | null>(null); // bank alert emails waiting on the server
   useFocusEffect(useCallback(() => {
     if (!db.isOps()) return;
@@ -38,6 +38,7 @@ export default function BankCheck({ navigation }: any) {
     try {
       if (form === 'deposit') db.addTransfer(Number(amt), bank, note, db.stamp(), 'Collection', 'deposit', sender);
       else if (isExp) { if (!expName) throw new Error('Name the expense.'); db.addExpense(d.day, expName, Number(amt), note, from); }
+      else if (toPerson) db.addBankToPerson(from, dest, Number(amt), note);
       else db.addTransfer(Number(amt), dest, note, db.stamp(), from, 'out');
       setForm(null); setAmt(''); setNote(''); setSender(''); setOther('');
     } catch (e: any) { Alert.alert('Not saved', e.message); }
@@ -48,7 +49,7 @@ export default function BankCheck({ navigation }: any) {
     try { db.deleteTransfer(t.id); } catch (e: any) { Alert.alert('Not deleted', e.message); }
   };
   const byAcct = db.TRANSFER_TO.map((a) => [a, b.list.filter((t) => t.to_acct === a).reduce((x, t) => x + t.amount, 0)] as const);
-  const otherSent = b.list.filter((t) => !(db.TRANSFER_TO as readonly string[]).includes(t.to_acct)).reduce((x, t) => x + t.amount, 0);
+  const otherSent = b.list.filter((t) => !(db.TRANSFER_TO as readonly string[]).includes(t.to_acct) && t.kind !== 'person').reduce((x, t) => x + t.amount, 0);
   const time = (t: number) => new Date(t).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
   const Entry = ({ t, text, icon }: { t: db.Transfer; text: string; icon: keyof typeof Ionicons.glyphMap }) => (
     <Pressable onLongPress={() => remove(t)} style={[s.row, { paddingVertical: 7, borderTopWidth: 1, borderTopColor: C.line }]}>
@@ -86,9 +87,10 @@ export default function BankCheck({ navigation }: any) {
 
       <Section icon="swap-horizontal-outline" title="Bank → out (from BOI / Central Bank)">
         {byAcct.filter(([, v]) => v).map(([a, v]) => <Row key={a} k={'To ' + a} v={inr(v)} />)}
+        {b.toPeople ? <Row k="To people's own accounts" v={inr(b.toPeople)} /> : null}
         {otherSent ? <Row k="To other" v={inr(otherSent)} /> : null}
         {db.BANKS.map((k) => { const v = b.exp.filter((x) => db.expBankOf(x.paid_from) === k).reduce((a, x) => a + x.amount, 0); return v ? <Row key={'e' + k} k={'Expenses from ' + k} v={inr(v)} /> : null; })}
-        <Row k="Total out of the banks" v={inr(b.sent + b.expOut)} big />
+        <Row k="Total out of the banks" v={inr(b.sent + b.toPeople + b.expOut)} big />
         {b.list.map((t) => <Entry key={t.id} t={t} icon="arrow-forward-circle-outline" text={`From ${db.payerOf(t)} to ${t.to_acct}`} />)}
         {b.exp.map((x) => (
           <View key={'x' + x.id} style={[s.row, { paddingVertical: 7, borderTopWidth: 1, borderTopColor: C.line }]}>
@@ -129,6 +131,9 @@ export default function BankCheck({ navigation }: any) {
           <View style={[s.row, { flexWrap: 'wrap' }]}>{db.BANKS.map((a) => <Chip key={a} on={from === a} text={a} onPress={() => setFrom(a)} />)}</View>
           <Text style={s.label}>Sent to</Text>
           <View style={[s.row, { flexWrap: 'wrap' }]}>{[...db.TRANSFER_TO, ...db.otherSuppliers(), 'Expense', 'Other'].map((a) => <Chip key={a} on={to === a} text={a} onPress={() => setTo(a)} />)}</View>
+          <Text style={s.label}>Or to a person's own account</Text>
+          <View style={[s.row, { flexWrap: 'wrap' }]}>{db.bankPeople().map((a) => <Chip key={a} on={to === a} text={a} onPress={() => setTo(a)} />)}</View>
+          {toPerson && <Text style={s.sub}>It comes off {from} and stays with {dest.trim()} until they pay GCMMF. Enter that payment in Cash in hand: "Paid GCMMF from own account".</Text>}
           {to === 'Other' && <Field label="Paid to (account / person / what for)" value={other} onChangeText={setOther} placeholder="e.g. SBI current account, loan EMI, partner" />}
           {isExp && <>
             <Text style={s.label}>Expense</Text>

@@ -1666,6 +1666,21 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
       assert.throws(() => D.addCashMove('gcmmf', 'BOI', '', 5), /whose account/); D.setRole('delivery', 91); assert.throws(() => D.addCashMove('gcmmf', 'Owner Z', '', 5)); D.setRole('ops', 9);
       D.deleteTransfer(D.allTransfers().find((t) => t.from_acct === 'Owner Z' && t.to_acct === 'GCMMF')!.id); near(z(), z0, 'deleted: back');
     }
+    { // 1.46.60 BOI sends money to a person (NetBanking down), who pays GCMMF: two steps, no gap, nothing counted twice
+      const z = () => row('Owner Z')?.closing ?? 0, boi = () => D.bankBalancesAsOf(wd).find((x) => x.bank === 'BOI')!.amount, bk = () => D.balanceBook(wd).find((x) => x.acct === 'BOI')!.expected;
+      // the bank figure typed the evening before, so today's entries move it
+      const kept = D.syncSql.all("SELECT * FROM days WHERE k LIKE 'banks %'") as any[]; D.syncSql.run("DELETE FROM days WHERE k LIKE 'banks %'");
+      D.syncSql.run('INSERT INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', `banks ${D.dayKey(wd - 864e5)}`, 1, 'x', '{"BOI":9000}');
+      const z0 = z(), g0 = D.moneyTrail(wd).gap, b0 = boi(), k0 = bk(), s0 = D.sentToGcmmf(wd), d0 = D.bankDay(wd), all0 = D.cashLedger(wd).total;
+      D.addBankToPerson('BOI', 'Owner Z', 550, 'made up'); near(z(), z0 + 550, 'with the person'); near(boi(), b0 - 550, 'off BOI'); if (k0 != null) near(bk()!, k0 - 550, 'off the expected BOI balance');
+      near(D.moneyTrail(wd).gap, g0, 'no gap'); near(D.moneyTrail(wd).back.today, 550); near(D.sentToGcmmf(wd), s0, 'GCMMF not paid yet'); near(D.bankDay(wd).sent, d0.sent, 'not sent on yet'); near(D.bankDay(wd).toPeople, d0.toPeople + 550);
+      near(D.cashLedger(wd).total, all0 + 550); assert.ok(!D.cashPeople().includes('BOI'), 'the bank is not a person');
+      D.addCashMove('gcmmf', 'Owner Z', '', 565, ''); near(z(), z0 - 15, 'paid 15 more than BOI sent'); near(boi(), b0 - 550, 'BOI only once'); near(D.sentToGcmmf(wd), s0 + 565); near(D.moneyTrail(wd).gap, g0, 'still no gap'); near(D.bankDay(wd).sent, d0.sent + 565, 'counted once');
+      for (const [b, p, a] of [['BOI', 'GCMMF', 5], ['BOI', 'BOI', 5], ['BOI', '', 5], ['Owner Z', 'Cash rider', 5], ['BOI', 'Owner Z', 0]] as const) assert.throws(() => D.addBankToPerson(b, p, a));
+      for (const r of ['delivery', 'stock'] as const) { D.setRole(r, 91); assert.throws(() => D.addBankToPerson('BOI', 'Owner Z', 5)); } D.setRole('ops', 9);
+      for (const t of D.allTransfers().filter((t) => t.kind === 'person' || (t.from_acct === 'Owner Z' && t.to_acct === 'GCMMF'))) D.deleteTransfer(t.id); near(z(), z0); near(boi(), b0, 'deleted: back');
+      D.syncSql.run("DELETE FROM days WHERE k LIKE 'banks %'"); for (const r of kept) D.syncSql.run('INSERT INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', r.k, r.closed_at, r.by_name, r.summary);
+    }
     const dep = D.moneyTrail(wd).unnamed.find((x) => x.amount === 300)!; assert.ok(dep, 'a bank entry with no sender is listed');
     D.setDepositFrom(dep.id, 'Owner Z'); near(row('Owner Z').closing, 0, 'named: it comes off that person'); near(D.moneyTrail(wd).gap, t0.gap, 'nothing lost');
     assert.ok(!D.moneyTrail(wd).unnamed.some((x) => x.id === dep.id));

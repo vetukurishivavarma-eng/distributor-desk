@@ -258,6 +258,12 @@ assert.equal(new Set([A.id(), B.id(), D.id(), N.id()]).size, 4);
       assert.equal((await push([give(41)], tok)).rejected.length, 1, 'UPI to BOI is not in their hands'); assert.deepEqual((await push([c1], tok)).rejected, []);
       await push([c1, { t: 'payments', k: String(p1) }, { t: 'payments', k: String(p2) }].map(({ t, k }) => ({ t, k, ts: at + 1, d: null })), admin);
     }
+    { // 1.46.60: BOI sent money to this person's account: theirs to send on; only the office enters it
+      const bank = give(25, u.name, 'person', '', 'BOI'), on = give(25);
+      assert.equal((await push([bank], tok)).rejected.length, 1, 'a stock login cannot enter money from the bank');
+      assert.deepEqual((await push([bank], admin)).rejected, []); assert.equal((await push([give(26)], tok)).rejected.length, 1); assert.deepEqual((await push([on], tok)).rejected, []);
+      await push([bank, on].map(({ t, k }) => ({ t, k, ts: at + 1, d: null })), admin);
+    }
     await push([a, b, { t: 'payments', k: String(pay) }, { t: 'settings', k: key }].map(({ t, k }) => ({ t, k, ts: at + 1, d: null })), admin);
   }
   const editId = B.id(), editTime = Date.now(), billToEdit = B.id();

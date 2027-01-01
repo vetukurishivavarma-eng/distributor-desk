@@ -53,7 +53,8 @@ export default function CashHand({ route }: any) {
   const [recipients, setRecipients] = useState<string[]>([]);
   const names = d.everyone;
   const lines = LINES.filter((l) => l.k !== 'upi' || d.people.some((p) => p.upi)); // only when someone got UPI in their own account
-  const giver = d.own || from;
+  const giver = d.own || from, bank = d.ops && (db.BANKS as readonly string[]).includes(from); // bank -> a person's account
+  const people = how === 'handover' || bank;
   const held = (n: string) => d.people.find((p) => p.name === n)?.closing ?? 0;
   const money = (amount: number) => d.own ? ownAmount.format(amount) : inr(amount);
   const loadRecipients = () => cashRecipients().then(setRecipients).catch((e: Error) => Alert.alert('Could not load users', e.message));
@@ -63,9 +64,9 @@ export default function CashHand({ route }: any) {
   const pickFrom = (n: string) => { setFrom(n); const h = held(n); setAmt(h > 0 ? String(h) : ''); if (to === n) setTo(''); };
   const save = async () => {
     const a = Number(amt);
-    if (d.ops && a > held(giver) + 0.004 && !(await ask('More than in hand', `${giver} has ${inr(held(giver))} in hand. Save ${inr(a)} anyway?`, 'Save'))) return;
+    if (d.ops && !bank && a > held(giver) + 0.004 && !(await ask('More than in hand', `${giver} has ${inr(held(giver))} in hand. Save ${inr(a)} anyway?`, 'Save'))) return;
     try {
-      db.addCashMove(how, giver, to, a, [how === 'transfer' && via.trim() && via.trim() !== giver ? `UPI by ${via.trim()}` : '', note.trim()].filter(Boolean).join(' · '));
+      if (bank) db.addBankToPerson(from, to, a, note); else db.addCashMove(how, giver, to, a, [how === 'transfer' && via.trim() && via.trim() !== giver ? `UPI by ${via.trim()}` : '', note.trim()].filter(Boolean).join(' · '));
       setAmt(''); setNote(''); setTo(''); setVia('');
     } catch (e: any) { Alert.alert('Not saved', e.message); }
   };
@@ -113,16 +114,18 @@ export default function CashHand({ route }: any) {
             <Text style={s.h2}>Cash given</Text>
             {d.ops && <>
               <Text style={s.label}>Who gives</Text>
-              <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>{names.map((n) => <Chip key={n} on={from === n} text={`${n}${held(n) > 0.004 ? ` · ${inr(held(n))}` : ''}`} onPress={() => pickFrom(n)} />)}</View>
+              <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>{names.map((n) => <Chip key={n} on={from === n} text={`${n}${held(n) > 0.004 ? ` · ${inr(held(n))}` : ''}`} onPress={() => pickFrom(n)} />)}
+                {db.BANKS.map((n) => <Chip key={n} on={from === n} text={`${n} (bank)`} onPress={() => { setFrom(n); setTo(''); setAmt(''); setVia(''); }} />)}</View>
             </>}
-            <Text style={s.label}>What happened</Text>
-            <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>{HOW.filter((h) => d.ops || h.k !== 'gcmmf').map((h) => <Chip key={h.k} on={how === h.k} text={h.t} onPress={() => { setHow(h.k); setTo(''); }} />)}</View>
-            {how === 'gcmmf' && <Text style={s.sub}>{from || 'This person'} paid GCMMF from a personal account. It comes off the money with them and counts as paid to GCMMF. The BOI balance does not change.</Text>}
-            {how !== 'gcmmf' && <Text style={s.label}>{how === 'handover' ? 'Given to' : 'Into bank'}</Text>}
-            {how !== 'gcmmf' && <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>
-              {(how === 'handover' ? (d.own ? recipients : [...all.filter((n) => n !== from), ...(names.includes(db.CASH_OFFICE) || from === db.CASH_OFFICE ? [] : [db.CASH_OFFICE])]) : [...db.BANKS]).map((n) => <Chip key={n} on={to === n} text={n} onPress={() => setTo(n)} />)}
+            {bank && <Text style={s.sub}>{from} sent money to a person's own account. It comes off {from} and stays with that person until they pay GCMMF.</Text>}
+            {!bank && <Text style={s.label}>What happened</Text>}
+            {!bank && <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>{HOW.filter((h) => d.ops || h.k !== 'gcmmf').map((h) => <Chip key={h.k} on={how === h.k} text={h.t} onPress={() => { setHow(h.k); setTo(''); }} />)}</View>}
+            {!bank && how === 'gcmmf' && <Text style={s.sub}>{from || 'This person'} paid GCMMF from a personal account. It comes off the money with them and counts as paid to GCMMF. The BOI balance does not change.</Text>}
+            {(bank || how !== 'gcmmf') && <Text style={s.label}>{bank ? 'Sent to (person)' : how === 'handover' ? 'Given to' : 'Into bank'}</Text>}
+            {(bank || how !== 'gcmmf') && <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>
+              {(bank ? all : how === 'handover' ? (d.own ? recipients : [...all.filter((n) => n !== from), ...(names.includes(db.CASH_OFFICE) || from === db.CASH_OFFICE ? [] : [db.CASH_OFFICE])]) : [...db.BANKS]).map((n) => <Chip key={n} on={to === n} text={n} onPress={() => setTo(n)} />)}
             </View>}
-            {how === 'transfer' && !!giver && <>
+            {!bank && how === 'transfer' && !!giver && <>
               <Text style={s.label}>Sent from whose UPI</Text>
               <View style={[s.row, { flexWrap: 'wrap', gap: 8 }]}>
                 <Chip on={!via || via === giver} text={d.own ? 'My UPI' : giver} onPress={() => setVia('')} />
@@ -133,7 +136,7 @@ export default function CashHand({ route }: any) {
               {!!via.trim() && via.trim() !== giver && <Text style={s.sub}>{d.own ? 'You gave' : `${giver} gave`} the cash and {via.trim()} sent it to the bank. It comes off {d.own ? 'your cash' : `${giver}'s cash`}. Do not enter a handover for it as well.</Text>}
             </>}
             {how === 'handover' && !!d.own && !recipients.length && <Btn kind="ghost" title="Reload users" onPress={loadRecipients} />}
-            {how === 'handover' && d.ops && <TextInput value={all.includes(to) || to === db.CASH_OFFICE ? '' : to} onChangeText={setTo} placeholder="Someone else: type the name (e.g. Mallina prasad)"
+            {people && d.ops && <TextInput value={all.includes(to) || to === db.CASH_OFFICE ? '' : to} onChangeText={setTo} placeholder="Someone else: type the name"
               style={{ fontSize: 15, color: C.ink, borderWidth: 1, borderColor: C.line, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8 }} />}
             <View style={{ gap: 8 }}>
               <TextInput value={amt} onChangeText={(v) => setAmt(v.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" placeholder="Amount ₹" selectTextOnFocus
@@ -141,7 +144,7 @@ export default function CashHand({ route }: any) {
               <TextInput value={note} onChangeText={setNote} placeholder="Note (optional)"
                 style={{ fontSize: 15, color: C.ink, borderWidth: 1, borderColor: C.line, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8 }} />
             </View>
-            <Btn icon="checkmark" title="Save" disabled={!giver || (!to && how !== 'gcmmf') || !(Number(amt) > 0)} onPress={save} />
+            <Btn icon="checkmark" title="Save" disabled={!giver || (!to.trim() && (bank || how !== 'gcmmf')) || !(Number(amt) > 0)} onPress={save} />
           </View>
         )}
 
@@ -187,7 +190,7 @@ export default function CashHand({ route }: any) {
             <Ionicons name={t.kind === 'handover' ? 'people-outline' : 'business-outline'} size={20} color={C.blue} />
             <View style={{ flex: 1 }}>
               <Text style={s.t}><Text style={{ fontWeight: '700' }}>{t.from_acct}</Text> → <Text style={{ fontWeight: '700' }}>{t.to_acct}</Text></Text>
-              <Text style={s.sub}>{hm(t.at)} · {t.kind === 'handover' ? 'Handed over' : t.note || 'To bank'}{t.kind === 'handover' && t.note ? ` · ${t.note}` : ''}{t.by_name ? ` · by ${t.by_name}` : ''}</Text>
+              <Text style={s.sub}>{hm(t.at)} · {t.kind === 'handover' ? 'Handed over' : t.kind === 'person' ? 'From the bank to a person' : t.note || 'To bank'}{(t.kind === 'handover' || t.kind === 'person') && t.note ? ` · ${t.note}` : ''}{t.by_name ? ` · by ${t.by_name}` : ''}</Text>
             </View>
             <Text style={[s.t, s.num, { fontWeight: '800' }]}>{money(t.amount)}</Text>
             {d.ops && <Pressable onPress={() => del(t)} hitSlop={8} accessibilityLabel="Delete entry"><Ionicons name="trash-outline" size={18} color={C.red} /></Pressable>}

@@ -184,11 +184,11 @@ async function checkLinked(c, me, t, k, d) {
     const { rows: [balance] } = await c.query(`
       SELECT
         COALESCE(SUM((d->>'amount')::numeric) FILTER (WHERE t='payments' AND (CASE WHEN lower(d->>'mode') LIKE '%cash%' THEN d->>'by_name' ELSE d->>'upi_to' END)=$1), 0)
-        + COALESCE(SUM((d->>'amount')::numeric) FILTER (WHERE t='transfers' AND d->>'kind'='handover' AND d->>'to_acct'=$1), 0)
+        + COALESCE(SUM((d->>'amount')::numeric) FILTER (WHERE t='transfers' AND d->>'kind' IN ('handover','person') AND d->>'to_acct'=$1), 0)
         - COALESCE(SUM((d->>'amount')::numeric) FILTER (WHERE t='transfers' AND d->>'from_acct'=$1), 0) AS amount
       FROM desk_rows WHERE NOT deleted AND (
         t='payments' AND (lower(d->>'mode') LIKE '%cash%' OR d->>'mode' = 'UPI' AND d->>'upi_to' = $1) AND (d->>'created_at')::bigint BETWEEN $2 AND $3
-        OR t='transfers' AND d->>'kind' IN ('handover','deposit') AND (d->>'at')::bigint BETWEEN $2 AND $3
+        OR t='transfers' AND d->>'kind' IN ('handover','deposit','person') AND (d->>'at')::bigint BETWEEN $2 AND $3
       )`, [me.name, since, d.at]);
     if (cents > Math.round(Number(balance.amount) * 100)) return 'The amount exceeds your recorded cash in hand.';
     return { id: d.id, at: d.at, amount: cents / 100, to_acct: to, note: String(d.note ?? '').slice(0, 250), by_name: me.name, from_acct: me.name, kind: d.kind };

@@ -1432,7 +1432,7 @@ function bankDay(day) {
   const modes = db.getAllSync("SELECT mode, upi_to, ROUND(SUM(amount), 2) t FROM payments WHERE created_at >= ? AND created_at < ? GROUP BY mode, upi_to ORDER BY t DESC", day, end).map((m) => ({ mode: payText(m), t: m.t }));
   const all = db.getAllSync("SELECT * FROM transfers WHERE at >= ? AND at < ? ORDER BY at", day, end);
   const list = all.filter((t) => t.kind !== "deposit" && t.kind !== "handover"), deposits = all.filter((t) => t.kind === "deposit");
-  const collected = round2(modes.reduce((a, m) => a + m.t, 0)), sent = round2(list.reduce((a, t) => a + t.amount, 0));
+  const collected = round2(modes.reduce((a, m) => a + m.t, 0)), toPeople = round2(list.reduce((a, t) => a + (t.kind === TO_PERSON ? t.amount : 0), 0)), sent = round2(list.reduce((a, t) => a + t.amount, 0) - toPeople);
   const cash = collected;
   const deposited = round2(deposits.reduce((a, t) => a + t.amount, 0));
   const firstDep = db.getFirstSync("SELECT MIN(at) at FROM transfers WHERE kind = 'deposit'").at;
@@ -1440,15 +1440,15 @@ function bankDay(day) {
   if (firstDep != null && firstDep < end) {
     depSince = dayStart(firstDep);
     const c = db.getFirstSync("SELECT COALESCE(SUM(amount), 0) t FROM payments WHERE created_at >= ? AND created_at < ?", depSince, end).t;
-    const dsum = db.getFirstSync("SELECT COALESCE(SUM(amount), 0) t FROM transfers WHERE kind = 'deposit' AND at < ?", end).t;
+    const dsum = db.getFirstSync("SELECT COALESCE(SUM(CASE WHEN kind = 'deposit' THEN amount ELSE -amount END), 0) t FROM transfers WHERE kind IN ('deposit', 'person') AND at < ?", end).t;
     depCarried = round2(c - dsum);
   }
-  const first = db.getFirstSync("SELECT MIN(at) at FROM transfers WHERE kind NOT IN ('deposit', 'handover')").at;
+  const first = db.getFirstSync("SELECT MIN(at) at FROM transfers WHERE kind NOT IN ('deposit', 'handover', 'person')").at;
   let carried = null, since = null;
   if (first != null && first < end) {
     since = dayStart(first);
     const c = db.getFirstSync("SELECT COALESCE(SUM(amount), 0) t FROM payments WHERE created_at >= ? AND created_at < ?", since, end).t;
-    const s = db.getFirstSync("SELECT COALESCE(SUM(amount), 0) t FROM transfers WHERE kind NOT IN ('deposit', 'handover') AND at < ?", end).t;
+    const s = db.getFirstSync("SELECT COALESCE(SUM(amount), 0) t FROM transfers WHERE kind NOT IN ('deposit', 'handover', 'person') AND at < ?", end).t;
     carried = round2(c - s);
   }
   const exp = expensesOn(day).filter((x) => expBankOf(x.paid_from)), expOut = round2(exp.reduce((a, x) => a + x.amount, 0));
@@ -1457,6 +1457,7 @@ function bankDay(day) {
     list,
     collected,
     sent,
+    toPeople,
     diff: round2(collected - sent),
     carried,
     since,
@@ -1472,8 +1473,9 @@ function bankDay(day) {
 }
 var CASH_FROM = new Date(2026, 11, 7).getTime();
 var PERSON_OUT = "(kind NOT IN ('deposit', 'handover') AND to_acct = 'GCMMF' AND from_acct NOT IN ('', 'BOI', 'Central Bank', 'HDFC', 'Uttamam', 'Own money', 'Collection'))";
-var cashMoves = (from, end) => db.getAllSync(`SELECT * FROM transfers WHERE (kind IN ('deposit', 'handover') OR ${PERSON_OUT}) AND at >= ? AND at < ? ORDER BY at`, from, end);
-var toGcmmfDirect = (t) => t.kind !== "deposit" && t.kind !== "handover";
+var TO_PERSON = "person";
+var cashMoves = (from, end) => db.getAllSync(`SELECT * FROM transfers WHERE (kind IN ('deposit', 'handover', '${TO_PERSON}') OR ${PERSON_OUT}) AND at >= ? AND at < ? ORDER BY at`, from, end);
+var toGcmmfDirect = (t) => t.kind !== "deposit" && t.kind !== "handover" && t.kind !== TO_PERSON;
 var sentToGcmmf = (day) => db.getFirstSync(`SELECT ROUND(COALESCE(SUM(amount), 0), 2) t FROM transfers WHERE to_acct = 'GCMMF' AND kind != 'deposit' AND at >= ? AND at < ?`, day, day + DAY).t;
 function bizSetup() {
   const m = Object.fromEntries(db.getAllSync("SELECT k, v FROM settings WHERE k LIKE 'biz_%'").map((r) => [r.k, r.v]));

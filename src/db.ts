@@ -3385,7 +3385,7 @@ export const BANK_CHARGES = 'Bank charges', CAME_IN = ['Interest', 'Other came i
 /** Who can have paid GCMMF, and who can have sent money to the bank. */
 export const statementPayers = () => [...BANKS, ...cashPeople(), 'Own money'];
 export const statementSenders = () => [SHOPS_UPI, ...cashPeople(), ...CAME_IN];
-export const statementUses = () => [...TRANSFER_TO, ...otherSuppliers(), ...EXPENSE_TYPES.filter((e) => e !== 'Any other'), ...WENT_OUT];
+export const statementUses = () => [...TRANSFER_TO, ...bankPeople(), ...otherSuppliers(), ...EXPENSE_TYPES.filter((e) => e !== 'Any other'), ...WENT_OUT];
 /** What a line is most likely, from its text ('' = ask). */
 export function statementGuess(acct: BookAcct, l: StLine): string {
   if (acct === 'GCMMF') return '';
@@ -3411,6 +3411,7 @@ export function enterStatementLine(acct: BookAcct, l: StLine, as: string): strin
   }
   if ((WENT_OUT as readonly string[]).includes(as)) addBookAdjustment(acct, day, -amt, as === BANK_CHARGES ? 'Bank charges' : 'Other', note);
   else if ((EXPENSE_TYPES as readonly string[]).includes(as)) addExpense(day, as, amt, note, acct);
+  else if (bankPeople().includes(as)) addBankToPerson(acct, as, amt, note, at);
   else {
     if (as === 'GCMMF') {
       const same = db.getAllSync<Transfer>("SELECT * FROM transfers WHERE to_acct = 'GCMMF' AND kind = 'out' AND ABS(amount - ?) < 0.01 AND at >= ? AND at < ? ORDER BY ABS(at - ?)", amt, day - 2 * DAY, day + 3 * DAY, at);
@@ -3435,7 +3436,7 @@ export function nameGcmmfPayer(id: number, from: string) {
 export function lastMoneyAt(acct: string, day: number): number | null {
   const end = dayStart(day) + DAY, one = (sql: string, ...a: (string | number)[]) => db.getFirstSync<{ t: number | null }>(sql, ...a)?.t ?? 0;
   const t = acct ? Math.max(one('SELECT MAX(at) t FROM transfers WHERE at < ? AND (to_acct = ? OR from_acct = ?)', end, acct, acct), one('SELECT MAX(at) t FROM expenses WHERE at < ? AND paid_from = ?', end, acct))
-    : Math.max(one("SELECT MAX(created_at) t FROM payments WHERE created_at < ? AND (LOWER(mode) LIKE '%cash%' OR (mode = 'UPI' AND upi_to NOT IN ('', 'BOI')))", end), one("SELECT MAX(at) t FROM transfers WHERE at < ? AND kind IN ('deposit', 'handover')", end));
+    : Math.max(one("SELECT MAX(created_at) t FROM payments WHERE created_at < ? AND (LOWER(mode) LIKE '%cash%' OR (mode = 'UPI' AND upi_to NOT IN ('', 'BOI')))", end), one("SELECT MAX(at) t FROM transfers WHERE at < ? AND kind IN ('deposit', 'handover', 'person')", end));
   return t || null;
 }
 /** Crates with shops at a moment: given out less taken back, all shops. */
@@ -3516,7 +3517,8 @@ export function bankDay(day: number) {
     .map((m) => ({ mode: payText(m), t: m.t }));
   const all = db.getAllSync<Transfer>('SELECT * FROM transfers WHERE at >= ? AND at < ? ORDER BY at', day, end);
   const list = all.filter((t) => t.kind !== 'deposit' && t.kind !== 'handover'), deposits = all.filter((t) => t.kind === 'deposit'); // a cash hand-over between people is not a bank transfer (1.41.0)
-  const collected = round2(modes.reduce((a, m) => a + m.t, 0)), sent = round2(list.reduce((a, t) => a + t.amount, 0));
+  // bank -> a person (1.46.60) is not collection money sent on: it is with that person, and counts when that person pays GCMMF
+  const collected = round2(modes.reduce((a, m) => a + m.t, 0)), toPeople = round2(list.reduce((a, t) => a + (t.kind === TO_PERSON ? t.amount : 0), 0)), sent = round2(list.reduce((a, t) => a + t.amount, 0) - toPeople);
   // collection -> bank (1.43.2, client 9-Dec-2026: "it might be cash or UPI, it is a deposit"): a deposit entry is money that reached the
   // bank, cash or UPI, so it is matched against everything collected, not cash only
   const cash = collected;
@@ -3526,20 +3528,20 @@ export function bankDay(day: number) {
   if (firstDep != null && firstDep < end) {
     depSince = dayStart(firstDep);
     const c = db.getFirstSync<{ t: number }>('SELECT COALESCE(SUM(amount), 0) t FROM payments WHERE created_at >= ? AND created_at < ?', depSince, end)!.t;
-    const dsum = db.getFirstSync<{ t: number }>("SELECT COALESCE(SUM(amount), 0) t FROM transfers WHERE kind = 'deposit' AND at < ?", end)!.t;
+    const dsum = db.getFirstSync<{ t: number }>("SELECT COALESCE(SUM(CASE WHEN kind = 'deposit' THEN amount ELSE -amount END), 0) t FROM transfers WHERE kind IN ('deposit', 'person') AND at < ?", end)!.t;
     depCarried = round2(c - dsum);
   }
-  const first = db.getFirstSync<{ at: number | null }>("SELECT MIN(at) at FROM transfers WHERE kind NOT IN ('deposit', 'handover')")!.at;
+  const first = db.getFirstSync<{ at: number | null }>("SELECT MIN(at) at FROM transfers WHERE kind NOT IN ('deposit', 'handover', 'person')")!.at;
   let carried: number | null = null, since: number | null = null;
   if (first != null && first < end) {
     since = dayStart(first);
     const c = db.getFirstSync<{ t: number }>('SELECT COALESCE(SUM(amount), 0) t FROM payments WHERE created_at >= ? AND created_at < ?', since, end)!.t;
-    const s = db.getFirstSync<{ t: number }>("SELECT COALESCE(SUM(amount), 0) t FROM transfers WHERE kind NOT IN ('deposit', 'handover') AND at < ?", end)!.t;
+    const s = db.getFirstSync<{ t: number }>("SELECT COALESCE(SUM(amount), 0) t FROM transfers WHERE kind NOT IN ('deposit', 'handover', 'person') AND at < ?", end)!.t;
     carried = round2(c - s);
   }
   // expenses paid from a bank (Expenses or Bank -> out): shown with the money out of the bank
   const exp = expensesOn(day).filter((x) => expBankOf(x.paid_from)), expOut = round2(exp.reduce((a, x) => a + x.amount, 0));
-  return { modes, list, collected, sent, diff: round2(collected - sent), carried, since, exp, expOut,
+  return { modes, list, collected, sent, toPeople, diff: round2(collected - sent), carried, since, exp, expOut,
     deposits, cash, deposited, cashLeft: round2(cash - deposited), depCarried, depSince };
 }
 // ---- cash in hand (1.41.0, client 7-Dec-2026: "cash collected is deposited in the bank, transferred to the bank or handed over to someone
@@ -3557,9 +3559,12 @@ export const CASH_HOW = { deposit: 'Cash deposit', transfer: 'Bank transfer', gc
 /** 1.46.42 (26-Dec-2026: "collections were sent to individual accounts due to net banking failures"): GCMMF paid straight from the account of
  *  a person who holds collections. kind 'out' with that person in from_acct: paid to GCMMF, off that person, and no bank balance moves. */
 const PERSON_OUT = "(kind NOT IN ('deposit', 'handover') AND to_acct = 'GCMMF' AND from_acct NOT IN ('', 'BOI', 'Central Bank', 'HDFC', 'Uttamam', 'Own money', 'Collection'))";
-/** Collection money on the move from 7 Dec: into a bank, to another person, or to GCMMF from a person's account. */
-const cashMoves = (from: number, end: number) => db.getAllSync<Transfer>(`SELECT * FROM transfers WHERE (kind IN ('deposit', 'handover') OR ${PERSON_OUT}) AND at >= ? AND at < ? ORDER BY at`, from, end);
-const toGcmmfDirect = (t: Transfer) => t.kind !== 'deposit' && t.kind !== 'handover';
+/** 1.46.60 (1-Jan-2027: "NetBanking is not working", BOI pays a person, who pays GCMMF): kind 'person' = bank -> a person's own account.
+ *  Off the bank like any transfer out, and with that person until it is paid to GCMMF, handed over or put back. */
+const TO_PERSON = 'person';
+/** Collection money on the move from 7 Dec: into a bank, to another person, to GCMMF from a person's account, or from a bank to a person. */
+const cashMoves = (from: number, end: number) => db.getAllSync<Transfer>(`SELECT * FROM transfers WHERE (kind IN ('deposit', 'handover', '${TO_PERSON}') OR ${PERSON_OUT}) AND at >= ? AND at < ? ORDER BY at`, from, end);
+const toGcmmfDirect = (t: Transfer) => t.kind !== 'deposit' && t.kind !== 'handover' && t.kind !== TO_PERSON;
 const cashPermissionKey = (uid: number) => `cash_handover:${uid}`;
 export const cashHandoverEnabled = (uid: number) => db.getFirstSync<{ v: string }>('SELECT v FROM settings WHERE k = ?', cashPermissionKey(uid))?.v === '1';
 /** A rider or the stock point login (25-Dec-2026) with the admin's tick: sees and records its own cash only. */
@@ -3585,8 +3590,8 @@ export function cashPeople() {
   for (const p of db.getAllSync<{ n: string }>("SELECT DISTINCT by_name n FROM payments WHERE by_name != '' AND LOWER(mode) LIKE '%cash%' AND created_at >= ?", CASH_FROM)) add(p.n);
   for (const p of db.getAllSync<{ n: string }>("SELECT DISTINCT upi_to n FROM payments WHERE mode = 'UPI' AND upi_to NOT IN ('', 'BOI') AND created_at >= ?", CASH_FROM)) add(p.n);
   add(point); for (const r of routeRiders()) add(r.who?.name);
-  for (const t of db.getAllSync<{ f: string; dest: string; kind: string }>("SELECT from_acct f, to_acct dest, kind FROM transfers WHERE (kind IN ('deposit', 'handover') OR " + PERSON_OUT + ") AND at >= ?", CASH_FROM)) {
-    if (t.f !== 'Collection' && t.f !== SHOPS_UPI) add(t.f); if (t.kind === 'handover') add(t.dest);
+  for (const t of db.getAllSync<{ f: string; dest: string; kind: string }>("SELECT from_acct f, to_acct dest, kind FROM transfers WHERE (kind IN ('deposit', 'handover', 'person') OR " + PERSON_OUT + ") AND at >= ?", CASH_FROM)) {
+    if (t.f !== 'Collection' && t.f !== SHOPS_UPI && t.kind !== TO_PERSON) add(t.f); if (t.kind === 'handover' || t.kind === TO_PERSON) add(t.dest);
   }
   return names;
 }
@@ -3601,7 +3606,7 @@ export function cashLedger(day: number) {
   // everything in time order, with each person's running cash, so a deposit entered on "Collections vs bank" (from 'Collection', no
   // person named) comes off whoever held the cash at that moment, the biggest holder first (client 8-Dec-2026: "cash with people is
   // showing in spite of cash deposited in BOI"); a deposit larger than the cash held is older cash and takes nobody's
-  type Ev = { at: number; kind: 'pay' | 'deposit' | 'handover' | 'coll'; amount: number; who: string; to?: string; upi?: boolean };
+  type Ev = { at: number; kind: 'pay' | 'deposit' | 'handover' | 'coll' | 'bank'; amount: number; who: string; to?: string; upi?: boolean };
   const evs: Ev[] = [];
   for (const p of db.getAllSync<{ amount: number; at: number; note: string; route: string | null; by: string }>(`SELECT p.amount, p.created_at at, p.note, r.route, p.by_name by FROM payments p
       LEFT JOIN retailers r ON r.id = p.retailer_id WHERE LOWER(p.mode) LIKE '%cash%' AND p.created_at >= ? AND p.created_at < ?`, from, end))
@@ -3611,7 +3616,7 @@ export function cashLedger(day: number) {
   for (const p of db.getAllSync<{ amount: number; at: number; who: string }>(`SELECT amount, created_at at, upi_to who FROM payments WHERE ${toPerson} AND created_at >= ? AND created_at < ?`, from, end))
     evs.push({ at: p.at, kind: 'pay', amount: p.amount, who: p.who, upi: true });
   const moves = cashMoves(from, end);
-  for (const t of moves) if (t.from_acct !== SHOPS_UPI) evs.push({ at: t.at, kind: t.from_acct === 'Collection' ? (t.kind === 'deposit' ? 'coll' : 'handover') : t.kind === 'handover' ? 'handover' : 'deposit', amount: t.amount, who: t.from_acct, to: t.to_acct });
+  for (const t of moves) if (t.from_acct !== SHOPS_UPI) evs.push({ at: t.at, kind: t.kind === TO_PERSON ? 'bank' : t.from_acct === 'Collection' ? (t.kind === 'deposit' ? 'coll' : 'handover') : t.kind === 'handover' ? 'handover' : 'deposit', amount: t.amount, who: t.from_acct, to: t.to_acct });
   // a Collections deposit is matched against all of that day's cash (payments are often entered after the money went to the bank)
   const ord = (e: Ev) => (e.kind === 'coll' ? dayStart(e.at) + DAY - 1 : e.at);
   evs.sort((a, b) => ord(a) - ord(b) || (a.kind === 'pay' ? -1 : 1));
@@ -3624,6 +3629,7 @@ export function cashLedger(day: number) {
     const before = e.at < day;
     if (e.kind === 'coll') { const d0 = dayStart(e.at), u = Math.min(e.amount, upiLeft.get(d0) ?? 0); upiLeft.set(d0, (upiLeft.get(d0) ?? 0) - u); e.amount -= u; }
     if (e.kind === 'pay') { const x = row(e.who); if (before) x.opening += e.amount; else if (e.upi) x.upi += e.amount; else x.collected += e.amount; add(e.who, e.amount); continue; }
+    if (e.kind === 'bank') { const x = row(e.to!); if (before) x.opening += e.amount; else x.got += e.amount; add(e.to!, e.amount); continue; }
     if (e.kind === 'coll') {
       let left = e.amount;
       for (const [n, v] of [...run].filter(([, v]) => v > 0.004).sort((a, b) => b[1] - a[1])) {
@@ -3672,7 +3678,7 @@ export function trailWays(pays: { way: string }[]) {
 export function moneyTrail(day: number, recent = 7) {
   const end = day + DAY, r2 = round2;
   const pays = trailPays(day);
-  const moves = cashMoves(CASH_FROM, end), deps = moves.filter((t) => t.kind === 'deposit'), direct = moves.filter(toGcmmfDirect), gone = [...deps, ...direct]; // gone: in the bank, or paid to GCMMF from a person's account
+  const moves = cashMoves(CASH_FROM, end), deps = moves.filter((t) => t.kind === 'deposit'), direct = moves.filter(toGcmmfDirect), back = moves.filter((t) => t.kind === TO_PERSON), gone = [...deps, ...direct, ...back.map((t) => ({ ...t, amount: -t.amount }))]; // back: out of the bank to a person, with people again. // gone: in the bank, or paid to GCMMF from a person's account
   const sum = (xs: { at: number; amount: number }[], a = CASH_FROM, b = end) => r2(xs.reduce((v, x) => v + (x.at >= a && x.at < b ? x.amount : 0), 0));
   const ways = trailWays(pays).map((l) => { const xs = pays.filter((p) => p.way === l); return { label: l, today: sum(xs, day), total: sum(xs) }; });
   const ledger = cashLedger(day), held = ledger.total, gapAt = (d: number, h: number) => r2(sum(pays, CASH_FROM, d + DAY) - sum(gone, CASH_FROM, d + DAY) - h);
@@ -3710,7 +3716,7 @@ export function moneyTrail(day: number, recent = 7) {
     unnamed.unshift({ id: t.id, at: t.at, amount: t.amount, bank: t.to_acct, maybe: joined.has(t) ? SHOPS_UPI : h?.to_acct ?? p?.name ?? '', why: joined.has(t) ? 'equals the shops\' UPI to BOI' : h ? `got ${rsText(h.amount)} from ${h.from_acct}` : p ? 'holds this amount' : '' });
   }
   const un = pays.filter((p) => p.mode === 'UPI' && !p.upi_to && p.at >= first);
-  return { gap, gapSince, held, ways, days, unnamed, missing: missing.reverse(), loose, everyone: ledger.everyone, unsaid: { count: un.length, amount: sum(un) }, direct: { today: sum(direct, day), total: sum(direct) },
+  return { gap, gapSince, held, ways, days, unnamed, missing: missing.reverse(), loose, everyone: ledger.everyone, unsaid: { count: un.length, amount: sum(un) }, direct: { today: sum(direct, day), total: sum(direct) }, back: { today: sum(back, day), total: sum(back) },
     today: { paid: sum(pays, day), bank: sum(deps, day) }, total: { paid: sum(pays), bank: sum(deps) },
     people: ledger.people.filter((p) => Math.abs(p.closing) >= 1).map((p) => ({ name: p.name, amount: p.closing, old: r2(Math.max(0, Math.min(p.closing, p.opening - p.gave - p.banked))) })).sort((a, b) => b.amount - a.amount) };
 }
@@ -3737,6 +3743,20 @@ export function addCashMove(how: 'deposit' | 'transfer' | 'handover' | 'gcmmf', 
   const n = how === 'handover' ? note.trim() : [CASH_HOW[how], note.trim()].filter(Boolean).join(' · ');
   db.runSync('INSERT INTO transfers(id, at, amount, to_acct, note, by_name, from_acct, kind) VALUES (?,?,?,?,?,?,?,?)',
     newId(), at, amount, to.trim(), n, editor, from.trim(), how === 'handover' ? 'handover' : how === 'gcmmf' ? 'out' : 'deposit');
+  changed();
+}
+/** People a bank can send money to: everyone who holds or has held money, without "Office". */
+export const bankPeople = () => cashPeople().filter((n) => n !== CASH_OFFICE);
+/** BOI (or Central Bank) sent money to a person's own account: off the bank, with that person. */
+export function addBankToPerson(bank: string, person: string, amount: number, note = '', at = stamp()) {
+  need('ops');
+  amount = round2(amount); person = person.trim();
+  if (!(amount > 0) || !Number.isFinite(amount)) throw new Error('Type the amount.');
+  if (!(BANKS as readonly string[]).includes(bank)) throw new Error('Pick BOI or Central Bank.');
+  if (!person || [CASH_OFFICE, 'Collection', 'Own money', 'Uttamam', SHOPS_UPI, ...BANKS, ...TRANSFER_TO].includes(person)) throw new Error('Pick the person who got the money.');
+  if (at < CASH_FROM) throw new Error('Cash in hand starts on 7 Dec 2026.');
+  assertOpen(at);
+  db.runSync('INSERT INTO transfers(id, at, amount, to_acct, note, by_name, from_acct, kind) VALUES (?,?,?,?,?,?,?,?)', newId(), at, amount, person, note.trim(), editor, bank, TO_PERSON);
   changed();
 }
 export const allTransfers = () => db.getAllSync<Transfer>('SELECT * FROM transfers ORDER BY at');
