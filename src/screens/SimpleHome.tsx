@@ -79,7 +79,7 @@ export function OfficeHome({ navigation }: any) {
     const day = db.workDay(), sp = db.stockPointsDay(day), next = day + DAY, riders = db.riderBoard(day);
     return { day, got: sp.godown.received, sent: db.gcmmfExtraList(day), counted: db.shelfCountsOn(day, true).length, diff: dayShort(day), bills: sp.total.orders, done: sp.total.delivered, shops: db.requestShops(day).filter((o) => o.n === 1).length, mm: db.billMismatches(day).length,
       below: db.belowZero(db.dayEnd()).length, short: day === db.workDay() ? db.ordersVsStock(day).shortCount : 0, riders, left: riders.filter((x) => x.left).length,
-      bill: db.billTonight(day), paid: db.sentToGcmmf(day), collected: db.dashMoney(day).collected, next: db.ordersSaved(next), conf: db.ordersConfirmed(next), indent: db.indentOf(next).size, closed: !!db.dayClosed(day), empty: db.productCount() === 0,
+      bill: db.billTonight(day), paid: db.sentToGcmmf(day), collected: db.dashMoney(day).collected, night: db.nightCounts(day).some((c) => c.day === day), next: db.ordersSaved(next), conf: db.ordersConfirmed(next), indent: db.indentOf(next).size, closed: !!db.dayClosed(day), empty: db.productCount() === 0,
       own: db.myId() > 0 ? db.dispatchOrders(day, db.myId()).filter((o) => !o.counter && !o.delivered_at).length : 0 };
   });
   const go = (x: string, p?: object) => navigation.navigate(x, p), b = d.bill, conf = !!d.conf && !d.conf.changed;
@@ -98,8 +98,8 @@ export function OfficeHome({ navigation }: any) {
         sub={d.shops || d.bills ? `${plural(d.shops, 'shop')} · ${plural(d.bills, 'bill')} made · ${d.done} delivered` : 'No orders yet: tap to take them'} onPress={() => go('Requests', { day: d.day })} />
       <Step n={3} icon="search-outline" title="Stock check and difference" done={d.counted > 0}
         sub={d.counted ? `${d.counted} counted · ${shortText(d.diff) || 'no difference'}` : 'After the bills: difference kept in ₹'} onPress={() => go('ShelfStock', { morning: true })} />
-      <Step n={4} icon="wallet-outline" title="Money and GCMMF payment" done={b.pay != null && b.pay <= 0}
-        sub={`${rs(d.collected)} from shops · paid GCMMF ${rs(d.paid)}${b.pay != null && b.pay > 0 ? ` · to pay ${rs(b.pay)}` : ''}`} onPress={() => go('Money')} />
+      <Step n={4} icon="wallet-outline" title="Tonight's money" done={d.night}
+        sub={`${rs(d.collected)} from shops · paid GCMMF ${rs(d.paid)}${b.pay != null && b.pay > 0 ? ` · to pay ${rs(b.pay)}` : ''}`} onPress={() => go('NightMoney')} />
       <Step n={5} icon="calendar-number-outline" title="Tomorrow's orders and indent" done={conf && d.indent > 0}
         sub={d.next ? `${plural(d.next, 'shop')} · ${conf ? 'confirmed ✓' : 'not confirmed yet'} · ${d.indent ? 'indent saved ✓' : 'indent not saved'}` : 'Change only what is different from the last order'} onPress={() => go('Requests', { day: d.day + DAY })} />
       <Step n={6} icon={d.closed ? 'lock-closed' : 'lock-closed-outline'} title="Close the day" done={d.closed} sub={d.closed ? 'Closed. Tap to see the day.' : 'Expenses, balances, daily report, then close'} onPress={() => go('DayClose')} />

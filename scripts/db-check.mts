@@ -2775,6 +2775,23 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.syncSql.run("DELETE FROM settings WHERE k = 'cash_start'"); D.syncSql.run('DELETE FROM payments WHERE id IN (991001, 991002)'); D.syncSql.run("DELETE FROM transfers WHERE from_acct = 'Start Rider'"); D.syncSql.run('DELETE FROM days WHERE k = ?', 'banks ' + D.dayKey(eve));
   for (const [a, v] of [['BOI', b0], ['GCMMF', g0]]) { D.syncSql.run('DELETE FROM settings WHERE k = ?', 'book_from ' + a); if (v) D.syncSql.run('INSERT INTO settings(k, v) VALUES (?, ?)', 'book_from ' + a, v); }
 }
+{ // 1.46.62: one person holds the money; each night's count against the last count + the entries since
+  D.setRole('admin', 9); D.setWorkDay(Date.now());
+  const day = D.workDay(), eve = D.daysBefore(day + 432e5, 1), P = 'Night Ops'; D.syncSql.run("INSERT OR REPLACE INTO settings(k, v) VALUES ('upi_person', ?)", P);
+  const shop = D.retailers().find((r) => r.name === 'Fresh Start Shop')!.id, pay = (id: number, at: number, amount: number, by: string, mode = 'Cash', to = '') => D.syncSql.run("INSERT INTO payments(id, retailer_id, amount, mode, note, created_at, by_name, upi_to) VALUES (?,?,?,?,'',?,?,?)", id, shop, amount, mode, at, by, to);
+  assert.equal(D.nightMoney(day).sum, null, 'first night: nothing to compare with');
+  D.syncSql.run('INSERT INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', `money ${D.dayKey(eve)} 0`, eve, 'x', JSON.stringify({ who: P, cash: 1000, acct: 4000 }));
+  pay(992001, day + 1000, 2000, P); pay(992002, day + 2000, 3000, 'x', 'UPI', P); pay(992003, day + 3000, 700, 'Night Rider'); pay(992004, day + 4000, 900, 'x', 'UPI', 'BOI');
+  let n = D.nightMoney(day); assert.equal(n.who, P); assert.deepEqual([n.sum!.start, n.sum!.shops, n.sum!.should], [5000, 5000, 10000], 'UPI to BOI is not with the person');
+  assert.equal(n.others.find((x) => x.name === 'Night Rider')!.amount, 700); D.addCashMove('handover', 'Night Rider', P, 700); D.addBankToPerson('BOI', P, 1300); D.addCashMove('gcmmf', P, '', 6000);
+  n = D.nightMoney(day); assert.ok(!n.others.some((x) => x.name === 'Night Rider')); assert.equal(n.sum!.should, 6000, '5000 + 5000 + 700 + 1300 - 6000');
+  D.setRole('ops', 4); D.saveNightCount(day, 1500, 4200); n = D.nightMoney(day); assert.equal(n.done!.cash, 1500); assert.equal(n.nights[0].diff, -300, 'short 300'); assert.equal(n.nights.at(-1)!.diff, null);
+  D.addCashMove('gcmmf', P, '', 300); assert.equal(D.nightMoney(day).nights[0].diff, 0, 'an entry typed after the count explains it'); assert.equal(D.nightMoney(day).done!.acct, 4200, 'the count stays as typed');
+  { const was = new Set(D.expensesOn(day).map((e) => e.id)), s0 = D.nightMoney(day).sum!; D.addExpense(day, 'Diesel', 250, '', 'Cash'); D.addExpense(day, 'Diesel', 90, '', 'BOI');
+    const s1 = D.nightMoney(day).sum!; assert.deepEqual([s1.spent - s0.spent, s0.should - s1.should], [250, 250], 'diesel paid in cash comes off, paid from BOI does not'); for (const e of D.expensesOn(day)) if (!was.has(e.id)) D.deleteExpense(e.id); }
+  assert.throws(() => D.saveNightCount(day, -1, 0), /both amounts/); D.setRole('delivery', 8702); assert.throws(() => D.saveNightCount(day, 1, 1), /cannot do this/); D.setRole('admin', 9);
+  D.syncSql.run('DELETE FROM payments WHERE id BETWEEN 992001 AND 992004'); D.syncSql.run('DELETE FROM transfers WHERE from_acct IN (?, ?) OR to_acct = ?', P, 'Night Rider', P); D.syncSql.run("DELETE FROM days WHERE k LIKE 'money %'"); D.syncSql.run("DELETE FROM settings WHERE k = 'upi_person'");
+}
 { // 1.46.49: a statement uploaded: missing lines entered on their own day; a payment entered without its payer is named, not entered twice
   D.setRole('admin', 9); D.setWorkDay(Date.now());
   const day = D.workDay(), k = D.dayKey(day), r2 = (n: number) => Math.round(n * 100) / 100, line = (i: number, amount: number, text: string, what = 'bank') => ({ i, k, amount, text, ref: `REF00${i}77`, bill: '', what }) as any;

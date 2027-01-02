@@ -3824,6 +3824,35 @@ export function addCashMove(how: 'deposit' | 'transfer' | 'handover' | 'gcmmf', 
     newId(), at, amount, to.trim(), n, editor, from.trim(), how === 'handover' ? 'handover' : how === 'gcmmf' ? 'out' : 'deposit');
   changed();
 }
+/**
+ * Tonight's money (client 2-Jan-2027: "everything is handled by ops only; an individual account is used till BOI NetBanking"): one person holds the
+ * money. Each night the real cash and the real business money in that account are typed (days row `money <date> 0`). What should be there = the
+ * last count + that person's entries on the days after it. Worked out again each time, so an entry typed late explains its own night. A count is never changed by the app.
+ */
+export type NightCount = { k: string; day: number; who: string; cash: number; acct: number; by: string; at: number };
+export const nightCounts = (day: number): NightCount[] => db.getAllSync<{ k: string; closed_at: number; by_name: string; summary: string }>("SELECT k, closed_at, by_name, summary FROM days WHERE k LIKE 'money ____-__-__ 0' ORDER BY k DESC LIMIT 60").flatMap((r) => {
+  try { const x = JSON.parse(r.summary), k = r.k.slice(6, 16), d = keyDay(k); return d <= dayStart(day) && typeof x.cash === 'number' && typeof x.acct === 'number' ? [{ k, day: d, who: x.who, cash: x.cash, acct: x.acct, by: r.by_name, at: r.closed_at }] : []; } catch { return []; } });
+export function nightMoney(day: number) {
+  const all = nightCounts(day), set = db.getFirstSync<{ v: string }>("SELECT v FROM settings WHERE k = 'upi_person'")?.v.trim(), who = all.find((c) => c.day === day)?.who ?? (set || all[0]?.who || editor);
+  const mine = all.filter((c) => c.who === who), rows = new Map<number, CashRow | undefined>(), on = (d: number) => { if (!rows.has(d)) rows.set(d, cashLedger(d).people.find((p) => p.name === who)); return rows.get(d); };
+  const check = (to: number, last: NightCount) => { const x = { shops: 0, got: 0, gave: 0, banked: 0, spent: 0 };
+    for (let d = dayStart(last.day + DAY * 1.5); d <= to; d = dayStart(d + DAY * 1.5)) { const r = on(d); if (r) { x.shops += r.collected + r.upi; x.got += r.got; x.gave += r.gave; x.banked += r.banked; }
+      for (const e of expensesOn(d)) if (!expBankOf(e.paid_from)) x.spent += e.amount; } // expenses paid in cash: the office pays them from this money
+    const m = { shops: round2(x.shops), got: round2(x.got), gave: round2(x.gave), banked: round2(x.banked), spent: round2(x.spent) };
+    return { ...m, start: round2(last.cash + last.acct), from: last.day, should: round2(last.cash + last.acct + m.shops + m.got - m.gave - m.banked - m.spent) }; };
+  const last = mine.find((c) => c.day < day) ?? null, done = mine.find((c) => c.day === day) ?? null, past = mine.slice(0, 8);
+  return { who, last, done, sum: last ? check(day, last) : null,
+    nights: past.flatMap((c) => { const p = mine.find((y) => y.day < c.day), has = round2(c.cash + c.acct); return [{ day: c.day, has, diff: p ? round2(has - check(c.day, p).should) : null }]; }),
+    // cash another person took today and has not handed over yet
+    others: cashLedger(day).people.filter((p) => p.name !== who).map((p) => ({ name: p.name, amount: round2(Math.min(p.closing, p.collected + p.upi - p.gave - p.banked)) })).filter((p) => p.amount >= 1) };
+}
+export function saveNightCount(day: number, cash: number, acct: number) {
+  need('ops'); assertOpen(stamp());
+  if (dayStart(stamp()) !== dayStart(day)) throw new Error('Open the day you counted first.');
+  if (![cash, acct].every((v) => Number.isFinite(v) && v >= 0)) throw new Error('Type both amounts: 0 if there is none.');
+  const { who } = nightMoney(day); if (!who) throw new Error('Log in first.');
+  db.runSync('INSERT OR REPLACE INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', `money ${dayKey(day)} 0`, Date.now(), editor, JSON.stringify({ who, cash: round2(cash), acct: round2(acct) })); changed();
+}
 /** People a bank can send money to: everyone who holds or has held money, without "Office". */
 export const bankPeople = () => cashPeople().filter((n) => n !== CASH_OFFICE);
 /** BOI (or Central Bank) sent money to a person's own account: off the bank, with that person. */
