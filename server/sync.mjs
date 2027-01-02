@@ -181,6 +181,9 @@ async function checkLinked(c, me, t, k, d) {
     } else if (d.kind !== 'deposit' || !['BOI', 'Central Bank'].includes(to) || !/^(Cash deposit|Bank transfer)( · |$)/.test(d.note ?? '')) {
       return 'Choose a cash deposit or UPI transfer to BOI or Central Bank.';
     }
+    // money counted from a fresh date (settings cash_start, same rule as cashStart in src/db.ts): what the person held then + entries since
+    let from = since, held = 0;
+    try { const x = JSON.parse((await live(c, 'settings', 'cash_start'))?.v ?? 'null'), at = x ? Date.parse(`${x.k}T00:00:00+05:30`) : NaN; if (d.at >= at) { from = at; held = Number(x.open?.[me.name]) || 0; } } catch { /* not set */ }
     const { rows: [balance] } = await c.query(`
       SELECT
         COALESCE(SUM((d->>'amount')::numeric) FILTER (WHERE t='payments' AND (CASE WHEN lower(d->>'mode') LIKE '%cash%' THEN d->>'by_name' ELSE d->>'upi_to' END)=$1), 0)
@@ -189,8 +192,8 @@ async function checkLinked(c, me, t, k, d) {
       FROM desk_rows WHERE NOT deleted AND (
         t='payments' AND (lower(d->>'mode') LIKE '%cash%' OR d->>'mode' = 'UPI' AND d->>'upi_to' = $1) AND (d->>'created_at')::bigint BETWEEN $2 AND $3
         OR t='transfers' AND d->>'kind' IN ('handover','deposit','person') AND (d->>'at')::bigint BETWEEN $2 AND $3
-      )`, [me.name, since, d.at]);
-    if (cents > Math.round(Number(balance.amount) * 100)) return 'The amount exceeds your recorded cash in hand.';
+      )`, [me.name, from, d.at]);
+    if (cents > Math.round((Number(balance.amount) + held) * 100)) return 'The amount exceeds your recorded cash in hand.';
     return { id: d.id, at: d.at, amount: cents / 100, to_acct: to, note: String(d.note ?? '').slice(0, 250), by_name: me.name, from_acct: me.name, kind: d.kind };
   }
   if (me.role === 'stock') {

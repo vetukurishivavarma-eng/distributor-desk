@@ -28,7 +28,8 @@ export function Collect({ navigation, route }: any) {
   }, [slot, uid]);
   const [all, setAll] = useState(false), [payOf, setPayOf] = useState(0); // the shop whose payment the stock point enters
   const ql = q.trim().toLowerCase(), whole = slot === 'all';
-  const shown = d.list.shops.filter((x) => (whole || all || x.due >= 1 || x.paid > 0) && (!way || x.how.some((w) => w.label === way)) && (!ql || `${x.name} ${x.area} ${x.route} ${x.phone}`.toLowerCase().includes(ql)));
+  const shown = d.list.shops.filter((x) => (whole || all || x.due >= 1 || x.paid > 0) && (!way || x.how.some((w) => w.label === way)) && (!ql || `${x.name} ${x.area} ${x.route} ${x.phone}`.toLowerCase().includes(ql)))
+    .sort((a, b) => b.due - a.due || a.name.localeCompare(b.name)); // client 2-Jan-2027: serial numbers, the biggest due first
   const pickSlot = (k: db.CollectSlot | 'all') => { setSlot(k); setWay(''); };
   return (
     <SafeAreaView style={s.screen} edges={['bottom']}>
@@ -70,14 +71,15 @@ export function Collect({ navigation, route }: any) {
         ) : (
           <View style={[s.card, { gap: 0 }]}>
             <View style={[s.row, { gap: 8, paddingBottom: 6 }]}>
-              <Text style={[s.label, { flex: 1 }]}>Shop</Text><Text style={[s.label, { width: 96 }]}>Paid by</Text><Text style={[s.label, { width: 70, textAlign: 'right' }]}>Due</Text>
+              <Text style={[s.label, { width: 30 }]}>No.</Text><Text style={[s.label, { flex: 1 }]}>Shop</Text><Text style={[s.label, { width: 96 }]}>Paid by</Text><Text style={[s.label, { width: 70, textAlign: 'right' }]}>Due</Text>
             </View>
             {!shown.length && <Text style={s.sub}>No shops match.</Text>}
             {shown.map((x, i) => (
               <Pressable key={x.id} onPress={() => db.isStockUser() ? setPayOf(x.id) : navigation.navigate('Retailer', { id: x.id, pay: x.due >= 1 })} accessibilityRole="button"
                 style={[s.row, { paddingVertical: 9, borderTopWidth: 1, borderColor: C.line, gap: 8 }]}>
+                <Text style={[s.sub, s.num, { width: 30, fontWeight: '700' }]}>{i + 1}</Text>
                 <View style={{ flex: 1 }}>
-                  <Text style={[s.t, { fontSize: 15 }]} numberOfLines={2}>{whole ? '' : `${d.list.shops.indexOf(x) + 1}. `}{x.name}</Text>
+                  <Text style={[s.t, { fontSize: 15 }]} numberOfLines={2}>{x.name}</Text>
                   <Text style={[s.sub, { fontSize: 12 }]} numberOfLines={2}>{[x.area || x.route, x.prev >= 1 ? `old ${inr(x.prev)}` : '', x.today >= 1 ? `today ${inr(x.today)}` : x.todayPaid ? 'today paid ✓' : ''].filter(Boolean).join(' · ')}</Text>
                   {x.paid > 0 && !!x.paidBy && <Text style={[s.sub, { fontSize: 12, color: C.green }]}>Taken by {x.paidBy}</Text>}
                 </View>

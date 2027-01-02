@@ -2754,6 +2754,24 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.setDirectRider(8701, true); const step = () => D.shortTrail(day).rows.find((r) => r.id === a)!.steps.find((x) => x.kind === 'godown')!.short; assert.equal(step(), 0, 'sent 260, given 260');
   assert.equal(D.shortTrail(day).rows.find((r) => r.id === b)!.steps.find((x) => x.kind === 'godown')!.short, null, 'not counted yet: nobody is short'); D.setDirectRider(8701, false);
 }
+{ // 1.46.62: cash with people, banks and GCMMF counted from a fresh date; the days before read as they did
+  D.setRole('admin', 9); D.setWorkDay(Date.now());
+  const day = D.workDay(), eve = D.daysBefore(day + 432e5, 1), r2 = (n: number) => Math.round(n * 100) / 100;
+  const shop = (D.saveRetailer({ name: 'Fresh Start Shop', phone: '', area: '', code: '', opening_due: 0, credit_limit: 0, route: 'Fresh', route_days: 127, route_seq: 1 }), D.retailers().find((r) => r.name === 'Fresh Start Shop')!.id);
+  const ins = (id: number, at: number, amount: number, by: string) => D.syncSql.run("INSERT INTO payments(id, retailer_id, amount, mode, note, created_at, by_name) VALUES (?,?,?,'Cash','',?,?)", id, shop, amount, at, by);
+  ins(991001, eve + 36e6, 700, 'Start Rider'); ins(991002, day + 1000, 300, 'Start Rider');
+  const who = (d: number) => D.cashLedger(d).people.find((p) => p.name === 'Start Rider')!, old = D.cashLedger(eve).total, trail = D.moneyTrail(eve, 1).gap, b0 = D.bookFrom('BOI'), g0 = D.bookFrom('GCMMF');
+  assert.equal(who(day).collected, 300); assert.equal(D.moneyTiles(day).set, false);
+  D.saveMoneyStart(day, { 'Start Rider': 250, 'Never Paid': 0 }, { BOI: -1500 });
+  assert.deepEqual([who(day).opening, who(day).collected, who(day).closing], [250, 300, 550], 'typed + since, not December'); assert.equal(D.cashLedger(eve).total, old, 'the day before as it was'); assert.equal(D.moneyTrail(eve, 1).gap, trail);
+  const t = D.moneyTiles(day); assert.equal(t.cash.opening, 250); assert.equal(r2(t.cash.opening + t.cash.inn - t.cash.out), t.cash.now);
+  const boi = t.book.find((x) => x.acct === 'BOI')!; assert.deepEqual([boi.start!.k, boi.start!.amount], [D.dayKey(eve), -1500]); assert.equal(boi.expected, r2(-1500 + boi.since!.inn - boi.since!.out + boi.since!.adj));
+  const m = D.moneyTrail(day); assert.equal(m.from, day); assert.equal(m.open, 250); assert.ok(D.trailPays(day).every((p) => p.at >= day));
+  const gap = m.gap; D.addCashMove('deposit', 'Start Rider', 'BOI', 550); assert.equal(who(day).closing, 0); assert.equal(D.moneyTrail(day).gap, gap, 'sent on: no gap'); assert.equal(D.moneyTiles(day).cash.now, r2(t.cash.now - 550));
+  D.setRole('ops', 4); assert.throws(() => D.saveMoneyStart(day, {}, {}), /cannot do this|admin/i); D.setRole('admin', 9); assert.throws(() => D.saveMoneyStart(day + 864e5 * 2, {}, {}), /up to today/);
+  D.syncSql.run("DELETE FROM settings WHERE k = 'cash_start'"); D.syncSql.run('DELETE FROM payments WHERE id IN (991001, 991002)'); D.syncSql.run("DELETE FROM transfers WHERE from_acct = 'Start Rider'"); D.syncSql.run('DELETE FROM days WHERE k = ?', 'banks ' + D.dayKey(eve));
+  for (const [a, v] of [['BOI', b0], ['GCMMF', g0]]) { D.syncSql.run('DELETE FROM settings WHERE k = ?', 'book_from ' + a); if (v) D.syncSql.run('INSERT INTO settings(k, v) VALUES (?, ?)', 'book_from ' + a, v); }
+}
 { // 1.46.49: a statement uploaded: missing lines entered on their own day; a payment entered without its payer is named, not entered twice
   D.setRole('admin', 9); D.setWorkDay(Date.now());
   const day = D.workDay(), k = D.dayKey(day), r2 = (n: number) => Math.round(n * 100) / 100, line = (i: number, amount: number, text: string, what = 'bank') => ({ i, k, amount, text, ref: `REF00${i}77`, bill: '', what }) as any;

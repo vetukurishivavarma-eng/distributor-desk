@@ -40,7 +40,8 @@ export default function MoneyTrail({ navigation }: any) {
         </View>
 
         <View style={[s.card, { gap: 0 }]}>
-          <View style={[s.row, { gap: 6, paddingBottom: 4 }]}><Text style={[s.label, { flex: 1 }]}> </Text><Text style={[s.label, { width: 92, textAlign: 'right' }]}>{dm(d.day)}</Text><Text style={[s.label, { width: 92, textAlign: 'right' }]}>Since {dm(db.CASH_FROM)}</Text></View>
+          <View style={[s.row, { gap: 6, paddingBottom: 4 }]}><Text style={[s.label, { flex: 1 }]}> </Text><Text style={[s.label, { width: 92, textAlign: 'right' }]}>{dm(d.day)}</Text><Text style={[s.label, { width: 92, textAlign: 'right' }]}>Since {dm(t.from)}</Text></View>
+          {t.open !== 0 && <Line big name={`With people before ${dm(t.from)}`} a={0} b={t.open} />}
           <Line big name="1. Shops paid" a={t.today.paid} b={t.total.paid} onPress={() => go('WayShops')} />
           {t.ways.map((w) => <Line key={w.label} name={w.label} a={w.today} b={w.total} onPress={() => go('WayShops', { way: w.label })} />)}
           <Text style={[s.sub, { paddingLeft: 12, paddingBottom: 6 }]}>Tap a line to see its shops.</Text>
@@ -53,7 +54,7 @@ export default function MoneyTrail({ navigation }: any) {
           {t.people.map((p) => <View key={p.name} style={[s.row, { gap: 6, paddingVertical: 3 }]}>
             <Text style={{ flex: 1, fontSize: 14, color: C.sub, paddingLeft: 12 }}>{p.name}{p.amount <= -1 ? ' (gave more than was entered)' : p.old >= 1 && p.old < p.amount ? ` (${inr(Math.round(p.old))} from before)` : p.old >= 1 ? ' (all from before)' : ''}</Text>{num(p.amount, p.amount <= -1 ? { color: C.red } : {})}</View>)}
           <View style={[s.row, { gap: 6, paddingTop: 8, borderTopWidth: 1, borderColor: C.line }]}>
-            <Text style={{ flex: 1, fontSize: 15, fontWeight: '800', color: ok ? C.green : C.red }}>Gap (1 − 2 − 3)</Text>{num(t.gap, { fontWeight: '800', color: ok ? C.green : C.red })}
+            <Text style={{ flex: 1, fontSize: 15, fontWeight: '800', color: ok ? C.green : C.red }}>Gap ({t.open ? 'before + ' : ''}1 − 2 − 3)</Text>{num(t.gap, { fontWeight: '800', color: ok ? C.green : C.red })}
           </View>
         </View>
 

@@ -34,7 +34,7 @@ const LINES: { k: keyof db.CashRow; t: string }[] = [
  * the shops of a rider's route is with that rider; stock point sales are with Deepika. Then it is deposited in the bank, transferred to
  * the bank, or handed over to another person, until nobody holds any.
  */
-export default function CashHand({ route }: any) {
+export default function CashHand({ route, navigation }: any) {
   const [d] = useData(() => {
     const day = db.workDay(), ops = db.isOps(), own = db.canRecordOwnCash() ? session()?.user.name ?? '' : '';
     const ledger = ops || own ? db.cashLedger(day) : null;
@@ -109,6 +109,7 @@ export default function CashHand({ route }: any) {
           </View>
         )}
 
+        {db.isAdmin() && <Btn small kind="ghost" icon="flag-outline" title={db.cashStart(d.day) ? `Counted from ${db.cashStart(d.day)!.k.split('-').reverse().join('-')}: change` : 'Start from a new date'} onPress={() => navigation.navigate('MoneyStart')} />}
         {d.day >= db.CASH_FROM && (
           <View style={[s.card, { gap: 8 }]}>
             <Text style={s.h2}>Cash given</Text>

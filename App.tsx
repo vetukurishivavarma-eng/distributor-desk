@@ -48,6 +48,7 @@ import { startDutyWatch } from './src/track'; // also defines the background loc
 import Login from './src/screens/Login';
 import { isAdmin, isDelivery, isOps, isStockUser, isPartner, isChecker, returnStock } from './src/db';
 import Checks from './src/screens/Checks';
+import MoneyStart from './src/screens/MoneyStart';
 import GcmmfExtra from './src/screens/GcmmfExtra';
 import { AllSteps, Money, OfficeHome, OwnerHome, Packing, PointHome, RiderHome } from './src/screens/SimpleHome';
 import StockPointStock, { UnsoldStock } from './src/screens/Dashboard';
@@ -158,6 +159,7 @@ export default function App() {
           <Stack.Screen name="MarkPayments" component={MarkPayments} options={{ title: 'How each shop paid' }} />
           <Stack.Screen name="MoneyTrail" component={MoneyTrail} options={{ title: 'Collection: where the money is' }} />
           <Stack.Screen name="SendReport" component={SendReport} options={{ title: 'Send daily report' }} />
+          <Stack.Screen name="MoneyStart" component={MoneyStart} options={{ title: 'Money: start date' }} />
           <Stack.Screen name="GcmmfExtra" component={GcmmfExtra} options={{ title: 'Extra or short crates' }} />
           <Stack.Screen name="Money" component={Money} options={{ title: 'Money' }} />
           <Stack.Screen name="Office" component={OfficeHome} options={{ title: "The day's work" }} />

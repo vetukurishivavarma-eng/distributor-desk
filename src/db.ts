@@ -3587,6 +3587,34 @@ export function bankDay(day: number) {
 // from_acct = the person, so Collections vs bank sees it too) or handed over to another person (kind 'handover', from -> to).
 // Counted from 7-Dec-2026 (cash before that was settled the old way); old deposits from 'Collection' are not anyone's.
 export const CASH_FROM = new Date(2026, 11, 7).getTime();
+/**
+ * Count from a fresh date (client 2-Jan-2027: "cash with people, bank balances, GCMMF balances from 1st of this month"): what each person really
+ * held the night before is typed once by an admin; from that day on, only entries since then count. Earlier days read as they did before.
+ * settings cash_start = {"k":"2027-01-01","open":{"name":amount}}; the server reads the same row before it accepts a rider's own cash entry.
+ */
+export function cashStart(day: number): { day: number; k: string; open: Record<string, number> } | null {
+  const v = db.getFirstSync<{ v: string }>("SELECT v FROM settings WHERE k = 'cash_start'")?.v; if (!v) return null;
+  try { const x = JSON.parse(v), at = keyDay(x.k); return Number.isFinite(at) && day >= at ? { day: at, k: x.k, open: x.open ?? {} } : null; } catch { return null; }
+}
+export const cashFrom = (day: number) => cashStart(day)?.day ?? CASH_FROM;
+/** Start the three money figures on `day`: who held what, and the original bank balances, on the night before. Blank bank = left as it is. */
+export function saveMoneyStart(day: number, open: Record<string, number>, banks: Partial<Record<(typeof BANKS)[number], number>>) {
+  need('admin');
+  const d0 = dayStart(day), eve = daysBefore(d0 + DAY / 2, 1);
+  if (d0 < CASH_FROM || d0 > today0()) throw new Error('Pick a day from 7 Dec 2026 up to today.');
+  if ([...Object.values(open), ...Object.values(banks)].some((v) => !Number.isFinite(v))) throw new Error('Amounts must be numbers.');
+  for (const [b, v] of Object.entries(banks)) { saveStatement(b as BookAcct, eve, v!); setBookFrom(b as BookAcct, eve); }
+  if (statementsOf('GCMMF').some((x) => x.k === dayKey(eve))) setBookFrom('GCMMF', eve);
+  db.runSync("INSERT OR REPLACE INTO settings(k, v) VALUES ('cash_start', ?)", JSON.stringify({ k: dayKey(d0), open: Object.fromEntries(Object.entries(open).filter(([, v]) => v).map(([n, v]) => [n, round2(v)])) }));
+  changed();
+}
+/** The three tiles: where each figure started, what came in and went out since, and now. */
+export function moneyTiles(day: number) {
+  const st = cashStart(day), from = cashFrom(day), l = cashLedger(day), opening = round2(Object.values(st?.open ?? {}).reduce((a, v) => a + v, 0));
+  const inn = round2(trailPays(day).filter((p) => /cash/i.test(p.mode) || (p.mode === 'UPI' && p.upi_to && p.upi_to !== 'BOI')).reduce((a, p) => a + p.amount, 0)
+    + cashMoves(from, day + DAY).filter((t) => t.kind === TO_PERSON).reduce((a, t) => a + t.amount, 0));
+  return { set: !!st, from, people: l.people, cash: { opening, inn, out: round2(opening + inn - l.total), now: l.total }, book: balanceBook(day) };
+}
 export const CASH_OFFICE = 'Office';
 /** transfers.from_acct of a deposit that shops paid straight into the bank by UPI: nobody held it. */
 export const SHOPS_UPI = 'Shops by UPI';
@@ -3637,7 +3665,8 @@ export function cashLedger(day: number) {
   const rows = new Map<string, CashRow>();
   const row = (name: string) => { let x = rows.get(name); if (!x) { x = { name, opening: 0, collected: 0, upi: 0, got: 0, gave: 0, banked: 0, closing: 0 }; rows.set(name, x); } return x; };
   for (const n of cashPeople()) row(n);
-  const from = Math.max(CASH_FROM, 0);
+  const st = cashStart(day), from = st?.day ?? CASH_FROM;
+  for (const n of Object.keys(st?.open ?? {})) row(n);
   // everything in time order, with each person's running cash, so a deposit entered on "Collections vs bank" (from 'Collection', no
   // person named) comes off whoever held the cash at that moment, the biggest holder first (client 8-Dec-2026: "cash with people is
   // showing in spite of cash deposited in BOI"); a deposit larger than the cash held is older cash and takes nobody's
@@ -3656,6 +3685,7 @@ export function cashLedger(day: number) {
   const ord = (e: Ev) => (e.kind === 'coll' ? dayStart(e.at) + DAY - 1 : e.at);
   evs.sort((a, b) => ord(a) - ord(b) || (a.kind === 'pay' ? -1 : 1));
   const run = new Map<string, number>(), add = (n: string, v: number) => run.set(n, (run.get(n) ?? 0) + v);
+  for (const [n, v] of Object.entries(st?.open ?? {})) { row(n).opening += v; add(n, v); } // held on the night before the start
   // a Collections deposit can be cash or UPI (client 9-Dec-2026): it covers that day's UPI / bank payments first, only the rest is cash
   const upiLeft = new Map(db.getAllSync<{ at: number; amount: number }>("SELECT created_at at, amount FROM payments WHERE LOWER(mode) NOT LIKE '%cash%' AND NOT (mode = 'UPI' AND upi_to NOT IN ('', 'BOI')) AND created_at >= ? AND created_at < ?", from, end)
     .reduce((m, p) => m.set(dayStart(p.at), (m.get(dayStart(p.at)) ?? 0) + p.amount), new Map<number, number>()));
@@ -3697,10 +3727,10 @@ export function setDepositFrom(id: number, from: string) {
   assertOpen(t.at);
   db.runSync('UPDATE transfers SET from_acct = ? WHERE id = ?', from.trim(), id); changed();
 }
-/** Every payment from 7 December to the end of `day`, oldest first, with how it was paid (`way`): the lines of Collection and the shops behind them. */
+/** Every payment from the start (7 December, or the day set in cashStart) to the end of `day`, oldest first, with how it was paid (`way`): the lines of Collection and the shops behind them. */
 export type TrailPay = { id: number; at: number; amount: number; mode: string; upi_to: string; by: string; shopId: number; shop: string; route: string; way: string };
 export const trailPays = (day: number): TrailPay[] => db.getAllSync<Omit<TrailPay, 'way'>>(`SELECT p.id, p.created_at at, p.amount, p.mode, p.upi_to, p.by_name by, p.retailer_id shopId, COALESCE(r.name, '') shop, COALESCE(r.route, '') route
-    FROM payments p LEFT JOIN retailers r ON r.id = p.retailer_id WHERE p.created_at >= ? AND p.created_at < ? ORDER BY p.created_at`, CASH_FROM, day + DAY).map((p) => ({ ...p, way: p.mode === 'UPI' && !p.upi_to ? 'UPI, account not said' : payText(p) }));
+    FROM payments p LEFT JOIN retailers r ON r.id = p.retailer_id WHERE p.created_at >= ? AND p.created_at < ? ORDER BY p.created_at`, cashFrom(day), day + DAY).map((p) => ({ ...p, way: p.mode === 'UPI' && !p.upi_to ? 'UPI, account not said' : payText(p) }));
 /** The ways used, in the usual order: cash, UPI to the usual person, UPI to BOI, other people, the rest. */
 export function trailWays(pays: { way: string }[]) {
   const order = ['Cash', ...payWays().slice(1).map((w) => w.label)], at = (l: string) => { const i = order.indexOf(l); return i < 0 ? (l.startsWith('UPI') ? 5 : 9) : i; };
@@ -3712,13 +3742,14 @@ export function trailWays(pays: { way: string }[]) {
  */
 export function moneyTrail(day: number, recent = 7) {
   const end = day + DAY, r2 = round2;
+  const from = cashFrom(day), open = r2(Object.values(cashStart(day)?.open ?? {}).reduce((a, v) => a + v, 0));
   const pays = trailPays(day);
-  const moves = cashMoves(CASH_FROM, end), deps = moves.filter((t) => t.kind === 'deposit'), direct = moves.filter(toGcmmfDirect), back = moves.filter((t) => t.kind === TO_PERSON), gone = [...deps, ...direct, ...back.map((t) => ({ ...t, amount: -t.amount }))]; // back: out of the bank to a person, with people again. // gone: in the bank, or paid to GCMMF from a person's account
-  const sum = (xs: { at: number; amount: number }[], a = CASH_FROM, b = end) => r2(xs.reduce((v, x) => v + (x.at >= a && x.at < b ? x.amount : 0), 0));
+  const moves = cashMoves(from, end), deps = moves.filter((t) => t.kind === 'deposit'), direct = moves.filter(toGcmmfDirect), back = moves.filter((t) => t.kind === TO_PERSON), gone = [...deps, ...direct, ...back.map((t) => ({ ...t, amount: -t.amount }))]; // back: out of the bank to a person, with people again. // gone: in the bank, or paid to GCMMF from a person's account
+  const sum = (xs: { at: number; amount: number }[], a = from, b = end) => r2(xs.reduce((v, x) => v + (x.at >= a && x.at < b ? x.amount : 0), 0));
   const ways = trailWays(pays).map((l) => { const xs = pays.filter((p) => p.way === l); return { label: l, today: sum(xs, day), total: sum(xs) }; });
-  const ledger = cashLedger(day), held = ledger.total, gapAt = (d: number, h: number) => r2(sum(pays, CASH_FROM, d + DAY) - sum(gone, CASH_FROM, d + DAY) - h);
-  const gap = gapAt(day, held), first = Math.max(CASH_FROM, day - (recent - 1) * DAY);
-  const days: { day: number; paid: number; bank: number; gap: number }[] = [], before = first > CASH_FROM ? gapAt(first - DAY, cashLedger(first - DAY).total) : 0;
+  const ledger = cashLedger(day), held = ledger.total, gapAt = (d: number, h: number) => r2(open + sum(pays, from, d + DAY) - sum(gone, from, d + DAY) - h);
+  const gap = gapAt(day, held), first = Math.max(from, day - (recent - 1) * DAY);
+  const days: { day: number; paid: number; bank: number; gap: number }[] = [], before = first > from ? gapAt(first - DAY, cashLedger(first - DAY).total) : 0;
   let last = before, gapSince: number | null = null;
   for (let d = first; d <= day; d += DAY) {
     const g = d === day ? gap : gapAt(d, cashLedger(d).total);
@@ -3751,7 +3782,7 @@ export function moneyTrail(day: number, recent = 7) {
     unnamed.unshift({ id: t.id, at: t.at, amount: t.amount, bank: t.to_acct, maybe: joined.has(t) ? SHOPS_UPI : h?.to_acct ?? p?.name ?? '', why: joined.has(t) ? 'equals the shops\' UPI to BOI' : h ? `got ${rsText(h.amount)} from ${h.from_acct}` : p ? 'holds this amount' : '' });
   }
   const un = pays.filter((p) => p.mode === 'UPI' && !p.upi_to && p.at >= first);
-  return { gap, gapSince, held, ways, days, unnamed, missing: missing.reverse(), loose, everyone: ledger.everyone, unsaid: { count: un.length, amount: sum(un) }, direct: { today: sum(direct, day), total: sum(direct) }, back: { today: sum(back, day), total: sum(back) },
+  return { from, open, gap, gapSince, held, ways, days, unnamed, missing: missing.reverse(), loose, everyone: ledger.everyone, unsaid: { count: un.length, amount: sum(un) }, direct: { today: sum(direct, day), total: sum(direct) }, back: { today: sum(back, day), total: sum(back) },
     today: { paid: sum(pays, day), bank: sum(deps, day) }, total: { paid: sum(pays), bank: sum(deps) },
     people: ledger.people.filter((p) => Math.abs(p.closing) >= 1).map((p) => ({ name: p.name, amount: p.closing, old: r2(Math.max(0, Math.min(p.closing, p.opening - p.gave - p.banked))) })).sort((a, b) => b.amount - a.amount) };
 }

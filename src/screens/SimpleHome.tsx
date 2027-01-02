@@ -11,7 +11,7 @@ import { DAY, inr, whenText } from '../logic';
 import DateBar from './DateBar';
 import FullHome, { Step } from './Home';
 import FullStockHome from './StockHome';
-import { BookTile, Tile } from './Dashboard';
+import { Tile } from './Dashboard';
 import { ShortCard } from './ShortTrail';
 import FinalCountGap from './FinalCountGap';
 import WrongDayCount from './WrongDayCount';
@@ -110,26 +110,46 @@ export function OfficeHome({ navigation }: any) {
   );
 }
 
+/** Cash with people, banks, GCMMF (client 2-Jan-2027: "from 1st of this month, keep the 3 tiles"): start, in, out and now, each on its own line. */
+function MoneyThree({ d, go }: { d: ReturnType<typeof db.moneyTiles>; go: (x: string, p?: object) => void }) {
+  const dm = (k: string) => `${k.slice(8, 10)}-${k.slice(5, 7)}`, neg = (v: number) => `${v < 0 ? '−' : ''}${rs(Math.abs(v))}`;
+  const of = (a: string) => d.book.find((x) => x.acct === a), g = of('GCMMF'), banks = [of('BOI'), of('Central Bank')].filter((x): x is db.BookLine => !!x?.start && (x.acct === 'BOI' || !!x.expected || !!x.start.amount));
+  const sum = (f: (x: db.BookLine) => number) => banks.reduce((a, x) => a + f(x), 0), eve = db.dayKey(db.daysBefore(d.from + DAY / 2, 1)), people = d.people.filter((p) => Math.abs(p.closing) >= 1).sort((a, b) => Math.abs(b.closing) - Math.abs(a.closing));
+  const One = ({ icon, name, now, lines, foot, to, p }: { icon: keyof typeof Ionicons.glyphMap; name: string; now: number | null; lines: [string, number][]; foot?: string; to: string; p?: object }) => (
+    <Pressable onPress={() => go(to, p)} accessibilityRole="button" accessibilityLabel={`${name}: ${now == null ? 'not typed' : neg(now)}`} style={[s.card, { gap: 4 }]}>
+      <View style={s.row}><Ionicons name={icon} size={20} color={C.blue} /><Text style={[s.t, { flex: 1, fontWeight: '700' }]}>{name}</Text><Text style={[s.num, { fontSize: 20, fontWeight: '800', color: now == null ? C.sub : now < 0 ? C.red : C.ink }]}>{now == null ? 'Not typed' : neg(now)}</Text></View>
+      {now != null && <View style={s.row}>{lines.map(([t, v]) => <View key={t} style={{ flex: 1 }}><Text style={[s.sub, { fontSize: 11 }]}>{t}</Text><Text style={[s.num, { fontSize: 13, fontWeight: '700', color: C.ink }]}>{neg(v)}</Text></View>)}</View>}
+      {foot ? <Text style={[s.sub, { fontSize: 11 }]}>{foot}</Text> : null}
+    </Pressable>);
+  return (
+    <View style={{ gap: 8 }}>
+      {!d.set && db.isAdmin() && <Btn small kind="butter" icon="flag-outline" title="Start these three from a date" onPress={() => go('MoneyStart')} />}
+      <One icon="people-outline" name="Cash with people" now={d.cash.now} lines={[[d.set ? `Night of ${dm(eve)}` : 'Start 07-12', d.cash.opening], ['Came in', d.cash.inn], ['Sent on', d.cash.out]]}
+        foot={people.map((p) => `${p.name.split(' ')[0]} ${neg(p.closing)}`).join(' · ') || 'Nobody holds money'} to="CashHand" />
+      <One icon="card-outline" name="Bank balances (expected)" now={banks.length ? sum((x) => x.expected ?? 0) : null} lines={banks.length ? [[`Night of ${dm(banks[0].start!.k)}`, sum((x) => x.start!.amount)], ['Came in', sum((x) => x.since!.inn + Math.max(0, x.since!.adj))], ['Went out', sum((x) => x.since!.out + Math.max(0, -x.since!.adj))]] : []}
+        foot={banks.map((x) => `${x.acct} ${neg(x.expected ?? 0)}${x.statement ? ` · original on ${dm(x.statement.k)} ${neg(x.statement.amount)}` : ''}`).join(' · ')} to="Balances" p={{ acct: 'BOI' }} />
+      <One icon="business-outline" name="GCMMF balance (expected)" now={g?.expected ?? null} lines={g?.start && g.since ? [[`Night of ${dm(g.start.k)}`, g.start.amount], ['Paid', g.since.inn], ['Bills', g.since.out - g.since.crates - g.since.adj]] : []}
+        foot={g?.statement ? `original on ${dm(g.statement.k)} ${neg(g.statement.amount)} · bills are less empty crates · tonight's bill not taken off yet` : undefined} to="GcmmfAccount" />
+    </View>
+  );
+}
+
 /** Admin: where the business stands, on one page. */
 export function OwnerHome({ navigation }: any) {
   const [d] = useData(() => {
     const day = db.workDay(), m = db.dashMoney(day);
-    return { day, m, pl: db.dayTally(day).pl, cash: db.cashLedger(day), boi: db.balanceBook(day).find((x) => x.acct === 'BOI'), boiAt: db.lastMoneyAt('BOI', day), peopleAt: db.lastMoneyAt('', day), g: db.gcmmfDay(day), bill: db.billTonight(day),
+    return { day, m, pl: db.dayTally(day).pl, money: db.moneyTiles(day), bill: db.billTonight(day),
       diff: dayShort(day) };
   });
-  const go = (x: string, p?: object) => navigation.navigate(x, p), { m, g, bill: b } = d;
-  const gv = g.closing ?? g.expected, people = d.cash.people.filter((p) => Math.abs(p.closing) >= 1).sort((x, y) => Math.abs(y.closing) - Math.abs(x.closing));
+  const go = (x: string, p?: object) => navigation.navigate(x, p), { m, bill: b } = d;
   return (
     <Page>
+      <MoneyThree d={d.money} go={go} />
       <View style={[s.row, { flexWrap: 'wrap', gap: 8, alignItems: 'stretch' }]}>
         <Tile label="Expected profit" value={inr(d.pl.book)} tone={d.pl.book < 0 ? C.red : C.green} sub={`realised ${inr(d.pl.realised)}`} onPress={() => go('DayTally')} />
         <Tile label="Sales today" value={inr(m.sales)} onPress={() => go('Reports', { tab: 'Sales' })} />
         <Tile label="Collected today" value={inr(m.collected)} tone={C.green} sub="tap: all shops" onPress={() => go('Collect')} />
         <Tile label="Shops to pay" value={inr(m.pendingOld + m.pendingToday)} tone="#8A5A0B" sub={`old ${inr(m.pendingOld)} · today ${inr(m.pendingToday)}`} onPress={() => go('Dues', { tab: 'prev' })} />
-        <Tile label="Money with people" value={inr(d.cash.total)} sub={[people.slice(0, 3).map((p) => `${p.name.split(' ')[0]} ${inr(p.closing)}`).join(' · ') || 'Nobody holds money', people.length > 3 ? `and ${people.length - 3} more` : '', d.peopleAt ? `last entry ${whenText(d.peopleAt)}` : ''].filter(Boolean).join(' · ')} onPress={() => go('Money')} />
-        {d.boi && <BookTile x={d.boi} label="BOI" at={d.boiAt} onPress={() => go('Balances', { acct: 'BOI' })} />}
-        <Tile label={`GCMMF${g.closing == null && gv != null ? ' (expected)' : ' balance'}`} value={gv == null ? 'Not typed' : inr(Math.round(gv))} tone={gv != null && gv < 0 ? C.red : C.ink}
-          sub={[g.opening != null ? `${rs(g.opening)} last night` : '', `+ ${rs(g.paid)} paid today`, g.bills ? 'after the bill' : 'before tonight\'s bill is scanned'].filter(Boolean).join(' · ')} onPress={() => go('GcmmfAccount')} />
         <Tile label={'GCMMF bill tonight'} value={b.total > 0 ? `${b.bills ? '' : '≈ '}${rs(b.total)}` : 'No orders yet'} tone={b.bills ? C.ink : '#8A5A0B'}
           sub={b.pay == null ? undefined : b.pay > 0 ? `to pay ${rs(b.pay)}` : 'paid ✓'} onPress={() => go('BillTonight')} />
         <Tile label="Shortage and excess" value={!d.diff.people.length ? 'Not counted yet' : shortText(d.diff) || 'None ✓'} tone={d.diff.short ? C.red : C.ink}

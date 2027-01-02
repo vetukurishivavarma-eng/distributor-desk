@@ -264,6 +264,13 @@ assert.equal(new Set([A.id(), B.id(), D.id(), N.id()]).size, 4);
       assert.deepEqual((await push([bank], admin)).rejected, []); assert.equal((await push([give(26)], tok)).rejected.length, 1); assert.deepEqual((await push([on], tok)).rejected, []);
       await push([bank, on].map(({ t, k }) => ({ t, k, ts: at + 1, d: null })), admin);
     }
+    { // 1.46.62: counted from a fresh date: what was typed for this person + entries since, not the older ones
+      const k = new Date(at + 198e5).toISOString().slice(0, 10), set = (v: string | null, ts: number) => push([{ t: 'settings', k: 'cash_start', ts, d: v && { k: 'cash_start', v } }], admin);
+      assert.equal((await push([{ t: 'settings', k: 'cash_start', ts: at, d: { k: 'cash_start', v: '{}' } }], tokens.ops)).rejected.length, 1, 'only an owner sets the start');
+      await set(JSON.stringify({ k, open: { [u.name]: 60 } }), at); // 60 + 80 - 50 - 30 = 60
+      const on = give(60); assert.equal((await push([give(61)], tok)).rejected.length, 1); assert.deepEqual((await push([on], tok)).rejected, []);
+      await push([{ t: on.t, k: on.k, ts: at + 1, d: null }], admin); await set(null, at + 1);
+    }
     await push([a, b, { t: 'payments', k: String(pay) }, { t: 'settings', k: key }].map(({ t, k }) => ({ t, k, ts: at + 1, d: null })), admin);
   }
   const editId = B.id(), editTime = Date.now(), billToEdit = B.id();

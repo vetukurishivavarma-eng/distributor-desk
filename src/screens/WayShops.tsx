@@ -24,14 +24,14 @@ export default function WayShops({ navigation, route }: any) {
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <FlatList data={list} keyExtractor={(x) => String(x.id)} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 8 }}
         ListHeaderComponent={<View style={{ gap: 10 }}>
-          <View style={[s.row, { gap: 8 }]}><Chip on={!whole} text={`On ${dm(d.day)}`} onPress={() => setWhole(false)} /><Chip on={whole} text={`Since ${dm(db.CASH_FROM)}`} onPress={() => setWhole(true)} /></View>
+          <View style={[s.row, { gap: 8 }]}><Chip on={!whole} text={`On ${dm(d.day)}`} onPress={() => setWhole(false)} /><Chip on={whole} text={`Since ${dm(db.cashFrom(d.day))}`} onPress={() => setWhole(true)} /></View>
           <View style={[s.row, { gap: 8, flexWrap: 'wrap' }]}>
             <Chip on={!way} text="All" onPress={() => setWay('')} />
             {ways.map((w) => <Chip key={w} on={way === w} text={w} onPress={() => setWay(w)} />)}
           </View>
           <View style={[s.card, { gap: 2 }]}>
             <Text style={s.h2}>{list.length} shop{list.length === 1 ? '' : 's'} · {inr(sum(list.flatMap((x) => x.pays)))}</Text>
-            <Text style={s.sub}>{way || 'Cash and UPI'}, {whole ? `${dm(db.CASH_FROM)} to ${dm(d.day)}` : `on ${dm(d.day)}`}. Tap a shop to open it.</Text>
+            <Text style={s.sub}>{way || 'Cash and UPI'}, {whole ? `${dm(db.cashFrom(d.day))} to ${dm(d.day)}` : `on ${dm(d.day)}`}. Tap a shop to open it.</Text>
           </View>
           <Search value={q} onChangeText={setQ} placeholder="Search shop or route" />
         </View>}

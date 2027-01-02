@@ -28,6 +28,8 @@ Android app + website + server for a dairy (GCMMF / Amul) distributor. Start her
 - Home is simple on purpose (`SimpleHome.tsx`, 1.46.61): each login sees only its own steps; the page with every step is "Everything else" (`AllSteps`). Do not add to Home without the user asking.
 
 - Money trail (`moneyTrail`): shops paid = in the bank + with people + gap. A UPI payment keeps mode `UPI`; `payments.upi_to` says BOI or the person (Business details). That person holds it until a bank entry names them (`transfers.from_acct`; `SHOPS_UPI` = straight from shops).
+- Money counted from a fresh date (`cashStart`, settings `cash_start`): cash with people from what was typed for the night before; earlier days read as before. The server uses the same row.
+- Extra / short crates typed with the GCMMF bill (`saveGcmmfExtra`): an `mcount` row with no `counted`; the return stock count settles it.
 
 ## Code map
 - `src/db.ts` all data rules (stock, bills, loads, profit); `src/logic.ts` pure helpers (bill lines, names, reports); `src/schema.ts` tables and added columns; `src/screens/` screens; `src/cloud.ts` server calls.
