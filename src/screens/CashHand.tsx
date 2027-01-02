@@ -44,8 +44,8 @@ export default function CashHand({ route }: any) {
       total: ledger?.total ?? 0, fromCollections: ops ? ledger?.fromCollections ?? 0 : 0, pays: ops ? db.paymentsOn(day) : own ? db.paymentsOn(day).filter((p) => p.by === own && /cash/i.test(p.mode)) : [] };
   });
   const [showPays, setShowPays] = useState(!!route?.params?.pays);
-  const [from, setFrom] = useState('');
-  const [how, setHow] = useState<How>('deposit');
+  const [from, setFrom] = useState<string>(route?.params?.from ?? ''); // the Money page opens this form already set
+  const [how, setHow] = useState<How>(route?.params?.how ?? 'deposit');
   const [to, setTo] = useState('');
   const [amt, setAmt] = useState('');
   const [note, setNote] = useState('');

@@ -131,6 +131,7 @@ export default function DayClose({ navigation }: any) {
         </Grid>
 
         <Btn kind="ghost" icon="business-outline" title="GCMMF account & crate details ›" onPress={() => navigation.navigate('GcmmfAccount')} />
+        {db.isOps() && <Btn kind="butter" icon="logo-whatsapp" title="Send daily report" onPress={() => navigation.navigate('SendReport')} />}
         {enter && <EnterMoney day={d.day} row={P.row} onClose={() => setEnter(false)} />}
         {d.closed ? (
           <View style={[s.card, { backgroundColor: C.greenSoft, borderColor: '#BFE0CB', gap: 6 }]}>

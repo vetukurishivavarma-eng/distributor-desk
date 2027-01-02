@@ -143,7 +143,7 @@ function GcmmfTile({ g, onPress }: { g: ReturnType<typeof db.gcmmfDay>; onPress:
  * 1.45.0 (client 17-Dec-2026: "keep bank balance and GCMMF balances as expected… keep BOI and Central Bank separate in dashboard"): one
  * account's expected balance (start statement + every entry since), with the last statement typed and the difference on that date.
  */
-function BookTile({ x, label, onPress, at }: { x: db.BookLine; label: string; onPress: () => void; at?: number | null }) {
+export function BookTile({ x, label, onPress, at }: { x: db.BookLine; label: string; onPress: () => void; at?: number | null }) {
   const off = x.diff != null && Math.abs(x.diff) >= 1, stale = !x.statement || x.statement.k < db.dayKey(db.daysBefore(db.workDay(), 1)); // a statement every day
   const sub = [at ? `last entry ${whenText(at)}` : '', x.statement ? `original on ${ddmm(x.statement.k)} ${inr(x.statement.amount)}` : 'no original balance yet',
     x.diff == null ? '' : off ? `different by ${x.diff > 0 ? '+' : '−'}${inr(Math.abs(x.diff))}: match the statement` : 'matched ✓', stale ? `upload the statement: last ${x.statement ? ddmm(x.statement.k) : 'never'}` : ''].filter(Boolean).join(' · ');

@@ -25,6 +25,7 @@ Android app + website + server for a dairy (GCMMF / Amul) distributor. Start her
 - Uttamam stock point is wholesale: only retailers get products from it (no walk-in sales; staff take their own packets from a separate "Staff" list, on their due). Uttamam Retail is a separate business (counter sales at MRP) with its own app (`apps/uttamam-retail`, also at `/retail` on the server). Never mix the two: the links are the product list (names, MRP, retailer rates) and the bills made to the shop called "Uttamam Retail", which its counter accepts into its own stock; stock, sales and cash stay apart.
 - A scanned bill is checked by `billCheck` / `billVsStock` (`logic.ts`): anything that does not agree must be confirmed on the paper before it goes into stock.
 - Quantities are typed in boxes: no + / − buttons.
+- Home is simple on purpose (`SimpleHome.tsx`, 1.46.61): each login sees only its own steps; the page with every step is "Everything else" (`AllSteps`). Do not add to Home without the user asking.
 
 - Money trail (`moneyTrail`): shops paid = in the bank + with people + gap. A UPI payment keeps mode `UPI`; `payments.upi_to` says BOI or the person (Business details). That person holds it until a bank entry names them (`transfers.from_acct`; `SHOPS_UPI` = straight from shops).
 

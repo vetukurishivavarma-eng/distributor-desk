@@ -17,9 +17,9 @@ import { Section, Row } from './DayClose';
  *  - Bank -> out: transfers from BOI / Central Bank to GCMMF, HDFC, an expense (saved in Expenses, paid from that bank) or anything else.
  * Shows what was collected against what was deposited and what was transferred out; the gaps are money not moved on yet.
  */
-export default function BankCheck({ navigation }: any) {
+export default function BankCheck({ navigation, route }: any) {
   const [d] = useData(() => { const day = db.workDay(); return { day, b: db.bankDay(day) }; });
-  const [form, setForm] = useState<null | 'out' | 'deposit'>(null);
+  const [form, setForm] = useState<null | 'out' | 'deposit'>(route?.params?.form ?? null);
   const [amt, setAmt] = useState(''), [to, setTo] = useState<string>('GCMMF'), [other, setOther] = useState(''), [note, setNote] = useState('');
   const [from, setFrom] = useState<string>('BOI'), [bank, setBank] = useState<string>('BOI');
   const b = d.b, [sender, setSender] = useState(''); // who the money came from

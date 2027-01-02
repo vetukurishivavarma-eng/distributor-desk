@@ -7,7 +7,6 @@ import { KeyboardAvoidingView, Platform, Text, ViewStyle } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { C } from './src/ui';
-import Home from './src/screens/Home';
 import Retailers from './src/screens/Retailers';
 import Retailer from './src/screens/Retailer';
 import Products from './src/screens/Products';
@@ -47,9 +46,9 @@ import OpenLogin, { OpenedBar } from './src/screens/OpenLogin';
 import Dispatch, { MyDeliveries } from './src/screens/Dispatch';
 import { startDutyWatch } from './src/track'; // also defines the background location task at startup
 import Login from './src/screens/Login';
-import { isOps, isStockUser, isPartner, isChecker, returnStock } from './src/db';
+import { isAdmin, isDelivery, isOps, isStockUser, isPartner, isChecker, returnStock } from './src/db';
 import Checks from './src/screens/Checks';
-import StockHome from './src/screens/StockHome';
+import { AllSteps, Money, OfficeHome, OwnerHome, Packing, PointHome, RiderHome } from './src/screens/SimpleHome';
 import StockPointStock, { UnsoldStock } from './src/screens/Dashboard';
 import DayTally from './src/screens/DayTally';
 import Expenses from './src/screens/Expenses';
@@ -93,7 +92,7 @@ function Tabs() {
       tabBarLabelStyle: { fontWeight: '700', fontSize: 13 },
       tabBarIcon: ({ focused, color }) => <Ionicons name={ICONS[route.name][focused ? 0 : 1]} size={25} color={color} />,
     })}>
-      <Tab.Screen name="Home" component={isStockUser() ? StockHome : isPartner() ? BusinessAsOf : isChecker() ? Checks : Home} options={isPartner() ? { title: 'Business' } : isChecker() ? { title: 'Checks' } : undefined} />
+      <Tab.Screen name="Home" component={isStockUser() ? PointHome : isPartner() ? BusinessAsOf : isChecker() ? Checks : isAdmin() ? OwnerHome : isOps() ? OfficeHome : isDelivery() ? RiderHome : AllSteps} options={isPartner() ? { title: 'Business' } : isChecker() ? { title: 'Checks' } : undefined} />
       {!isStockUser() && !isPartner() && !isChecker() && <Tab.Screen name="Retailers" component={Retailers} />}
       {isOps() && <Tab.Screen name="Products" component={Products} />}
       <Tab.Screen name="More" component={More} />
@@ -158,6 +157,10 @@ export default function App() {
           <Stack.Screen name="MarkPayments" component={MarkPayments} options={{ title: 'How each shop paid' }} />
           <Stack.Screen name="MoneyTrail" component={MoneyTrail} options={{ title: 'Collection: where the money is' }} />
           <Stack.Screen name="SendReport" component={SendReport} options={{ title: 'Send daily report' }} />
+          <Stack.Screen name="Money" component={Money} options={{ title: 'Money' }} />
+          <Stack.Screen name="Office" component={OfficeHome} options={{ title: "The day's work" }} />
+          <Stack.Screen name="Packing" component={Packing} options={{ title: 'Packing list' }} />
+          <Stack.Screen name="AllSteps" component={AllSteps} options={{ title: 'Everything else' }} />
           <Stack.Screen name="CashHand" component={CashHand} options={{ title: 'Cash in hand' }} />
           <Stack.Screen name="BillTonight" component={BillTonight} options={{ title: 'GCMMF bill tonight' }} />
           <Stack.Screen name="ShortTrail" component={ShortTrail} options={{ title: 'Shortage and excess' }} />
