@@ -109,6 +109,7 @@ export default function CashHand({ route, navigation }: any) {
           </View>
         )}
 
+        {d.ops && db.cashStart(d.day) && <Btn small kind="ghost" icon="time-outline" title="Entries before the start date" onPress={() => navigation.navigate('OldMoney')} />}
         {db.isAdmin() && <Btn small kind="ghost" icon="flag-outline" title={db.cashStart(d.day) ? `Counted from ${db.cashStart(d.day)!.k.split('-').reverse().join('-')}: change` : 'Start from a new date'} onPress={() => navigation.navigate('MoneyStart')} />}
         {d.day >= db.CASH_FROM && (
           <View style={[s.card, { gap: 8 }]}>

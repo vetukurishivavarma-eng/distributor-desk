@@ -25,6 +25,7 @@ export default function Balances({ route, navigation }: any) {
       <DateBar />
       <Text style={s.sub}>Expected = the statement it starts from + every entry in the app since. Type the statement balance from the bank or GCMMF: a difference means an entry the app does not know. Record it with its reason; the statement stays as typed.</Text>
       {ops && <Btn icon="cloud-upload-outline" title="Upload a statement and match it" onPress={() => navigation.navigate('StatementMatch', { acct: open ?? undefined })} />}
+      {ops && db.cashStart(d.day) && <Btn small kind="ghost" icon="time-outline" title="Entries before the start date" onPress={() => navigation.navigate('OldMoney')} />}
       {d.book.map((b) => <Account key={b.acct} b={b} day={d.day} adj={d.adj.filter((a) => a.acct === b.acct)} ops={ops} open={open === b.acct}
         onOpen={() => setOpen(open === b.acct ? null : b.acct)} reload={reload} />)}
     </ScrollView>

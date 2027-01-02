@@ -130,6 +130,7 @@ function MoneyThree({ d, go }: { d: ReturnType<typeof db.moneyTiles>; go: (x: st
         foot={banks.map((x) => `${x.acct} ${neg(x.expected ?? 0)}${x.statement ? ` · original on ${dm(x.statement.k)} ${neg(x.statement.amount)}` : ''}`).join(' · ')} to="Balances" p={{ acct: 'BOI' }} />
       <One icon="business-outline" name="GCMMF balance (expected)" now={g?.expected ?? null} lines={g?.start && g.since ? [[`Night of ${dm(g.start.k)}`, g.start.amount], ['Paid', g.since.inn], ['Bills', g.since.out - g.since.crates - g.since.adj]] : []}
         foot={g?.statement ? `original on ${dm(g.statement.k)} ${neg(g.statement.amount)} · bills are less empty crates · tonight's bill not taken off yet` : undefined} to="GcmmfAccount" />
+      {d.set && <Pressable onPress={() => go('OldMoney')} accessibilityRole="button" style={{ alignSelf: 'flex-end', paddingVertical: 4 }}><Text style={{ color: C.blue, fontWeight: '700', fontSize: 13 }}>Entries before {dm(db.dayKey(d.from))} ›</Text></Pressable>}
     </View>
   );
 }

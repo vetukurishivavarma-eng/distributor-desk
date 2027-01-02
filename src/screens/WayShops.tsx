@@ -12,11 +12,12 @@ import { Chip } from './Retailers';
  * shop names"): pick cash / UPI to whom, this day or since 7 Dec; a shop opens its own page with every payment.
  */
 export default function WayShops({ navigation, route }: any) {
-  const [d] = useData(() => { const day = db.workDay(); return { day, pays: db.trailPays(day) }; });
+  const [d] = useData(() => { const day = db.workDay(); return { day, pays: db.trailPays(day, db.CASH_FROM), start: db.cashFrom(day) }; });
   const dm = (x: number) => dayText(x).slice(0, 5);
   const [way, setWay] = useState<string>(route?.params?.way ?? ''), [q, setQ] = useState('');
-  const [whole, setWhole] = useState<boolean>(() => !d.pays.some((p) => p.at >= d.day && (!way || p.way === way))); // nothing that day: all since 7 Dec
-  const span = whole ? d.pays : d.pays.filter((p) => p.at >= d.day), sum = (xs: { amount: number }[]) => Math.round(xs.reduce((a, p) => a + p.amount, 0));
+  // nothing that day: all since 7 Dec. The shops' payments always go back to then, also when cash and banks are counted from a later date (client 2-Jan-2027)
+  const [since, setSince] = useState<number>(() => (d.pays.some((p) => p.at >= d.day && (!way || p.way === way)) ? 0 : db.CASH_FROM)), whole = since > 0;
+  const span = d.pays.filter((p) => p.at >= (since || d.day)), sum = (xs: { amount: number }[]) => Math.round(xs.reduce((a, p) => a + p.amount, 0));
   const ways = db.trailWays(d.pays), shops = new Map<number, { id: number; name: string; route: string; pays: typeof d.pays }>();
   for (const p of span) if (!way || p.way === way) { const x = shops.get(p.shopId) ?? { id: p.shopId, name: p.shop || 'Deleted shop', route: p.route, pays: [] }; x.pays.push(p); shops.set(p.shopId, x); }
   const ql = q.trim().toLowerCase(), list = [...shops.values()].filter((x) => !ql || `${x.name} ${x.route}`.toLowerCase().includes(ql)).sort((a, b) => sum(b.pays) - sum(a.pays) || a.name.localeCompare(b.name));
@@ -24,14 +25,14 @@ export default function WayShops({ navigation, route }: any) {
     <SafeAreaView style={s.screen} edges={['bottom']}>
       <FlatList data={list} keyExtractor={(x) => String(x.id)} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 8 }}
         ListHeaderComponent={<View style={{ gap: 10 }}>
-          <View style={[s.row, { gap: 8 }]}><Chip on={!whole} text={`On ${dm(d.day)}`} onPress={() => setWhole(false)} /><Chip on={whole} text={`Since ${dm(db.cashFrom(d.day))}`} onPress={() => setWhole(true)} /></View>
+          <View style={[s.row, { gap: 8 }]}><Chip on={!whole} text={`On ${dm(d.day)}`} onPress={() => setSince(0)} />{d.start > db.CASH_FROM && <Chip on={since === d.start} text={`Since ${dm(d.start)}`} onPress={() => setSince(d.start)} />}<Chip on={since === db.CASH_FROM} text={`Since ${dm(db.CASH_FROM)}`} onPress={() => setSince(db.CASH_FROM)} /></View>
           <View style={[s.row, { gap: 8, flexWrap: 'wrap' }]}>
             <Chip on={!way} text="All" onPress={() => setWay('')} />
             {ways.map((w) => <Chip key={w} on={way === w} text={w} onPress={() => setWay(w)} />)}
           </View>
           <View style={[s.card, { gap: 2 }]}>
             <Text style={s.h2}>{list.length} shop{list.length === 1 ? '' : 's'} · {inr(sum(list.flatMap((x) => x.pays)))}</Text>
-            <Text style={s.sub}>{way || 'Cash and UPI'}, {whole ? `${dm(db.cashFrom(d.day))} to ${dm(d.day)}` : `on ${dm(d.day)}`}. Tap a shop to open it.</Text>
+            <Text style={s.sub}>{way || 'Cash and UPI'}, {whole ? `${dm(since)} to ${dm(d.day)}` : `on ${dm(d.day)}`}. Tap a shop to open it.</Text>
           </View>
           <Search value={q} onChangeText={setQ} placeholder="Search shop or route" />
         </View>}

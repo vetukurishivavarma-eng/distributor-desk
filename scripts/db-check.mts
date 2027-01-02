@@ -2767,6 +2767,9 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   const t = D.moneyTiles(day); assert.equal(t.cash.opening, 250); assert.equal(r2(t.cash.opening + t.cash.inn - t.cash.out), t.cash.now);
   const boi = t.book.find((x) => x.acct === 'BOI')!; assert.deepEqual([boi.start!.k, boi.start!.amount], [D.dayKey(eve), -1500]); assert.equal(boi.expected, r2(-1500 + boi.since!.inn - boi.since!.out + boi.since!.adj));
   const m = D.moneyTrail(day); assert.equal(m.from, day); assert.equal(m.open, 250); assert.ok(D.trailPays(day).every((p) => p.at >= day));
+  assert.ok(D.trailPays(day, D.CASH_FROM).some((p) => p.id === 991001), 'the shops\' payments still go back to December');
+  const was = D.oldMoney(day, 'Start Rider')!; assert.equal(was.start, D.dayKey(day)); assert.ok(was.rows.some((r) => r.amount === 700 && /^Shops/.test(r.text))); assert.ok(was.rows.every((r) => r.at < day)); assert.equal(D.oldMoney(eve), null);
+  assert.equal(D.oldMoney(day)!.rows.length, D.allTransfers().filter((x) => x.at < day).length, 'every older entry is there');
   const gap = m.gap; D.addCashMove('deposit', 'Start Rider', 'BOI', 550); assert.equal(who(day).closing, 0); assert.equal(D.moneyTrail(day).gap, gap, 'sent on: no gap'); assert.equal(D.moneyTiles(day).cash.now, r2(t.cash.now - 550));
   D.setRole('ops', 4); assert.throws(() => D.saveMoneyStart(day, {}, {}), /cannot do this|admin/i); D.setRole('admin', 9); assert.throws(() => D.saveMoneyStart(day + 864e5 * 2, {}, {}), /up to today/);
   D.syncSql.run("DELETE FROM settings WHERE k = 'cash_start'"); D.syncSql.run('DELETE FROM payments WHERE id IN (991001, 991002)'); D.syncSql.run("DELETE FROM transfers WHERE from_acct = 'Start Rider'"); D.syncSql.run('DELETE FROM days WHERE k = ?', 'banks ' + D.dayKey(eve));

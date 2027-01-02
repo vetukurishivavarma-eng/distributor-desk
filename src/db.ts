@@ -3615,6 +3615,19 @@ export function moneyTiles(day: number) {
     + cashMoves(from, day + DAY).filter((t) => t.kind === TO_PERSON).reduce((a, t) => a + t.amount, 0));
   return { set: !!st, from, people: l.people, cash: { opening, inn, out: round2(opening + inn - l.total), now: l.total }, book: balanceBook(day) };
 }
+/**
+ * What was entered before the start date, kept to look at (client 2-Jan-2027: "keep before entries somewhere, if I have doubt will see"): what each
+ * person held that night by those entries, and every money entry, newest first. who = a person (then also what came from shops, per day), bank or GCMMF.
+ */
+export function oldMoney(day: number, who = '') {
+  const st = cashStart(day); if (!st) return null;
+  const eve = daysBefore(st.day + DAY / 2, 1), people = cashLedger(eve).people.filter((p) => Math.abs(p.closing) >= 1).map((p) => ({ name: p.name, amount: p.closing, typed: st.open[p.name] ?? 0 })).sort((a, b) => b.amount - a.amount);
+  const rows = allTransfers().filter((t) => t.at < st.day && (!who || t.from_acct === who || t.to_acct === who)).map((t) => ({ at: t.at, amount: t.amount, text: `${t.kind === 'deposit' && t.from_acct === 'Collection' ? 'Collection' : payerOf(t)} → ${t.to_acct}`, note: [t.note, t.by_name ? `by ${t.by_name}` : ''].filter(Boolean).join(' · ') }));
+  const shops = new Map<number, { amount: number; n: number }>();
+  if (who) for (const p of trailPays(eve, CASH_FROM)) if (/cash/i.test(p.mode) ? p.by === who : p.mode === 'UPI' && p.upi_to === who) { const k = dayStart(p.at), x = shops.get(k) ?? { amount: 0, n: 0 }; x.amount = round2(x.amount + p.amount); x.n++; shops.set(k, x); }
+  for (const [k, x] of shops) rows.push({ at: k, amount: x.amount, text: `Shops → ${who}`, note: `${x.n} payment${x.n === 1 ? '' : 's'} that day` });
+  return { start: st.k, eve, people, rows: rows.sort((a, b) => b.at - a.at) };
+}
 export const CASH_OFFICE = 'Office';
 /** transfers.from_acct of a deposit that shops paid straight into the bank by UPI: nobody held it. */
 export const SHOPS_UPI = 'Shops by UPI';
@@ -3729,8 +3742,8 @@ export function setDepositFrom(id: number, from: string) {
 }
 /** Every payment from the start (7 December, or the day set in cashStart) to the end of `day`, oldest first, with how it was paid (`way`): the lines of Collection and the shops behind them. */
 export type TrailPay = { id: number; at: number; amount: number; mode: string; upi_to: string; by: string; shopId: number; shop: string; route: string; way: string };
-export const trailPays = (day: number): TrailPay[] => db.getAllSync<Omit<TrailPay, 'way'>>(`SELECT p.id, p.created_at at, p.amount, p.mode, p.upi_to, p.by_name by, p.retailer_id shopId, COALESCE(r.name, '') shop, COALESCE(r.route, '') route
-    FROM payments p LEFT JOIN retailers r ON r.id = p.retailer_id WHERE p.created_at >= ? AND p.created_at < ? ORDER BY p.created_at`, cashFrom(day), day + DAY).map((p) => ({ ...p, way: p.mode === 'UPI' && !p.upi_to ? 'UPI, account not said' : payText(p) }));
+export const trailPays = (day: number, from = cashFrom(day)): TrailPay[] => db.getAllSync<Omit<TrailPay, 'way'>>(`SELECT p.id, p.created_at at, p.amount, p.mode, p.upi_to, p.by_name by, p.retailer_id shopId, COALESCE(r.name, '') shop, COALESCE(r.route, '') route
+    FROM payments p LEFT JOIN retailers r ON r.id = p.retailer_id WHERE p.created_at >= ? AND p.created_at < ? ORDER BY p.created_at`, from, day + DAY).map((p) => ({ ...p, way: p.mode === 'UPI' && !p.upi_to ? 'UPI, account not said' : payText(p) }));
 /** The ways used, in the usual order: cash, UPI to the usual person, UPI to BOI, other people, the rest. */
 export function trailWays(pays: { way: string }[]) {
   const order = ['Cash', ...payWays().slice(1).map((w) => w.label)], at = (l: string) => { const i = order.indexOf(l); return i < 0 ? (l.startsWith('UPI') ? 5 : 9) : i; };
