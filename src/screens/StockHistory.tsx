@@ -80,13 +80,13 @@ export default function StockHistory({ route }: any) {
         {h && !list.length && !busy && <Text style={s.sub}>Nothing entered for this product in this time.</Text>}
         {list.map((e, i) => {
           const day = date(e.at), head = day !== lastDay ? (lastDay = day) : null;
-          const count = e.type === 'count' || e.type === 'mcount';
+          const count = (e.type === 'count' || e.type === 'mcount') && (e.counted != null || !/from GCMMF$/.test(e.reason ?? ''));
           return (
             <View key={`${e.type}-${e.id}-${i}`}>
               {head && <Text style={[s.label, { marginTop: 6 }]}>{head}</Text>}
               <View style={[s.card, s.row, { paddingVertical: 9 }]}>
                 <View style={{ flex: 1 }}>
-                  <Text style={[s.t, { fontSize: 15 }]}>{KIND[e.type] ?? e.type}{e.shop ? `: ${e.shop}` : ''}</Text>
+                  <Text style={[s.t, { fontSize: 15 }]}>{e.type === 'mcount' && !count ? 'Typed with the GCMMF bill' : KIND[e.type] ?? e.type}{e.shop ? `: ${e.shop}` : ''}</Text>
                   <Text style={s.sub}>{time(e.entered_at ?? e.at)}{e.by ? ` · ${e.by}` : ''}{e.last_by && e.last_by !== e.by ? ` · last changed by ${e.last_by}` : ''}{e.reason ? ` · ${e.reason}` : ''}</Text>
                   {e.morning && <MorningLines m={e.morning} short={e.qty} />}
                   {count && !e.morning && e.counted != null && <Text style={s.sub}>Counted {e.counted}{e.qty ? ` · system was ${Math.round((e.counted - e.qty) * 1000) / 1000} (${e.qty > 0 ? `${e.qty} extra` : `${-e.qty} short`})` : ' · matched'}</Text>}

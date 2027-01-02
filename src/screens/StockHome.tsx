@@ -32,7 +32,7 @@ export default function StockHome({ navigation }: any) {
   });
   const go = (screen: string, params?: object) => navigation.navigate(screen, params);
   const give = d.checks.filter((x) => !x.direct); // riders loading at the GCMMF godown get nothing from the stock point
-  const mOff = d.off.filter((m) => m.kind === 'mcount').length, fOff = d.off.filter((m) => m.kind === 'count').length;
+  const mOff = d.off.filter((m) => m.kind === 'mcount' && m.counted != null).length, fOff = d.off.filter((m) => m.kind === 'count').length;
 
   return (
     <SafeAreaView style={s.screen} edges={['top']}>

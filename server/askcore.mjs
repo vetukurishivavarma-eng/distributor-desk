@@ -788,7 +788,7 @@ var routeRider = (route) => route ? whoOf(`route_user:${route}`) : null;
 var routeRiders = () => routes().filter((r) => pointOf(r) !== MAIN_POINT).map((route) => ({ route, who: routeRider(route) }));
 function stockPointBoard(day) {
   const to = day + DAY, r32 = (n) => Math.round(n * 1e3) / 1e3;
-  const rep = new Map(stockReport(day).map((r) => [r.p.id, r]));
+  const rep = new Map(stockReport(day).map((r) => [r.p.id, r])), typedSent = sentMoves(day);
   const lastBy = (kind) => new Map(db.getAllSync(
     "SELECT id, product_id p, counted, received_count, created_at at FROM stock_moves WHERE kind = ? AND counted IS NOT NULL AND created_at >= ? AND created_at < ? ORDER BY created_at, COALESCE(saved_at, 0), id",
     kind,
@@ -825,7 +825,7 @@ function stockPointBoard(day) {
     const sum = (xs) => r32(xs.reduce((a, x) => a + x.qty, 0));
     const mine = items.filter((x) => x.p === p.id && live(x.at)), back = rets.filter((x) => x.p === p.id && live(x.at));
     const opening = r?.opening ?? 0, recv = r?.recv ?? 0;
-    const morning = m ? m.counted : r32(opening + recv);
+    const morning = m ? m.counted : r32(opening + recv + (typedSent.get(p.id) ?? 0));
     const key2 = `p${p.id}`;
     const billedRoutes = sum(mine.filter((x) => !x.counter));
     const billedReturns = sum(back.filter((x) => x.shop != null && x.restock));
@@ -961,6 +961,8 @@ function hasCollectRound(uid) {
     return false;
   }
 }
+var sentMoves = (day) => new Map(db.getAllSync(`SELECT product_id p, ROUND(SUM(qty), 3) q FROM stock_moves WHERE kind = 'mcount' AND counted IS NULL
+  AND reason IN ('Extra from GCMMF', 'Short from GCMMF') AND created_at >= ? AND created_at < ? GROUP BY product_id`, day, day + DAY).map((r) => [r.p, r.q]));
 var GCMMF_SENT = "Sent to GCMMF";
 var GCMMF_BACK = "Received from GCMMF";
 var LEAK_RETURN = "Leaked packets return";
@@ -1265,7 +1267,7 @@ function receiveBill(bill, lines) {
 }
 var round3 = (n) => Math.round(n * 1e3) / 1e3;
 var shelfCountsOn = (day, morning = false) => db.getAllSync(
-  `SELECT product_id, SUM(qty) diff, MAX(created_at) at FROM stock_moves WHERE kind = ? AND created_at >= ? AND created_at < ? GROUP BY product_id`,
+  `SELECT product_id, SUM(qty) diff, MAX(created_at) at FROM stock_moves WHERE kind = ? AND NOT (kind = 'mcount' AND counted IS NULL AND reason LIKE '% from GCMMF') AND created_at >= ? AND created_at < ? GROUP BY product_id`,
   morning ? "mcount" : "count",
   day,
   day + DAY

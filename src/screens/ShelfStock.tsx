@@ -123,7 +123,10 @@ export default function ShelfStock({ route }: any) {
   // shelf + the godown riders' orders against the bill: over = extra from GCMMF, under = short from GCMMF (or with the rider)
   const gapOf = (id: number, shelf: number) => (morning && d.godown.length > 0 && billOf(id) > 0 ? r3(shelf + dirOf(id) - billOf(id)) : 0);
   // what GCMMF sent extra (+) or short (−): typed; else as saved; else the whole gap when "Short from GCMMF" is chosen
+  // typed with the bill (1.46.62): that figure stands; it is changed on the bill page, not here
+  const withBill = (id: number) => (morning && d.sent.get(id)?.b ? d.sent.get(id)!.x : null);
   const sentOf = (id: number, shelf: number) => {
+    const w = withBill(id); if (w != null) return w;
     const g = gapOf(id, shelf), t = extraOf(id), sv = d.sent.get(id)?.x ?? (d.saved.has(id) ? Math.max(0, d.saved.get(id)!.diff) : 0);
     if (t != null) return g < 0 ? -t : t;
     if (sv && Math.sign(sv) === Math.sign(g)) return sv;
@@ -137,7 +140,9 @@ export default function ShelfStock({ route }: any) {
     return morning ? [{ p, qty, diff: r3(qty + tookOf(p.id, qty) - billOf(p.id)), stock: r3(morningStock(p, qty + tookOf(p.id, qty)) - billedOut(p.id)) }] : [{ p, qty, diff: r3(qty - p.stock), stock: qty }];
   }), [d.ps, typed, crt, xtra, why]); // eslint-disable-line react-hooks/exhaustive-deps
   const reasonsFor = (diff: number) => (diff < 0 ? (morning ? [...db.SHORT_REASONS, 'Short from GCMMF'] : [...db.SHORT_REASONS]) : morning ? ['Extra from GCMMF', db.LEAK_RETURN] : []);
-  const reasonOf = (id: number, diff: number) => why[id] || (morning ? (diff > 0 ? 'Extra from GCMMF' : extraOf(id) != null ? (extraOf(id)! > 0 ? 'Short from GCMMF' : 'Not traceable') : '') : diff < 0 ? 'Not traceable' : '');
+  const reasonOf = (id: number, diff: number): string => { const w = withBill(id), rest = w == null ? 0 : r3(diff - w);
+    return w == null ? plainReason(id, diff) : rest < 0 ? why[id] || 'Not traceable' : rest > 0 ? why[id] || 'Extra from GCMMF' : w < 0 ? 'Short from GCMMF' : w > 0 ? 'Extra from GCMMF' : ''; };
+  const plainReason = (id: number, diff: number) => why[id] || (morning ? (diff > 0 ? 'Extra from GCMMF' : extraOf(id) != null ? (extraOf(id)! > 0 ? 'Short from GCMMF' : 'Not traceable') : '') : diff < 0 ? 'Not traceable' : '');
   const short = r3(entered.reduce((a, x) => a + Math.min(x.diff, 0), 0));
   const extra = r3(entered.reduce((a, x) => a + Math.max(x.diff, 0), 0));
   const shortValue = entered.reduce((a, x) => a + Math.min(x.diff, 0) * (x.p.cost || 0), 0);
@@ -175,7 +180,7 @@ export default function ShelfStock({ route }: any) {
       // 1.46.3 (client 19-Dec-2026, "correct the morning check and add the warning"): the morning check typed the FULL bill, Ajay's
       // 1,809 packets included, although he takes them at the GCMMF godown: each showed as "Extra from GCMMF" (+₹65,083 profit).
       // A product received at least the whole bill while a godown rider took some of it is not saved: those packets are not here.
-      const theirs = entered.filter((x) => dirOf(x.p.id) > 0 && x.qty >= billOf(x.p.id) - 1e-9);
+      const theirs = entered.filter((x) => dirOf(x.p.id) > 0 && x.qty >= billOf(x.p.id) + (withBill(x.p.id) ?? 0) - 1e-9);
       if (theirs.length) {
         const who = d.godown.map((g: { name: string }) => g.name).join(', ') || 'the godown rider';
         const pk = r3(theirs.reduce((a, x) => a + dirOf(x.p.id), 0));
@@ -196,7 +201,7 @@ export default function ShelfStock({ route }: any) {
       if (no.length) return Alert.alert('Reason needed', `Received less than the bill: choose why for ${no.map((x) => x.p.name).slice(0, 3).join(', ')}${no.length > 3 ? '…' : ''}.`);
       const over = entered.filter((x) => x.stock < 0), overText = over.map((x) => `${x.p.name} ${r3(-x.stock)}`).join(', ');
       // about a crate over the bill: a crate more from GCMMF, or the rider's orders are wrong. Only the person at the van knows.
-      const say = entered.filter((x) => extraOf(x.p.id) == null && !d.saved.has(x.p.id) && gapOf(x.p.id, x.qty) > 0 && gapOf(x.p.id, x.qty) >= (x.p.per_crate || 0) / 2);
+      const say = entered.filter((x) => withBill(x.p.id) == null && extraOf(x.p.id) == null && !d.saved.has(x.p.id) && gapOf(x.p.id, x.qty) > 0 && gapOf(x.p.id, x.qty) >= (x.p.per_crate || 0) / 2);
       if (say.length) return Alert.alert('Did GCMMF send extra?', `${say.slice(0, 5).map((x) => `${x.p.name}: ${gapOf(x.p.id, x.qty)} over the bill`).join('\n')}${say.length > 5 ? `\nand ${say.length - 5} more` : ''}\n\nIn the yellow box of each, type the extra crates that really came. Type 0 if none came.`);
       const cut = entered.filter((x) => tookOf(x.p.id, x.qty) < dirOf(x.p.id) - 1e-9);
       const m = `${entered.length} product${entered.length === 1 ? '' : 's'} received.` +
@@ -302,6 +307,7 @@ export default function ShelfStock({ route }: any) {
           const qty = countOf(p), has = qty != null;
           const ordered = dirOf(p.id), dir = morning ? tookOf(p.id, qty ?? d.saved.get(p.id)?.received_count ?? 0) : 0, gap = has ? gapOf(p.id, qty) : 0, sent = has ? sentOf(p.id, qty) : 0;
           const diff = has ? (morning ? r3(qty + dir - billOf(p.id)) : r3(qty - p.stock)) : 0;
+          const w = withBill(p.id), off = has && w != null ? r3(diff - w) : diff; // against what came, when that was typed with the bill
           const op = d.parts?.get(p.id)?.opening ?? 0;
           const c = d.counted.get(p.id), per = p.per_crate > 1 ? p.per_crate : 0, sentNow = split(Math.abs(sent), per);
           const inBill = morning ? d.parts?.get(p.id)?.recv || 0 : 0, bill = split(inBill, per);
@@ -311,11 +317,11 @@ export default function ShelfStock({ route }: any) {
           const sv = d.saved.get(p.id);
           const savedQty = sv ? (morning ? sv.received_count : sv.counted) : null;
           const savedBillDiff = savedQty == null ? null : r3(savedQty + dir - inBill);
-          const hintQty = savedQty ?? Math.max(0, morning ? r3(inBill - dir) : p.stock), hint = split(hintQty, per);
+          const hintQty = savedQty ?? Math.max(0, morning ? r3(inBill + (withBill(p.id) ?? 0) - dir) : p.stock), hint = split(hintQty, per);
           const hintColor = savedQty != null ? C.green : '#C4C9CC';
           return (
-            <View style={[s.card, { paddingVertical: 10, paddingHorizontal: 10, gap: 6, borderColor: has ? (diff ? C.red : C.green) : savedQty != null ? C.green : C.line, borderWidth: has && diff ? 2 : 1,
-              backgroundColor: has && diff ? C.redSoft : C.card }]}>
+            <View style={[s.card, { paddingVertical: 10, paddingHorizontal: 10, gap: 6, borderColor: has ? (off ? C.red : C.green) : savedQty != null ? C.green : C.line, borderWidth: has && off ? 2 : 1,
+              backgroundColor: has && off ? C.redSoft : C.card }]}>
               <View style={[s.row, { gap: 6 }]}>
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text style={[s.t, { fontSize: 15 }]} numberOfLines={3}>{p.name}{packTag(p) ? <Text style={s.sub}> {packTag(p)}</Text> : null}</Text>
@@ -347,7 +353,8 @@ export default function ShelfStock({ route }: any) {
                   {has && per > 0 && <Text style={[s.sub, { textAlign: 'right', fontSize: 12 }]}>= {qty} pkts</Text>}
                 </View>
               </View>
-              {gap !== 0 && qty != null && <View style={{ backgroundColor: C.butterSoft, borderRadius: 10, padding: 8, gap: 6 }}>
+              {morning && !!withBill(p.id) && <Text style={[s.sub, { color: '#8A5A0B', fontWeight: '700' }]}>GCMMF sent {Math.abs(withBill(p.id)!)} {withBill(p.id)! > 0 ? 'extra' : 'short'} (typed with the bill){has && r3(gap - withBill(p.id)!) !== 0 && d.godown.length > 0 ? ` · ${Math.abs(r3(gap - withBill(p.id)!))} ${gap < withBill(p.id)! ? `short with ${db.godownName()}` : 'more than that'}` : ''}</Text>}
+              {gap !== 0 && qty != null && withBill(p.id) == null && <View style={{ backgroundColor: C.butterSoft, borderRadius: 10, padding: 8, gap: 6 }}>
                 <Text style={[s.sub, { color: '#8A5A0B' }]}>Here {qty}{ordered ? ` + godown riders' orders ${ordered} = ${r3(qty + ordered)}` : ''}: {Math.abs(gap)} {gap > 0 ? 'over' : 'under'} the bill. {gap > 0 ? 'Extra GCMMF really sent (0 if none):' : 'Short from GCMMF (0 if all came):'}</Text>
                 <View style={[s.row, { gap: 6, alignItems: 'center' }]}>
                   {(per > 0 ? (['c', 'p'] as const) : (['p'] as const)).map((f) => <View key={f} style={[s.row, { gap: 4, alignItems: 'center' }]}>
@@ -359,10 +366,10 @@ export default function ShelfStock({ route }: any) {
                 {ordered > 0 && r3(gap - sent) !== 0 && <Text style={[s.sub, { color: '#8A5A0B' }]}>{(() => { const n = r3(sent - gap); return n > 0 ? `${n} short with the godown rider` : `${-n} more than GCMMF sent: the rider's orders may still change`; })()}</Text>}
               </View>}
               {has && <View style={[s.row, { gap: 6, flexWrap: 'wrap' }]}>
-                <Pill tone={diff < 0 ? 'red' : diff > 0 ? 'butter' : 'green'} text={morning ? (diff < 0 ? `${-diff} less than bill` : diff > 0 ? `${diff} more than bill` : 'As on bill ✓') : diff < 0 ? `${-diff} short` : diff > 0 ? `${diff} extra` : 'Matches'} />
+                <Pill tone={off < 0 ? 'red' : off > 0 ? 'butter' : 'green'} text={w ? (off < 0 ? `${-off} less than came` : off > 0 ? `${off} more than came` : 'All that came ✓') : morning ? (diff < 0 ? `${-diff} less than bill` : diff > 0 ? `${diff} more than bill` : 'As on bill ✓') : diff < 0 ? `${-diff} short` : diff > 0 ? `${diff} extra` : 'Matches'} />
                 {diff !== 0 && !morning && <Text style={[s.sub, { fontSize: 12 }]}>app {p.stock}</Text>}
-                {diff !== 0 && morning && !reasonOf(p.id, diff) && <Text style={[s.sub, { fontSize: 12, color: C.red, fontWeight: '700' }]}>Reason?</Text>}
-                {diff !== 0 && reasonsFor(diff).map((r) => { const on = reasonOf(p.id, diff) === r; return (
+                {off !== 0 && morning && !reasonOf(p.id, diff) && <Text style={[s.sub, { fontSize: 12, color: C.red, fontWeight: '700' }]}>Reason?</Text>}
+                {off !== 0 && reasonsFor(off).filter((x) => w == null || off > 0 || x !== 'Short from GCMMF').map((r) => { const on = reasonOf(p.id, diff) === r; return (
                   <Pressable key={r} onPress={() => setWhy((m) => ({ ...m, [p.id]: r }))} accessibilityRole="radio" accessibilityState={{ selected: on }}
                     style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 99, borderWidth: 1, borderColor: on ? C.red : C.line, backgroundColor: on ? C.red : '#fff' }}>
                     <Text style={{ fontSize: 13, fontWeight: '700', color: on ? '#fff' : C.ink }}>{r}</Text>

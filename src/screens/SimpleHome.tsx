@@ -60,6 +60,7 @@ const dayShort = (day: number) => {
   return { people, short: sum('short'), more: sum('more'), loss: sum('loss'), gain: sum('gain') };
 };
 const shortText = (d: ReturnType<typeof dayShort>) => [d.short ? `${d.short} short ${rs(d.loss)}` : '', d.more ? `${d.more} extra ${rs(d.gain)}` : ''].filter(Boolean).join(' · ');
+const sentText = (l: { x: number | null }[]) => { const sum = (k: 1 | -1) => l.reduce((a, r) => a + Math.max(0, k * (r.x ?? 0)), 0), a = sum(1), b = sum(-1); return `${a ? ` · ${a} extra` : ''}${b ? ` · ${b} short` : ''}`; };
 type Look = { t: string; to: string; p?: object };
 /** Only when something is wrong: one line each, tap to put it right. */
 function LookAt({ list, go }: { list: Look[]; go: (x: string, p?: object) => void }) {
@@ -76,7 +77,7 @@ function LookAt({ list, go }: { list: Look[]; go: (x: string, p?: object) => voi
 export function OfficeHome({ navigation }: any) {
   const [d] = useData(() => {
     const day = db.workDay(), sp = db.stockPointsDay(day), next = day + DAY, riders = db.riderBoard(day);
-    return { day, got: sp.godown.received, counted: db.shelfCountsOn(day, true).length, diff: dayShort(day), bills: sp.total.orders, done: sp.total.delivered, shops: db.requestShops(day).filter((o) => o.n === 1).length, mm: db.billMismatches(day).length,
+    return { day, got: sp.godown.received, sent: db.gcmmfExtraList(day), counted: db.shelfCountsOn(day, true).length, diff: dayShort(day), bills: sp.total.orders, done: sp.total.delivered, shops: db.requestShops(day).filter((o) => o.n === 1).length, mm: db.billMismatches(day).length,
       below: db.belowZero(db.dayEnd()).length, short: day === db.workDay() ? db.ordersVsStock(day).shortCount : 0, riders, left: riders.filter((x) => x.left).length,
       bill: db.billTonight(day), paid: db.sentToGcmmf(day), collected: db.dashMoney(day).collected, next: db.ordersSaved(next), conf: db.ordersConfirmed(next), indent: db.indentOf(next).size, closed: !!db.dayClosed(day), empty: db.productCount() === 0,
       own: db.myId() > 0 ? db.dispatchOrders(day, db.myId()).filter((o) => !o.counter && !o.delivered_at).length : 0 };
@@ -92,7 +93,7 @@ export function OfficeHome({ navigation }: any) {
       <LookAt list={look} go={go} />
       <ShopReturns />
       <OrdersToLoad navigation={navigation} />
-      <Step n={1} icon="document-text-outline" title="GCMMF bill" done={d.got > 0} sub={d.got ? `${d.got} packets received` : 'Scan or upload the bill'} onPress={() => go('Bills')} />
+      <Step n={1} icon="document-text-outline" title="GCMMF bill" done={d.got > 0} sub={d.got ? `${d.got} packets received${sentText(d.sent)}` : 'Scan or upload the bill, type extra or short crates'} onPress={() => go('Bills')} />
       <Step n={2} icon="list-outline" title="Today's orders and bills" done={d.bills > 0 && !d.mm}
         sub={d.shops || d.bills ? `${plural(d.shops, 'shop')} · ${plural(d.bills, 'bill')} made · ${d.done} delivered` : 'No orders yet: tap to take them'} onPress={() => go('Requests', { day: d.day })} />
       <Step n={3} icon="search-outline" title="Stock check and difference" done={d.counted > 0}
@@ -145,7 +146,7 @@ export function OwnerHome({ navigation }: any) {
 export function PointHome({ navigation }: any) {
   const [d] = useData(() => {
     const day = db.workDay(), off = db.stockMismatch(day), own = db.canRecordOwnCash() ? cloud.session()?.user.name ?? '' : '';
-    return { day, m: db.shelfCountsOn(day, true).length, f: db.shelfCountsOn(day).length, mOff: off.filter((x) => x.kind === 'mcount').length, fOff: off.filter((x) => x.kind === 'count').length, in: db.stockPointsDay(day).godown.received,
+    return { day, m: db.shelfCountsOn(day, true).length, f: db.shelfCountsOn(day).length, mOff: off.filter((x) => x.kind === 'mcount' && x.counted != null).length, fOff: off.filter((x) => x.kind === 'count').length, in: db.stockPointsDay(day).godown.received,
       give: db.loadChecks(day).filter((x) => !x.direct), toType: db.isWorkToday() ? db.loadsToType(day) : [], back: db.vanBackPlan(day), below: db.belowZero(db.dayEnd()).length, all: db.collectsAll(db.myId()),
       cash: own ? db.cashLedger(day).people.find((p) => p.name === own)?.closing ?? 0 : null };
   });

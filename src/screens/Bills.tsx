@@ -115,6 +115,7 @@ export default function Bills({ navigation }: any) {
           <Btn icon="document-attach-outline" kind="ghost" title="Choose PDF bill" disabled={busy === 'scan' || busy === 'up'} onPress={upload} />
           {thisMonth.length > 0 && <Text style={s.sub}>This month: {thisMonth.length} upload{thisMonth.length === 1 ? '' : 's'}, {inr(thisMonth.reduce((a, b) => a + (b.summary!.total || 0), 0))}</Text>}
         </View>
+        {db.canStock() && <ExtraCard navigation={navigation} />}
         {err ? <Text style={{ color: C.red }}>{err}</Text> : null}
         {list.length === 0 && busy !== 'load' && !err && <Empty icon="receipt-outline" title="No bills yet" hint="Uploaded bills and their summaries show here." />}
         {list.map((b) => {
@@ -204,6 +205,20 @@ export default function Bills({ navigation }: any) {
       </>}
       {receiving && <Receive inv={receiving} onClose={() => setReceiving(null)} onDone={() => navigation.navigate('Tabs', { screen: 'Products' })} />}
     </ScrollView>
+  );
+}
+
+/** Shown once a GCMMF bill is in today's stock: extra or short crates are typed right after the bill (client 2-Jan-2027). */
+function ExtraCard({ navigation }: any) {
+  const [l] = useData(() => db.gcmmfExtraList(db.workDay())), on = l.filter((r) => r.x), typed = l.some((r) => r.x != null);
+  if (!l.length) return null;
+  return (
+    <View style={[s.card, { gap: 6 }]}>
+      <Text style={s.h2}>Did GCMMF send extra or short?</Text>
+      {on.map((r) => <View key={r.id} style={s.row}><Text style={[s.t, { flex: 1 }]} numberOfLines={1}>{r.name}</Text><Text style={[s.t, s.num, { fontWeight: '800', color: r.x! < 0 ? C.red : C.green }]}>{Math.abs(r.x!)} {r.x! < 0 ? 'short' : 'extra'}</Text></View>)}
+      {!on.length && <Text style={s.sub}>{typed ? 'Saved: everything came as billed.' : 'Type it now, before the bills are made. The stock changes at once.'}</Text>}
+      <Btn kind={typed ? 'ghost' : 'primary'} icon="swap-vertical-outline" title={typed ? 'Change extra or short crates' : 'Extra or short crates'} onPress={() => navigation.navigate('GcmmfExtra')} />
+    </View>
   );
 }
 

@@ -897,7 +897,7 @@ export function placeOrder(retailerId: number, lines: BillLine[], note: string, 
  */
 export function stockPointBoard(day: number) {
   const to = day + DAY, r3 = (n: number) => Math.round(n * 1000) / 1000;
-  const rep = new Map(stockReport(day).map((r) => [r.p.id, r]));
+  const rep = new Map(stockReport(day).map((r) => [r.p.id, r])), typedSent = sentMoves(day);
   const lastBy = (kind: string) => new Map(db.getAllSync<{ id: number; p: number; counted: number; received_count: number | null; at: number }>(
     'SELECT id, product_id p, counted, received_count, created_at at FROM stock_moves WHERE kind = ? AND counted IS NOT NULL AND created_at >= ? AND created_at < ? ORDER BY created_at, COALESCE(saved_at, 0), id', kind, day, to).map((x) => [x.p, x]));
   const mc = lastBy('mcount'), fc = lastBy('count');
@@ -928,7 +928,7 @@ export function stockPointBoard(day: number) {
     const sum = (xs: { qty: number }[]) => r3(xs.reduce((a, x) => a + x.qty, 0));
     const mine = items.filter((x) => x.p === p.id && live(x.at)), back = rets.filter((x) => x.p === p.id && live(x.at));
     const opening = r?.opening ?? 0, recv = r?.recv ?? 0;
-    const morning = m ? m.counted : r3(opening + recv);
+    const morning = m ? m.counted : r3(opening + recv + (typedSent.get(p.id) ?? 0)); // extra / short typed with the bill
     // A morning receipt entry already deducts bills made before the check. Put those back for each
     // rider whose physical load replaces their bills. A legacy shelf count stays the starting balance.
     const key = `p${p.id}`;
@@ -1495,7 +1495,7 @@ export function shortTrail(day: number) {
     const steps: ShortStep[] = [], s = sent.get(b.id), sold = billed ? r3([...ids].reduce((a, uid) => a + (billedTo.get(`${b.id}|${uid}`) ?? 0), 0)) : now.get(b.id) ?? 0;
     let phantom = 0;
     if (countKey(b.name)) { /* paneer cartons are counted as one product: the bill per carton size cannot be compared */ }
-    else if (s && b.recv > 0 && b.morningReceived != null) {
+    else if (s && s.g != null && s.t != null && b.recv > 0 && b.morningReceived != null) {
       const billedGave = Math.min(s.g, sold); phantom = r3(Math.max(0, s.t - billedGave)); // counted into the stock for the rider, but not with any shop
       const gave = r3(billedGave + shared.filter((x) => x.pid === b.id).reduce((a, x) => a + x.qty * (Number(ids.has(x.to)) - Number(ids.has(x.from))), 0)); // his part of a shared bill
       steps.push({ uid: gid, who, kind: 'godown', short: r3(b.recv + s.x - gave - b.morningReceived), text: `GCMMF sent ${r3(b.recv + s.x)} − shops ${gave} − given to the stock point ${b.morningReceived}` });
@@ -1790,7 +1790,7 @@ export function directLoads(day: number) {
     total.set(x.pid, round3(Math.max(0, (total.get(x.pid) ?? 0) + n))); if (guess.has(x.pid)) guess.set(x.pid, round3(Math.max(0, guess.get(x.pid)! + n)));
   }
   // shops billed to the rider after the morning check are served from the stock point: those packets were never on the godown van
-  for (const [id, x] of gcmmfSent(day)) if (guess.has(id) && (total.get(id) ?? 0) > x.g) {
+  for (const [id, x] of gcmmfSent(day)) if (x.g != null && guess.has(id) && (total.get(id) ?? 0) > x.g) {
     const cut = Math.min(guess.get(id)!, total.get(id)! - x.g); total.set(id, round3(total.get(id)! - cut)); guess.set(id, round3(guess.get(id)! - cut)); }
   return { total, guess, riders };
 }
@@ -1799,17 +1799,52 @@ export function directLoads(day: number) {
  * g = the godown riders' orders at the first morning check, t = what the check took for them.
  */
 const sentRowKey = (day: number) => `gcmmf ${dayKey(day)} 0`;
-export type GcmmfSent = { id: number; x: number; g: number; t: number };
+// b = typed with the bill (2-Jan-2027), so before the morning check: g and t come with the check
+export type GcmmfSent = { id: number; x: number; g?: number; t?: number; b?: 1 };
 export function gcmmfSent(day: number): Map<number, GcmmfSent> {
   const r = db.getFirstSync<{ summary: string }>('SELECT summary FROM days WHERE k = ?', sentRowKey(day));
   try { return new Map((JSON.parse(r?.summary ?? '{}').lines ?? []).map((l: GcmmfSent) => [l.id, l])); } catch { return new Map(); }
 }
 export function saveGcmmfSent(day: number, lines: GcmmfSent[]) {
   need('stock');
-  if (lines.some((l) => ![l.x, l.g, l.t].every(Number.isFinite) || l.g < 0 || l.t < 0)) throw new Error('Packets must be numbers.');
+  if (lines.some((l) => ![l.x, l.g, l.t].every(Number.isFinite) || l.g! < 0 || l.t! < 0)) throw new Error('Packets must be numbers.');
   const m = gcmmfSent(day);
-  for (const l of lines) m.set(l.id, { ...l, g: m.get(l.id)?.g ?? l.g });
+  for (const l of lines) m.set(l.id, { ...l, g: m.get(l.id)?.g ?? l.g, ...(m.get(l.id)?.b ? { b: 1 as const } : {}) });
   db.runSync('INSERT OR REPLACE INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', sentRowKey(day), Date.now(), editor, JSON.stringify({ lines: [...m.values()] }));
+  changed(); shortAfter(day);
+}
+/**
+ * Extra / short crates typed right after the bill (client 2-Jan-2027: "products will be scanned and taken into stock; if any changes, added or
+ * decreased; then bills are made; after that stock is checked physically"). The stock follows at once: a morning entry without a count (counted
+ * null), which the return stock, a real count, settles by itself. A product already counted that day keeps its counted stock: only what
+ * GCMMF sent is noted, for the shortages. Typed again = the new figure, never added on top.
+ */
+export const sentMoves = (day: number) => new Map(db.getAllSync<{ p: number; q: number }>(`SELECT product_id p, ROUND(SUM(qty), 3) q FROM stock_moves WHERE kind = 'mcount' AND counted IS NULL
+  AND reason IN ('Extra from GCMMF', 'Short from GCMMF') AND created_at >= ? AND created_at < ? GROUP BY product_id`, day, day + DAY).map((r) => [r.p, r.q]));
+/** The products of the day's GCMMF bills with what was typed: x null = nothing typed. */
+export function gcmmfExtraList(day: number) {
+  const q = new Map<number, number>(), sent = gcmmfSent(day), P = new Map(products().map((p) => [p.id, p]));
+  for (const b of purchasesOn(day)) for (const l of purchaseLines(b.id!)?.lines ?? []) q.set(l.product_id, round3((q.get(l.product_id) ?? 0) + l.qty));
+  for (const [id, s] of sent) if (s.b && s.x && !q.has(id)) q.set(id, 0); // the bill was taken out of stock afterwards
+  return [...q].flatMap(([id, bill]) => { const p = P.get(id); return p ? [{ id, name: p.name, unit: p.unit, per_crate: p.per_crate, bill, x: sent.get(id)?.b ? sent.get(id)!.x : null }] : []; }).sort((a, b) => a.name.localeCompare(b.name));
+}
+export function saveGcmmfExtra(day: number, lines: { id: number; x: number }[]) {
+  need('stock'); const at = stamp(); assertOpen(at);
+  if (dayStart(at) !== dayStart(day)) throw new Error('Open the day of the bill first.');
+  const list = new Map(gcmmfExtraList(day).map((r) => [r.id, r]));
+  for (const l of lines) { const r = list.get(l.id);
+    if (!r) throw new Error('This product is not on the GCMMF bill of this day.');
+    if (!Number.isFinite(l.x)) throw new Error('Packets must be numbers.');
+    if (r.bill + l.x < 0) throw new Error(`${r.name}: short ${-l.x}, but the bill has only ${r.bill}.`); }
+  const m = gcmmfSent(day), had = sentMoves(day), counted = new Set([...shelfCountsOn(day, true), ...shelfCountsOn(day)].map((c) => c.product_id));
+  db.withTransactionSync(() => {
+    for (const l of lines) {
+      const x = round3(l.x), d = counted.has(l.id) ? 0 : round3(x - (had.get(l.id) ?? 0));
+      m.set(l.id, { ...m.get(l.id), id: l.id, x, b: 1 });
+      if (d) { db.runSync('UPDATE products SET stock = stock + ? WHERE id = ?', d, l.id); move(l.id, 'mcount', d, at, null, d > 0 ? 'Extra from GCMMF' : 'Short from GCMMF'); }
+    }
+    db.runSync('INSERT OR REPLACE INTO days(k, closed_at, by_name, summary) VALUES (?,?,?,?)', sentRowKey(day), Date.now(), editor, JSON.stringify({ lines: [...m.values()] }));
+  });
   changed(); shortAfter(day);
 }
 /**
@@ -1994,7 +2029,7 @@ export function stockPointStatement(day: number) {
     upi: round2(paid.find((p) => p.mode === 'UPI')?.t ?? 0), credit: round2(Math.max(0, sales - got)) };
 }
 /** Van bills before today's morning check: a warning only, never a block (client 5-Dec-2026: "tallying should not block any process"). */
-export const morningCheckPending = () => isWorkToday() && db.getFirstSync<{ n: number }>("SELECT COUNT(*) n FROM stock_moves WHERE kind = 'mcount' AND created_at >= ?", today0())!.n === 0;
+export const morningCheckPending = () => isWorkToday() && db.getFirstSync<{ n: number }>("SELECT COUNT(*) n FROM stock_moves WHERE kind = 'mcount' AND counted IS NOT NULL AND created_at >= ?", today0())!.n === 0;
 export const morningWarn = () => returnStock() + ' is not saved yet. Bills made now use the stock the app expects, not the counted shelf. Count the shelf first if you can.';
 /** The nameless walk-in customer of the old counter: its past bills stay, nothing new is sold to it (26-Dec-2026: the stock point is wholesale). */
 export const isWalkIn = (r: { name: string }) => /counter sale|walk.?in/i.test(r.name);
@@ -2880,14 +2915,14 @@ export const realignMorningCounts = (_day: number) => 0;
 export function fixTodayCounts() {
   if (!canStock()) return 0;
   const d0 = today0();
-  const hasMorning = db.getFirstSync<{ n: number }>("SELECT COUNT(*) n FROM stock_moves WHERE kind = 'mcount' AND created_at >= ? AND created_at < ?", d0, d0 + DAY)!.n > 0;
+  const hasMorning = db.getFirstSync<{ n: number }>("SELECT COUNT(*) n FROM stock_moves WHERE kind = 'mcount' AND counted IS NOT NULL AND created_at >= ? AND created_at < ?", d0, d0 + DAY)!.n > 0;
   if (!hasMorning) return 0;
   let n = 0;
   // which final counts on today are LAST NIGHT's: saved before this morning's check (by the time it was saved; older rows without it:
   // saved earlier on the same phone, or it is still before 2 pm). Tonight's real final count, saved after the morning check, stays.
   const counts = db.getAllSync<{ id: number; saved_at: number | null }>("SELECT id, saved_at FROM stock_moves WHERE kind = 'count' AND created_at >= ? AND created_at < ?", d0, d0 + DAY);
   if (counts.length) {
-    const ms = db.getAllSync<{ id: number; saved_at: number | null }>("SELECT id, saved_at FROM stock_moves WHERE kind = 'mcount' AND created_at >= ? AND created_at < ?", d0, d0 + DAY);
+    const ms = db.getAllSync<{ id: number; saved_at: number | null }>("SELECT id, saved_at FROM stock_moves WHERE kind = 'mcount' AND counted IS NOT NULL AND created_at >= ? AND created_at < ?", d0, d0 + DAY);
     const firstMorning = Math.min(...ms.map((m) => m.saved_at ?? Infinity));
     const dev = (id: number) => Math.floor(id / 1e9);
     const lastNight = counts.filter((c) => (c.saved_at != null && Number.isFinite(firstMorning) ? c.saved_at < firstMorning
@@ -2920,11 +2955,11 @@ export const countsSaved = (day: number, morning = false) => new Map(db.getAllSy
     SELECT product_id, reason, counted, received_count,
       SUM(qty) OVER (PARTITION BY product_id) diff,
       ROW_NUMBER() OVER (PARTITION BY product_id ORDER BY created_at DESC, COALESCE(saved_at, 0) DESC, id DESC) latest
-    FROM stock_moves WHERE kind = ? AND created_at >= ? AND created_at < ?
+    FROM stock_moves WHERE kind = ? AND NOT (kind = 'mcount' AND counted IS NULL AND reason LIKE '% from GCMMF') AND created_at >= ? AND created_at < ?
   ) SELECT product_id, diff, reason, counted, received_count FROM counts WHERE latest = 1`,
   morning ? 'mcount' : 'count', day, day + DAY).map((r) => [r.product_id, r]));
 export const shelfCountsOn = (day: number, morning = false) => db.getAllSync<{ product_id: number; diff: number; at: number }>(
-  `SELECT product_id, SUM(qty) diff, MAX(created_at) at FROM stock_moves WHERE kind = ? AND created_at >= ? AND created_at < ? GROUP BY product_id`,
+  `SELECT product_id, SUM(qty) diff, MAX(created_at) at FROM stock_moves WHERE kind = ? AND NOT (kind = 'mcount' AND counted IS NULL AND reason LIKE '% from GCMMF') AND created_at >= ? AND created_at < ? GROUP BY product_id`,
   morning ? 'mcount' : 'count', day, day + DAY);
 
 /**
@@ -4476,7 +4511,7 @@ export function checks(day: number): Check[] {
   out.push({ group: 'Shops and riders', title: 'Shops over limit or not paying', ok: !over.length && !slow.length, value: `${over.length} over limit · ${slow.length} no payment 7 days`,
     detail: [...over.map((r) => `${r.name} ${rs(r.due)} (limit ${rs(r.credit_limit)})`), ...slow.slice(0, 8).map((r) => `${r.name} ${rs(r.due)}`)].join(' · '), go: 'Dues', params: { tab: 'prev' } });
   // 15. the day's steps
-  const has = (kind: string) => db.getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM stock_moves WHERE kind = ? AND created_at >= ? AND created_at < ?', kind, day, end)!.n > 0;
+  const has = (kind: string) => db.getFirstSync<{ n: number }>('SELECT COUNT(*) n FROM stock_moves WHERE kind = ? AND (counted IS NOT NULL OR kind <> \'mcount\') AND created_at >= ? AND created_at < ?', kind, day, end)!.n > 0;
   const steps: [string, boolean][] = [['GCMMF bill added', bills.length > 0], [returnStock(), has('mcount')], ['final count', has('count')],
     ['vans back', !!vans.length && !notSaved.length], ['day closed', !!dayClosed(day)]];
   const missed = steps.filter((x) => !x[1]).map((x) => x[0]);

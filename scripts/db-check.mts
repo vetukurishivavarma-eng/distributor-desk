@@ -2730,6 +2730,30 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   D.saveGcmmfSent(day, [{ id, x: -24, g: 999, t: took }]); assert.equal(D.gcmmfSent(day).get(id)!.g, 343, 'the first check\'s orders are kept'); assert.equal(by('godown'), -46);
   D.setRole('delivery', 8702); assert.throws(() => D.saveGcmmfSent(day, []), /cannot do this/); D.setRole('admin'); D.setDirectRider(8701, false);
 }
+{ // 1.46.62: extra / short crates typed right after the bill: the stock follows at once, the return stock count still has the last word, nothing twice
+  D.setRole('admin', 9); D.setWorkDay(Date.now());
+  const day = D.workDay(), mk = (name: string) => D.saveProduct({ name, code: name.slice(-5), unit: '500 ml', category: 'Milk', price: 34, mrp: 35, cost: 30, stock: 10, low_at: 0 });
+  const a = mk('Crate More A'), b = mk('Crate Less B'), c = mk('Crate None C'), off = mk('Not On Bill D'), st = (id: number) => D.products().find((p) => p.id === id)!.stock;
+  D.receiveBill({ bill_no: 'CRX-1', supplier: 'GCMMF', bill_date: D.dayKey(day), total: 1 }, [a, b, c].map((productId) => ({ productId, units: 240 })));
+  const pending = D.shelfCountsOn(day, true).length, pr = () => D.dayTally(day).pl, r0 = pr();
+  const row = (id: number) => D.gcmmfExtraList(day).find((r) => r.id === id);
+  assert.equal(row(a)!.x, null, 'nothing typed yet'); assert.equal(row(off), undefined);
+  D.setRole('stock', 9013); D.saveGcmmfExtra(day, [{ id: a, x: 24 }, { id: b, x: -24 }, { id: c, x: 0 }]);
+  assert.deepEqual([st(a), st(b), st(c)], [274, 226, 250], 'stock changes at once');
+  const board = (id: number) => D.stockPointBoard(day).rows.find((r) => r.id === id)!; assert.deepEqual([board(a).sellable, board(b).sellable], [264, 216], 'the stock point table too (without the 10 corrected in today)');
+  D.saveGcmmfExtra(day, [{ id: a, x: 48 }]); assert.equal(st(a), 298, 'typed again = the new figure'); D.saveGcmmfExtra(day, [{ id: a, x: 24 }]); assert.equal(st(a), 274);
+  assert.equal(D.shelfCountsOn(day, true).length, pending, 'not a return stock count'); assert.equal(D.countsSaved(day, true).has(a), false);
+  assert.throws(() => D.saveGcmmfExtra(day, [{ id: off, x: 24 }]), /not on the GCMMF bill/); assert.throws(() => D.saveGcmmfExtra(day, [{ id: b, x: -999 }]), /bill has only 240/); assert.equal(st(b), 226);
+  D.setRole('delivery', 8702); assert.throws(() => D.saveGcmmfExtra(day, []), /cannot do this/); D.setRole('admin', 9);
+  const r1 = pr(); assert.ok(Math.abs(r1.realised - r0.realised + 24 * 30) < 0.01, 'short from GCMMF counts at once, extra waits for the final count');
+  D.saveShelfCount([{ id: a, qty: 270, receivedCount: 260, reason: 'Not traceable' }], true); assert.equal(st(a), 270, 'the count is the stock: 10 + 260');
+  D.saveGcmmfSent(day, [{ id: a, x: 24, g: 0, t: 0 }]); assert.equal(D.gcmmfSent(day).get(a)!.b, 1); assert.equal(row(a)!.x, 24);
+  assert.equal(D.shelfCountsOn(day, true).find((x) => x.product_id === a)!.diff, -4, 'only what is really missing');
+  D.saveGcmmfExtra(day, [{ id: a, x: 20 }]); assert.equal(st(a), 270, 'what was counted stays'); assert.equal(D.gcmmfSent(day).get(a)!.x, 20);
+  D.saveShelfCount([{ id: a, qty: 270 }]); assert.ok(Math.abs(pr().realised - r1.realised - 20 * 30) < 0.01, 'after the final count: +24 - 4, once');
+  D.setDirectRider(8701, true); const step = () => D.shortTrail(day).rows.find((r) => r.id === a)!.steps.find((x) => x.kind === 'godown')!.short; assert.equal(step(), 0, 'sent 260, given 260');
+  assert.equal(D.shortTrail(day).rows.find((r) => r.id === b)!.steps.find((x) => x.kind === 'godown')!.short, null, 'not counted yet: nobody is short'); D.setDirectRider(8701, false);
+}
 { // 1.46.49: a statement uploaded: missing lines entered on their own day; a payment entered without its payer is named, not entered twice
   D.setRole('admin', 9); D.setWorkDay(Date.now());
   const day = D.workDay(), k = D.dayKey(day), r2 = (n: number) => Math.round(n * 100) / 100, line = (i: number, amount: number, text: string, what = 'bank') => ({ i, k, amount, text, ref: `REF00${i}77`, bill: '', what }) as any;
