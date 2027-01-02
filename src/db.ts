@@ -3430,7 +3430,7 @@ export const statementUses = () => [...TRANSFER_TO, ...bankPeople(), ...otherSup
 /** What a line is most likely, from its text ('' = ask). */
 export function statementGuess(acct: BookAcct, l: StLine): string {
   if (acct === 'GCMMF') return '';
-  const words = l.text.toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 3); // banks cut names short: "BHASKA"
+  const words = l.text.toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 3); // banks cut long names short
   const named = (who: string[]) => who.find((n) => n.toLowerCase().split(' ').some((p) => p.length > 3 && words.some((w) => w === p || (w.length > 4 && p.startsWith(w))))) ?? '';
   if (/neft.*phonepe/i.test(l.text) && l.amount > 0) return SHOPS_UPI;
   if (l.amount < 0) return /gcmmf|amul|gujarat\s*co/i.test(l.text) ? 'GCMMF' : /charge|chrg|\bsms\b|gst\b|\bfee\b/i.test(l.text) ? BANK_CHARGES : /hdfc/i.test(l.text) ? 'HDFC' : named(bankPeople());
