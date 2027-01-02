@@ -14,7 +14,7 @@ const WRITE = { admin: TABLES, ops: TABLES.filter((t) => t !== 'settings' && t !
 // 1.46.50: and a route's regular rider (route_user:<route>), an active delivery login (checked in checkLinked).
 // 1.46.4: the few settings ops may change (the app asks for ops on them): collection rounds, GCMMF-godown riders, the Balances start date.
 // Before, every settings write from an ops phone was rejected, so ops could not switch a godown rider or start the expected again.
-export const opsSetting = (k) => /^(collect:\d{1,9}|gcmmf_direct|book_from [A-Za-z ]{1,30}|route_user:[^\n]{1,60})$/.test(String(k));
+export const opsSetting = (k) => /^(collect:\d{1,9}|gcmmf_direct|book_from [A-Za-z ]{1,30}|stmt_acct:[A-Za-z ]{1,30}|route_user:[^\n]{1,60})$/.test(String(k));
 const DELETE = { admin: TABLES, ops: ['orders', 'order_items', 'crates', 'payments', 'standing', 'rates', 'transfers', 'requests', 'indent', 'expenses'], delivery: [], stock: [], partner: [], checker: [] };
 const MAX_CHANGES = 500;
 

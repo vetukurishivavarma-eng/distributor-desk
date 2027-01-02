@@ -158,9 +158,12 @@ export function setDayFrozen(day: number, frozen: boolean) {
   else db.runSync('INSERT OR REPLACE INTO settings(k, v) VALUES (?, ?)', unfreezeKey(day), '1');
   changed();
 }
+// 1.46.63: what an uploaded bank statement or GCMMF ledger shows may be entered on its own day by ops, frozen or closed: the paper comes the day after.
+let onPaper = false;
+const fromPaper = <T,>(f: () => T): T => { onPaper = true; try { return f(); } finally { onPaper = false; } };
 /** Entries on a past (frozen) or closed day: admin only (corrections). */
 function assertOpen(at: number) {
-  if (isAdmin()) return;
+  if (isAdmin() || onPaper) return;
   const dmy = dayKey(at).split('-').reverse().join('-');
   const c = dayClosed(at);
   if (c) throw new Error(`${dmy} is closed (by ${c.by_name || 'admin'}). Ask an admin to reopen the day.`);
@@ -3317,7 +3320,9 @@ export function setBookFrom(acct: BookAcct, day: number) {
 export function saveStatement(acct: BookAcct, day: number, amount: number) {
   if (!Number.isFinite(amount)) throw new Error('Type the balance (minus if overdrawn / we owe GCMMF).');
   if (acct === 'GCMMF') { need('ops'); saveGcmmf(day, { balance: round2(amount) }); return; }
-  saveBankBalances(day, { [acct]: amount });
+  let had: Record<string, number> = {}; // the other bank's balance typed for that day stays
+  try { had = JSON.parse(db.getFirstSync<{ summary: string }>('SELECT summary FROM days WHERE k = ?', banksKey(dayStart(day)))?.summary ?? '{}'); } catch { /* bad row */ }
+  saveBankBalances(day, { ...had, [acct]: amount });
 }
 /** Crates held with GCMMF at the end of day `g`: typed on the GCMMF screen that day, else the last bill's closing balance up to the bill made that night. */
 function cratesHeldAt(g: number): number | null {
@@ -3385,7 +3390,8 @@ function statementEntries(acct: BookAcct, from: string, to: string): AppEntry[] 
 }
 /** Who a transfer out was paid from. Blank: BOI on entries before 1.20.0; "payer not named" on the ones entered from the GCMMF ledger. */
 export const payerOf = (t: { from_acct: string; note: string }) => t.from_acct || (/payer not named/i.test(t.note) ? 'payer not named' : 'BOI');
-export const statementMatch = (acct: BookAcct, st: Statement) => matchStatement(st.lines, statementEntries(acct, st.from, st.to), st.from, st.to);
+export const statementMatch = (acct: BookAcct, st: Statement) => matchStatement(st.lines, statementEntries(acct, st.from, st.to), st.from, st.to, paperName(acct));
+const paperName = (acct: BookAcct) => (acct === 'GCMMF' ? 'GCMMF ledger' : `${acct} statement`);
 /**
  * The original balance at the end of a statement. A bank prints it. The GCMMF ledger prints what is owed without the crates, so:
  * Available Amt = deposit − owed − crates held × ₹150 (agreed to the paisa with the GCMMF app). The deposit is kept once worked out.
@@ -3407,14 +3413,14 @@ export function saveStatementBalance(acct: BookAcct, st: Statement, amount: numb
   need('ops');
   const x = statementBalance(acct, st);
   if (acct === 'GCMMF' && x.waitBill) throw new Error('Scan the bill of that night first: its crates are part of the balance.');
-  saveStatement(acct, keyDay(st.to), amount);
+  fromPaper(() => saveStatement(acct, keyDay(st.to), amount));
   if (acct === 'GCMMF' && isAdmin() && x.deposit != null && Math.abs((x.amount ?? 0) - amount) < 0.01) { db.runSync("INSERT OR REPLACE INTO settings(k, v) VALUES ('gcmmf_deposit', ?)", String(x.deposit)); changed(); }
 }
 /** Start a bank's expected balance from this statement's opening: the evening before its first line. */
 export function startFromStatement(acct: BookAcct, st: Statement) {
   if (acct === 'GCMMF' || st.opening == null) throw new Error('This statement has no opening balance.');
   const day = daysBefore(keyDay(st.from) + DAY / 2, 1);
-  saveStatement(acct, day, st.opening); setBookFrom(acct, day);
+  fromPaper(() => saveStatement(acct, day, st.opening!)); setBookFrom(acct, day);
 }
 export const BANK_CHARGES = 'Bank charges', CAME_IN = ['Interest', 'Other came in'] as const, WENT_OUT = [BANK_CHARGES, 'Other went out'] as const;
 /** Who can have paid GCMMF, and who can have sent money to the bank. */
@@ -3424,13 +3430,16 @@ export const statementUses = () => [...TRANSFER_TO, ...bankPeople(), ...otherSup
 /** What a line is most likely, from its text ('' = ask). */
 export function statementGuess(acct: BookAcct, l: StLine): string {
   if (acct === 'GCMMF') return '';
-  if (l.amount < 0) return /gcmmf|amul|gujarat\s*co/i.test(l.text) ? 'GCMMF' : /charge|chrg|\bsms\b|gst\b|\bfee\b/i.test(l.text) ? BANK_CHARGES : /hdfc/i.test(l.text) ? 'HDFC' : '';
-  return /\bint(erest)?\b/i.test(l.text) && !/upi|imps|neft/i.test(l.text) ? 'Interest' : cashPeople().find((n) => n.split(' ')[0].length > 3 && l.text.toLowerCase().split(/[^a-z]+/).includes(n.split(' ')[0].toLowerCase())) ?? '';
+  const words = l.text.toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 3); // banks cut names short: "BHASKA"
+  const named = (who: string[]) => who.find((n) => n.toLowerCase().split(' ').some((p) => p.length > 3 && words.some((w) => w === p || (w.length > 4 && p.startsWith(w))))) ?? '';
+  if (/neft.*phonepe/i.test(l.text) && l.amount > 0) return SHOPS_UPI;
+  if (l.amount < 0) return /gcmmf|amul|gujarat\s*co/i.test(l.text) ? 'GCMMF' : /charge|chrg|\bsms\b|gst\b|\bfee\b/i.test(l.text) ? BANK_CHARGES : /hdfc/i.test(l.text) ? 'HDFC' : named(bankPeople());
+  return /\bint(erest)?\b/i.test(l.text) && !/upi|imps|neft/i.test(l.text) ? 'Interest' : named(cashPeople());
 }
 /** Enter one statement line the app does not have, on its own day. A payment to GCMMF already entered without its payer is named, never entered twice. */
-export function enterStatementLine(acct: BookAcct, l: StLine, as: string): string {
-  need('ops');
-  const day = dayStart(keyDay(l.k) + DAY / 2), at = l.k === dayKey(Date.now()) ? Date.now() : day + 12 * 3600e3, amt = Math.abs(l.amount), src = acct === 'GCMMF' ? 'GCMMF ledger' : `${acct} statement`;
+export const enterStatementLine = (acct: BookAcct, l: StLine, as: string): string => { need('ops'); return fromPaper(() => enterLine(acct, l, as)); };
+function enterLine(acct: BookAcct, l: StLine, as: string): string {
+  const day = dayStart(keyDay(l.k) + DAY / 2), at = l.k === dayKey(Date.now()) ? Date.now() : day + 12 * 3600e3, amt = Math.abs(l.amount), src = paperName(acct);
   const note = [src, l.ref, l.text].filter(Boolean).join(' ').slice(0, 140);
   if (l.what === 'bill') throw new Error('A bill comes in by scanning it and adding it to stock.');
   if (acct === 'GCMMF' && l.what === 'note') { addBookAdjustment('GCMMF', day, l.amount, l.amount > 0 ? 'GCMMF credit note' : 'GCMMF debit note', note); return 'entered'; }
@@ -3459,12 +3468,52 @@ export function enterStatementLine(acct: BookAcct, l: StLine, as: string): strin
   }
   return 'entered';
 }
+/** Is this bank statement our own account? 'ok', 'ask' (the first time, or no account number printed), 'other' (another bank or another account). */
+export function statementOwner(acct: BookAcct, st: Statement): 'ok' | 'ask' | 'other' {
+  if (acct === 'GCMMF') return 'ok';
+  const known = db.getFirstSync<{ v: string }>('SELECT v FROM settings WHERE k = ?', `stmt_acct:${acct}`)?.v;
+  if (st.bank && st.bank !== acct) return 'other';
+  return !st.tail || !known ? 'ask' : known === st.tail ? 'ok' : 'other';
+}
+/** Remember the last 4 figures of our account, so another person's statement is never taken for it. */
+export function keepStatementOwner(acct: BookAcct, st: Statement) {
+  need('ops');
+  if (acct !== 'GCMMF' && st.tail) { db.runSync('INSERT OR REPLACE INTO settings(k, v) VALUES (?, ?)', `stmt_acct:${acct}`, st.tail); changed(); }
+}
+const AUTO_FROM = '2027-01-01'; // the money is counted from here (client 2-Jan-2027); older days are only shown
+/**
+ * What the bank's own line says beyond doubt ('' = ask): the PhonePe shop QR's money, its charges, a payment to GCMMF. Not when something typed
+ * near that day, but not on the statement, could be the same money with another amount.
+ */
+export function statementSure(acct: BookAcct, l: StLine, extra: AppEntry[]): string {
+  if (acct === 'GCMMF' || l.what !== 'bank') return '';
+  const typed = (re: RegExp, near = Infinity) => extra.some((a) => Math.abs(a.amount - l.amount) <= near * Math.abs(l.amount) && Math.sign(a.amount) === Math.sign(l.amount) && Math.abs(keyDay(a.k) - keyDay(l.k)) < 2.5 * DAY && re.test(a.label));
+  if (l.amount > 0) return /neft.*phonepe/i.test(l.text) && !typed(/shops/i) && !typed(/collection/i, 0.1) ? SHOPS_UPI : '';
+  if (/gcmmf/i.test(l.text) && !/charge|chrg/i.test(l.text)) return typed(/gcmmf/i) ? '' : 'GCMMF';
+  return l.amount >= -1000 && /^charges?\b|chrg|\bcharges?\b|sms\s*ch/i.test(l.text) && !typed(/charge/i) ? BANK_CHARGES : '';
+}
+export type StatementAuto = { done: { line: StLine; as: string; how: string }[]; kept: number | null };
+/**
+ * Everything sure in an uploaded statement goes in by itself, and the original balance with it (client 2-Jan-2027: "updated automatically as and when
+ * original statements got uploaded"). Nothing typed by a person is changed: a balance typed for that night stays. day: today, whose balance is not final.
+ */
+export function statementAuto(acct: BookAcct, st: Statement, o: { scan?: boolean; printed?: string } = {}): StatementAuto {
+  need('ops');
+  const from = cashStart(Date.now())?.k ?? AUTO_FROM, m = statementMatch(acct, st), done: StatementAuto['done'] = [];
+  for (const line of m.missing) {
+    const as = line.k < from || (o.scan && line.i === 0) ? '' : statementSure(acct, line, m.extra); if (!as) continue;
+    try { done.push({ line, as, how: enterStatementLine(acct, line, as) }); } catch { /* stays in the list to answer */ }
+  }
+  let kept: number | null = null; const b = statementBalance(acct, st), deposit = acct !== 'GCMMF' || !!db.getFirstSync("SELECT 1 FROM settings WHERE k = 'gcmmf_deposit'");
+  // the closing of a scan is looked at by a person; a statement printed the same evening may miss that day's last entries
+  if (!o.scan && !b.waitBill && deposit && b.amount != null && st.to >= from && st.to < dayKey(Date.now()) && o.printed !== st.to && !statementsOf(acct).some((x) => x.k === st.to)) { saveStatementBalance(acct, st, b.amount); kept = b.amount; }
+  return { done, kept };
+}
 /** A payment to GCMMF entered from its ledger without the payer: say whose account it was. That account's balance goes down by it. */
 export function nameGcmmfPayer(id: number, from: string) {
   need('ops');
   const t = db.getFirstSync<Transfer>("SELECT * FROM transfers WHERE id = ? AND to_acct = 'GCMMF'", id);
   if (!t || t.from_acct || !from.trim()) return;
-  assertOpen(t.at);
   db.runSync('UPDATE transfers SET from_acct = ?, note = ? WHERE id = ?', from.trim(), t.note.replace(/:?\s*payer not named/i, ''), id); changed();
 }
 /** When the money in one bank account, or with people (''), last changed up to the end of `day`: shown beside the balance. */

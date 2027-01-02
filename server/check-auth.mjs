@@ -1,6 +1,6 @@
 // Login / roles test. Runs against any Postgres in DATABASE_URL (use a throwaway local one): node check-auth.mjs
 import assert from 'node:assert/strict';
-process.env.PORT = '0'; process.env.NO_RESUME = '1'; process.env.APP_KEY = 'legacy-key';
+process.env.PORT = '0'; process.env.NO_RESUME = '1'; process.env.APP_KEY = 'legacy-key'; process.env.GEMINI_API_KEY = 'test'; process.env.AI_FAST = 'gemini:test'; process.env.AI_BACKUP = 'gemini:test2';
 const { server, pool } = await import('./index.mjs');
 await new Promise((r) => server.listening ? r() : server.once('listening', r));
 const base = `http://127.0.0.1:${server.address().port}`;
@@ -181,6 +181,19 @@ assert.equal((await call('GET', '/auth/me', null, D)).s, 401);
   assert.equal((await push(S, [['purchases', { ...receipt, units: 99 }], ['stock_moves', { ...move, qty: 99 }]])).length, 2);
   assert.equal((await call('PATCH', `/users/${stock.id}`, { can_receive_bills: false }, A)).s, 200);
   assert.equal((await push(S, [['purchases', receipt], ['stock_moves', { ...move, qty: 13 }]])).length, 2, 'revocation applies to existing sessions');
+}
+
+{ // 1.46.63: a statement as PDF or photo: ops and admin only; a scan is used only when its balances agree
+  const { bankPdf, makePdf } = await import('../scripts/pdfmake.mjs'), real = globalThis.fetch, O2 = (await call('POST', '/auth/login', { username: 'owner', password: 'secret1' })).j.token, send = (x, tok = O2) => call('POST', '/bills/statement', x, tok), b64 = (b) => b.toString('base64');
+  const rows = [['01-01-2027', 'NEFT/AXNPN1/UTIB/PHONEPE', '0.00', '100.00', '4900.00 Dr.'], ['01-01-2027', 'SMS CHRG', '10.00', '0.00', '4910.00 Dr.'], ['02-01-2027', 'CASH', '0.00', '5000.00', '90.00 Cr.'], ['02-01-2027', 'CASH', '0.00', '10.00', '100.00 Cr.']];
+  let asked = 0, answer = ''; globalThis.fetch = (u, o) => { if (!/googleapis/.test(String(u))) return real(u, o); asked++; return Promise.resolve(new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: answer }] } }] }))); };
+  const a = await send({ pdf: b64(bankPdf(rows)) }); assert.deepEqual([a.s, a.j.scan, a.j.printed, asked], [200, false, '04-01-2027', 0], 'a real PDF never goes to the AI');
+  await call('POST', '/users', { username: 'rider9', password: 'ridepass', role: 'delivery' }, O2); const D2 = (await call('POST', '/auth/login', { username: 'rider9', password: 'ridepass' })).j.token; assert.equal((await send({ pdf: b64(bankPdf(rows)) }, D2)).s, 403); assert.equal((await send({ pdf: 'aGVsbG8=' })).s, 400); assert.equal((await send({})).s, 400);
+  const gap = await send({ pdf: b64(bankPdf(rows.filter((_, i) => i !== 1))) }); assert.equal(gap.s, 422); assert.match(gap.j.error, /do not agree/);
+  const imgs = [{ mime: 'image/jpeg', data: 'AAAA' }]; answer = 'OPENING|500.00\nROW|01-01-2027|CASH|||100.00|600.00\nROW|01-01-2027|X||50.00||550.00';
+  const scan = await send({ imgs }); assert.deepEqual([scan.s, scan.j.scan, scan.j.grid.length], [200, true, 4]);
+  answer = answer.replace('100.00', '700.00'); assert.equal((await send({ imgs })).s, 422, 'a figure read wrong is not used');
+  assert.equal((await send({ pdf: b64(makePdf([[], [], [], [], []])) })).s, 422, 'five scanned pages at once'); globalThis.fetch = real;
 }
 
 // logout

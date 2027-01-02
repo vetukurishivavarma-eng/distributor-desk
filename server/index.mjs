@@ -19,6 +19,7 @@ import { stockHistory } from './history.mjs';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { pdfText, ocrPdf, pagesForAi } from './pages.mjs';
+import { gridOf, parseStmt, pdfItems, proved, STMT_PROMPT } from './stmtread.mjs';
 import { parseBills, parseRows, parseOther, summarize, crateSense, fixBillYear } from './parse.mjs';
 
 // the business runs on Indian time: day boundaries (tally, today's rider trails) are IST days
@@ -285,6 +286,28 @@ async function readBank(b) {
   throw httpErr(502, 'Could not read the screenshots: ' + (errors.slice(-2).join('; ') || 'timed out'));
 }
 
+// 1.46.63: a bank statement or the GCMMF ledger as PDF or photos. Its own text first; a scan goes to the bill-reading AI. Nothing is stored,
+// and nothing is given back unless the running balance proves every line.
+async function readStatementDoc(b) {
+  const imgs = Array.isArray(b?.imgs) ? b.imgs : [], isPdf = typeof b?.pdf === 'string' && b.pdf.startsWith('JVBER');
+  if (!isPdf && (!imgs.length || imgs.length > 4 || imgs.some((x) => typeof x?.data !== 'string' || !/^image\/(jpeg|png)$/.test(x?.mime ?? '')))) throw httpErr(400, 'Send a PDF, or 1 to 4 photos.');
+  const out = (t, scan) => ({ grid: t.grid, printed: t.printed, scan });
+  if (isPdf) {
+    const buf = Buffer.from(b.pdf, 'base64'), pages = await pdfItems(buf, typeof b.password === 'string' ? b.password : '');
+    if (pages.reduce((a, p) => a + p.length, 0) > 20) {
+      const t = gridOf(pages);
+      if (proved(t)) return out(t, false);
+      throw httpErr(422, t ? 'The lines in this PDF do not agree with its balances. Download it again from the bank: a page may be missing.' : 'This PDF is not a bank statement or GCMMF ledger I know. Send it as Excel, or show it to whoever looks after the app.');
+    }
+    if (pages.length > 4) throw httpErr(422, 'Scan at most 4 pages at a time.');
+  }
+  const pages = isPdf ? pagesForAi(Buffer.from(b.pdf, 'base64')) : { at: async () => imgs.map((x) => x.data) }, mimes = isPdf ? undefined : imgs.map((x) => x.mime);
+  const go = (es, angles) => es.flatMap((e) => angles.map((a) => ({ label: `statement ${e} ${a}`, run: async (s) => ask(e, { imgs: await (await pages).at(a), mimes }, s, STMT_PROMPT) })));
+  const a = await race(go(FAST, isPdf ? [0, 270, 90] : [0]), 55_000, parseStmt), r = a.best ?? (await race(go(BACKUP, [0]), 50_000, parseStmt)).best; // the phone waits 2 minutes
+  if (!r) throw httpErr(422, 'This scan could not be read for sure: the figures did not agree with the balances. Use the PDF from the bank (best), or a straighter, closer photo in good light.');
+  return out(r.t, true);
+}
+
 // Bills are read in the background, one at a time (free models take 1-2 min each and the server is small).
 let queue = Promise.resolve();
 const readLater = (id) => (queue = queue.then(async () => {
@@ -357,6 +380,7 @@ const routes = {
     return rows[0];
   },
   'POST /bills/bank': async (req) => readBank(await body(req, 25e6)),
+  'POST /bills/statement': async (req) => readStatementDoc(await body(req, 25e6)),
   'GET /app/latest': async () => (await pool.query('SELECT version_code, version, length(apk) bytes, at FROM desk_app')).rows[0] ?? { version_code: 0 },
   'GET /bills': async () => (await pool.query('SELECT id, at, file_name, summary, status, error, other FROM desk_bills ORDER BY id DESC LIMIT 200')).rows
     .map((r) => (r.summary?.invoices ? { ...r, summary: { ...r.summary, summary: summarize(r.summary) } } : r)), // current wording for old bills too

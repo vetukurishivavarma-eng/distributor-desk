@@ -4,7 +4,8 @@
 const DAY = 864e5, r2 = (n: number) => Math.round(n * 100) / 100;
 const p2 = (n: number) => String(n).padStart(2, '0');
 export type StLine = { i: number; k: string; amount: number; text: string; ref: string; bill: string; what: 'bill' | 'paid' | 'note' | 'bank' };
-export type Statement = { kind: 'GCMMF' | 'bank'; from: string; to: string; lines: StLine[]; opening: number | null; closing: number | null; skipped: number };
+export type Statement = { kind: 'GCMMF' | 'bank'; from: string; to: string; lines: StLine[]; opening: number | null; closing: number | null; skipped: number;
+  bank?: '' | 'BOI' | 'Central Bank' | 'other'; tail?: string }; // whose statement, as printed above the table: the bank (IFSC) and the last 4 figures of the account
 export type AppEntry = { key: string; k: string; amount: number; label: string; note: string; bill: string; type: 'transfer' | 'expense' | 'adj' | 'bill'; id: number; payer?: string };
 
 const MON = 'janfebmaraprmayjunjulaugsepoctnovdec';
@@ -40,9 +41,15 @@ export function readStatement(grid: unknown[][]): Statement {
     const date = head(r, /^(txn|tran\w*|trn|value|post\w*)?[\s.]*date/i), narr = head(r, /narration|particular|description|remark|details/i);
     const dr = head(r, /debit|withdraw|^dr\b|paid\s*out/i, /credit|type/i), cr = head(r, /credit|deposit|^cr\b|paid\s*in/i, /debit|type/i);
     const amt = head(r, /amount/i, /balance/i), type = head(r, /^(dr\s*\/?\s*cr|cr\s*\/?\s*dr|type|txn\s*type|debit\s*\/\s*credit|credit\s*\/\s*debit)/i), bal = head(r, /balance/i);
-    if (date >= 0 && ((dr >= 0 && cr >= 0) || (amt >= 0 && type >= 0))) return readBank(grid, h, { date, narr, dr, cr, amt, type, bal, ref: head(r, /cheque|chq|ref|utr|instrument/i) });
+    if (date >= 0 && ((dr >= 0 && cr >= 0) || (amt >= 0 && type >= 0))) return { ...whose(grid.slice(0, h)), ...readBank(grid, h, { date, narr, dr, cr, amt, type, bal, ref: head(r, /cheque|chq|ref|utr|instrument/i) }) };
   }
-  throw new Error('This file is not a GCMMF ledger or a bank statement I can read: it needs a heading row with Date, Debit / Withdrawal, Credit / Deposit and Balance. Download it as Excel or CSV, not PDF.');
+  throw new Error('This file is not a GCMMF ledger or a bank statement I can read: it needs a heading row with Date, Debit / Withdrawal, Credit / Deposit and Balance. Use the PDF or Excel file from the bank.');
+}
+/** Which bank and account the lines printed above the table name ('' = not printed). */
+export function whose(top: unknown[][]): { bank: NonNullable<Statement['bank']>; tail: string } {
+  const t = top.map((r) => r.map((c) => String(c ?? '')).join(' ')).join('\n'), ifsc = t.match(/\b([A-Z]{4})0[A-Z0-9]{6}\b/)?.[1];
+  const no = t.match(/(?:a\/?c|account)\s*(?:no|number|num)?\.?\s*[:\-]?\s*([\dxX*]{5,16}\d{4})\b/i)?.[1];
+  return { bank: !ifsc ? '' : ifsc === 'BKID' ? 'BOI' : ifsc === 'CBIN' ? 'Central Bank' : 'other', tail: no ? no.slice(-4) : '' };
 }
 function readLedger(grid: unknown[][], h: number, doc: number, post: number): Statement {
   const H = grid[h], type = head(H, /^type/i), as = head(H, /^assignment/i), dr = head(H, /^debit/i), cr = head(H, /^credit/i), tx = head(H, /^text/i);
@@ -99,14 +106,15 @@ function group<T extends { amount: number }>(xs: T[], v: number): T[] | null {
   return go(0, v, []);
 }
 export type Match = { pairs: { lines: StLine[]; apps: AppEntry[] }[]; missing: StLine[]; extra: AppEntry[]; differs: { line: StLine; app: AppEntry }[] };
-/** Statement lines against the app's entries: by bill number, by reference in the note, same day, a day or two apart, then one entry typed as a sum. */
-export function matchStatement(lines: StLine[], apps: AppEntry[], from: string, to: string): Match {
+/** Statement lines against the app's entries: by bill number, by reference in the note, same day, a day or two apart, then one entry typed as a sum.
+ * src: what the entries made from this same statement begin with: those stand on their own day, so they never stand in for another day's line. */
+export function matchStatement(lines: StLine[], apps: AppEntry[], from: string, to: string, src = ''): Match {
   const L = new Set(lines), A = new Set(apps), pairs: Match['pairs'] = [], differs: Match['differs'] = [];
   const take = (ls: StLine[], as: AppEntry[]) => { ls.forEach((l) => L.delete(l)); as.forEach((a) => A.delete(a)); pairs.push({ lines: ls, apps: as }); };
   for (const l of lines) if (l.bill) { const a = [...A].find((x) => x.bill === l.bill); if (a) { if (Math.abs(a.amount - l.amount) >= 1) differs.push({ line: l, app: a }); take([l], [a]); } }
   for (const l of [...L]) if (l.ref.length >= 6) { const a = [...A].find((x) => x.type !== 'bill' && x.note.includes(l.ref) && Math.abs(x.amount - l.amount) < 0.01); if (a) take([l], [a]); }
   const pass = (days: number) => { for (const l of [...L]) if (L.has(l)) {
-    const a = [...A].filter((x) => (x.type === 'bill') === (l.what === 'bill') && gapDays(x.k, l.k) <= days && Math.abs(x.amount - l.amount) < (l.what === 'bill' ? 1 : 0.01)).sort((x, y) => gapDays(x.k, l.k) - gapDays(y.k, l.k))[0];
+    const a = [...A].filter((x) => (x.type === 'bill') === (l.what === 'bill') && gapDays(x.k, l.k) <= (src && x.note.startsWith(src) ? 0 : days) && Math.abs(x.amount - l.amount) < (l.what === 'bill' ? 1 : 0.01)).sort((x, y) => gapDays(x.k, l.k) - gapDays(y.k, l.k))[0];
     if (a) take([l], [a]); } };
   pass(0);
   for (const a of [...A]) if (a.type !== 'bill') { const g = group([...L].filter((l) => l.what !== 'bill' && l.k === a.k), a.amount); if (g) take(g, [a]); }

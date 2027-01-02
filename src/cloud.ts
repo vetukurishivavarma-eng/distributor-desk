@@ -100,6 +100,8 @@ export type Bill = { id: number; at: string; file_name: string; status: 'reading
   summary: { invoices: Invoice[]; total: number; summary: string; warnings: string[]; engine?: string; auto?: Record<string, string> } | null }; // auto: put into stock by the server: '' = done, else why not
 export const bills = () => call<Bill[]>('GET', '/bills');
 /** Bank screenshots from the WhatsApp group -> the AI's TXN lines (logic.parseBankAi). */
+/** A bank statement or GCMMF ledger as PDF or photos -> its table, only when the balances prove it. */
+export const readStatementFile = (x: { pdf?: string; imgs?: { mime: string; data: string }[]; password?: string }) => call<{ grid: unknown[][]; printed: string; scan: boolean }>('POST', '/bills/statement', x);
 export const readBankShots = (imgs: { mime: string; data: string }[]) => call<{ text: string }>('POST', '/bills/bank', { imgs });
 /** Bank of India alert emails the server read (not handled yet). check = look in the mailbox now. */
 export type BankMail = { id: string; at: number; sender: string; subject: string; body: string };

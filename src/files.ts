@@ -35,27 +35,35 @@ export function saveFile(name: string, data: string | Uint8Array, mime: string):
   return f.uri;
 }
 
+const SHEETS = ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.ms-excel', 'text/csv', 'text/comma-separated-values', 'application/octet-stream'];
 /** Pick an .xlsx/.xls/.csv and return the first sheet as a grid of rows. null = user cancelled. asText: a CSV's dates stay as written (05/12 = 5 Dec, never May). */
 export async function pickSheet(asText = false): Promise<{ name: string; grid: unknown[][] } | null> {
   const res = await DocumentPicker.getDocumentAsync({
-    type: [
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'application/vnd.ms-excel', 'text/csv', 'text/comma-separated-values', 'application/octet-stream',
-    ],
-    copyToCacheDirectory: true,
+    type: SHEETS, copyToCacheDirectory: true,
   });
   if (res.canceled || !res.assets?.[0]) return null;
   const a = res.assets[0];
-  const b64 = await readBase64(a.uri);
+  return { name: a.name, grid: sheetGrid(a.name, await readBase64(a.uri), asText) };
+}
+function sheetGrid(name: string, b64: string, asText: boolean): unknown[][] {
   const problem = sheetFileProblem(b64);
   if (problem) throw new Error(problem);
   let wb: XLSX.WorkBook;
   try { wb = XLSX.read(b64, { type: 'base64', raw: asText }); }
-  catch (e: any) { throw new Error(/password|encrypt/i.test(String(e?.message)) ? 'This file has a password. Save a copy without the password and pick that.' : `Could not read ${a.name}: ${e?.message ?? e}`); }
+  catch (e: any) { throw new Error(/password|encrypt/i.test(String(e?.message)) ? 'This file has a password. Save a copy without the password and pick that.' : `Could not read ${name}: ${e?.message ?? e}`); }
   // Use the sheet with the most rows: price lists sometimes have a cover sheet first.
   const sheets = wb.SheetNames.map((n) => XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[n], { header: 1, defval: '', raw: true }));
-  const grid = sheets.reduce((best, s) => (s.length > best.length ? s : best), [] as unknown[][]);
-  return { name: a.name, grid };
+  return sheets.reduce((best, s) => (s.length > best.length ? s : best), [] as unknown[][]);
+}
+export type StatementFile = { name: string; grid?: unknown[][]; pdf?: string; imgs?: { mime: string; data: string }[] };
+/** A statement as it came: the bank's PDF, Excel / CSV, or photos of the paper (PDF and photos are read by the server). */
+export async function pickStatement(): Promise<StatementFile | null> {
+  const res = await DocumentPicker.getDocumentAsync({ type: ['application/pdf', 'image/jpeg', 'image/png', ...SHEETS], multiple: true, copyToCacheDirectory: true });
+  if (res.canceled || !res.assets?.length) return null;
+  const a = res.assets[0], all = await Promise.all(res.assets.map((x) => readBase64(x.uri))), mime = (b: string) => (b.startsWith('/9j/') ? 'image/jpeg' : b.startsWith('iVBOR') ? 'image/png' : '');
+  if (all.every(mime)) { if (all.length > 4) throw new Error('Choose at most 4 photos at a time.'); return { name: all.length > 1 ? `${all.length} photos` : a.name, imgs: all.map((data) => ({ mime: mime(data), data })) }; }
+  if (all.length > 1) throw new Error('Choose one file (or up to 4 photos of the same statement).');
+  return all[0].startsWith('JVBER') ? { name: a.name, pdf: all[0] } : { name: a.name, grid: sheetGrid(a.name, all[0], true) };
 }
 
 export async function openWhatsApp(phone: string, text: string) {

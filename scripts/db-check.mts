@@ -2811,6 +2811,26 @@ assert.throws(() => D.setBiz({ name: 'x', phone: '', gstin: '', address: '', upi
   assert.throws(() => D.enterStatementLine('BOI', line(4, -4321.5, 'NEFT GCMMF'), 'GCMMF'), /already entered/);
   D.setRole('delivery', 8702); assert.throws(() => D.enterStatementLine('BOI', line(5, 10, ''), 'Interest'), /login|cannot/i); D.setRole('admin', 9);
 }
+{ // 1.46.63: an uploaded statement: the sure lines go in by themselves on their own (frozen, closed) day, doubtful ones and typed entries stay
+  D.setRole('admin', 9); D.setWorkDay(Date.now()); const DAY1 = 864e5, day = D.workDay(), yk = D.dayKey(day - 3 * DAY1), y = day - 3 * DAY1 + 12 * 36e5;
+  for (const x of D.allTransfers()) if (x.to_acct === 'Central Bank' && D.dayKey(x.at) === yk) D.deleteTransfer(x.id); // left by the checks above
+  D.saveMoneyStart(day - 4 * DAY1, {}, { 'Central Bank': 1000 }); D.addTransfer(777, 'Central Bank', 'typed', y, 'Collection', 'deposit'); D.addTransfer(640, 'GCMMF', 'GCMMF ledger 88: payer not named', y, '', 'out'); D.saveStatement('BOI', day - 3 * DAY1, 55);
+  const ln = (i: number, amount: number, text: string, k = yk) => ({ i, k, amount, text, ref: '', bill: '', what: 'bank' }) as any;
+  const st = { kind: 'bank', bank: 'Central Bank', tail: '4321', from: yk, to: yk, opening: 1000, closing: 3000, skipped: 0, lines: [ln(0, 900, 'NEFT/AX1/UTIB/PHONEPE'), ln(1, -5.9, 'Charges:NEFT/1'), ln(2, -640, 'NEFT/GCMMF LTD'), ln(3, 2500, 'BY CASH'), ln(4, -5000, 'SOMEBODY CHARGES'), ln(5, 777, 'UPI/A')] } as any;
+  assert.equal(D.statementOwner('Central Bank', st), 'ask'); D.setRole('ops', 9); D.keepStatementOwner('Central Bank', st); assert.equal(D.statementOwner('Central Bank', st), 'ok');
+  assert.deepEqual([D.statementOwner('Central Bank', { ...st, tail: '9999' }), D.statementOwner('BOI', st), D.statementOwner('BOI', { ...st, bank: 'other' }), D.statementOwner('Central Bank', { ...st, tail: '' })], ['other', 'other', 'other', 'ask']);
+  const typed = JSON.stringify(D.allTransfers().filter((t) => t.note === 'typed')), n0 = D.allTransfers().length;
+  assert.throws(() => D.addTransfer(5, 'Central Bank', '', y, 'Collection', 'deposit'), /frozen|closed/, 'by hand a past day stays frozen');
+  const scan = D.statementAuto('Central Bank', { ...st, lines: [st.lines[0]] }, { scan: true }); assert.deepEqual([scan.done.length, scan.kept], [0, null], 'a scan: its first line and its closing are looked at by a person');
+  const a = D.statementAuto('Central Bank', st); assert.deepEqual(a.done.map((x) => [x.line.i, x.as, x.how]), [[0, D.SHOPS_UPI, 'entered'], [1, 'Bank charges', 'entered'], [2, 'GCMMF', 'payer named']]); assert.equal(a.kept, 3000);
+  assert.deepEqual(D.statementMatch('Central Bank', st).missing.map((l) => l.i), [3, 4], 'cash without a name and a large charge are asked'); assert.equal(D.allTransfers().length, n0 + 1); assert.equal(JSON.stringify(D.allTransfers().filter((t) => t.note === 'typed')), typed);
+  assert.equal(D.statementsOf('BOI').find((x) => x.k === yk)!.amount, 55, 'the other bank\'s balance of that night stays');
+  const again = D.statementAuto('Central Bank', { ...st, closing: 3100 }); assert.deepEqual([again.done.length, again.kept, D.statementsOf('Central Bank').find((x) => x.k === yk)!.amount], [0, null, 3000], 'sent again: nothing twice, the kept balance stays');
+  const tk = D.dayKey(day); assert.equal(D.statementAuto('Central Bank', { ...st, from: tk, to: tk, lines: [ln(0, 1, 'x', tk)] }).kept, null, 'today is not over');
+  D.addTransfer(300, 'Central Bank', '', Date.now(), 'Collection', 'deposit'); assert.equal(D.statementAuto('Central Bank', { ...st, from: tk, to: tk, lines: [ln(0, 310, 'NEFT/AX2/UTIB/PHONEPE', tk)] }).done.length, 0, 'typed with another amount: asked, not entered twice');
+  const ok = D.dayKey(day - 5 * DAY1); assert.equal(D.statementAuto('Central Bank', { ...st, from: ok, to: ok, lines: [ln(0, 12, 'NEFT/AX3/UTIB/PHONEPE', ok)] }).done.length, 0, 'before the start day nothing goes in by itself');
+  D.setRole('delivery', 8702); assert.throws(() => D.statementAuto('Central Bank', st)); D.setRole('admin', 9);
+}
 { // 1.46.50: a shop's route is one of the routes there are; ops may change a route's rider
   D.setRole('ops', 9); const nr = (name: string, route: string, seq: number) => { D.saveRetailer({ name, phone: '', area: '', code: name, opening_due: 0, credit_limit: 0, route, route_days: 127, route_seq: seq }); return D.retailers().find((r) => r.name === name)!; };
   const a = nr('Beat A', 'Hill Auto', 4), b = nr('Beat B', '  hill   AUTO ', D.nextStop('Hill Auto'));

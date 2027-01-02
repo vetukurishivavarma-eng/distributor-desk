@@ -30,6 +30,7 @@ Android app + website + server for a dairy (GCMMF / Amul) distributor. Start her
 - Money trail (`moneyTrail`): shops paid = in the bank + with people + gap. A UPI payment keeps mode `UPI`; `payments.upi_to` says BOI or the person (Business details). That person holds it until a bank entry names them (`transfers.from_acct`; `SHOPS_UPI` = straight from shops).
 - Money counted from a fresh date (`cashStart`, settings `cash_start`): cash with people from what was typed for the night before; earlier days read as before. The server uses the same row.
 - Tonight's money (`nightMoney`, `NightMoney.tsx`, days row `money <date> 0`): ops alone handles the money. Each night's real cash + account is checked against the last count + the entries since; the app never changes a count.
+- Statement upload (`StatementMatch.tsx`, 1.46.63): PDF / photos read by `server/stmtread.mjs` (own text first, a scan by AI), used only when the running balance proves every line. `db.statementAuto` enters only what is sure (`statementSure`: PhonePe QR money, bank charges, GCMMF named) from the money start day; the rest is asked. Typed entries and typed balances are never changed. Ops may enter a past day only from a statement (`fromPaper`). Each bank's account is remembered by its last 4 figures (`stmt_acct:<bank>`).
 - Extra / short crates typed with the GCMMF bill (`saveGcmmfExtra`): an `mcount` row with no `counted`; the return stock count settles it.
 
 ## Code map

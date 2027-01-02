@@ -690,8 +690,9 @@ var dayClosed = (ms) => db.getFirstSync("SELECT * FROM days WHERE k = ?", dayKey
 var unfreezeKey = (ms) => `unfreeze:${dayKey(ms)}`;
 var isUnfrozen = (ms) => db.getFirstSync("SELECT v FROM settings WHERE k = ?", unfreezeKey(ms))?.v === "1";
 var isFrozen = (ms) => dayStart(ms) < today0() && !isUnfrozen(ms);
+var onPaper = false;
 function assertOpen(at2) {
-  if (isAdmin()) return;
+  if (isAdmin() || onPaper) return;
   const dmy = dayKey(at2).split("-").reverse().join("-");
   const c = dayClosed(at2);
   if (c) throw new Error(`${dmy} is closed (by ${c.by_name || "admin"}). Ask an admin to reopen the day.`);
